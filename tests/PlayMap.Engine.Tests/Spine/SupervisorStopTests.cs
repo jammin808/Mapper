@@ -211,6 +211,41 @@ public sealed class SupervisorStopTests
         }
     }
 
+    [Fact]
+    public async Task ASupervisedEngineThatFindsNoHeartbeatSectionRunsAndSaysSo()
+    {
+        var home = Home("No heartbeat");
+        try
+        {
+            using var stopEvent = new EventWaitHandle(false, EventResetMode.ManualReset);
+            var log = new KeptLog();
+            var run = EngineEntry.RunAsync(Args(home, supervised: true), EngineParts.Bare, CancellationToken.None, log, new Opener(stopEvent).Open,
+                (out string why) =>
+                {
+                    why = "gone";
+                    return null;
+                });
+            Assert.True(await UpAsync(log));
+            Assert.Contains("The supervisor's heartbeat is not written (gone): it restarts this engine only once it exits.", log.Lines);
+            stopEvent.Set();
+            await AssertStoppedBySupervisorAsync(run, log, home);
+        }
+        finally
+        {
+            home.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void TheHeartbeatIsOpenedOnlyByTheNameOfASupervisorsStopEvent()
+    {
+        foreach (var other in new[] { null, @"Global\SomeService-Shutdown", SupervisorNames.StopEventPrefix })
+        {
+            Assert.Null(EngineEntry.ThisMachinesBeat(other)(out var why));
+            Assert.Equal("no supervisor's stop event is named", why);
+        }
+    }
+
     private static bool Elevated => OperatingSystem.IsWindows() && new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator);
 
     /// <summary>A named event as the supervisor makes it for the show user — this test's user may only wait on it and read its owner —

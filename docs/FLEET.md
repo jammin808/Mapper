@@ -18,7 +18,8 @@ CI's build number and the commit). It has places for each output's frames shown 
 off the air by an independent reader, and for the GPU device's epoch and phase (`starting`, `running`, `rebuilding`); each reads −1
 (the phase `unknown`) until round 3's stability work fills it (docs/round3/PLAN.md §3.9). The direction (docs/round3/PLAN.md D6):
 a supervising service, `PlayMap.Supervisor`, starts the engine in the show user's session and restarts it, and stops an engine whose
-shown frames stop while its GPU phase is `running` — never during a start or a device rebuild, and never while the count is −1. The
+shown frames stop while its GPU phase is `running` — by its render thread's own heartbeat, not by HEALTH, and never during a start or a
+device rebuild. The
 engine never runs in session 0 and never needs administrator rights: it runs as the user of the console session — the account
 `/SHOWUSER=` names (meant to be a standard account), or, on an install that names none, whoever is signed in at the console
 (docs/INSTALL.md).

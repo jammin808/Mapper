@@ -1,13 +1,13 @@
 using PlayMap.Core.Fleet;
+using PlayMap.Core.Machine;
 using PlayMap.Supervisor.Policy;
 using PlayMap.Supervisor.Status;
 
 namespace PlayMap.Supervisor.Tests.Policy;
 
-/// <summary><see cref="SupervisorCore"/> on a manual clock: the backoff, the freeze rule (never on a HEALTH that answers at least once in
-/// every 10 s of on-time steps while frames move), HEALTH silent counted only over steps the supervisor ran on time (a lost answer from a
-/// step that ran late, or whose ask returned late, is the supervisor held, at any length and however the holds add up; a truly silent
-/// engine is still stopped after 10 s of on-time steps), the rule inactive while the count is −1, a start and a rebuild exempt within
+/// <summary><see cref="SupervisorCore"/> on a manual clock: the backoff, the freeze rule on the engine's heartbeat (still shown frames stop
+/// it, moving ones never do, a record that stands still stops it after 10 s of steps the supervisor ran on time, closed outputs or no
+/// record never do), a step that ran late deciding nothing at any length and however the holds add up, a start and a rebuild exempt within
 /// the budget and frozen past it, the five-in-ten-minutes stop, adoption, a person's hold and resume — each asserted by the action, the
 /// state and the status fields.</summary>
 public sealed class SupervisorTests
@@ -26,10 +26,18 @@ public sealed class SupervisorTests
         }
     }
 
-    private static SupervisorFacts Session(bool alive) => new(true, alive, false, -1, false, GpuPhase.Unknown, 0, -1);
+    private static long _stamp;
 
-    private static SupervisorFacts Running(long frames, long since = 0, long epoch = 1, bool open = true) =>
-        new(true, true, true, frames, open, GpuPhase.Running, since, epoch);
+    private static SupervisorFacts Session(bool alive) => new(true, alive);
+
+    /// <summary>A heartbeat written since the step before: the GPU runs, <paramref name="frames"/> shown in all.</summary>
+    private static SupervisorFacts Running(long frames, long epoch = 1, bool open = true) => Beat(GpuPhase.Running, frames, epoch, open);
+
+    private static SupervisorFacts Beat(GpuPhase phase, long frames = 0, long epoch = 1, bool open = true)
+    {
+        var stamp = Interlocked.Increment(ref _stamp);
+        return new(true, true, new EngineBeatRecord(4120, stamp, stamp, frames, frames, open ? 1 : 0, phase, epoch));
+    }
 
     [Fact]
     public void TheBackoffDoublesFromOneSecondToThirty()
@@ -42,7 +50,7 @@ public sealed class SupervisorTests
     public void NoSessionStartsNothingAndASessionStartsTheEngine()
     {
         var core = new SupervisorCore(SupervisorPolicy.Default);
-        Assert.Equal(SupervisorAction.None, core.Step(0, new SupervisorFacts(false, false, false, -1, false, GpuPhase.Unknown, 0, -1)));
+        Assert.Equal(SupervisorAction.None, core.Step(0, new SupervisorFacts(false, false)));
         Assert.Equal(SupervisorState.WaitingForSession, core.State);
         Assert.Equal(SupervisorAction.Start, core.Step(S, Session(false)));
         Assert.Equal(SupervisorState.Starting, core.State);
@@ -159,252 +167,185 @@ public sealed class SupervisorTests
         Assert.Equal("frozen: shown frames stood at 600 for 3 s while the GPU ran", core.LastCause);
     }
 
-    [Fact]
-    public void ASlowHealthWhileFramesMoveNeverStopsTheEngine()
-    {
-        var core = new SupervisorCore(SupervisorPolicy.Default);
-        var clock = new ManualClock();
-        core.Step(clock.Now, Session(true));
-        var frames = 0L;
-        for (var i = 0; i < 40; i++)
-        {
-            // HEALTH answers once in four steps (2 s apart, slower than the stale time's half), and frames move between answers.
-            var answered = i % 4 == 0;
-            if (answered)
-                frames += 120;
-            var facts = answered ? Running(frames) : new SupervisorFacts(true, true, false, -1, false, GpuPhase.Unknown, 0, -1);
-            Assert.Equal(SupervisorAction.None, core.Step(clock.Advance(S / 2), facts));
-        }
-        Assert.Equal(SupervisorState.Running, core.State);
-    }
-
-    [Fact]
-    public void HealthSilentTenSecondsWithNoFramesMovingWhileTheGpuRanStopsTheEngine()
-    {
-        var core = new SupervisorCore(SupervisorPolicy.Default);
-        var clock = new ManualClock();
-        core.Step(clock.Now, Session(true));
-        core.Step(clock.Advance(S / 2), Running(10));
-        var silent = new SupervisorFacts(true, true, false, -1, false, GpuPhase.Unknown, 0, -1);
-        var from = clock.Now;
-        SupervisorAction a;
-        while ((a = core.Step(clock.Advance(S / 2), silent)) == SupervisorAction.None)
-            Assert.True(clock.Now - from <= 10 * S);
-        Assert.Equal(SupervisorAction.RequestStop, a);
-        Assert.Equal(10 * S, clock.Now - from);
-        Assert.StartsWith("HEALTH silent for 10 s", core.LastCause, StringComparison.Ordinal);
-    }
-
     private const long Ms = 1_000_000;
 
-    /// <summary>The supervisor's margin and its ask's deadline, as the core states them.</summary>
+    /// <summary>The supervisor's margin, as the core states it.</summary>
     private const long Margin = 500 * Ms;
-    private const long Deadline = 400 * Ms;
 
-    /// <summary>A step whose HEALTH ask was lost (no answer), the step reaching its ask <paramref name="late"/> ns after it was due and
-    /// the ask taking <paramref name="ask"/> ns (−1: no ask made).</summary>
-    private static SupervisorFacts Lost(long late = 0, long ask = -1) => new(true, true, false, -1, false, GpuPhase.Unknown, 0, -1, late, ask);
-
-    /// <summary>An adopted engine answered with moving frames every half second for 10 s: the freeze rule watches, the last answer at
-    /// 10 s.</summary>
-    private static (SupervisorCore Core, ManualClock Clock) TenSecondsOfAnswers(bool open = true)
+    /// <summary>An adopted engine whose heartbeat is read every half second for 10 s, its shown frames moving while an output is open: the
+    /// freeze rule watches, the last record written at 10 s.</summary>
+    private static (SupervisorCore Core, ManualClock Clock, SupervisorFacts Last) TenSecondsOfFrames(bool open = true)
     {
         var core = new SupervisorCore(SupervisorPolicy.Default);
         var clock = new ManualClock();
         core.Step(clock.Now, Session(true));
-        var frames = 0L;
-        for (var i = 0; i < 20; i++)
+        SupervisorFacts last = default;
+        for (var i = 1; i <= 20; i++)
         {
-            if (open)
-                frames += 30;
-            Assert.Equal(SupervisorAction.None, core.Step(clock.Advance(S / 2), Running(frames, open: open)));
+            last = Running(open ? i * 30 : 0, open: open);
+            Assert.Equal(SupervisorAction.None, core.Step(clock.Advance(S / 2), last));
         }
         Assert.True(core.FreezeRuleActive);
         Assert.Equal(10 * S, clock.Now);
-        return (core, clock);
+        return (core, clock, last);
+    }
+
+    [Fact]
+    public void ASlowPictureThatMovesNeverStopsTheEngine()
+    {
+        // A frame every 2 s: three steps in four read the record they had read, and each new one shows another picture.
+        var core = new SupervisorCore(SupervisorPolicy.Default);
+        var clock = new ManualClock();
+        core.Step(clock.Now, Session(true));
+        SupervisorFacts last = default;
+        for (var i = 0; i < 80; i++)
+        {
+            if (i % 4 == 0)
+                last = Running(i);
+            Assert.Equal(SupervisorAction.None, core.Step(clock.Advance(S / 2), last));
+        }
+        Assert.Equal(SupervisorState.Running, core.State);
     }
 
     [Theory]
-    // A single hold of H ms after 10 s of answers, the step's ask lost: before the step reached its ask (the step ran late) or inside
-    // the ask (it ended past its deadline). Counted as silence, the last three would read 10 s or more and stop the engine.
-    [InlineData(9_400, false)]
-    [InlineData(9_500, false)]
-    [InlineData(12_000, false)]
-    [InlineData(20_000, false)]
-    [InlineData(9_400, true)]
-    [InlineData(9_500, true)]
-    [InlineData(12_000, true)]
-    [InlineData(20_000, true)]
-    public void ALostAskFromAHeldStepIsTheSupervisorHeldNeverTheEngineSilent(int holdMs, bool insideTheAsk)
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ARecordThatStandsStillOrIsNotSeenForTenSecondsOfOnTimeStepsStopsTheEngine(bool seen)
     {
-        var (core, clock) = TenSecondsOfAnswers();
+        var (core, clock, last) = TenSecondsOfFrames();
+        var silent = seen ? last : Session(true);
+        var from = clock.Now;
+        SupervisorAction a;
+        while ((a = core.Step(clock.Advance(S / 2), silent with { LateNs = 20 * Ms })) == SupervisorAction.None)
+            Assert.True(clock.Now - from < 10 * S);
+        Assert.Equal(SupervisorAction.RequestStop, a);
+        Assert.Equal(10 * S, clock.Now - from);
+        Assert.False(core.LastStepHeld);
+        Assert.Equal(0, core.HeldSteps);
+        Assert.Equal("no frame drawn for 10 s of on-time steps (the last heartbeat said the GPU ran with 1 output open, shown frames at 600)", core.LastCause);
+    }
+
+    [Theory]
+    // One hold of H ms: the step that ends it reads the record as the hold left it (standing still, or fresh), and decides nothing.
+    [InlineData(9_400, false)]
+    [InlineData(12_000, false)]
+    [InlineData(3_600_000, false)]
+    [InlineData(9_400, true)]
+    [InlineData(12_000, true)]
+    [InlineData(3_600_000, true)]
+    public void AHoldFollowedByAFreshRecordStopsNothing(int holdMs, bool freshAtOnce)
+    {
+        var (core, clock, last) = TenSecondsOfFrames();
         var hold = holdMs * Ms;
-        var facts = insideTheAsk ? Lost(late: 3 * Ms, ask: Deadline + hold) : Lost(late: hold, ask: Deadline);
-        Assert.Equal(SupervisorAction.None, core.Step(clock.Advance(S / 2 + hold), facts));
+        Assert.Equal(SupervisorAction.None, core.Step(clock.Advance(S / 2 + hold), (freshAtOnce ? Running(630) : last) with { LateNs = hold }));
         Assert.Equal(SupervisorState.Running, core.State);
         Assert.Equal("", core.LastCause);
         Assert.True(core.LastStepHeld);
-        Assert.Equal(1, core.HeldAsks);
+        Assert.Equal(1, core.HeldSteps);
         Assert.StartsWith("the supervisor was held: ", core.LastHeld, StringComparison.Ordinal);
-        Assert.EndsWith(": the lost HEALTH answer is not counted as the engine's silence", core.LastHeld, StringComparison.Ordinal);
-        // The engine answers again: watched as before, nothing stopped.
-        for (var i = 1; i <= 10; i++)
-            Assert.Equal(SupervisorAction.None, core.Step(clock.Advance(S / 2), Running(600 + i * 30)));
-        Assert.False(core.LastStepHeld);
-        Assert.Equal(SupervisorState.Running, core.State);
-    }
-
-    [Theory]
-    // The control: the same hold on a step whose ask was answered, frames moved. The stale rule compares answered counts, each made
-    // after the one before, so no hold exposes it.
-    [InlineData(9_400)]
-    [InlineData(12_000)]
-    [InlineData(20_000)]
-    public void AHeldStepWhoseAskWasAnsweredWithMovingFramesStopsNothing(int holdMs)
-    {
-        var (core, clock) = TenSecondsOfAnswers();
-        Assert.Equal(SupervisorAction.None, core.Step(clock.Advance(S / 2 + holdMs * Ms), Running(630) with { LateNs = holdMs * Ms, AskNs = 2 * Ms }));
+        Assert.EndsWith("so it decides nothing", core.LastHeld, StringComparison.Ordinal);
         for (var i = 1; i <= 10; i++)
             Assert.Equal(SupervisorAction.None, core.Step(clock.Advance(S / 2), Running(630 + i * 30)));
-        Assert.Equal(SupervisorState.Running, core.State);
         Assert.False(core.LastStepHeld);
-    }
-
-    [Fact]
-    public void HoldsThatAddUpAreNeverTheEngineSilentAndOnTimeSilenceAfterThemIsCountedFromThem()
-    {
-        var (core, clock) = TenSecondsOfAnswers();
-        // Two holds of 5 s, each lost: 10 s since the last answer, none of it counted.
-        Assert.Equal(SupervisorAction.None, core.Step(clock.Advance(5 * S), Lost(late: 5 * S - S / 2, ask: Deadline)));
-        Assert.Equal(SupervisorAction.None, core.Step(clock.Advance(5 * S), Lost(late: 3 * Ms, ask: Deadline + 5 * S - S / 2)));
         Assert.Equal(SupervisorState.Running, core.State);
-        Assert.Equal(2, core.HeldAsks);
-        // Then the supervisor runs on time and the engine stays silent: stopped once 10 s of that silence are counted, no sooner.
-        var from = clock.Now;
-        SupervisorAction a;
-        while ((a = core.Step(clock.Advance(S / 2), Lost(late: 20 * Ms, ask: Deadline + 15 * Ms))) == SupervisorAction.None)
-            Assert.True(clock.Now - from < 10 * S);
-        Assert.Equal(SupervisorAction.RequestStop, a);
-        Assert.Equal(10 * S, clock.Now - from);
-        Assert.Equal(
-            "HEALTH silent for 10 s of on-time steps, beside 10 s the supervisor was held (the last answer, 20 s before, said the GPU ran; no shown frames were read since)",
-            core.LastCause);
     }
 
     [Fact]
-    public void AHoldBetweenOnTimeSilentStepsNeitherAddsToTheSilenceNorClearsWhatWasCounted()
+    public void AHeldStepThatReadsTheSameShownFramesCountsNoneOfItsTimeAsAFrozenPicture()
     {
-        var (core, clock) = TenSecondsOfAnswers();
-        // 6 s of on-time silence, counted.
+        var (core, clock, _) = TenSecondsOfFrames();
+        Assert.Equal(SupervisorAction.None, core.Step(clock.Advance(S / 2 + 20 * S), Running(600) with { LateNs = 20 * S }));
+        // Frozen in truth: stopped after 3 s of steps on time, and the cause says what the hold was.
+        var from = clock.Now;
+        while (core.Step(clock.Advance(S / 2), Running(600)) == SupervisorAction.None)
+            Assert.True(clock.Now - from < 3 * S);
+        Assert.Equal(3 * S, clock.Now - from);
+        Assert.Equal("frozen: shown frames stood at 600 for 3 s while the GPU ran, beside 20.5 s the supervisor was held", core.LastCause);
+    }
+
+    [Fact]
+    public void HoldsNeitherAddToTheSilenceNorClearWhatWasCounted()
+    {
+        var (core, clock, last) = TenSecondsOfFrames();
         for (var i = 0; i < 12; i++)
-            Assert.Equal(SupervisorAction.None, core.Step(clock.Advance(S / 2), Lost(late: 20 * Ms, ask: Deadline + 15 * Ms)));
-        // One held lost step of 5 s: its time is the supervisor's, and the 6 s already counted stand.
-        Assert.Equal(SupervisorAction.None, core.Step(clock.Advance(5 * S), Lost(late: 5 * S - S / 2, ask: Deadline)));
+            Assert.Equal(SupervisorAction.None, core.Step(clock.Advance(S / 2), last));
+        // Two holds of 5 s after 6 s of silence counted: their time is the supervisor's, and the 6 s stand.
+        for (var i = 0; i < 2; i++)
+            Assert.Equal(SupervisorAction.None, core.Step(clock.Advance(5 * S), last with { LateNs = 5 * S - S / 2 }));
         Assert.True(core.LastStepHeld);
-        // On time and silent again: stopped once 10 s of on-time silence are counted, 4 s after the hold, no sooner.
+        Assert.Equal(2, core.HeldSteps);
         var from = clock.Now;
         SupervisorAction a;
-        while ((a = core.Step(clock.Advance(S / 2), Lost(late: 20 * Ms, ask: Deadline + 15 * Ms))) == SupervisorAction.None)
+        while ((a = core.Step(clock.Advance(S / 2), last)) == SupervisorAction.None)
             Assert.True(clock.Now - from < 4 * S);
         Assert.Equal(SupervisorAction.RequestStop, a);
         Assert.Equal(4 * S, clock.Now - from);
-        Assert.Equal(1, core.HeldAsks);
         Assert.Equal(
-            "HEALTH silent for 10 s of on-time steps, beside 5 s the supervisor was held (the last answer, 15 s before, said the GPU ran; no shown frames were read since)",
+            "no frame drawn for 10 s of on-time steps, beside 10 s the supervisor was held (the last heartbeat said the GPU ran with 1 output open, shown frames at 600)",
             core.LastCause);
     }
 
-    [Fact]
-    public void ALostAskFromAHeldStepWithEveryOutputClosedStopsNothing()
-    {
-        var (core, clock) = TenSecondsOfAnswers(open: false);
-        Assert.Equal(SupervisorAction.None, core.Step(clock.Advance(S / 2 + 9_500 * Ms), Lost(late: 9_500 * Ms, ask: Deadline)));
-        Assert.Equal(SupervisorState.Running, core.State);
-        Assert.True(core.LastStepHeld);
-    }
-
-    [Fact]
-    public void AnEngineSilentWhileTheSupervisorRunsOnTimeIsStoppedAfterTenSecondsOfItsSilence()
-    {
-        // The readings of a supervisor that runs: each step reaches its ask 20 ms after it was due, and each lost ask ends 15 ms after its
-        // deadline.
-        var (core, clock) = TenSecondsOfAnswers();
-        var from = clock.Now;
-        SupervisorAction a;
-        while ((a = core.Step(clock.Advance(S / 2), Lost(late: 20 * Ms, ask: Deadline + 15 * Ms))) == SupervisorAction.None)
-            Assert.True(clock.Now - from < 10 * S);
-        Assert.Equal(SupervisorAction.RequestStop, a);
-        Assert.Equal(10 * S, clock.Now - from);
-        Assert.False(core.LastStepHeld);
-        Assert.Equal(0, core.HeldAsks);
-        Assert.Equal("HEALTH silent for 10 s of on-time steps (the last answer, 10 s before, said the GPU ran; no shown frames were read since)", core.LastCause);
-    }
-
     [Theory]
-    // The margin: a step that reaches its ask up to the margin after it was due, or whose ask ends up to the margin past its deadline,
-    // is the supervisor on time; a nanosecond more is the supervisor held. A step with no ask made is judged by its lateness alone.
-    [InlineData(Margin, Deadline, true)]
-    [InlineData(Margin + 1, Deadline, false)]
-    [InlineData(0, Deadline + Margin, true)]
-    [InlineData(0, Deadline + Margin + 1, false)]
-    [InlineData(Margin, -1, true)]
-    [InlineData(Margin + 1, -1, false)]
-    public void TheMarginDividesTheSupervisorOnTimeFromTheSupervisorHeld(long late, long ask, bool stops)
+    // A step up to the margin late is the supervisor on time; a nanosecond more is the supervisor held.
+    [InlineData(0, true)]
+    [InlineData(Margin, true)]
+    [InlineData(Margin + 1, false)]
+    public void TheMarginDividesTheSupervisorOnTimeFromTheSupervisorHeld(long late, bool stops)
     {
-        var (core, clock) = TenSecondsOfAnswers();
+        Assert.Equal(TimeSpan.FromTicks(Margin / 100), SupervisorCore.HeldMargin);
+        var (core, clock, last) = TenSecondsOfFrames();
         var stopped = false;
         for (var i = 0; i < 40 && !stopped; i++)
-            stopped = core.Step(clock.Advance(S / 2), Lost(late, ask)) == SupervisorAction.RequestStop;
+            stopped = core.Step(clock.Advance(S / 2), last with { LateNs = late }) == SupervisorAction.RequestStop;
         Assert.Equal(stops, stopped);
         Assert.Equal(!stops, core.LastStepHeld);
     }
 
     [Fact]
-    public void TheMarginAndTheDeadlineAreTheCoresOwn()
+    public void AnEngineWhoseRenderLoopEndedIsNotReadAsSilent()
     {
-        Assert.Equal(TimeSpan.FromTicks(Margin / 100), SupervisorCore.HeldMargin);
-        Assert.Equal(TimeSpan.FromTicks(Deadline / 100), SupervisorCore.AskDeadline);
-    }
-
-    [Fact]
-    public void TheRuleIsInactiveWhileTheCountIsUnknownAndTheStatusSaysSo()
-    {
-        var core = new SupervisorCore(SupervisorPolicy.Default);
-        var clock = new ManualClock();
-        core.Step(clock.Now, Session(true));
-        for (var i = 0; i < 200; i++)
-            Assert.Equal(SupervisorAction.None, core.Step(clock.Advance(S / 2), Running(-1)));
-        Assert.False(core.FreezeRuleActive);
-        Assert.Equal("the engine reports no shown frames: the freeze rule waits for them", core.FreezeRule);
-        Assert.Equal("the engine reports no shown frames: the freeze rule waits for them", SupervisorStatusWords.Of(core, 7, 1).FreezeRule);
-        // Silence after a count that was never known stops nothing either.
-        var silent = new SupervisorFacts(true, true, false, -1, false, GpuPhase.Unknown, 0, -1);
+        var (core, clock, _) = TenSecondsOfFrames();
+        var ended = Beat(GpuPhase.Unknown, 600);
         for (var i = 0; i < 100; i++)
-            Assert.Equal(SupervisorAction.None, core.Step(clock.Advance(S / 2), silent));
-    }
-
-    [Fact]
-    public void ANodeWithNoOpenOutputAndNoGpuPhaseSaysTheRuleWaitsForThePhase()
-    {
-        // HEALTH answers, no output is open (its shown frames read 0) and the GPU's phase is not reported: the rule waits, in the words
-        // the engine's preflight reads as information.
-        var core = new SupervisorCore(SupervisorPolicy.Default);
-        var clock = new ManualClock();
-        core.Step(clock.Now, Session(true));
-        for (var i = 0; i < 20; i++)
-            Assert.Equal(SupervisorAction.None, core.Step(clock.Advance(S / 2), new SupervisorFacts(true, true, true, 0, false, GpuPhase.Unknown, 0, -1)));
+            Assert.Equal(SupervisorAction.None, core.Step(clock.Advance(S / 2), ended));
         Assert.False(core.FreezeRuleActive);
         Assert.Equal("the engine reports no GPU phase: the freeze rule waits for it", SupervisorStatusWords.Of(core, 7, 1).FreezeRule);
     }
 
     [Fact]
-    public void ClosedOutputsNeverReadAsFrozen()
+    public void AnOutputThatClosesAsAnotherOpensStartsTheCountAgain()
+    {
+        var (core, clock, _) = TenSecondsOfFrames();
+        for (var i = 0; i < 5; i++)
+            Assert.Equal(SupervisorAction.None, core.Step(clock.Advance(S / 2), Running(600)));
+        var moved = Running(600);
+        moved = moved with { Beat = moved.Beat!.Value with { ShownChanged = 601 } };
+        Assert.Equal(SupervisorAction.None, core.Step(clock.Advance(S / 2), moved));
+        Assert.Equal(SupervisorState.Running, core.State);
+    }
+
+    [Fact]
+    public void AnEngineThatWritesNoHeartbeatIsNeverStoppedAndTheStatusSaysSo()
     {
         var core = new SupervisorCore(SupervisorPolicy.Default);
         var clock = new ManualClock();
         core.Step(clock.Now, Session(true));
+        for (var i = 0; i < 200; i++)
+            Assert.Equal(SupervisorAction.None, core.Step(clock.Advance(S / 2), Session(true)));
+        Assert.False(core.FreezeRuleActive);
+        Assert.Equal("the engine writes no heartbeat: the freeze rule waits for it", core.FreezeRule);
+        Assert.Equal("the engine writes no heartbeat: the freeze rule waits for it", SupervisorStatusWords.Of(core, 7, 1).FreezeRule);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ClosedOutputsNeverReadAsFrozen(bool written)
+    {
+        var (core, clock, last) = TenSecondsOfFrames(open: false);
         for (var i = 0; i < 100; i++)
-            Assert.Equal(SupervisorAction.None, core.Step(clock.Advance(S / 2), Running(0, open: false)));
+            Assert.Equal(SupervisorAction.None, core.Step(clock.Advance(S / 2), written ? Running(0, open: false) : last));
+        Assert.Equal(SupervisorState.Running, core.State);
     }
 
     [Theory]
@@ -415,12 +356,14 @@ public sealed class SupervisorTests
         var core = new SupervisorCore(SupervisorPolicy.Default);
         var clock = new ManualClock(10 * S);
         core.Step(clock.Now, Session(true));
+        // 30 s of the phase while the first good frame is unmeasured, its record written once: no stop at 30 s, a stop past it.
+        var once = Beat(phase, epoch: 2);
+        Assert.Equal(SupervisorAction.None, core.Step(clock.Advance(S / 2), once));
         var since = clock.Now;
-        // 30 s while the first good frame is unmeasured: no stop at 30 s, a stop past it.
         while (clock.Now - since < 30 * S)
-            Assert.Equal(SupervisorAction.None, core.Step(clock.Advance(S / 2), new SupervisorFacts(true, true, true, 0, true, phase, since, 2)));
+            Assert.Equal(SupervisorAction.None, core.Step(clock.Advance(S / 2), once));
         Assert.Equal("exempt while " + word + ", up to 30 s (the rebuild's first good frame is unmeasured on a real node)", core.FreezeRule);
-        Assert.Equal(SupervisorAction.RequestStop, core.Step(clock.Advance(S / 2), new SupervisorFacts(true, true, true, 0, true, phase, since, 2)));
+        Assert.Equal(SupervisorAction.RequestStop, core.Step(clock.Advance(S / 2), once));
         Assert.Equal($"the GPU stayed {word} for 30.5 s, past its budget of 30 s (the rebuild's first good frame is unmeasured on a real node)", core.LastCause);
     }
 
@@ -448,7 +391,7 @@ public sealed class SupervisorTests
         var clock = new ManualClock();
         core.Step(clock.Now, Session(true));
         core.Step(clock.Advance(S / 2), Running(500, epoch: 1));
-        core.Step(clock.Advance(S / 2), new SupervisorFacts(true, true, true, 0, true, GpuPhase.Rebuilding, clock.Now, 2));
+        core.Step(clock.Advance(S / 2), Beat(GpuPhase.Rebuilding, epoch: 2));
         // The new device's count starts at 0 and moves: no stop, though it is lower than the old device's.
         for (var i = 1; i <= 20; i++)
             Assert.Equal(SupervisorAction.None, core.Step(clock.Advance(S / 2), Running(i * 30, epoch: 2)));

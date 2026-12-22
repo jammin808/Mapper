@@ -1,5 +1,6 @@
 using System.Globalization;
 using PlayMap.Core.Fleet;
+using PlayMap.Core.Machine;
 
 namespace PlayMap.Supervisor.Policy;
 
@@ -34,33 +35,21 @@ public enum SupervisorAction
     Terminate,
 }
 
-/// <summary>What the supervisor saw at one step. <see cref="ShownFrames"/> is the sum of the open outputs' shown-frame counts by
-/// HEALTH (−1 unknown: an engine that reports none, or a HEALTH not answered); <see cref="GpuPhaseSinceNs"/> is the phase's start on
-/// the supervisor's own clock. <see cref="LateNs"/> is how long after the step was due (one tick after the step before began) it
-/// reached its HEALTH ask, and <see cref="AskNs"/> how long that ask took to return (−1: no ask was made), both on the supervisor's own
-/// monotonic clock: the two readings by which the supervisor tells its own hold from the engine's silence
-/// (<see cref="SupervisorCore.WasHeld"/>).</summary>
-public readonly record struct SupervisorFacts(
-    bool ShowSessionActive,
-    bool EngineAlive,
-    bool HealthAnswered,
-    long ShownFrames,
-    bool OutputsOpen,
-    GpuPhase GpuPhase,
-    long GpuPhaseSinceNs,
-    long GpuEpoch,
-    long LateNs = 0,
-    long AskNs = -1);
+/// <summary>What the supervisor saw at one step: whether a show session is there and the engine runs, the engine's heartbeat as it read
+/// it (<see cref="EngineBeat"/>; null when the engine has no section, has written nothing yet, or the record names another process), and
+/// how long after it was due (one tick after the step before began) the step read it, on the supervisor's own monotonic clock: by that
+/// alone the supervisor tells its own hold from the engine's silence.</summary>
+public readonly record struct SupervisorFacts(bool ShowSessionActive, bool EngineAlive, EngineBeatRecord? Beat = null, long LateNs = 0);
 
 /// <summary>Pure: given the time on a monotonic clock (ns) and what it observed, what the supervisor does next. It restarts an engine
-/// that exits with backoff, stops trying after too many restarts in the window, and stops an engine whose open outputs' shown frames
-/// have stood still for the stale time while HEALTH says the GPU runs, or whose HEALTH went unanswered for <c>HealthSilent</c> (10 s)
-/// of steps the supervisor ran on time after an answer that said the GPU ran — never while the count is unknown, never during a start
-/// or a rebuild within its budget, never for a HEALTH that answers at least once in every 10 s of on-time steps. A lost answer from a
-/// step the supervisor ran late, or whose ask returned late, is the supervisor held (<see cref="WasHeld"/>): it is counted neither as
-/// the engine's silence nor toward a stop. The cost: on a machine kept so busy that the supervisor is held at every step, a truly
-/// frozen engine is caught only once the supervisor has run on time for 10 s. Every stop and restart keeps its cause in words, which
-/// name only what an answer said.</summary>
+/// that exits with backoff and stops trying after too many restarts in the window. It stops an engine whose heartbeat goes on while its
+/// open outputs' shown frames stand still for the stale time, or whose heartbeat, having said the GPU ran with an output open, does not
+/// move for <c>BeatSilent</c> (10 s) — each counted over steps the supervisor ran on time; never one that writes no heartbeat, never one
+/// with no output open, never during a start or a rebuild within its budget. A step the supervisor ran late
+/// (<see cref="HeldMargin"/>) decides nothing and adds nothing: a hold of any length, a machine asleep among them, is the supervisor's
+/// and not the engine's. The cost: on a machine so busy that the supervisor is late at every step, a truly frozen engine is caught only
+/// once the supervisor has run on time for as long. Every stop and restart keeps its cause in words, which name only what the engine
+/// wrote.</summary>
 public sealed class SupervisorCore
 {
     private const long NsPerTick = 100;
@@ -71,14 +60,12 @@ public sealed class SupervisorCore
     private long _startedAtNs = -1;
     private long _dueNs;
     private long _stopAtNs;
-    private long _lastFrames = -1;
-    private long _framesMovedNs;
-    private long _lastEpoch = long.MinValue;
-    private long _lastAnswerNs = -1;
-    private long _lastStepNs;
+    private EngineBeatRecord? _beat;
+    private long _stillNs;
     private long _silentNs;
+    private long _phaseNs;
     private long _heldNs;
-    private GpuPhase _lastPhase = GpuPhase.Unknown;
+    private long _lastStepNs;
     private SupervisorState _afterStop = SupervisorState.Backoff;
 
     public SupervisorCore(SupervisorPolicy policy)
@@ -89,31 +76,24 @@ public sealed class SupervisorCore
 
     public SupervisorState State { get; private set; } = SupervisorState.WaitingForSession;
 
-    /// <summary>How long the supervisor's HEALTH ask waits for its answer before it is silence (the host arms it at every ask).</summary>
-    public static readonly TimeSpan AskDeadline = TimeSpan.FromMilliseconds(400);
-
-    /// <summary>How long after its due time a step may reach its ask, and how long past <see cref="AskDeadline"/> a lost ask may
-    /// return, and still be a supervisor that ran on time: one tick of the step loop (500 ms), since a step more than a tick late
-    /// missed a tick; and, for the ask, the same number as a generous bound, since an ask cancelled at its deadline returns within about
-    /// one timer period of it on a supervisor that runs. Set equal to a tick, not measured on a real node.</summary>
+    /// <summary>How long after its due time a step may read the heartbeat and still be a supervisor that ran on time: one tick of the step
+    /// loop (500 ms), since a step more than a tick late missed a tick. Set equal to a tick, not measured on a real node.</summary>
     public static readonly TimeSpan HeldMargin = TimeSpan.FromMilliseconds(500);
 
-    /// <summary>Whether the last step's lost ask was counted as the supervisor held.</summary>
+    /// <summary>The freeze rule's words while the engine has written no heartbeat.</summary>
+    public const string WaitsForBeat = "the engine writes no heartbeat: the freeze rule waits for it";
+
+    /// <summary>The freeze rule's words while the heartbeat names no GPU phase (its render loop has ended).</summary>
+    public const string WaitsForPhase = "the engine reports no GPU phase: the freeze rule waits for it";
+
+    /// <summary>Whether the last step ran late, and so decided nothing.</summary>
     internal bool LastStepHeld { get; private set; }
 
-    /// <summary>Lost asks counted as the supervisor held since this core was made.</summary>
-    internal long HeldAsks { get; private set; }
+    /// <summary>Steps of a watched engine that ran late since this core was made.</summary>
+    internal long HeldSteps { get; private set; }
 
-    /// <summary>What the last lost ask counted as the supervisor held read ("" none yet).</summary>
+    /// <summary>What the last late step read ("" none yet).</summary>
     internal string LastHeld { get; private set; } = "";
-
-    /// <summary>Pure: whether a lost ask's step was the supervisor held rather than the engine silent. Its ask was armed only when the
-    /// step ran, so a step that reached its ask more than <see cref="HeldMargin"/> after it was due was not run when due; and an ask
-    /// cancelled at <see cref="AskDeadline"/> returns within the margin of it on a supervisor that runs, so one that returned later had
-    /// its own continuation held past the deadline, and the answer it missed may have come while it was held. An ask that failed at
-    /// once (no listener) or ended at its deadline is the engine's, and a step that made no ask (−1) is judged by its lateness alone.</summary>
-    internal static bool WasHeld(in SupervisorFacts facts) =>
-        facts.LateNs > HeldMargin.Ticks * NsPerTick || facts.AskNs > (AskDeadline + HeldMargin).Ticks * NsPerTick;
 
     /// <summary>Restarts within the window now.</summary>
     public int Restarts => _restarts.Count;
@@ -122,9 +102,9 @@ public sealed class SupervisorCore
     public string LastCause { get; private set; } = "";
 
     /// <summary>The freeze rule as the status file says it: active, or what it waits for.</summary>
-    public string FreezeRule { get; private set; } = "the engine reports no shown frames: the freeze rule waits for them";
+    public string FreezeRule { get; private set; } = WaitsForBeat;
 
-    /// <summary>Whether the freeze rule watches the engine now (a known count while the GPU runs or within a phase's budget).</summary>
+    /// <summary>Whether the freeze rule watches the engine now (its heartbeat says the GPU runs, starts or rebuilds).</summary>
     public bool FreezeRuleActive { get; private set; }
 
     /// <summary>A person stopped the engine: a running engine is asked to stop (and terminated after the grace), and nothing starts
@@ -210,16 +190,12 @@ public sealed class SupervisorCore
         if (State != SupervisorState.Starting)
             State = SupervisorState.Running;
         _startedAtNs = nowNs;
-        _lastFrames = -1;
-        _framesMovedNs = nowNs;
-        _lastAnswerNs = nowNs;
+        _beat = null;
+        _stillNs = _silentNs = _phaseNs = _heldNs = 0;
         _lastStepNs = nowNs;
-        _silentNs = 0;
-        _heldNs = 0;
         LastStepHeld = false;
-        _lastEpoch = long.MinValue;
-        _lastPhase = GpuPhase.Unknown;
         FreezeRuleActive = false;
+        FreezeRule = WaitsForBeat;
     }
 
     private SupervisorAction Exited(long nowNs, in SupervisorFacts facts, string cause)
@@ -253,100 +229,90 @@ public sealed class SupervisorCore
 
     private SupervisorAction Watch(long nowNs, in SupervisorFacts facts)
     {
-        var sinceStep = nowNs - _lastStepNs;
+        // The time since the step before counts toward a stop only when this step ran on time: a late step's time is the supervisor's.
+        var counted = nowNs - _lastStepNs;
         _lastStepNs = nowNs;
-        LastStepHeld = false;
-        if (facts.HealthAnswered)
+        LastStepHeld = facts.LateNs > HeldMargin.Ticks * NsPerTick;
+        if (LastStepHeld)
         {
-            _lastAnswerNs = nowNs;
-            _silentNs = 0;
-            _heldNs = 0;
+            HeldSteps++;
+            _heldNs += counted;
+            counted = 0;
+            LastHeld = string.Create(CultureInfo.InvariantCulture,
+                $"the supervisor was held: the step read the heartbeat {Seconds(facts.LateNs):0.0#} s after it was due, so it decides nothing");
         }
-        if (facts.GpuEpoch != _lastEpoch && facts.HealthAnswered)
-        {
-            // A new device epoch starts the count again: frames of the old device say nothing of the new one.
-            _lastEpoch = facts.GpuEpoch;
-            _lastFrames = -1;
-        }
-        if (facts.HealthAnswered)
-            _lastPhase = facts.GpuPhase;
 
-        if (!facts.HealthAnswered)
-        {
-            // The time since the step before is the engine's silence only when this step ran on time; a held step's time is the
-            // supervisor's, so a hold of any length, or holds that add up, never stand for a silent engine.
-            if (WasHeld(facts))
-            {
-                _heldNs += sinceStep;
-                HeldAsks++;
-                LastStepHeld = true;
-                var ask = facts.AskNs < 0
-                    ? "no ask was made"
-                    : string.Create(CultureInfo.InvariantCulture, $"the ask took {facts.AskNs / 1_000_000_000.0:0.0#} s against its {AskDeadline.TotalMilliseconds:0} ms deadline");
-                LastHeld = string.Create(CultureInfo.InvariantCulture,
-                    $"the supervisor was held: the step reached its ask {facts.LateNs / 1_000_000_000.0:0.0#} s after it was due and {ask}: the lost HEALTH answer is not counted as the engine's silence");
-                return SupervisorAction.None;
-            }
-            _silentNs += sinceStep;
-            // Frames are read only from answers, so none were read during the silence: the words say what the last answer said.
-            if (FreezeRuleActive && _lastPhase == GpuPhase.Running && _silentNs >= _policy.HealthSilent.Ticks * NsPerTick)
-            {
-                var held = _heldNs > 0 ? string.Create(CultureInfo.InvariantCulture, $", beside {_heldNs / 1_000_000_000.0:0.#} s the supervisor was held") : "";
-                return Frozen(nowNs, string.Create(CultureInfo.InvariantCulture,
-                    $"HEALTH silent for {_silentNs / 1_000_000_000.0:0.#} s of on-time steps{held} (the last answer, {(nowNs - _lastAnswerNs) / 1_000_000_000.0:0.#} s before, said the GPU ran; no shown frames were read since)"));
-            }
+        var before = _beat;
+        var written = facts.Beat is { } read && (before is null || read.Stamp != before.Value.Stamp);
+        if (written)
+            _beat = facts.Beat;
+        if (_beat is not { } beat)
             return SupervisorAction.None;
-        }
 
-        if (facts.ShownFrames < 0)
+        if (beat.Phase is GpuPhase.Starting or GpuPhase.Rebuilding)
+            return Exempt(nowNs, beat, before, counted);
+        _phaseNs = 0;
+        if (beat.Phase != GpuPhase.Running)
         {
             FreezeRuleActive = false;
-            FreezeRule = "the engine reports no shown frames: the freeze rule waits for them";
+            FreezeRule = WaitsForPhase;
+            _stillNs = _silentNs = _heldNs = 0;
             return SupervisorAction.None;
         }
+        FreezeRuleActive = true;
+        FreezeRule = string.Create(CultureInfo.InvariantCulture,
+            $"active: open outputs' shown frames may stand still {_policy.StaleTime.TotalSeconds:0.#} s while the GPU runs");
 
-        if (facts.ShownFrames != _lastFrames)
+        if (!written)
         {
-            _lastFrames = facts.ShownFrames;
-            _framesMovedNs = nowNs;
-        }
-
-        switch (facts.GpuPhase)
-        {
-            case GpuPhase.Starting or GpuPhase.Rebuilding:
-            {
-                FreezeRuleActive = true;
-                var budget = _policy.PhaseBudget.Ticks * NsPerTick;
-                var since = nowNs - facts.GpuPhaseSinceNs;
-                FreezeRule = "exempt while " + HealthGpu.Word(facts.GpuPhase) + ", up to " + _policy.PhaseBudgetWords;
-                // While the phase lasts the frames are not expected to move; the stale clock starts again when it ends.
-                _framesMovedNs = nowNs;
-                return since > budget
-                    ? Frozen(nowNs, string.Create(CultureInfo.InvariantCulture,
-                        $"the GPU stayed {HealthGpu.Word(facts.GpuPhase)} for {since / 1_000_000_000.0:0.#} s, past its budget of {_policy.PhaseBudgetWords}"))
-                    : SupervisorAction.None;
-            }
-            case GpuPhase.Running:
-                FreezeRuleActive = true;
-                FreezeRule = string.Create(CultureInfo.InvariantCulture,
-                    $"active: open outputs' shown frames may stand still {_policy.StaleTime.TotalSeconds:0.#} s while the GPU runs");
-                if (!facts.OutputsOpen)
-                {
-                    _framesMovedNs = nowNs;
-                    return SupervisorAction.None;
-                }
-                var still = nowNs - _framesMovedNs;
-                return still >= _policy.StaleTime.Ticks * NsPerTick
-                    ? Frozen(nowNs, string.Create(CultureInfo.InvariantCulture,
-                        $"frozen: shown frames stood at {facts.ShownFrames} for {still / 1_000_000_000.0:0.#} s while the GPU ran"))
-                    : SupervisorAction.None;
-            default:
-                FreezeRuleActive = false;
-                FreezeRule = "the engine reports no GPU phase: the freeze rule waits for it";
-                _framesMovedNs = nowNs;
+            // The render thread wrote no frame since the step before. With no output open there is no picture to be frozen.
+            if (beat.OpenOutputs == 0)
                 return SupervisorAction.None;
+            _silentNs += counted;
+            return counted > 0 && _silentNs >= _policy.BeatSilent.Ticks * NsPerTick
+                ? Frozen(nowNs, string.Create(CultureInfo.InvariantCulture,
+                    $"no frame drawn for {Seconds(_silentNs):0.#} s of on-time steps{HeldWords()} (the last heartbeat said the GPU ran with {beat.OpenOutputs} {(beat.OpenOutputs == 1 ? "output" : "outputs")} open, shown frames at {beat.ShownFrames})"))
+                : SupervisorAction.None;
         }
+
+        _silentNs = 0;
+        // The count is the engine's; that it moved is read from the count and from when it last changed, so an output that closes as
+        // another opens is never two equal sums. A new device epoch starts the count again.
+        if (beat.OpenOutputs == 0 || before is not { } last || last.Phase != GpuPhase.Running || last.Epoch != beat.Epoch
+            || last.ShownFrames != beat.ShownFrames || last.ShownChanged != beat.ShownChanged || last.OpenOutputs != beat.OpenOutputs)
+        {
+            _stillNs = _heldNs = 0;
+            return SupervisorAction.None;
+        }
+        _stillNs += counted;
+        return counted > 0 && _stillNs >= _policy.StaleTime.Ticks * NsPerTick
+            ? Frozen(nowNs, string.Create(CultureInfo.InvariantCulture,
+                $"frozen: shown frames stood at {beat.ShownFrames} for {Seconds(_stillNs):0.#} s while the GPU ran{HeldWords()}"))
+            : SupervisorAction.None;
     }
+
+    /// <summary>A start or a rebuild: no frames are expected within the phase's budget, whether or not the heartbeat goes on; past it the
+    /// engine is stopped.</summary>
+    private SupervisorAction Exempt(long nowNs, in EngineBeatRecord beat, in EngineBeatRecord? before, long counted)
+    {
+        FreezeRuleActive = true;
+        FreezeRule = "exempt while " + HealthGpu.Word(beat.Phase) + ", up to " + _policy.PhaseBudgetWords;
+        _stillNs = _silentNs = 0;
+        if (before is not { } last || last.Phase != beat.Phase || last.Epoch != beat.Epoch)
+        {
+            _phaseNs = _heldNs = 0;
+            return SupervisorAction.None;
+        }
+        _phaseNs += counted;
+        return counted > 0 && _phaseNs > _policy.PhaseBudget.Ticks * NsPerTick
+            ? Frozen(nowNs, string.Create(CultureInfo.InvariantCulture,
+                $"the GPU stayed {HealthGpu.Word(beat.Phase)} for {Seconds(_phaseNs):0.#} s, past its budget of {_policy.PhaseBudgetWords}"))
+            : SupervisorAction.None;
+    }
+
+    private static double Seconds(long ns) => ns / 1_000_000_000.0;
+
+    private string HeldWords() => _heldNs > 0 ? string.Create(CultureInfo.InvariantCulture, $", beside {Seconds(_heldNs):0.#} s the supervisor was held") : "";
 
     private SupervisorAction Frozen(long nowNs, string cause)
     {

@@ -63,8 +63,9 @@ internal sealed class HostRig : IAsyncDisposable
 
     private static readonly SessionInfo Desk = SessionInfo.Desk("t");
 
-    private HostRig(ManualClock clock, EngineCore engine, RenderHost host)
+    private HostRig(ManualClock clock, EngineCore engine, RenderHost host, Core.Machine.EngineBeatMemory beat)
     {
+        Beat = beat;
         Clock = clock;
         Engine = engine;
         Host = host;
@@ -73,6 +74,9 @@ internal sealed class HostRig : IAsyncDisposable
     public ManualClock Clock { get; }
     public EngineCore Engine { get; }
     public RenderHost Host { get; }
+
+    /// <summary>The heartbeat every rig's render thread writes, as a supervised node's does, so every allocation fence counts it.</summary>
+    public Core.Machine.EngineBeatMemory Beat { get; }
 
     public static HostRig Start(Project project, IMediaBackend? media = null, RenderHostOptions? options = null)
     {
@@ -87,8 +91,10 @@ internal sealed class HostRig : IAsyncDisposable
         // this rig writes carries the folder-run block).
         engine.InstallSource = () => PlayMap.Engine.Install.InstallFacts.NotInstalled;
         engine.InstallReadAgain();
+        var beat = Core.Machine.EngineBeatMemory.InProcess();
+        host.UseBeat(new Core.Machine.EngineBeatWriter(beat, Environment.ProcessId));
         host.Start(engine);
-        return new HostRig(clock, engine, host);
+        return new HostRig(clock, engine, host, beat);
     }
 
     public async Task<CommandReply> Run(string line)
@@ -127,6 +133,7 @@ internal sealed class HostRig : IAsyncDisposable
     {
         await Host.DisposeAsync();
         await Engine.DisposeAsync();
+        Beat.Dispose();
     }
 
     public static (int R, int G, int B) At(byte[] bgra, int width, int x, int y)

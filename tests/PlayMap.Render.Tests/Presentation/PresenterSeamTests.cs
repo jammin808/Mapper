@@ -32,6 +32,7 @@ public sealed class PresenterSeamTests(BackendFixture backends)
         public (int W, int H) LastPicture { get; private set; }
         public bool LateNext { get; set; }
         public bool Full { get; set; }
+        public bool Covered { get; set; }
 
         public void SetSwapInterval(int interval) => SwapInterval = interval;
 
@@ -43,6 +44,8 @@ public sealed class PresenterSeamTests(BackendFixture backends)
 
         private PresentResult Show(GpuTexture picture)
         {
+            if (Covered)
+                return new PresentResult(false, MonoClock.Instance.NowNs, PresentProblem.Occluded);
             if (Full)
                 return new PresentResult(false, MonoClock.Instance.NowNs, PresentProblem.Held);
             Presents++;
@@ -106,6 +109,43 @@ public sealed class PresenterSeamTests(BackendFixture backends)
             Assert.Null(engine.PresenterOf("op1"));
             engine.Render(Scene.Inputs(project, 3.1));
             Assert.Equal(PresentPath.Offscreen, engine.Present("op1")!.Value.Path);
+            Assert.Empty(leg.TakeErrors());
+        });
+    }
+
+    [Fact]
+    public void ShownFramesCountEveryPictureAWindowTookAndACoveredWindowIsNotShowing()
+    {
+        var project = Scene.Project([], [Scene.SourceOutput("op1", SourceRef.Solid("#336699"), 64, 36), Scene.SourceOutput("op2", SourceRef.Solid("#996633"), 64, 36)]);
+        backends.Run(leg =>
+        {
+            using var engine = new RenderEngine(leg.Device, new RenderEngineOptions(GpuTiming: false));
+            using var first = new ScriptedPresenter();
+            using var second = new ScriptedPresenter();
+            engine.Render(Scene.Inputs(project, 1));
+            Assert.Equal((0, 0), (engine.ShownFrames, engine.ShowingWindows));   // offscreen: no display takes a picture
+
+            engine.Attach("op1", first, 60);
+            engine.Attach("op2", second, 60);
+            for (var f = 0; f < 5; f++)
+                engine.Render(Scene.Inputs(project, 1 + f / 60.0));
+            Assert.Equal((10, 2), (engine.ShownFrames, engine.ShowingWindows));
+            // The counters' reset takes nothing back from it.
+            engine.ResetPresent("op1");
+            Assert.Equal(10, engine.ShownFrames);
+
+            // Queues that take nothing: the count stands still while both windows could be seen.
+            first.Full = second.Full = true;
+            engine.Render(Scene.Inputs(project, 2));
+            Assert.Equal((10, 2), (engine.ShownFrames, engine.ShowingWindows));
+            // Covered, neither is expected to take one.
+            first.Covered = second.Covered = true;
+            engine.Render(Scene.Inputs(project, 3));
+            Assert.Equal((10, 0), (engine.ShownFrames, engine.ShowingWindows));
+            engine.Detach("op1");
+            engine.Detach("op2");
+            engine.Render(Scene.Inputs(project, 4));
+            Assert.Equal((10, 0), (engine.ShownFrames, engine.ShowingWindows));
             Assert.Empty(leg.TakeErrors());
         });
     }

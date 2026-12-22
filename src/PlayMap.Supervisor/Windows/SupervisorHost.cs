@@ -1,12 +1,14 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.IO.MemoryMappedFiles;
 using System.IO.Pipes;
+using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text;
 using Microsoft.Win32;
-using PlayMap.Core.Fleet;
+using Microsoft.Win32.SafeHandles;
 using PlayMap.Core.Machine;
 using PlayMap.Supervisor.Install;
 using PlayMap.Supervisor.Policy;
@@ -39,11 +41,11 @@ public sealed record SupervisorPlaces(
 }
 
 /// <summary>The supervisor: every half second it reads the facts — the console session and its user, the engine's process (held by
-/// its handle), HEALTH over loopback, how late the step reached that ask and how long the ask took, on the clock the core steps on
-/// — steps <see cref="SupervisorCore"/> and does what it answers: starts <c>PlayMap.exe engine --supervised --stop-event
-/// &lt;name&gt;</c> in the show user's session with a stop event made for it under a name drawn for that start, sets that event,
+/// its handle), the heartbeat its render thread writes into the section this supervisor made for it (<see cref="EngineBeat"/>: read from
+/// memory, nothing asked and nothing waited for), and how late the step read it, on the clock the core steps on — steps <see cref="SupervisorCore"/> and does what it answers: starts <c>PlayMap.exe engine --supervised --stop-event
+/// &lt;name&gt;</c> in the show user's session with a stop event and a heartbeat section made for it under a name drawn for that start, sets that event,
 /// ends the engine after the grace. An engine it did not start is adopted only when the pid record names the installed engine, run
-/// as the show user in the console session, its stop event the one its command line names when SYSTEM or administrators made it;
+/// as the show user in the console session, its stop event and heartbeat the ones its command line names when SYSTEM or administrators made them;
 /// any other record is said once and left where it is, for the next engine's own write to replace by the identity rule, and nothing
 /// is ever ended on a record's word alone. It reads the record and writes, renames or deletes nothing in the engine's folder, which
 /// the show user may change; it writes the status file at every change, and its log, in its own folder, and answers <c>status</c>,
@@ -52,7 +54,6 @@ public sealed record SupervisorPlaces(
 public sealed class SupervisorHost : IDisposable
 {
     private static readonly TimeSpan Tick = TimeSpan.FromMilliseconds(500);
-    private static readonly TimeSpan HealthTime = SupervisorCore.AskDeadline;
 
     /// <summary>The pipe's instances at most: three connections served at once and the one that listens.</summary>
     public const int MaxPipeInstances = 4;
@@ -72,6 +73,7 @@ public sealed class SupervisorHost : IDisposable
     private readonly CancellationTokenSource _stop = new();
     private readonly CountdownEvent _ended = new(2);
     private EventWaitHandle? _stopEvent;
+    private EngineBeatMemory? _beat;
     private EngineProcess? _engine;
     private readonly object _pipeGate = new();
     private readonly SemaphoreSlim _connections = new(MaxPipeInstances - 1);
@@ -136,6 +138,7 @@ public sealed class SupervisorHost : IDisposable
     public void Dispose()
     {
         _stopEvent?.Dispose();
+        _beat?.Dispose();
         _engine?.Dispose();
         _connections.Dispose();
         _stop.Dispose();
@@ -174,8 +177,9 @@ public sealed class SupervisorHost : IDisposable
 
     /// <summary>One step: read the facts, step the policy, act, write the status; an engine the step started runs once the status that
     /// names it is written.</summary>
-    public async Task StepAsync(CancellationToken ct)
+    public Task StepAsync(CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
         // A step is due one tick after the step before began (the loop's timer); the first is due as it begins.
         var beganNs = NowNs();
         var dueNs = _lastStepStartNs < 0 ? beganNs : _lastStepStartNs + Tick.Ticks * 100; // 100 ns a tick
@@ -194,36 +198,23 @@ public sealed class SupervisorHost : IDisposable
             {
                 gone.Dispose();
                 _engine = null;
-                HoldStopEvent(null);
+                Hold(null, null);
             }
             if (_engine is null && record is not null && session is { } console && Adopt(record, (int)console, showUser) is { } adopted)
             {
                 _engine = adopted;
-                HoldStopEvent(StopEventOf(adopted));
+                Hold(StopEventOf(adopted), BeatOf(adopted));
             }
             engine = _engine;
         }
-        // How late the step reached its ask, and how long the ask took to return, both read on the clock the core steps on: the core
-        // tells a lost answer the supervisor was held through from the engine's silence by them. The core steps at the reading that
-        // ends the ask, so every moment from the step's due time to that reading is in one of the two, and a hold after it is the
-        // next step's lateness.
-        var askAtNs = NowNs();
-        var lateNs = Math.Max(0, askAtNs - dueNs);
-        var askNs = -1L;
-        LoopbackWire.Answer? health = null;
-        var askedNs = askAtNs;
-        if (engine is not null && record is { WirePort: > 0 } r && r.Pid == engine.Pid)
-        {
-            health = await LoopbackWire.AskAsync(r.WirePort, "HEALTH", HealthTime, ct).ConfigureAwait(false);
-            askedNs = NowNs();
-            askNs = askedNs - askAtNs;
-        }
-        var facts = Facts(sessionOk, engine is not null, health is { Ok: true } ? HealthJson.Parse(health.Payload) : null, lateNs, askNs);
-
         EngineProcess? started;
         lock (_gate)
         {
-            var action = _core.Step(askedNs, facts);
+            // How late the step reads the heartbeat, on the clock the core steps on: by it the core tells the supervisor's own hold from
+            // the engine's silence. A hold after this reading is the next step's lateness.
+            var nowNs = NowNs();
+            var facts = new SupervisorFacts(sessionOk, engine is not null, engine is null ? null : ReadBeat(engine.Pid), Math.Max(0, nowNs - dueNs));
+            var action = _core.Step(nowNs, facts);
             SayHeld();
             started = Act(action, session, sessionUser);
         }
@@ -238,7 +229,13 @@ public sealed class SupervisorHost : IDisposable
         {
             started?.Resume();
         }
+        return Task.CompletedTask;
     }
+
+    /// <summary>The heartbeat of the engine held, or null: it has no section, has written nothing yet, or the record there names another
+    /// process.</summary>
+    private EngineBeatRecord? ReadBeat(int pid) =>
+        _beat is { } memory && EngineBeat.TryRead(memory.Words, out var beat) && beat.Pid == pid ? beat : null;
 
     /// <summary>The record's engine when it is the installed engine, run as the show user in the console session; otherwise null, said
     /// once for each record. A refused record stays: it names no running engine the identity rule takes, so the next engine's own write
@@ -290,7 +287,7 @@ public sealed class SupervisorHost : IDisposable
     private string SidOf(string showUser) =>
         showUser.Length == 0 ? "" : Sid(showUser)?.Value ?? new SecurityIdentifier(WellKnownSidType.NullSid, null).Value;
 
-    /// <summary>Says, once at the start of each run of them, a lost answer the core counted as the supervisor held while the freeze rule
+    /// <summary>Says, once at the start of each run of them, a step the core counted as the supervisor held while the freeze rule
     /// watches (under the gate).</summary>
     private void SayHeld()
     {
@@ -305,32 +302,6 @@ public sealed class SupervisorHost : IDisposable
         Log(_core.LastHeld);
     }
 
-    /// <summary>The facts from what was read: HEALTH's open outputs' shown frames (−1 when any is unknown) and its GPU record, with how
-    /// late the step reached its ask and how long the ask took (−1 none made).</summary>
-    internal static SupervisorFacts Facts(bool sessionOk, bool alive, HealthRecord? health, long lateNs, long askNs)
-    {
-        if (health is null)
-            return new SupervisorFacts(sessionOk, alive, false, -1, false, GpuPhase.Unknown, 0, -1, lateNs, askNs);
-        long frames = 0;
-        var open = false;
-        foreach (var o in health.Facts.Outputs)
-        {
-            if (!o.Open)
-                continue;
-            open = true;
-            if (o.ShownFrames < 0)
-            {
-                frames = -1;
-                break;
-            }
-            frames += o.ShownFrames;
-        }
-        var gpu = health.Facts.Gpu;
-        var now = NowNs();
-        var sinceNs = gpu.SinceUnixMs < 0 ? now : now - (DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - gpu.SinceUnixMs) * 1_000_000;
-        return new SupervisorFacts(sessionOk, alive, true, frames, open, gpu.Phase, sinceNs, gpu.Epoch, lateNs, askNs);
-    }
-
     /// <summary>The monotonic clock in nanoseconds, exact at any timer frequency.</summary>
     internal static long NowNs() => (long)((Int128)Stopwatch.GetTimestamp() * 1_000_000_000 / Stopwatch.Frequency);
 
@@ -342,27 +313,32 @@ public sealed class SupervisorHost : IDisposable
         {
             case SupervisorAction.Start when session is { } s:
                 // A new event for each start, never set before, so a new engine never sees an old stop.
-                var made = NewStopEvent(_places.ShowUser());
+                var showUser = _places.ShowUser();
+                var made = NewStopEvent(showUser);
+                var beat = made is { } named ? NewBeat(SupervisorNames.BeatOf(named.Name), showUser) : null;
                 var held = false;
                 try
                 {
                     var arguments = "engine --supervised" + (made is { } m ? " " + SupervisorNames.StopEventOption + " " + m.Name : "");
                     _engine = started = _places.Launch(s, InstalledExe(), arguments);
-                    HoldStopEvent(made?.Event);
+                    Hold(made?.Event, beat);
                     held = true;
                     Log(string.Create(CultureInfo.InvariantCulture, $"started the engine (pid {_engine.Pid}) in session {s} as {user}"));
                 }
                 catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or IOException)
                 {
                     _engine = null;
-                    HoldStopEvent(null);
+                    Hold(null, null);
                     Log("the engine did not start: " + ex.Message);
                 }
                 finally
                 {
-                    // An event no engine was started with is let go of at once.
+                    // What no engine was started with is let go of at once.
                     if (!held)
+                    {
                         made?.Event.Dispose();
+                        beat?.Dispose();
+                    }
                 }
                 break;
             case SupervisorAction.RequestStop:
@@ -694,13 +670,81 @@ public sealed class SupervisorHost : IDisposable
         return null;
     }
 
-    /// <summary>Holds <paramref name="stopEvent"/> as the stop event of the engine held now, letting go of the one before.</summary>
-    private void HoldStopEvent(EventWaitHandle? stopEvent)
+    /// <summary>The heartbeat section's ACL: the engine may write and read it and read its owner — the show user's, or any signed-in
+    /// user's where the install names none, as the stop event's — SYSTEM and administrators may read it, and nobody may change the list,
+    /// its owner included (OWNER RIGHTS holds an owner to reading it).</summary>
+    private byte[] BeatSecurity(string showUser)
     {
-        if (ReferenceEquals(stopEvent, _stopEvent))
-            return;
+        const int read = (int)(MemoryMappedFileRights.Read | MemoryMappedFileRights.ReadPermissions);
+        const int write = (int)(MemoryMappedFileRights.ReadWrite | MemoryMappedFileRights.ReadPermissions);
+        var list = new DiscretionaryAcl(false, false, 4);
+        void Allow(SecurityIdentifier who, int rights) => list.AddAccess(AccessControlType.Allow, who, rights, InheritanceFlags.None, PropagationFlags.None);
+        Allow(new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null), read);
+        Allow(new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null), read);
+        Allow(new SecurityIdentifier(WellKnownSidType.WinCreatorOwnerRightsSid, null), (int)MemoryMappedFileRights.ReadPermissions);
+        if (showUser.Length == 0)
+            Allow(new SecurityIdentifier(MachinePlan.AnyInteractiveUserSid), write);
+        else if (Sid(showUser) is { } user)
+            Allow(user, write);
+        var descriptor = new CommonSecurityDescriptor(false, false, ControlFlags.DiscretionaryAclPresent, null, null, null, list);
+        var bytes = new byte[descriptor.BinaryLength];
+        descriptor.GetBinaryForm(bytes, 0);
+        return bytes;
+    }
+
+    /// <summary>The heartbeat section <paramref name="name"/> for the engine about to start, made in the machine's paging file with
+    /// <see cref="BeatSecurity"/> and read by this supervisor; one that exists already is never used. Null, said in the log, when it cannot
+    /// be made or read: the engine then starts without one and is restarted only once it exits.</summary>
+    private EngineBeatMemory? NewBeat(string name, string showUser)
+    {
+        string why;
+        using (var made = CreateSection(name, showUser, out why))
+        {
+            // Opened while the handle that made it keeps the name alive; from then on the opened one does.
+            if (made is not null && EngineBeatMemory.Open(name, write: false, out why) is { } memory)
+                return memory;
+        }
+        Log("no heartbeat section could be made (" + why + "): the engine starts without one, and is restarted only once it exits");
+        return null;
+    }
+
+    private unsafe SafeMemoryMappedFileHandle? CreateSection(string name, string showUser, out string why)
+    {
+        fixed (byte* descriptor = BeatSecurity(showUser))
+        {
+            var attributes = new Native.SecurityAttributes { Length = sizeof(Native.SecurityAttributes), Descriptor = (nint)descriptor };
+            var made = Native.CreateFileMapping(-1, ref attributes, Native.PageReadWrite, 0, EngineBeat.Bytes, name);
+            var error = Marshal.GetLastPInvokeError();
+            if (!made.IsInvalid && error != Native.ErrorAlreadyExists)
+            {
+                why = "";
+                return made;
+            }
+            why = made.IsInvalid ? name + ": " + Marshal.GetPInvokeErrorMessage(error) : name + " exists already";
+            made.Dispose();
+            return null;
+        }
+    }
+
+    /// <summary>The heartbeat of an engine this supervisor adopted: the section that goes with the stop event its command line names, kept
+    /// only when SYSTEM or administrators made it. Null, said, otherwise.</summary>
+    private EngineBeatMemory? BeatOf(EngineProcess engine)
+    {
+        var why = "its command line names no stop event of a supervisor's";
+        if (SupervisorNames.StopEventIn(engine.Facts().CommandLine, _places.StopEventPrefix) is { } name
+            && EngineBeatMemory.Open(SupervisorNames.BeatOf(name), write: false, out why) is { } memory)
+            return memory;
+        Log(string.Create(CultureInfo.InvariantCulture, $"the adopted engine (pid {engine.Pid}) has no heartbeat this supervisor may read ({why}): it is restarted only once it exits"));
+        return null;
+    }
+
+    /// <summary>Holds the stop event and the heartbeat of the engine held now, letting go of the ones before.</summary>
+    private void Hold(EventWaitHandle? stopEvent, EngineBeatMemory? beat)
+    {
         _stopEvent?.Dispose();
         _stopEvent = stopEvent;
+        _beat?.Dispose();
+        _beat = beat;
     }
 
     /// <summary>A value of the install's registry key ("" when there is none).</summary>

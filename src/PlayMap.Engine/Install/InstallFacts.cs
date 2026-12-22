@@ -52,8 +52,8 @@ public sealed record InstallFacts(
     /// too, but for one case): red when the supervisor stopped trying; amber when a supervised node has no auto-logon, or its
     /// supervisor waits (for the session, a person's resume or the backoff) or is stopping the engine (a person's stop or the freeze
     /// rule's); grey for a folder run (preflight says whether that matters on this node); else green — including running or starting
-    /// while the freeze rule waits for shown frames, which preflight reports instead as a grey information row (the usual state until
-    /// an engine fills HEALTH's shown frames).</summary>
+    /// while the freeze rule waits for the engine's heartbeat, which preflight reports instead as a grey information row (an engine that
+    /// draws nothing, or has not yet begun to, writes none).</summary>
     public string Light => !Installed ? "grey"
         : Supervisor is { State: "stopped-too-many-restarts" } ? "red"
         : Supervised && (!AutoLogon || Supervisor is null || Supervisor.State is "waiting-for-session" or "held" or "backoff" or "stopping") ? "amber"

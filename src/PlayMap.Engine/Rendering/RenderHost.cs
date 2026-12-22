@@ -159,6 +159,7 @@ public sealed partial class RenderHost : IRenderHost
     private string? _warmUpWords;
     private EngineCore? _engine;
     private FactsSignal? _facts;
+    private Core.Machine.EngineBeatWriter? _beat;
     private int _started;
     private StageResources? _stage;
 #pragma warning disable CA2213 // As above: disposed by TearDown on the render thread.
@@ -307,6 +308,14 @@ public sealed partial class RenderHost : IRenderHost
         engine.Previews.AttachRenderer(this);
         _scan.SetOpen(null);
         _wake.Set();
+    }
+
+    /// <summary>The heartbeat this host's render thread writes at the end of every frame, faulted ones among them, from its next frame on
+    /// (<see cref="Core.Machine.EngineBeat"/>), and once more, naming no phase, as its loop ends. Its memory outlives this host's disposal.</summary>
+    public void UseBeat(Core.Machine.EngineBeatWriter beat)
+    {
+        ArgumentNullException.ThrowIfNull(beat);
+        Volatile.Write(ref _beat, beat);
     }
 
     public string RendererName => _rendererName;
@@ -553,7 +562,15 @@ public sealed partial class RenderHost : IRenderHost
                 // The role is claimed once the engine is attached: the node's host points ThreadClaims at its platform before it starts
                 // the render host, which this thread waited for. The claim holds for the loop.
                 using var claim = Core.Machine.ThreadClaims.Claim(Core.Machine.ThreadRole.Render);
-                Loop(engine);
+                try
+                {
+                    Loop(engine);
+                }
+                finally
+                {
+                    // No frame follows: the supervisor waits for a phase instead of reading a stop or a teardown as a frozen picture.
+                    Beat(Core.Fleet.GpuPhase.Unknown);
+                }
             }
         }
         // A fault in the loop stops the drawing, not the node: the engine plays on, STATE shows the outputs closed.
@@ -598,6 +615,8 @@ public sealed partial class RenderHost : IRenderHost
                     if (faults >= FaultLimit)
                         throw;
                 }
+                // On this thread and inside the frame's allocation count: nothing another thread does holds it back.
+                Beat(Core.Fleet.GpuPhase.Running);
                 var end = MonoClock.Instance.NowNs;
                 Interlocked.Add(ref _framePathBytes, GC.GetAllocatedBytesForCurrentThread() - bytesBefore);
                 var frames = Interlocked.Increment(ref _frames);
@@ -614,6 +633,12 @@ public sealed partial class RenderHost : IRenderHost
             }
             Pace(engine, start);
         }
+    }
+
+    private void Beat(Core.Fleet.GpuPhase phase)
+    {
+        if (Volatile.Read(ref _beat) is { } beat && _renderer is { } renderer)
+            beat.Frame(renderer.Frame, renderer.ShownFrames, renderer.ShowingWindows, phase, epoch: 0);
     }
 
     private void Frame(EngineCore engine)

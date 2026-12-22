@@ -90,7 +90,7 @@ public sealed class InstallPartsTests
             var statuses = new SupervisorStatus?[]
             {
                 null,
-                new("starting", Environment.ProcessId, 0, "", "the engine reports no shown frames: the freeze rule waits for them", 1),
+                new("starting", Environment.ProcessId, 0, "", "the engine writes no heartbeat: the freeze rule waits for it", 1),
                 new("running", Environment.ProcessId + 1, 1, "the engine exited", "active", 1),
             };
             foreach (var status in statuses)

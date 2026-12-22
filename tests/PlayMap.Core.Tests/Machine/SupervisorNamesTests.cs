@@ -54,6 +54,14 @@ public sealed class SupervisorNamesTests
         Assert.Null(SupervisorNames.StopEventIn(null, SupervisorNames.StopEventPrefix));
     }
 
+    [Fact]
+    public void TheHeartbeatSectionIsNamedFromItsStartsStopEventAndIsNoStopEventItself()
+    {
+        var stop = SupervisorNames.NewStopEvent(SupervisorNames.StopEventPrefix);
+        Assert.Equal(stop + "-beat", SupervisorNames.BeatOf(stop));
+        Assert.False(SupervisorNames.IsStopEvent(SupervisorNames.BeatOf(stop), SupervisorNames.StopEventPrefix));
+    }
+
     [Theory]
     [InlineData("S-1-5-18", true)]
     [InlineData("S-1-5-32-544", true)]

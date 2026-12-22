@@ -22,8 +22,8 @@ None.
 (red once the supervisor stopped trying; amber on a supervised node whose auto-logon is off, whose supervisor wrote no status, or
 whose supervisor waits — for the session, a person's resume or the backoff — or is stopping the engine; grey for a folder run; else
 green: each supervisor state lit as the Supervisor card lights it, and as `install:supervisor` lights it too but for one case —
-running or starting while the freeze rule waits for shown frames, which STATE and the card light green and preflight reports as a grey
-information row, the usual state until an engine fills HEALTH's shown frames), `words`. The Windows edition is
+running or starting while the freeze rule waits for the engine's heartbeat, which STATE and the card light green and preflight reports as a grey
+information row, the usual state until a start's first frame), `words`. The Windows edition is
 `machine.identity.os`'s, the machine platform's, and not repeated here. Read from `HKLM\SOFTWARE\PlayMap`, Winlogon's
 `AutoAdminLogon` and `DefaultUserName`, and the supervisor's `status.json` in `%ProgramData%\PlayMap\supervisor` (Core's
 `Machine/SupervisorStatus.cs`, the record the supervisor writes it with, so `supervisor` is the file's object key for key), at most
@@ -33,7 +33,7 @@ every two seconds. A folder run: `installed` false, `supervisor` null.
 
 Section `install`: `install:installed` (a folder run amber on a node whose project drives an enabled output, grey elsewhere),
 `install:supervisor` (red once it stopped trying, with `PlayMap.Supervisor.exe resume` in words; amber while it waits or stops the
-engine; the freeze rule waiting for shown frames, or on a node with no open output for the GPU's phase, as information),
+engine; the freeze rule waiting for the engine's heartbeat, or for the GPU's phase once the render loop ended, as information),
 `install:autologon` (amber off on a supervised node), `install:policies` and `install:signed` (information rows: grey, value `i`;
 `install:policies` says this build writes no Windows Update policy and names machine preflight's row that says the rest, from the
 edition the machine platform reads — `edition.updates` on Home, `updates` on every other edition — never telling a node whose
@@ -112,7 +112,7 @@ row (the service and its commands, `docs/INSTALL.md`'s table), its App row (a su
 row (the install part), its papers list (`docs/INSTALL.md`), its CI (the installer job beside the Linux and Windows jobs, FFmpeg
 9.0.2's LGPL shared build under every decode test, the portable folder's notices, `SHA256SUMS` and `LicenceTests`) and its Versions
 (the 255 rule; the artifacts `PlayMap-0.2.0.17-win-x64-unsigned` and `PlayMap-0.2.0.17-win-x64-unsigned-installer`);
-`docs/ARCHITECTURE.md` §1 (the supervisor starts, restarts and stops the engine, the freeze rule waiting for HEALTH's shown frames;
+`docs/ARCHITECTURE.md` §1 (the supervisor starts, restarts and stops the engine, the freeze rule on the engine's heartbeat;
 the installer makes the supervisor's folder and the engine's inside it; a supervised machine's desk starts no engine and says the
 supervisor's status) and §2's Supervisor, Engine and App rows; the agent brief (the supervisor beside the exe, three CI jobs, the
 installer's tests outside `PlayMap.sln`, the notices every shipped package and native library needs, and its "Where things live" row
@@ -182,8 +182,8 @@ beside the record's folder; a stop asked while the engine starts journalled thro
 seams (`SupervisorStatus.ReadThisMachine`), with Connect's supervised sentence. The supervisor adds the user, session and parent it
 reads through the same handle (`Windows/EngineProcess.cs`).
 
-What waits on other packages: `SupervisorHeartbeatTests` with wp3-stability's merge and `SupervisorRebuildTests` with
-wp3-stability-2's (PLAN §5.5), and the rest of §5.6 item 4 at the integration pass (above). Of "every notice present" that pass lays
+What waits on other packages: `SupervisorRebuildTests` with
+wp3-stability-2's merge (PLAN §5.5), and the rest of §5.6 item 4 at the integration pass (above). Of "every notice present" that pass lays
 down what the installer does not yet carry: the notices of the libraries FFmpeg-Builds links statically into the shipped FFmpeg DLLs
 (dav1d, libvpx, Opus, libxml2, HarfBuzz and the others `THIRD-PARTY-NOTICES.md` names under wp3-installer by their licences alone:
 each one's copyright lines and licence text, the BSD conditions and disclaimer among them), and glslang's BSD-3-Clause notice inside

@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!-- The supervisor (docs/round3/design/installer.md §5): the service that starts the engine in the show user's session, restarts
-       it and stops one whose shown frames have stopped while HEALTH says they should move. It references Core alone; its policy is
+       it and stops one whose heartbeat shows a frozen picture. It references Core alone; its policy is
        pure and runs on every OS, its Windows calls carry their platform. -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>

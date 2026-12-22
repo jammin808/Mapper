@@ -7105,3 +7105,49 @@ Round 2 W1 notes:
   `README.md`; this entry.
 - Open: the dispatch's reading. Legs of this run are set beside run 510's with the sampler's cost in mind: it now also runs over the
   calibration.
+
+## Integrator notes from the round-2 fix batch (fix-engine-beat)
+
+- Asked: the owner's yes to decision O1 of the cross-app plan, "build the heartbeat in place of the engine-health batch" (its Annex A is
+  the brief). fix-engine-health-thread is not built: the snapshot it would have answered from is posted by a pool timer, so it stops
+  exactly when the pool is held.
+- Done (`RenderEngine.cs`, `RenderHost.cs` and `EngineEntry.cs` are round 3 packages' files, so through the amendment lane, round 3 PLAN
+  §5.7):
+  - `EngineBeat` (Core): one 64-byte record of eight words under a sequence word, odd while it is written; a reader takes it whole in at
+    most four tries or not at all. `EngineBeatWriter` is the render thread's pen; `EngineBeatMemory` the section, opened with its owner
+    checked, or the process's own memory in a test.
+  - The supervisor makes the section for each start, named as that start's stop event with `-beat` after it, by CreateFileMapping with
+    its access list given at the call: the show user (INTERACTIVE where none is named) reads and writes, SYSTEM and administrators
+    read, the owner may only read the list. One of that name that exists already is not used, and the engine starts without one.
+  - The render thread writes at the end of every frame, a faulted one too, inside the frame path's allocation count, and once more with
+    the phase `unknown` as its loop ends. `RenderEngine.ShownFrames` is a count that only grows of the pictures windows took;
+    `ShowingWindows` the windows of the last frame that did not say they were covered.
+  - The supervisor's HEALTH ask, its 400 ms deadline and the words that weighed a lost answer are gone. Each step reads memory. A step
+    more than 500 ms late decides nothing and adds nothing to any count. With outputs open and the phase `running`: 3 s of the same
+    shown count, or 10 s with no new record, stops the engine.
+- What changes on an installed node: the freeze rule is live. It never was: no engine filled the counts it read.
+- Not caught, and said in the papers: an engine that hangs before its first frame (it has written no record, and a start slower than the
+  budget must not be ended); one frozen output beside a moving one (one sum, as designed); a render loop that ended (it says so, and the
+  rule waits, as before). Any process of the show user can forge the record, the trust HEALTH had.
+- A gap this closes for the supervisor: it asked 127.0.0.1, where a node bound to a LAN address does not listen. The pre-install armed
+  check still asks there; it needs its own row (Open).
+- Tests: `EngineBeatTests`, `HeartbeatHostTests` (every pool worker held for 2 s and the record still
+  advances, judged by the supervisor's own 10 s so a loaded machine's slow frames are not a failure; with the write moved to the pool it
+  stands still and fails; five runs beside twelve busy processes passed), `SupervisorTests`
+  on the record, `SupervisorBeatTests` (Windows: the access list, another account's section refused, a frozen engine asked to stop and an
+  11 s hold stopping nothing, through the real section), `SupervisorStopTests` (the engine without a section runs and says so),
+  `PresenterSeamTests` (the counts). Every render-host test's thread now writes a heartbeat, so the allocation fences cover it.
+  Run: the whole build, no warning; whole suites Core (1699), Supervisor (111, 38 Windows only), Engine (1396, 7 skipped), Render (420,
+  1 skipped), App (259), Net (342; its three Chromium page tests could not start their page on this bench, see Open). The Windows halves are read from the two Windows jobs this push starts.
+- Files: the above; `SupervisorNames.cs`, `SupervisorHost.cs`, `Native.cs`, `SupervisorCore.cs`, `SupervisorPolicy.cs`, `InstallFacts.cs`,
+  `InstallPreflight.cs`; `PlayMap.Supervisor.csproj` (a comment); `docs/INSTALL.md`, `docs/ROADMAP.md`, `docs/ARCHITECTURE.md`,
+  `docs/FLEET.md`, `docs/wire/install.md`, `docs/round3/PLAN.md`, `docs/round3/design/installer.md`, `docs/round3/design/stability.md`,
+  `README.md`; this entry.
+- Open:
+  - The rule on a real installed node with a display: the lab's supervised run (L11).
+  - The system counter through a machine's sleep is unmeasured; a step after a sleep is late by any clock that counted it.
+  - The pre-install armed check on a node bound to a LAN address alone.
+  - The epoch is written as 0 and the phases `starting` and `rebuilding` by nobody until wp3-stability-2's rebuild exists.
+  - `tests/e2e/phonescan/load.mjs` takes a global Playwright's module object as it is when it shows more than one export; the one on
+    this bench (1.63) shows fourteen, none of them `chromium`, so the three page tests of `PageTests` fail here before a page opens.
+    Not this batch's. Where no Playwright is installed those tests are skipped.

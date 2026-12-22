@@ -9,7 +9,7 @@ public sealed record SupervisorPolicy(
     TimeSpan MaxBackoff,
     TimeSpan HealthyRun,
     TimeSpan StaleFloor,
-    TimeSpan HealthSilent,
+    TimeSpan BeatSilent,
     int MaxRestarts,
     TimeSpan RestartWindow,
     TimeSpan StopGrace,
@@ -17,7 +17,7 @@ public sealed record SupervisorPolicy(
     TimeSpan UnmeasuredPhaseBudget)
 {
     /// <summary>1 s doubling to 30 s, a run of a minute starting the ladder again; frozen after 3 s (or four first good frames);
-    /// HEALTH silent 10 s; five restarts in ten minutes stop the trying; 5 s for a normal stop; a start or rebuild exempt for 30 s
+    /// no frame drawn for 10 s; five restarts in ten minutes stop the trying; 5 s for a normal stop; a start or rebuild exempt for 30 s
     /// while the rebuild's first good frame is unmeasured.</summary>
     public static readonly SupervisorPolicy Default = new(TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(30), TimeSpan.FromMinutes(1),
         TimeSpan.FromSeconds(3), TimeSpan.FromSeconds(10), 5, TimeSpan.FromMinutes(10), TimeSpan.FromSeconds(5), TimeSpan.Zero,
