@@ -135,6 +135,22 @@ CI runs three jobs on every push: Linux (with the ES 3.00 leg); Windows on `wind
 the one numbered before it and proves install, upgrade, a downgrade refused and uninstall, a hard gate (round 3 §5.4 item 5).
 Windows-only acceptance is read from the two Windows jobs.
 
+## Checks that fit the change
+
+The owner's rule (2026-12-22). A small fix does not wait for every suite; `main` always does.
+
+| The change | Before its commit | Before `main` or a release |
+|---|---|---|
+| Papers and words | the tests that read that paper | nothing more |
+| A tool or a CI script | that tool's build and its self-check | nothing more |
+| A small fix inside one project | the build, the touched classes' tests, that project's suite | every suite |
+| Shared code: the core, the wire, rendering, threads, settings on disk | the build and every suite that can reach it | every suite |
+
+- CI runs every suite on every push, whatever changed, and is read before anything goes onto `main`. A red run is mended before
+  the next unit. Small commits are pushed together.
+- In doubt, the change is shared. A fault CI alone finds earns a local test that would have found it.
+- No test is skipped, disabled or weakened by this: it says when each is run, never whether.
+
 ## Where things live
 
 | What | Where |
