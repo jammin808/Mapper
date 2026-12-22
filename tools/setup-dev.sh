@@ -9,7 +9,9 @@
 set -euo pipefail
 
 FFMPEG_DIR=/opt/ffmpeg9
-FFMPEG_URL="https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n9.0-latest-linux64-gpl-shared-9.0.tar.xz"
+# The release the CI jobs pin (its GPL shared build: libraries and the encoders the tests make media with), held to its hash.
+FFMPEG_URL="https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-09-30-13-08/ffmpeg-n9.0.2-17-g2a571b6068-linux64-gpl-shared-9.0.tar.xz"
+FFMPEG_SHA256=01a9764d0b5364b66cfeb4617557c64321b0e232e172ec73f0a701c5f7694326
 DXC_DIR=/opt/dxc
 DXC_URL="https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.9.2609/linux_dxc_2026_09_28.x86_x64.tar.gz"
 DXC_ARCHIVE_SHA256=96faadc7f5c282d2ffda49804beb4c3ee38127bc252b723234e3c5cdf7aa39a1
@@ -26,7 +28,8 @@ install() {
   if [ ! -e "$FFMPEG_DIR/lib/libavcodec.so" ]; then
     local tmp
     tmp=$(mktemp -d)
-    curl -sSL -o "$tmp/ff.tar.xz" "$FFMPEG_URL"
+    curl -sSfL -o "$tmp/ff.tar.xz" "$FFMPEG_URL"
+    echo "$FFMPEG_SHA256  $tmp/ff.tar.xz" | sha256sum -c -
     mkdir -p "$FFMPEG_DIR"
     tar -xJf "$tmp/ff.tar.xz" -C "$FFMPEG_DIR" --strip-components=1
     rm -rf "$tmp"

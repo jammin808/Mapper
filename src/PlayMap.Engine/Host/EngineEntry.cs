@@ -4,6 +4,8 @@ using System.Runtime.Versioning;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using Microsoft.Extensions.Logging;
+using PlayMap.Core.Machine;
+using PlayMap.Engine.Rendering;
 using PlayMap.Net;
 
 namespace PlayMap.Engine.Host;
@@ -92,12 +94,16 @@ public static partial class EngineEntry
     /// none.</summary>
     internal delegate WaitHandle? StopEventOpener(out string why);
 
+    /// <summary>Opens the memory a supervisor made for the engine's heartbeat (<see cref="EngineBeat"/>), or null with why there is none.</summary>
+    internal delegate EngineBeatMemory? BeatOpener(out string why);
+
     /// <summary>The node's life: parse, pick the home, log, start, run until <paramref name="stop"/> or, for an engine the supervisor
     /// started (<c>--supervised</c>), until its stop event is set — opened by <paramref name="supervisorStop"/>, or, when none is given,
     /// the one <c>--stop-event</c> names on this machine (<see cref="OpenThisMachinesStopEvent"/>) — then stop: either way the same stop,
-    /// the doors closed in order, the recovery record written and the journal flushed.</summary>
+    /// the doors closed in order, the recovery record written and the journal flushed. Such an engine's render thread writes its heartbeat
+    /// into the memory <paramref name="supervisorBeat"/> opens, or, when none is given, the section that goes with that stop event.</summary>
     internal static async Task<int> RunAsync(IReadOnlyList<string> args, EngineParts parts, CancellationToken stop, ILoggerProvider? extraLog = null,
-        StopEventOpener? supervisorStop = null)
+        StopEventOpener? supervisorStop = null, BeatOpener? supervisorBeat = null)
     {
         var options = EngineOptions.Parse(args, out var error);
         if (error is null && args.Contains("--home") && options.Home is null)
@@ -146,9 +152,11 @@ public static partial class EngineEntry
             using var supervisor = options.Supervised ? StopEvent.Open(supervisorStop ?? ThisMachinesStopEvent(options.StopEvent), log) : null;
             using var asked = supervisor is null ? null : CancellationTokenSource.CreateLinkedTokenSource(stop, supervisor.Token);
             var running = asked?.Token ?? stop;
+            // Let go of after the host, whose render thread writes it.
+            using var beat = options.Supervised ? OpenBeat(supervisorBeat ?? ThisMachinesBeat(options.StopEvent), log) : null;
             await using var host = new EngineHost(options, home, new EngineHostOptions
             {
-                Parts = parts,
+                Parts = beat is null ? parts : WithBeat(parts, beat),
                 Logs = logs,
                 SupervisorFolder = SupervisorFolderFor(options),
             });
@@ -258,6 +266,43 @@ public static partial class EngineEntry
         }
         return null;
     }
+
+    /// <summary>The opener of the heartbeat section that goes with the stop event <paramref name="stopEvent"/> (the engine's
+    /// <c>--stop-event</c>) on this machine: none off Windows, and none when the name is missing or not a supervisor's.</summary>
+    internal static BeatOpener ThisMachinesBeat(string? stopEvent) => (out string why) =>
+    {
+        if (stopEvent is null || !SupervisorNames.IsStopEvent(stopEvent, SupervisorNames.StopEventPrefix))
+        {
+            why = "no supervisor's stop event is named";
+            return null;
+        }
+        if (OperatingSystem.IsWindows())
+            return EngineBeatMemory.Open(SupervisorNames.BeatOf(stopEvent), write: true, out why);
+        why = "only Windows has a supervisor's heartbeat section";
+        return null;
+    };
+
+    private static EngineBeatMemory? OpenBeat(BeatOpener open, ILogger log)
+    {
+        if (open(out var why) is { } memory)
+        {
+            log.LogInformation("The render thread writes the supervisor's heartbeat.");
+            return memory;
+        }
+        log.LogWarning("The supervisor's heartbeat is not written ({Why}): it restarts this engine only once it exits.", why);
+        return null;
+    }
+
+    /// <summary>These parts with a render host whose render thread writes its heartbeat into <paramref name="memory"/>.</summary>
+    private static EngineParts WithBeat(EngineParts parts, EngineBeatMemory memory) => parts.RenderHost is not { } make ? parts : parts with
+    {
+        RenderHost = request =>
+        {
+            var made = make(request);
+            (made as RenderHost)?.UseBeat(new EngineBeatWriter(memory, Environment.ProcessId));
+            return made;
+        },
+    };
 
     /// <summary>Notes when the desk that started this engine goes away. The engine keeps playing: a desk that closes or
     /// faults never blanks a projector, and a desk that comes back attaches again.</summary>

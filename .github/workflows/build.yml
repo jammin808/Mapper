@@ -14,6 +14,41 @@ on:
         required: false
         default: ""
         type: string
+      hangproof:
+        description: >-
+          Run only the hang guard's proof on windows-2025 (tools/ci-tests.ps1 -HangProof): a test that never ends under the blame
+          collector, with VSTEST_DUMP_FORCENETDUMP=1 and without it, each leg's outcome in the summary. Every other job is skipped;
+          given with d3d12, the proof refuses to run; given with nodehostab or prioritycost, it is skipped and that job refuses.
+        required: false
+        default: false
+        type: boolean
+      nodehostab:
+        description: >-
+          Run only the node host measurement on windows-2025 (tools/ci-tests.ps1 -NodeHostAB): NodeHostTests' PING test alone,
+          three times with the scheduling probe and the machine sampler, its child held 5 s after it is up: drawing the default
+          project's 1080p output at process class high, the same with the child's home at process class normal, and as the suite
+          runs it (the output not enabled). Each leg's priority class, renderer, processors over the hold, probe gaps, longest
+          sample and the test host's own class in the summary. Every other job is skipped; given with d3d12 or hangproof, it
+          refuses to run; given with prioritycost, it is skipped and that job refuses.
+        required: false
+        default: false
+        type: boolean
+      prioritycost:
+        description: >-
+          Run only the priority cost's measurement on windows-2025 (tools/ci-tests.ps1 -PriorityCost): the probe built with no build
+          server and any left shut down, a quiet start, then a victim doing a desk's kind of work at Normal (a 60 Hz frame of fixed
+          work, a 50 ms tick, a pool item) alone, then beside a burner whose class the product's own platform claims, HIGH or NORMAL,
+          on every logical processor, on the logical processors less one and pinned to every core but one, HIGH beside a victim at
+          the runner's own class, the victim's own loops claiming HIGH or NORMAL beside a NORMAL burner (what HIGH buys), the burner
+          HIGH pinned to the logical processors less one, and PlayMap's own node playing four HAP clips the job makes, at
+          HIGH or at NORMAL by its own claim or its own MACHINE SET PROCESS, beside the victim alone and beside a NORMAL burner; legs
+          of 20 s in the probe's order (Legs.Order, the one place it is written; the probe's order mode prints it), a warm-up the
+          first burned leg, one machine sampler over them all (at High, joined by pid) listing every process, the runner's scheduler
+          read once, the tables and each kind's spread across its repeats in the summary; about 28 minutes. A measurement, never a
+          pass mark. Every other job is skipped; given with d3d12, hangproof or nodehostab, it refuses to run.
+        required: false
+        default: false
+        type: boolean
 
 jobs:
   # Every suite on Linux: headless OpenGL through Mesa (llvmpipe) under Xvfb, and FFmpeg 9.0's shared
@@ -21,8 +56,9 @@ jobs:
   # user machine with Microsoft's .NET: no VA-API, no system OpenAL (a sound server is not installed: Ubuntu's
   # PulseAudio pulls the distro FFmpeg and with it libva), so the suites prove the node falls back with words there.
   test:
-    # A dispatched Direct3D 12 leg (the d3d12 input) is the Windows job's alone.
-    if: ${{ !inputs.d3d12 }}
+    # A dispatched Direct3D 12 leg (the d3d12 input) is the Windows job's alone; a dispatched proof (hangproof) or measurement
+    # (nodehostab, prioritycost) its own job's.
+    if: ${{ !inputs.d3d12 && !inputs.hangproof && !inputs.nodehostab && !inputs.prioritycost }}
     runs-on: ubuntu-latest
     env:
       PLAYMAP_FFMPEG_DIR: ${{ github.workspace }}/.ffmpeg/lib
@@ -32,6 +68,10 @@ jobs:
       PLAYMAP_NATIVE_REQUIRED: "1"
     steps:
       - uses: actions/checkout@v5
+      # The Windows jobs' PowerShell scripts, read with PowerShell's own parser before anything is built (the runner's pwsh): a script
+      # that does not parse fails every Windows step that calls it, so it fails here first, with its line.
+      - name: Every PowerShell script parses (a fence)
+        run: pwsh -NoProfile -NonInteractive -File tools/ps-parse.ps1 $(git ls-files '*.ps1')
       - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: "10.0.x"
@@ -100,6 +140,11 @@ jobs:
           present=$(ldconfig -p | grep -oE '(libva(-drm)?|libopenal)\.so\.[0-9]+' | sort -u | tr '\n' ' ')
           if [ -n "$present" ]; then echo "::error::the runner has $present; run the suites through tools/without-libs.sh"; exit 1; fi
       - name: Test (every project to its end; one crash hides no other result)
+        id: suites
+        env:
+          # Every test host writes its scheduling rows (tests/Shared/SchedulingProbe.cs) to its project's TestResults: the Linux
+          # control beside the Windows job's.
+          PLAYMAP_SCHEDULING_PROBE: "1"
         run: |
           # A test host that hangs is stopped after 5 minutes with a mini dump (its threads' stacks and what a managed stack walk
           # reads, written by the runtime: tens of megabytes, never the heap), read into the log below, and the next project runs.
@@ -160,6 +205,17 @@ jobs:
           npm ci
           npm test
           npm run check
+      # The priority probe (tools/priority-probe), which only the dispatched prioritycost job runs, built on every push from its copy
+      # outside the checkout as that job builds it (so a change under src/ to what it references fails here), and its reader run over
+      # the hand-made legs in tools/priority-probe/fixture (with the warm-up, a buy leg, the whole-core-free legs, the pinned one-free
+      # leg, a node leg's rows, the every-process sampler's rows with a sample summing past the machine and an instance renamed
+      # between samples, and the job's readings before the legs) and in fixture-job (one sampler file for the whole job, a late burner), each figure there held to its value (fix-priority-probe-reader,
+      # fix-priority-probe-third, fix-priority-probe-node). The copy
+      # is built with this run's own -p:PlayMapRun and -p:PlayMapCommit, so the projects it references build as the solution's build
+      # left them; it runs after every suite, whatever they said.
+      - name: The priority probe built from its copy, and its reader over the fixture (a fence)
+        if: ${{ !cancelled() }}
+        run: bash tools/priority-probe/selfcheck.sh "$RUNNER_TEMP/priority-probe" -p:PlayMapRun=${{ github.run_number }} -p:PlayMapCommit=${{ github.sha }}
       - name: Upload test results
         if: always()
         uses: actions/upload-artifact@v5
@@ -167,15 +223,30 @@ jobs:
           name: test-results
           path: "**/TestResults/*.trx"
           if-no-files-found: ignore
+      - name: Upload the scheduling probe's rows
+        # One file per test host of the Test step (wake overshoot, pool dispatch latency, pool counts, the collector, the process's
+        # time and a second beat, every 50 ms), and the node host test's times (*.nodehost.csv); a Test step that ran and left none
+        # fails here.
+        if: ${{ always() && steps.suites.outcome != 'skipped' }}
+        uses: actions/upload-artifact@v5
+        with:
+          name: scheduling-probe-linux
+          path: |
+            tests/*/TestResults/*.latency.csv
+            tests/*/TestResults/*.nodehost.csv
+          if-no-files-found: error
 
   # The Windows build: the exe the show machine runs, and every suite to its end on a runner with no GPU and no audio
   # endpoint. Each project's exit code is checked on its own line: a multi-line pwsh step otherwise answers only its last
   # command's, and a failed suite before it would read as green. The runner is pinned to Windows Server 2025 (build 26100, the
   # floor the node's installer asks), and Direct3D 12 runs on WARP from NuGet beside the Agility SDK (tools/ci-d3d12.ps1): the
   # Backend=D3D12 tests are a leg of their own, listed apart in the summary. Dispatched with the d3d12 input, the job runs that
-  # leg alone, narrowed by the input, and uploads what a reader on Linux needs to see a failure.
+  # leg alone, narrowed by the input, and uploads what a reader on Linux needs to see a failure. The job ends at 60 minutes (its whole
+  # run is under 25), and each dotnet test in it runs under a deadline of its own (tools/ci-tests.ps1).
   windows:
+    if: ${{ !inputs.hangproof && !inputs.nodehostab && !inputs.prioritycost }}
     runs-on: windows-2025
+    timeout-minutes: 60
     env:
       PLAYMAP_FFMPEG_DIR: ${{ github.workspace }}\.ffmpeg\lib
       GALLIUM_DRIVER: llvmpipe
@@ -185,13 +256,17 @@ jobs:
       D3D12_FILTER: ${{ inputs.d3d12 }}
       # A hung test host's dump is written by the runtime through its diagnostics port, as on Linux, so it carries what a managed stack
       # walk reads; the blame collector's own Windows dumper writes a mini dump of thread information alone, which no stack walk reads.
+      # The hangproof job shows blame ending a host that never ends on Windows with this and without it, and dotnet-dump naming the
+      # test from the dump (docs/round2/CARRYOVER.md, fix-ci-stall-measure): it stays.
       VSTEST_DUMP_FORCENETDUMP: "1"
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: "10.0.x"
-      - name: FFmpeg 9.0 shared libraries (LGPL, as the installer carries them)
+      # The nodehostab job runs this step and the next as they are here, by their anchors: one text for both jobs.
+      - &windows-ffmpeg
+        name: FFmpeg 9.0 shared libraries (LGPL, as the installer carries them)
         shell: pwsh
         run: |
           # wp3-installer: FFmpeg 9.0.2 as built by FFmpeg-Builds (https://github.com/BtbN/FFmpeg-Builds), pinned by hash. The LGPL
@@ -216,7 +291,8 @@ jobs:
           Copy-Item (Join-Path $lgpl 'bin\*.dll') .ffmpeg\lib
           Copy-Item (Join-Path $gpl 'bin\ffmpeg.exe'), (Join-Path $gpl 'bin\ffprobe.exe') .ffmpeg\bin
           Get-ChildItem .ffmpeg -Recurse | Select-Object FullName, Length
-      - name: OpenGL 3.3 in software (Mesa llvmpipe)
+      - &windows-mesa
+        name: OpenGL 3.3 in software (Mesa llvmpipe)
         shell: pwsh
         run: |
           # The runner has no GPU, and Windows' own opengl32 is GDI's OpenGL 1.1. Mesa 25.2.5 (MIT licence,
@@ -293,25 +369,19 @@ jobs:
           name: hlsl-symbols
           path: src/PlayMap.Render.D3D12/obj/**/hlsl/**/*.pdb
           if-no-files-found: error
-      - name: The native test doubles' compiler (the runner's LLVM clang)
+      - name: The native test doubles' compiler (Visual Studio's own clang)
         shell: pwsh
         run: |
           # The Media suite builds the fake NDI runtime (tests/native/fake_ndi.c, as Processing.NDI.Lib.x64.dll) and libvmx
           # (src/ThirdParty/libvmx, its upstream Windows clang command) with clang, which links through Visual Studio's linker
-          # against the Windows SDK. A runner without clang fails here, and a double that does not build fails its tests (never a
-          # suite that ran with them skipped).
+          # against the Windows SDK. The clang is Visual Studio's own, found as the installer job finds the one that builds the
+          # shipped libvmx (tools/ci-clang.ps1: its version, Visual Studio's and the MSVC toolset in the log and the summary). A
+          # runner without it fails here, never on the PATH's LLVM, and a double that does not build fails its tests (never a suite
+          # that ran with them skipped).
           $ErrorActionPreference = 'Stop'
-          $clang = (Get-Command clang.exe -ErrorAction SilentlyContinue).Source
-          if (-not $clang) {
-            $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
-            if ($vs) { $clang = Join-Path $vs 'VC\Tools\Llvm\x64\bin\clang.exe' }
-          }
-          if (-not $clang -or -not (Test-Path $clang)) { throw "no clang on the runner (LLVM, or Visual Studio's C++ Clang tools)" }
-          $clangxx = Join-Path (Split-Path $clang) 'clang++.exe'
-          if (-not (Test-Path $clangxx)) { throw "no clang++ beside $clang" }
-          & $clang --version
-          "PLAYMAP_CLANG=$clang" >> $env:GITHUB_ENV
-          "PLAYMAP_CLANGXX=$clangxx" >> $env:GITHUB_ENV
+          $clang = ./tools/ci-clang.ps1 -Label "The native test doubles' compiler (windows job)"
+          "PLAYMAP_CLANG=$($clang.C)" >> $env:GITHUB_ENV
+          "PLAYMAP_CLANGXX=$($clang.Cxx)" >> $env:GITHUB_ENV
           "PLAYMAP_NATIVE_REQUIRED=1" >> $env:GITHUB_ENV
       - name: OpenGL beside the test hosts
         shell: pwsh
@@ -331,34 +401,19 @@ jobs:
           Copy-Item $dlls (Split-Path (Get-Command dotnet).Source)
       - name: Test (every project to its end; one crash hides no other result)
         if: ${{ !inputs.d3d12 }}
+        id: suites
         shell: pwsh
-        run: |
-          # A test host that hangs is stopped after 5 minutes with a mini dump (its threads' stacks and what a managed stack walk
-          # reads: tens of megabytes, never the heap), read into the log after the Direct3D 12 leg, and the next project runs. No test
-          # project fails the step, and so does a suite that answers 0 but leaves no results file. The Backend=D3D12 tests run in the
-          # Direct3D 12 leg below, so each result is counted once.
-          $failed = @()
-          $projects = @(Get-ChildItem tests/*/*.csproj)
-          if ($projects.Count -eq 0) { Write-Host "::error::no test project matches tests/*/*.csproj"; exit 1 }
-          foreach ($project in $projects) {
-            $name = $project.BaseName
-            Write-Host "::group::$name"
-            dotnet test $project.FullName -c Release --no-build --filter "Backend!=D3D12" --logger "trx;LogFileName=$name.trx" `
-              --blame-hang --blame-hang-timeout 5m --blame-hang-dump-type mini
-            if ($LASTEXITCODE -ne 0) { $failed += $name }
-            elseif (-not (Test-Path (Join-Path $project.DirectoryName "TestResults/$name.trx"))) { $failed += "$name(no results)" }
-            Write-Host "::endgroup::"
-          }
-          # Every failed test with the first lines of its message, read from the results, so the whole list is at the log's end.
-          $ns = @{ t = 'http://microsoft.com/schemas/VisualStudio/TeamTest/2010' }
-          foreach ($trx in Get-ChildItem tests/*/TestResults/*.trx -Exclude *.d3d12.trx) {
-            foreach ($hit in Select-Xml -Path $trx.FullName -XPath "//t:UnitTestResult[@outcome='Failed']" -Namespace $ns) {
-              $message = ($hit.Node.Output.ErrorInfo.Message -split "`n" | Select-Object -First 4) -join ' | '
-              Write-Host "FAILED $($trx.BaseName): $($hit.Node.testName) :: $message"
-            }
-          }
-          if ($failed.Count -gt 0) { Write-Host "::error::failed: $($failed -join ' ')"; exit 1 }
-          exit 0
+        env:
+          # Every test host writes its scheduling rows (tests/Shared/SchedulingProbe.cs) to its project's TestResults.
+          PLAYMAP_SCHEDULING_PROBE: "1"
+        # A test host that hangs is stopped after 5 minutes with a mini dump, read into the log after the Direct3D 12 leg; a dotnet test
+        # still running at its project's deadline (tools/ci-tests.ps1: 30 minutes for Engine, 10 for the rest) has its process tree
+        # printed and stopped and is failed as '<name>(deadline)'; either way the next project runs. Each project's start and end are
+        # in the log, and the failed tests are listed from the results at its end. Beside the suites, measured and never a gate:
+        # Defender's status as the runner reports it, printed once, and a machine sampler (memory, paging, disks, processors and the
+        # test hosts' processor time, one row a second) from before the first project to after the last, its rows uploaded with the
+        # probe's; one that does not start or writes nothing is a warning.
+        run: ./tools/ci-tests.ps1 -Suites
       - name: Direct3D 12 beside the test hosts
         # After the suites above, so they ran on Windows' own WARP as before: d3d10warp.dll beside every test project's Release
         # host and dotnet.exe, and the Agility runtime in a D3D12 folder beside each; PLAYMAP_D3D12_REQUIRED=1 then makes the
@@ -458,6 +513,19 @@ jobs:
           name: test-results-windows
           path: "**/TestResults/*.trx"
           if-no-files-found: ignore
+      - name: Upload the scheduling probe's rows
+        # As on Linux: one file per test host of the Test step and the node host test's times; a Test step that ran and left none fails
+        # here. With them, the machine sampler's rows (tests/TestResults/*.sampler.csv), whose absence fails nothing: the rule above
+        # counts every path together, and the probe's files are there whenever the step ran.
+        if: ${{ always() && steps.suites.outcome != 'skipped' }}
+        uses: actions/upload-artifact@v5
+        with:
+          name: scheduling-probe-windows
+          path: |
+            tests/*/TestResults/*.latency.csv
+            tests/*/TestResults/*.nodehost.csv
+            tests/TestResults/*.sampler.csv
+          if-no-files-found: error
       - name: Upload the Direct3D 12 evidence
         # Diff images, the info queue's messages and DRED's output, one folder per Direct3D 12 test, with the leg's results.
         if: always()
@@ -550,7 +618,7 @@ jobs:
   # elevated on the runner, holds its payload to its licences, checks the release order, and publishes the unsigned installer with
   # its SHA256SUMS.
   installer:
-    if: ${{ !inputs.d3d12 }}
+    if: ${{ !inputs.d3d12 && !inputs.hangproof && !inputs.nodehostab && !inputs.prioritycost }}
     runs-on: windows-2025
     env:
       PLAYMAP_FFMPEG_DIR: ${{ github.workspace }}\.ffmpeg\lib
@@ -607,13 +675,12 @@ jobs:
       - name: libvmx (OMT's codec, beside the exe)
         shell: pwsh
         run: |
-          # Built from the vendored source with its upstream Windows command (src/ThirdParty/libvmx/build/buildwinx64clang.cmd).
+          # Built from the vendored source with its upstream Windows command (src/ThirdParty/libvmx/build/buildwinx64clang.cmd), by
+          # Visual Studio's own clang++, the one its standard library accepts (tools/ci-clang.ps1, as the windows job finds its
+          # doubles' compiler): never the PATH's LLVM, and the summary names the clang, Visual Studio and the MSVC toolset that built
+          # the libvmx.dll the installer ships.
           $ErrorActionPreference = 'Stop'
-          $clang = (Get-Command clang++.exe -ErrorAction SilentlyContinue).Source
-          if (-not $clang) {
-            $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
-            $clang = Join-Path $vs 'VC\Tools\Llvm\x64\bin\clang++.exe'
-          }
+          $clang = (./tools/ci-clang.ps1 -Label 'libvmx, shipped in the installer (installer job)').Cxx
           New-Item -ItemType Directory -Force -Path vmx | Out-Null
           $src = 'src/ThirdParty/libvmx'
           & $clang -O3 -std=c++17 -fdeclspec -mlzcnt -mavx2 -mbmi -shared "-Wl,/DEF:$src/exports.def" "$src/src/vmxcodec_x86.cpp" "$src/src/vmxcodec_avx2.cpp" "$src/src/vmxcodec.cpp" -o vmx/libvmx.dll
@@ -822,3 +889,153 @@ jobs:
           name: test-results-installer
           path: "installer/tests/**/TestResults/*.trx"
           if-no-files-found: ignore
+
+  # The hang guard's proof, run only when dispatched with the hangproof input, in place of every other job: tools/hang-probe's one test
+  # never ends, and tools/ci-tests.ps1 -HangProof runs it under the blame collector (a 1-minute hang timeout, a mini dump) with
+  # VSTEST_DUMP_FORCENETDUMP=1 as the windows job sets it and without, each leg under a 6-minute deadline of its own: whether blame
+  # ended the host and when, the hang dumps and their sizes, and whether the pinned dotnet-dump reads the test's managed stack from
+  # each, in the log and the summary. It fails when a leg's host outlived blame or the test that never ends passed. Its outcome decides
+  # whether the windows job keeps VSTEST_DUMP_FORCENETDUMP.
+  hangproof:
+    # Given with nodehostab or prioritycost, that measurement's job refuses for both.
+    if: ${{ inputs.hangproof && !inputs.nodehostab && !inputs.prioritycost }}
+    runs-on: windows-2025
+    timeout-minutes: 30
+    env:
+      D3D12_FILTER: ${{ inputs.d3d12 }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: "10.0.x"
+      - name: The hang guard's proof (blame on a test that never ends, with the dump setting and without)
+        shell: pwsh
+        run: ./tools/ci-tests.ps1 -HangProof
+
+  # The node host measurement, run only when dispatched with the nodehostab input, in place of every other job: runs 487 and 488 showed
+  # the child engine NodeHostTests starts holding all four processors once it is up while nothing else on the runner ran, and run 490
+  # showed the demand is its drawn 1080p output (docs/round2/CARRYOVER.md, fix-ci-nodehost-measure and fix-ci-nodehost-mend); the
+  # suite's child no longer draws it, and this job keeps the draw measurable. It prepares what the windows job's Test step has for that test: the same SDK,
+  # the same FFmpeg and Mesa steps (by their anchors above), GALLIUM_DRIVER, the Engine tests' Release build, Mesa beside their test
+  # host and dotnet.exe. It leaves out what does not reach that test: the Agility SDK and WARP (the Direct3D 12 leg's), SPIRV-Tools
+  # and the DXC_DXIL_DLL_PATH guard (the shader worker starts only with a project's first effect source, and the test's project has
+  # none), the native test doubles' compiler (the Media suite's) and the whole-solution build. Then tools/ci-tests.ps1 -NodeHostAB runs the PING test alone in three legs (A the child drawing the default
+  # project's 1080p output at process class high, B the same at process class normal, C as the suite runs it, the output not enabled), each held 5 s after the child is up,
+  # each with the scheduling probe and the machine sampler, each leg's files apart and all uploaded. The readings are never a pass mark:
+  # the job fails only when a leg's test failed for another reason than a wait the starvation ran out, or a leg wrote no files.
+  nodehostab:
+    # Given with prioritycost, that measurement's job refuses for both.
+    if: ${{ inputs.nodehostab && !inputs.prioritycost }}
+    runs-on: windows-2025
+    timeout-minutes: 30
+    env:
+      PLAYMAP_FFMPEG_DIR: ${{ github.workspace }}\.ffmpeg\lib
+      GALLIUM_DRIVER: llvmpipe
+      VSTEST_DUMP_FORCENETDUMP: "1"
+      D3D12_FILTER: ${{ inputs.d3d12 }}
+      HANGPROOF: ${{ inputs.hangproof }}
+    steps:
+      - name: One dispatched input at a time
+        shell: pwsh
+        run: |
+          if ($env:D3D12_FILTER -or $env:HANGPROOF -eq 'true') {
+            Write-Host '::error::the run was dispatched with nodehostab and another input (d3d12 or hangproof): say one'
+            exit 1
+          }
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: "10.0.x"
+      - *windows-ffmpeg
+      - *windows-mesa
+      - name: Build the Engine tests (and the node host built with them)
+        run: dotnet build tests/PlayMap.Engine.Tests/PlayMap.Engine.Tests.csproj -c Release -p:PlayMapRun=${{ github.run_number }} -p:PlayMapCommit=${{ github.sha }}
+      - name: OpenGL beside the Engine test host and dotnet.exe
+        # Its own step, not the windows job's: that one copies beside every test project's Release output and fails on a project with
+        # none, and this job builds the Engine tests alone.
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dlls = 'opengl32.dll', 'libgallium_wgl.dll' | ForEach-Object { (Get-Item "mesa/$_").FullName }
+          $dir = 'tests/PlayMap.Engine.Tests/bin/Release/net10.0'
+          if (-not (Test-Path $dir -PathType Container)) { throw "PlayMap.Engine.Tests has no Release output at $dir" }
+          Copy-Item $dlls $dir
+          Copy-Item $dlls (Split-Path (Get-Command dotnet).Source)
+      - name: The node host test in three legs (a measurement, never a pass mark)
+        id: legs
+        shell: pwsh
+        env:
+          PLAYMAP_SCHEDULING_PROBE: "1"
+        run: ./tools/ci-tests.ps1 -NodeHostAB
+      - name: Upload the legs' files
+        if: ${{ always() && steps.legs.outcome != 'skipped' }}
+        uses: actions/upload-artifact@v5
+        with:
+          name: nodehostab
+          path: tests/TestResults/nodehostab/**
+          if-no-files-found: error
+
+  # The priority cost's measurement, run only when dispatched with the prioritycost input, in place of every other job: the owner's
+  # answer 4 of 2026-11-18 ("No change; measure first") asks what a saturating HIGH process costs a normal-priority process doing real
+  # work, at HIGH and at NORMAL, before a node's default class or anything else is decided (docs/round2/CARRYOVER.md,
+  # fix-ci-priority-measure). tools/ci-tests.ps1 -PriorityCost builds tools/priority-probe from a copy outside the checkout (it
+  # references this checkout's Core and Platform.Windows, so the burner's class is claimed by WindowsMachinePlatform.ClaimProcess),
+  # with no build server (node reuse and the shared compiler off), shuts down any left and records every MSBuild, VBCSCompiler and
+  # dotnet process still alive, waits for a quiet start (under half a logical processor for 5 s in a row, at most 90 s, never a
+  # failure), calibrates the victim's frame of work once on the quiet runner and reads the runner's scheduler (Win32PrioritySeparation,
+  # the timer's resolution, the processors' layout; never set), then runs the legs of the probe's order (Legs.Order, the one place it
+  # is written; the probe's order mode prints each place, leg and folder), 20 s each, a warm-up the first burned leg (place 2, after
+  # the first baseline), one machine sampler over them all (here listing every process each sample) and each leg's files apart under tests/TestResults/prioritycost/leg-<place>-<name>, all
+  # uploaded. The leg kinds: baseline (no burner); high-n1 and normal-n1 (on the logical processors less one, each of the Compute
+  # pool's and HAP workers' own width); high-core1 and normal-core1 (pinned to every core but one: a whole core free); high-n and
+  # normal-n (the burner on every logical processor at HIGH, then NORMAL); high-n-runner (HIGH on every logical processor beside a
+  # victim left at the runner's own class); buy-high and buy-normal (the victim's own loops claiming HIGH or NORMAL beside a NORMAL
+  # burner on every logical processor: what HIGH buys); high-n1-pinned (the burner HIGH pinned to the logical processors less one:
+  # beside high-n1 it differs in the pinning alone, beside high-core1 in the free core and its one thread fewer); node-high, node-normal, node-high-load and node-normal-load
+  # (PlayMap's own node, tools/PlayMap.Node built here, playing four 4K HAP Q clips the job makes with the pinned FFmpeg, one 64 x 36
+  # output each, at process class HIGH or NORMAL by its own claim or its own MACHINE SET PROCESS over its line wire, on a home its
+  # first start fills with its own defaults, beside the victim alone and beside a NORMAL burner on every logical processor)
+  # (docs/round2/CARRYOVER.md, fix-priority-probe-reader, fix-priority-probe-third, fix-priority-probe-node and
+  # fix-priority-probe-sampler). It takes
+  # the windows job's FFmpeg and Mesa steps by their anchors (the clips' encoder, the node's media libraries and its renderer: no GPU
+  # here, so every draw the node makes is Mesa's llvmpipe on the processors), and builds the node and the probe with no build server.
+  # About 28 minutes with the order as it is (34 legs, eight of them a node's); the legs are held to a budget of 34 so the job keeps
+  # inside its 50 (it was 30 until the node's build, FFmpeg, Mesa, the clips and ten legs more came in). The readings are never a pass
+  # mark: the job fails only when a leg wrote no files, a process did not start or did not read back the class it was told, a node
+  # did not get to work, a leg ran past its deadline, or the budget left a leg unrun; a burner that burned only
+  # after its leg's window is that leg's named outcome, warned and never a failure.
+  prioritycost:
+    if: ${{ inputs.prioritycost }}
+    runs-on: windows-2025
+    timeout-minutes: 50
+    env:
+      PLAYMAP_FFMPEG_DIR: ${{ github.workspace }}\.ffmpeg\lib
+      GALLIUM_DRIVER: llvmpipe
+      D3D12_FILTER: ${{ inputs.d3d12 }}
+      HANGPROOF: ${{ inputs.hangproof }}
+      NODEHOSTAB: ${{ inputs.nodehostab }}
+    steps:
+      - name: One dispatched input at a time
+        shell: pwsh
+        run: |
+          if ($env:D3D12_FILTER -or $env:HANGPROOF -eq 'true' -or $env:NODEHOSTAB -eq 'true') {
+            Write-Host '::error::the run was dispatched with prioritycost and another input (d3d12, hangproof or nodehostab): say one'
+            exit 1
+          }
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: "10.0.x"
+      - *windows-ffmpeg
+      - *windows-mesa
+      - name: The priority cost in the probe's order of legs (a measurement, never a pass mark)
+        id: legs
+        shell: pwsh
+        run: ./tools/ci-tests.ps1 -PriorityCost
+      - name: Upload the legs' files
+        if: ${{ always() && steps.legs.outcome != 'skipped' }}
+        uses: actions/upload-artifact@v5
+        with:
+          name: prioritycost
+          path: tests/TestResults/prioritycost/**
+          if-no-files-found: error

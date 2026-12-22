@@ -1,0 +1,83 @@
+folder,column,value,why
+leg-01-baseline,slots,15,the window's slots are every slot rebuilt from the frames' rows
+leg-01-baseline,missed_slots,0,a leg with nothing held misses no slot
+leg-01-baseline,lead_s,-,a leg with no burner has no burning lead
+leg-01-baseline,ticks_by_wake,5,ticks are counted by their wake
+leg-02-high-n,slots,30,frames and missed slots tile the window's 30 slots one for one
+leg-02-high-n,frame_slots,17,frames in the window are counted from every rebuilt slot
+leg-02-high-n,missed_slots,13,a stall that straddles the window's start counts its 12 slots inside the window (and a frame 30 ms late one more)
+leg-02-high-n,due_rule_frames,17,the due rule's frames are kept beside the rebuilt count
+leg-02-high-n,due_rule_missed,1,the due rule charges the straddling stall to its own due before the window: kept beside and labelled; never the window's count
+leg-02-high-n,frames_started,18,frames by start count the stalled frame that started inside the window
+leg-02-high-n,lateness_by_start_max_ms,400.300,the stalled frame's lateness is read by its start
+leg-02-high-n,longest_no_frame_done_ms,210.3,the longest stretch in the window with no frame finished runs from the window's start to the stalled frame's end
+leg-02-high-n,ticks_by_wake,7,a tick due before the window that woke inside it (a frozen tick) is counted by its wake
+leg-02-high-n,ticks_by_due,6,the due rule drops the frozen tick: kept beside and labelled
+leg-02-high-n,overshoot_by_wake_max_ms,292.000,the frozen tick's overshoot is read
+leg-02-high-n,longest_no_tick_ms,150.0,no tick woke in the window's first 150 ms
+leg-02-high-n,pool_queued,6,pool items are in the window by their queue time
+leg-02-high-n,pool_run,5,an item still waiting at the window's end is not counted as run
+leg-02-high-n,dispatch_max_ms,0.050,a pending item's wait is never among the completed waits
+leg-02-high-n,pool_pending_at_end,1,the item queued 0.4 s into the window ran only after the burner stopped: pending at the window's end
+leg-02-high-n,pool_pending_at_least_ms,1100.0,a pending item's wait is a lower bound (printed as at least)
+leg-02-high-n,lead_s,0.400,the burner was ready 0.4 s before the window: the burning lead is its own row
+leg-02-high-n,lead_frame_slots,13,the lead's slots are counted apart from the window's
+leg-02-high-n,lead_missed_slots,11,the straddling stall's slots before the window are the lead's and never the window's
+leg-02-high-n,lead_ticks_by_wake,5,the lead's ticks are counted by their wake apart from the window's
+leg-02-high-n,burner_processors_in_window,3.40,the burner's processors are read from its own stamps at the window's bounds (1700 ms over 500 ms) and never from its whole life
+leg-02-high-n,burner_processors_ready_to_stop,3.96,the burner's whole life from its ready to its stop (7524 ms over 1900 ms) is kept apart from the window's figure
+leg-02-high-n,victim_processors_in_window,0.04,the victim's processors are read from its own stamps (taken late: their span is the one used)
+leg-02-high-n,timer_at_window_end,15.625 ms,the timer's resolution the victim read at the window's end
+leg-02-high-n,pool_pending_at_start,0,no item queued before the window was still waiting at its start
+leg-02-high-n,pool_longest_wait,>= 1100.0,the window's longest pool wait is the pending item's lower bound and says so
+leg-03-high-n,missed_slots,0,a second high-n run with no stall misses no slot
+leg-03-high-n,lead_frame_slots,24,its lead's slots are its own
+leg-03-high-n,pool_queued,0,an item queued in the lead is never among the items queued in the window
+leg-03-high-n,pool_pending_at_end,0,the item queued in the lead is not counted as queued in the window and pending at its end
+leg-03-high-n,pool_pending_at_start,1,the item queued in the lead 243 ms before the window and run only after the burner stopped held the window from its start: it is the window's
+leg-03-high-n,pool_longest_wait,>= 1748.0,an item pending at the window's start and not run by its end is in the window's longest wait as a lower bound
+leg-03-high-n,burner_processors_in_window,3.90,each run's burner is read from its own stamps
+leg-04-normal-n,lead_s,-,a burner ready at the window's start has no lead
+leg-04-normal-n,pool_queued,5,the items queued in the window by their queue time
+leg-04-normal-n,pool_run,4,the item queued 39 ms before the window's end ran after it: not run in the window
+leg-04-normal-n,dispatch_max_ms,300.000,the longest completed wait
+leg-04-normal-n,pool_pending_at_end,1,the item still waiting at the window's end is pending
+leg-04-normal-n,pool_pending_at_least_ms,100.0,its wait is a lower bound
+leg-04-normal-n,pool_longest_wait,300.0,a lower bound shorter than a completed wait never hides it and the completed wait is not marked >=
+leg-05-high-n1,pool_queued,3,an item a tick queued that never ran is counted as queued
+leg-05-high-n1,pool_run,2,an item that never ran is not counted as run
+leg-05-high-n1,pool_pending_at_end,1,an item that never ran (no pool row) is pending at the window's end
+leg-05-high-n1,pool_pending_at_least_ms,5196.6,its wait runs to the victim's own stamp of the end of its wait for it (pool_wait_end_mono_ns) and is a lower bound
+leg-05-high-n1,pool_longest_wait,>= 5196.6,the never-run item's lower bound is the window's longest wait
+leg-06-high-n1-warmup,place_label,warmup,the warm-up's row says so from its leg row's place label
+leg-06-high-n1-warmup,missed_slots,4,the warm-up's own stall (one frame of 90 ms) counts its four slots in its own row
+leg-07-buy-high,deadline_side,yes,a buy leg's victim is the busy side's own deadline
+leg-07-buy-high,missed_slots,1,the deadline process's missed slots are read as a victim's (one frame of 40 ms)
+leg-07-buy-high,longest_no_frame_done_ms,46.7,the deadline process's longest stretch with no frame finished is read as a victim's
+leg-07-buy-high,ticks_by_wake,6,the deadline process's ticks are counted by their wake as a victim's
+leg-07-buy-high,pool_longest_wait,0.1,the deadline process's pool waits are read as a victim's
+leg-07-buy-high,samples_in_window,2,two of the sampler's samples overlap the window (each spans its call: its time less its sample_ms)
+leg-07-buy-high,others_in_window,msbuild (pid 8308; base 8) 0.27 processor-s; vbcscompiler (pid 6600; base 8) 0.06 processor-s; pwsh#1 (pid 2948; base 6; the sampler) 0.01 processor-s (2 samples),the processes outside the probe's own (and Idle) with the most processor time in the window: each sample's share times its overlap; the probe's own and Idle are never named
+leg-07-buy-high,others_in_no_frame,msbuild (pid 8308; base 8) 0.04 processor-s; vbcscompiler (pid 6600; base 8) 0.01 processor-s (1 sample),the processes in the longest stretch with no frame finished from the one sample over it; a process of no time there (the sampler) is not named
+leg-08-high-core1,burner_pin,pinned,every burner thread pinned as the plan put it reads as pinned
+leg-08-high-core1,missed_slots,2,a whole-core-free leg's missed slots
+leg-08-high-core1,samples_in_window,1,one sample overlaps the window
+leg-08-high-core1,others_in_no_frame,no sample covers it,a stretch no sample overlaps says so and names no process
+leg-09-normal-core1,burner_pin,not pinned,a whole-core-free leg whose burner did not pin is never read as pinned
+leg-09-normal-core1,samples_in_window,not recorded,a leg with no every-process rows says they were not recorded
+leg-10-high-n1-pinned,burner_pin,pinned,the pinned one-free leg's burner pinned as its plan put it reads as pinned
+leg-10-high-n1-pinned,missed_slots,2,the pinned one-free leg is read as every burned leg
+leg-11-node-high,lead_s,0.050,a node leg's lead runs from the victim's ready (the node was at work before it) to the window's start
+leg-11-node-high,samples_in_window,2,the samples kept over the window: the impossible one is not counted among them
+leg-11-node-high,samples_refused_in_window,1,a sample whose shares sum past the machine's logical processors by more than the margin is refused
+leg-11-node-high,samples_refused_in_leg,2,the refused samples are counted over the leg too: one after the window summing 4.60 on 4 is refused (past the margin of 0.5) and one summing 4.40 is kept
+leg-11-node-high,others_in_window,svchost#57 / svchost#56 (pid 600; base 8) 0.04 processor-s; pwsh#1 (pid 2948; base 13; the sampler) 0.01 processor-s; svchost#57 (pid 601; base 8) 0.01 processor-s (2 samples),who else ran is joined by pid with its pid-joined share: pid 600 renamed #56 is one entry and pid 601 under its old name another; the node and the refused sample's process are never named
+leg-11-node-high,sampler_processor_s_in_window,0.01,the sampler's own processor time over the window from its own rows
+leg-11-node-high,node_class_asked,high,the class the leg asked of the node
+leg-11-node-high,node_class_at_work,High (base 13),the class the OS read back once the node was at work
+leg-11-node-high,node_class_at_end,Normal (base 8),the class the OS read back at the window's end: its own column; never the at-work one
+leg-11-node-high,node_processors_in_window,3.00,the node's processors over the window from the controller's stamps of its processor time
+leg-11-node-high,node_processors_by_sampler,3.00 (pid 5000; 1 of 2 samples kept; over 0.1 s of the window),the node's processors by its pid in the sampler's kept samples that carry its share: a sample whose node row has no pid-joined share is in neither the sum nor the divisor
+leg-11-node-high,node_groups,mesa llvmpipe 1.20; hap workers 0.40; hap decode 0.20; compute pool 0.10; hap read 0.10; render 0.10 (1 thread gone by the end; not counted),the node's threads by group over its stamps: a thread born in the window counts from nothing and one gone by its end is counted apart
+leg-11-node-high,node_fps,12.5 / 11.0,the outputs' fps as STATE gave it at the window's start and end
+leg-11-node-high,node_decode,dropped 3 / 9; late 1 / 2; p95 12.000 ms,the decoders' figures as STATE gave them at both bounds

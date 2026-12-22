@@ -97,6 +97,7 @@ public sealed class RecordedPlatform : IMachinePlatform
     private readonly double[] _lateUs = new double[Window];
     private ImmutableArray<Claim> _process = [];
     private string _timerMode = NoTimer;
+    private volatile string _software = "";
     private int _next;
     private int _waits;
 
@@ -123,9 +124,27 @@ public sealed class RecordedPlatform : IMachinePlatform
 
     public string Words => _inner.Words;
 
+    /// <summary>The renderer's name while this node draws in software, or "": the process's next claim follows it
+    /// (<see cref="PlatformPolicy.ForRenderer"/>).</summary>
+    public string SoftwareRenderer
+    {
+        get => _software;
+        set
+        {
+            ArgumentNullException.ThrowIfNull(value);
+            _software = value;
+        }
+    }
+
+    /// <summary>The platform's process claims under the settings as this node's renderer has them; an applied priority claim carries
+    /// what drawing in software changed, or costs, in its words.</summary>
     public ImmutableArray<Claim> ClaimProcess(MachineSettings settings)
     {
-        var claims = _inner.ClaimProcess(settings);
+        var renderer = _software;
+        var words = PlatformPolicy.SoftwareWords(settings, renderer);
+        var claims = _inner.ClaimProcess(PlatformPolicy.ForRenderer(settings, renderer.Length > 0));
+        if (words.Length > 0)
+            claims = [.. claims.Select(c => c is { What: "process.priority", Applied: true } ? c with { Words = words } : c)];
         lock (_gate)
             _process = claims;
         return claims;

@@ -231,4 +231,19 @@ internal static partial class Native
     [LibraryImport("kernel32.dll")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     public static partial nint LocalFree(nint memory);
+
+    public const uint PageReadWrite = 0x04;
+    public const int ErrorAlreadyExists = 183;
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct SecurityAttributes
+    {
+        public int Length;
+        public nint Descriptor;
+        public int InheritHandle;
+    }
+
+    [LibraryImport("kernel32.dll", EntryPoint = "CreateFileMappingW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    public static partial SafeMemoryMappedFileHandle CreateFileMapping(nint file, ref SecurityAttributes attributes, uint protect, uint sizeHigh, uint sizeLow, string name);
 }

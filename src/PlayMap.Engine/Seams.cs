@@ -52,6 +52,9 @@ public interface IOutputBackend
     IReadOnlyList<OutputHealth> Health();
 
     string RendererName { get; }
+
+    /// <summary>Whether this node's drawing is a software rasteriser's, so processor work; false where nothing draws.</summary>
+    bool DrawsInSoftware => false;
 }
 
 /// <summary>What a scan asks of the outputs: one structured-light frame on one output, everything else the
@@ -92,11 +95,21 @@ public interface IScanBackend
     bool Cancel();
 }
 
-/// <summary>A Show Bus peer as STATE and the context show it.</summary>
-public sealed record PeerView(string Kind, string Id, string Name, string Light, string Headline, bool Live);
+/// <summary>A Show Bus peer as STATE and the context show it; <c>Conflict</c> while two running nodes say its id (Show Bus §2), this
+/// node's own among them: STATE shows that row amber, and the context lists none for it (§6).</summary>
+public sealed record PeerView(string Kind, string Id, string Name, string Light, string Headline, bool Live)
+{
+    public bool Conflict { get; init; }
+}
 
-/// <summary>A link to Patterns or Stagewatch as STATE shows it.</summary>
-public sealed record LinkView(string State, string Host, bool Paired, string Detail);
+/// <summary>A link to Patterns or Stagewatch as STATE shows it: <c>State</c> live, stale, connecting or down, or held (the far end
+/// refused this node's key, its hold runs and no connection is up); <c>Paired</c> when the far end took this node's proof on the
+/// connection up now, or asks none; <c>Detail</c> the link's words, the far end's own while its refusal stands; <c>PeerId</c> the far
+/// end's Show Bus id as a hello gave it, "" while none has: a claim no proof stands behind, which the context words so.</summary>
+public sealed record LinkView(string State, string Host, bool Paired, string Detail)
+{
+    public string PeerId { get; init; } = "";
+}
 
 /// <summary>The clock sync as STATE shows it.</summary>
 public sealed record SyncView(string Role, string? Leader, double OffsetMs, double RttMs, double DriftPpm);

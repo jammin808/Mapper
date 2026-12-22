@@ -32,7 +32,19 @@ public enum GpuBackendKind
 
 /// <summary>The adapter a device draws on: its LUID (0 where the API names none), PCI vendor, name, driver version, the API's own
 /// words for itself, and whether it is a software rasteriser (WARP, llvmpipe).</summary>
-public sealed record GpuAdapterInfo(long Luid, int VendorId, string Name, string Driver, string Api, bool Software);
+public sealed record GpuAdapterInfo(long Luid, int VendorId, string Name, string Driver, string Api, bool Software)
+{
+    private static readonly string[] SoftwareNames =
+        ["llvmpipe", "softpipe", "swrast", "SwiftShader", "lavapipe", "Microsoft Basic Render", "WARP"];
+
+    /// <summary>Whether a renderer's name is a software rasteriser's, for an API that says it only in the name; a name it does not know
+    /// is a GPU's.</summary>
+    public static bool IsSoftwareName(string renderer)
+    {
+        ArgumentNullException.ThrowIfNull(renderer);
+        return SoftwareNames.Any(n => renderer.Contains(n, StringComparison.OrdinalIgnoreCase));
+    }
+}
 
 /// <summary>What the device can do, asked once at creation: per format, sampled, target, blendable; the block formats; timers;
 /// shared handles; the shader model on Direct3D 12; the largest texture side it makes. A format the device lacks is refused with

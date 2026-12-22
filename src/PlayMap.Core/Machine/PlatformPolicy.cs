@@ -104,8 +104,10 @@ public static class PlatformPolicy
 
     /// <summary>The settings with one word's value changed: false, with the refusal's words, for a word or value MACHINE SET does not
     /// take, a value the setting already has, or REALTIME on an account without the privilege
-    /// (<paramref name="realtimePrivileged"/>).</summary>
-    public static bool TrySet(MachineSettings settings, string word, string value, bool realtimePrivileged, out MachineSettings next, out string words)
+    /// (<paramref name="realtimePrivileged"/>). On a node drawing in software (<paramref name="software"/>) PROCESS HIGH is taken while
+    /// the default holds the claim at normal: it changes what the node claims.</summary>
+    public static bool TrySet(MachineSettings settings, string word, string value, bool realtimePrivileged, out MachineSettings next, out string words,
+        bool software = false)
     {
         ArgumentNullException.ThrowIfNull(settings);
         next = settings;
@@ -120,7 +122,8 @@ public static class PlatformPolicy
             words = $"MACHINE SET {row.Word} {string.Join('|', row.Values.Select(v => v.ToUpperInvariant()))}";
             return false;
         }
-        if (string.Equals(ValueOf(settings, row.Word), asked, StringComparison.Ordinal))
+        if (string.Equals(ValueOf(settings, row.Word), asked, StringComparison.Ordinal)
+            && string.Equals(ValueOf(ForRenderer(settings, software), row.Word), asked, StringComparison.Ordinal))
         {
             words = $"{char.ToUpperInvariant(row.Label[0])}{row.Label[1..]} is already {asked}";
             return false;
@@ -135,7 +138,7 @@ public static class PlatformPolicy
             "QOS" => settings with { Qos = asked },
             "TIMER" => settings with { Timer = asked },
             "MMCSS" => settings with { Mmcss = asked },
-            "PROCESS" => settings with { Process = asked },
+            "PROCESS" => settings with { Process = asked, ProcessChosen = true },
             "CPUSETS" => settings with { CpuSets = asked },
             "GPU-PRIORITY" => settings with { GpuPriority = asked },
             "GC" => settings with { Gc = asked },
@@ -143,6 +146,28 @@ public static class PlatformPolicy
         };
         words = "";
         return true;
+    }
+
+    /// <summary>The settings the process claims under on this node's renderer: the default HIGH is NORMAL while the node draws in
+    /// software, whose drawing is processor work on every core and not the brief, mostly blocked work the high class is for; a class a
+    /// person set is claimed as set.</summary>
+    public static MachineSettings ForRenderer(MachineSettings settings, bool software)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        return software && settings is { Process: "high", ProcessChosen: false } ? settings with { Process = "normal" } : settings;
+    }
+
+    /// <summary>What a node drawing in software says of its process class: why the default claims NORMAL, or what a HIGH a person set
+    /// costs the machine's other programs; "" for a NORMAL a person set and on a node that draws on a GPU
+    /// (<paramref name="renderer"/> "").</summary>
+    public static string SoftwareWords(MachineSettings settings, string renderer)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        ArgumentNullException.ThrowIfNull(renderer);
+        return renderer.Length == 0 || settings.Process != "high" ? ""
+            : settings.ProcessChosen
+                ? $"this node draws in software ({renderer}) at process HIGH, as it was set: its drawing can hold every processor from the machine's other programs"
+                : $"this node draws in software ({renderer}), on every processor, so its process claims NORMAL and leaves the machine's other programs their share; MACHINE SET PROCESS HIGH claims HIGH all the same";
     }
 
     /// <summary>What a role claims with MMCSS on and CPU sets on AUTO: render, present and capture join MMCSS on the critical pool,

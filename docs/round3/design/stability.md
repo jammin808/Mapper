@@ -23,7 +23,7 @@ time, resumes at "now".
 | Today | After |
 |---|---|
 | The ledger says which refresh showed each present, by the driver's statistics (DXGI) or the swap's return (GL) | plus an independent observer's reading of the pixels that left the output |
-| The desk restarts a local engine that exits; a headless node has no supervisor; the engine has no heartbeat of its own [map §11.6] | HEALTH carries each output's shown and observed frame counts; the supervisor (wp3-installer) stops an engine whose counts stop |
+| The desk restarts a local engine that exits; a headless node has no supervisor; the engine has no heartbeat of its own [map §11.6] | HEALTH carries each output's shown and observed frame counts; the supervisor (wp3-installer) stops an engine whose own heartbeat's count stops |
 | `LATENCY MEASURE` flashes white and times a camera | `LATENCY STEP` measures glass-to-glass with each stage's share |
 | An unhandled exception is journalled; no dump is configured [map §3.4] | the journal is flushed with the build, the process ends, WER keeps a full dump (wp3-installer configures it) |
 
@@ -121,11 +121,12 @@ before `late` is judged.
 ## 4. The heartbeat
 
 `HealthOutput`'s `ShownFrames` (the ledger's shown-frame count: from display statistics where there are any, from swap returns on
-GL) and `ObservedFrames` (the observer's decoded count) are reserved by the spine with −1 meaning unknown, so the supervisor (W1)
-reads a field that exists before this package fills it; HEALTH's `gpu` record (also the spine's: the device epoch, the phase —
+GL) and `ObservedFrames` (the observer's decoded count) are reserved by the spine with −1 meaning unknown, so a reader
+finds the field before this package fills it; HEALTH's `gpu` record (also the spine's: the device epoch, the phase —
 `starting`, `running`, `rebuilding` — and since when) says when no frames are expected. This package fills both counts. HEALTH,
-`/health` and the fleet carry them. The supervisor (wp3-installer) reads them over loopback every 500 ms and, as a second path, the
-observer's status file; its rule, inactive while a count is −1, is in `installer.md` §5.
+`/health` and the fleet carry them. The supervisor (wp3-installer) does not read them: its rule, in `installer.md` §5, runs on the
+record the render thread writes into the section made for each start, which no door, port or thread pool stands in front of. That
+record's count is the renderer's own, one sum over the windows, from the pictures their queues took; these are each output's.
 
 ## 5. `LATENCY STEP`
 

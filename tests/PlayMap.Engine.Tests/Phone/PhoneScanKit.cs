@@ -94,7 +94,14 @@ internal sealed class GlassDisplay : IScanDisplay
         return Task.FromResult(MonoClock.Instance.NowNs);
     }
 
-    public void Release() => Interlocked.Increment(ref _released);
+    /// <summary>Called as the scan lets the outputs go (its camera's last wait is over by then), on the scan's thread.</summary>
+    public Action? Releasing { get; set; }
+
+    public void Release()
+    {
+        Releasing?.Invoke();
+        Interlocked.Increment(ref _released);
+    }
 }
 
 /// <summary>
@@ -250,8 +257,10 @@ internal sealed class FakePhone : IAsyncDisposable
         await SendAsync(new { t = "ping", t1 = PageMs });
         var pong = await ReceiveAsync() ?? throw new InvalidOperationException("no pong");
         await SendAsync(new { t = "ping", t1 = PageMs, prev = Exact(pong) });
-        _loop = Task.Run(LoopAsync, _stop.Token);
-        _pinger = Task.Run(PingAsync, _stop.Token);
+        // Each body runs whenever the pool starts it and ends itself on the stop: a task cancelled before it ran would throw at the
+        // end's await instead.
+        _loop = Task.Run(LoopAsync, CancellationToken.None);
+        _pinger = Task.Run(PingAsync, CancellationToken.None);
     }
 
     private object? _prev;
@@ -688,11 +697,19 @@ internal sealed class PhoneScanRig : IAsyncDisposable
         return phone;
     }
 
-    /// <summary>Waits for the scan to end (a published fact), then answers its view.</summary>
-    public async Task<ScanView> EndedAsync(int timeoutMs = 120_000)
+    /// <summary>Waits for the scan to end (a published fact), then answers its view. A task of <paramref name="people"/> (a simulated
+    /// person acting on the scan's cues) that faults ends the wait at once and throws what that person threw, never a wait the scan
+    /// cannot end without them; a scan not ended within the bound fails with its view's state, stage and message.</summary>
+    public async Task<ScanView> EndedAsync(int timeoutMs = 120_000, IEnumerable<Task>? people = null)
     {
-        Assert.True(await OpsRig.Eventually(() => Runner.View is { IsRunning: false }, timeoutMs), "the scan never ended");
-        return Runner.View!;
+        Task? Fault() => people?.FirstOrDefault(p => p.IsFaulted);
+        var ended = await OpsRig.Eventually(() => Runner.View is { IsRunning: false } || Fault() is not null, timeoutMs);
+        if (Fault() is { } fault)
+            await fault;
+        var view = Runner.View;
+        Assert.True(ended, view is null ? "the scan never ended: no scan was published"
+            : $"the scan never ended: {view.State} at {view.Stage}, \"{view.Message}\"");
+        return view!;
     }
 
     /// <summary>Leaves the rig's folder after it is disposed (a test reads the journal file, then calls <see cref="DeleteFolder"/>).</summary>

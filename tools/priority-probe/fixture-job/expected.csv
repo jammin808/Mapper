@@ -1,0 +1,7 @@
+folder,column,value,why
+leg-01-node-high,samples_in_window,2,the job's one sampler file at the root is cut to the leg by time: the samples kept over its window
+leg-01-node-high,samples_refused_in_window,1,a refused sample of the leg's own window is still counted
+leg-01-node-high,samples_refused_in_leg,2,a refused sample before the leg began and one in the next leg are not this leg's
+leg-01-node-high,node_processors_by_sampler,3.00 (pid 5000; 1 of 2 samples kept; over 0.1 s of the window),the node's processors by its pid from the job's one file
+leg-01-node-high,node_groups,mesa (unnamed) 1.20 (base 13; current 13 to 15); hap workers 0.40 (base 8; current 8); unnamed (ucrtbase.dll) 0.20 (base 13; current 14); render 0.10,a group's threads' priorities at both bounds are said where read and not where not; an unnamed thread is grouped by the module it started in
+leg-02-node-high-load,outcome,(no window: the burner burned outside the victim's window; late burner: the burner burned only 0.100 s after the victim's window had ended),a late burner is the leg's named outcome

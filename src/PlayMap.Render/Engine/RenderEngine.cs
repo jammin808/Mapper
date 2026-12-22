@@ -313,6 +313,15 @@ public sealed class RenderEngine : IDisposable
     public PresentSnapshot? Present(string outputId) =>
         _outputs.TryGetValue(outputId, out var st) ? st.Clock.Snapshot(MonoClock.Instance.NowNs) : null;
 
+    /// <summary>Pictures the windows' displays have taken in all, over every window this renderer has presented through: it only grows (a
+    /// counter reset, a window that opens or closes never takes it back) and stands still when no display takes a picture. A present the
+    /// queue could not take, or the platform dropped, is not one.</summary>
+    public long ShownFrames { get; private set; }
+
+    /// <summary>The windows the last frame presented through whose pictures could be seen: one the platform says is covered or hidden is not
+    /// among them, since it takes none.</summary>
+    public int ShowingWindows { get; private set; }
+
     /// <summary>The time the last frame spent in present calls, ms (the pacing presenter's wait for the vblank included).</summary>
     public double LastPresentMs { get; private set; }
 
@@ -460,6 +469,7 @@ public sealed class RenderEngine : IDisposable
     private void PresentFrame(System.Collections.Immutable.ImmutableArray<Output> outputs)
     {
         var presentStart = MonoClock.Instance.NowNs;
+        var showing = 0;
         foreach (var id in _paceOrder)
         {
             if (!_outputs.TryGetValue(id, out var st) || st.Window is null || !st.Recorded)
@@ -467,9 +477,15 @@ public sealed class RenderEngine : IDisposable
             st.Recorded = false;
             var presented = st.Window.Present();
             if (presented.Queued)
+            {
                 st.Pacer.OnPresented(presented.ReturnedNs);
+                ShownFrames++;
+            }
+            if (presented.Problem != PresentProblem.Occluded)
+                showing++;
             st.Clock.OnPresented(in presented);
         }
+        ShowingWindows = showing;
         foreach (var id in _paceOrder)
             if (_outputs.TryGetValue(id, out var st) && st.Window is not null)
                 st.Window.Observe(st.Clock);

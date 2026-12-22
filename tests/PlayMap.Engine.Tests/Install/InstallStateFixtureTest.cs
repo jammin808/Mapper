@@ -166,10 +166,10 @@ public sealed class InstallStateFixtureTest
         var off = InstallPreflight.Rows(Supervised with { AutoLogon = false, AutoLogonUser = "" }, "n1", true, EditionFamily.Pro).Single(r => r.Id == "install:autologon");
         Assert.Equal((Light.Amber, "off"), (off.Light, off.Value));
 
-        var waiting = InstallPreflight.Rows(Supervised with { Supervisor = Running with { FreezeRule = "the engine reports no shown frames: the freeze rule waits for them" } },
+        var waiting = InstallPreflight.Rows(Supervised with { Supervisor = Running with { FreezeRule = "the engine writes no heartbeat: the freeze rule waits for it" } },
             "n1", true, EditionFamily.Pro).Single(r => r.Id == "install:supervisor");
         Assert.Equal((Light.Grey, "i"), (waiting.Light, waiting.Value));
-        Assert.EndsWith("the freeze rule waits for them", waiting.Note, StringComparison.Ordinal);
+        Assert.EndsWith("the freeze rule waits for it", waiting.Note, StringComparison.Ordinal);
         // A node with no open output, whose GPU phase is not reported: the rule waits for the phase, said as information too.
         var phase = InstallPreflight.Rows(Supervised with { Supervisor = Running with { FreezeRule = "the engine reports no GPU phase: the freeze rule waits for it" } },
             "n1", true, EditionFamily.Pro).Single(r => r.Id == "install:supervisor");

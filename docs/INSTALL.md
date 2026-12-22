@@ -116,13 +116,19 @@ status as it starts — or once that write has failed (a full disk, a locked fil
 never left suspended by a write that could not be made, restarts it after an exit with backoff (1 s doubling to 30 s), stops trying after five restarts in ten minutes
 and says so, and
 stops an engine whose open outputs' shown frames have stood still for the stale time (3 s, or four of the rebuild's first good
-frames) while HEALTH says the GPU runs — never while the engine reports no shown frames, never during a start or a device rebuild
-within its budget (30 s while the first good frame is unmeasured on a real node), never for a slow HEALTH while frames move. No
-engine reports shown frames yet (HEALTH's `shownFrames` is −1 on every node until wp3-stability fills it, and no engine reports
-the GPU's phase), so on every node the rule waits — the status's `freezeRule` and preflight's `install:supervisor` row, a grey
-information row, say "the engine reports no shown frames: the freeze rule waits for them", or, on a node with no open output,
-"the engine reports no GPU phase: the freeze rule waits for it" — and the supervisor restarts the engine after an exit alone. Its
-status
+frames) while its heartbeat says the GPU runs, or whose heartbeat has stood still for 10 s — never while every output is closed or
+covered, never during a start or a device rebuild within its budget (30 s while the first good frame is unmeasured on a real node).
+The heartbeat is one small record in memory the supervisor makes for each start: the engine's render thread writes it at the end of
+every frame, and the supervisor reads it each half second. Nothing is asked of the engine, so a slow HEALTH, a busy thread pool or a
+node bound to a LAN address alone cannot look like a frozen one. Each step also reads how late it ran, on the supervisor's own clock:
+one more than 500 ms late is the supervisor held (a machine too busy to run it), decides nothing, and its time counts toward no stop,
+however long the hold and however the holds add up. The cost: on a machine kept so busy that the supervisor is held at every step, a
+truly frozen engine is caught only once the supervisor has run on time. Two things it does not catch: an engine that hangs before its
+first frame, and one frozen output beside another that still moves. While there is no heartbeat to read — the engine is starting, or
+the section could not be made or opened, which `supervisor.log` or the engine's log says why — the status's `freezeRule` and
+preflight's `install:supervisor` row, a grey information row, say "the engine writes no heartbeat: the freeze rule waits for it" (or,
+once the render loop has ended, "the engine reports no GPU phase: the freeze rule waits for it"), and the supervisor restarts the
+engine after an exit alone. Its status
 (`%ProgramData%\PlayMap\supervisor\status.json`) is in STATE's `machine.install`, and preflight's `install` section reads it too
 (`PREFLIGHT QUICK` on the node: the install or a folder run, the supervisor's state, auto-logon, the show machine's policies and
 the unsigned build). Stopping the service leaves the engine running; the next supervisor adopts it.

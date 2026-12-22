@@ -7,7 +7,7 @@ namespace PlayMap.Engine.Install;
 
 /// <summary>Preflight's <c>install</c> section (docs/round3/PLAN.md §3.5): the install itself (a folder run is amber on a show node — one
 /// whose project drives an enabled output — and grey elsewhere), the supervisor's state (red once it stopped trying, with the line that
-/// resumes it in words; the freeze rule waiting for shown frames or the GPU's phase said as information), auto-logon on a supervised
+/// resumes it in words; the freeze rule waiting for the engine's heartbeat or the GPU's phase said as information), auto-logon on a supervised
 /// node and for whom, the show machine's policies (an information row: this build writes none; the edition is the machine platform's,
 /// and whether a policy holds updates back is the machine section's <c>updates</c> row, which this row names and never restates), and
 /// the build unsigned (an information row). Information rows are grey with the value "i". Read from published facts only.</summary>
@@ -71,12 +71,12 @@ public sealed class InstallPreflight(Func<EngineCore, InstallFacts>? facts = nul
         _ => "this build writes no Windows Update policy: machine preflight's updates row says whether one holds updates back on this node (docs/INSTALL.md)",
     };
 
-    /// <summary>Whether the freeze rule waits for a fact the engine does not report yet — its open outputs' shown frames, or, on a
-    /// node with no open output, its GPU's phase — rather than watching: said as information.</summary>
+    /// <summary>Whether the freeze rule waits for the engine — for its heartbeat (an engine that draws nothing writes none),
+    /// or for its GPU's phase once its render loop has ended — rather than watching: said as information.</summary>
     public static bool FreezeRuleWaits(string freezeRule)
     {
         ArgumentNullException.ThrowIfNull(freezeRule);
-        return freezeRule.StartsWith("the engine reports no shown frames", StringComparison.Ordinal)
+        return freezeRule.StartsWith("the engine writes no heartbeat", StringComparison.Ordinal)
             || freezeRule.StartsWith("the engine reports no GPU phase", StringComparison.Ordinal);
     }
 

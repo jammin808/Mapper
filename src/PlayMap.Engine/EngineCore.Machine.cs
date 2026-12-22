@@ -56,6 +56,8 @@ public sealed partial class EngineCore
         var claimWords = platform.Name == "none" ? platform.Words
             : refused.Count == 0 ? string.Create(CultureInfo.InvariantCulture, $"{claims.Length} claims, every one applied")
             : string.Create(CultureInfo.InvariantCulture, $"{claims.Length} claims, {refused.Count} refused ({string.Join("; ", refused.Select(c => $"{c.What}: {c.Words}"))})");
+        if (claims.FirstOrDefault(c => c is { What: "process.priority", Applied: true }) is { Words.Length: > 0 } noted)
+            claimWords += "; " + noted.Words;
         var lockWords = !locked ? "no driver set is locked" : drift.IsEmpty ? "the drivers are the locked set" : string.Join("; ", drift.Select(d => d.Words));
         var words = $"{identity.Build.Display} · {os}; {claimWords}; {lockWords}";
         return CommandReply.Success(JsonOut(w =>
@@ -87,7 +89,8 @@ public sealed partial class EngineCore
         var realtime = args[1].Trim().Equals("REALTIME", StringComparison.OrdinalIgnoreCase);
         var privileged = realtime && (platform.Capabilities().Find(MachineCapabilities.RealtimePrivilege)?.Supported ?? false);
         var saved = node.Saved;
-        if (!PlatformPolicy.TrySet(saved, args[0], args[1], privileged, out var next, out var refusal))
+        var software = Recorded?.SoftwareRenderer is { Length: > 0 };
+        if (!PlatformPolicy.TrySet(saved, args[0], args[1], privileged, out var next, out var refusal, software))
             return CommandReply.Fail(refusal);
         try
         {
@@ -98,7 +101,8 @@ public sealed partial class EngineCore
             return CommandReply.Fail("the node's settings could not be written: " + ex.Message);
         }
         var word = row!.Word;
-        var was = PlatformPolicy.ValueOf(saved, word);
+        // What the node claimed under: on software the default PROCESS HIGH was claimed as normal.
+        var was = PlatformPolicy.ValueOf(PlatformPolicy.ForRenderer(saved, software), word);
         var asked = PlatformPolicy.ValueOf(next, word);
         Claim? claim = null;
         string applies, words;
@@ -109,7 +113,7 @@ public sealed partial class EngineCore
             claim = claims.FirstOrDefault(c => c.What == what) is { What: not null } made ? made : null;
             applies = "now";
             words = platform.Name == "none" ? $"{row.Label} {asked} is kept; nothing is claimed on this node: {platform.Words}"
-                : claim is { Applied: true } c ? $"{row.Label} is {asked} now (Windows reads back {c.ReadBack})"
+                : claim is { Applied: true } c ? $"{row.Label} is {asked} now (Windows reads back {c.ReadBack})" + (c.Words.Length > 0 ? "; " + c.Words : "")
                 : $"{row.Label} {asked} is kept, and Windows refused it now: {claim?.Words ?? "no answer"}";
         }
         else if (word == "AWAKE")

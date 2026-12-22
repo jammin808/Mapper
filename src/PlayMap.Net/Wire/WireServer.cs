@@ -7,6 +7,7 @@ using PlayMap.Core.Bus;
 using PlayMap.Core.Time;
 using PlayMap.Core.Wire;
 using PlayMap.Net.Commands;
+using PlayMap.Net.Http;
 
 namespace PlayMap.Net.Wire;
 
@@ -31,12 +32,17 @@ public sealed record WireServerOptions
     /// <summary>Plain <c>AUTH &lt;token&gt;</c> is taken from this machine (off in tests that play a remote from loopback).</summary>
     public bool PlainAuthOnLoopback { get; init; } = true;
 
+    /// <summary>Told when a TCP connection that plain AUTH is not taken from sends the node's own token in it: the AUTH is refused, and
+    /// reported, since the token crossed the network in clear; null = not reported.</summary>
+    public Action<ClearSighting>? SeenInClear { get; init; }
+
     /// <summary>The port to listen on; null = <see cref="NodeSettings.WirePort"/>, 0 = any free port.</summary>
     public int? Port { get; init; }
 }
 
 /// <summary>PlayMap's line wire (TCP, Patterns' grammar, docs/WIRE.md): a NONCE for a peer that has something to
-/// prove, HELLO makes a STATE listener, AUTH-PROOF pairs, PING exchanges clocks, queries are open and mutating verbs
+/// prove, HELLO owes a STATE greeting that a paired session hears once its handshake is over (WireSession says when) and
+/// that makes it a STATE listener, AUTH-PROOF pairs, PING exchanges clocks, queries are open and mutating verbs
 /// need pairing, fact lines and a peer's own OK/ERR lines are never answered, a fault is that line's. Each
 /// connection has one writer (ordered replies, latest-wins pushes). The listener honours the bind address and stays
 /// closed when it cannot (fail closed).</summary>

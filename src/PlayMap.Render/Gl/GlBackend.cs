@@ -27,9 +27,6 @@ namespace PlayMap.Render.Gl;
 /// warm-up are made at the frames' starts (<see cref="BeginFrame"/>): a GL context is its thread's.</summary>
 public sealed class GlBackend : IGpuDevice, IProgramLane
 {
-    private static readonly string[] SoftwareRenderers =
-        ["llvmpipe", "softpipe", "swrast", "SwiftShader", "lavapipe", "Microsoft Basic Render", "WARP"];
-
     private sealed class Make(string name, string vertex, string fragment, CancellationToken ct)
     {
         public string Name { get; } = name;
@@ -81,8 +78,7 @@ public sealed class GlBackend : IGpuDevice, IProgramLane
         _timers = new GlTimers(device);
         _importer = new GlTextureImporter(device);
         Adapter = new GpuAdapterInfo(0, VendorOf(device.Vendor + " " + device.Renderer), device.Renderer, device.Version,
-            ApiWords(device),
-            SoftwareRenderers.Any(r => device.Renderer.Contains(r, StringComparison.OrdinalIgnoreCase)));
+            ApiWords(device), GpuAdapterInfo.IsSoftwareName(device.Renderer));
         Features = FeaturesOf(device, _timers.Mode);
     }
 

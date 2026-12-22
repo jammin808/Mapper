@@ -4,6 +4,7 @@
     <TargetFramework>$(PlayMapTfm)</TargetFramework>
     <IsPackable>false</IsPackable>
     <RootNamespace>PlayMap.Platform.Windows.Tests</RootNamespace>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
 
   <ItemGroup>
@@ -27,6 +28,18 @@
   <ItemGroup>
     <Compile Include="..\Shared\Allocations.cs" Link="Shared\Allocations.cs" />
     <Compile Include="..\Shared\LockWaitProbe.cs" Link="Shared\LockWaitProbe.cs" />
+  </ItemGroup>
+
+  <!-- The scheduling probe: a row every 50 ms of this host's wake overshoot and pool dispatch latency, only where CI sets
+       PLAYMAP_SCHEDULING_PROBE=1. -->
+  <ItemGroup>
+    <Compile Include="..\Shared\SchedulingProbe.cs" Link="Shared\SchedulingProbe.cs" />
+  </ItemGroup>
+
+  <!-- What a claiming test puts back on this suite's test host, shared with the Engine suite's preflight test; its marshalling is
+       generated, which takes unsafe code. -->
+  <ItemGroup>
+    <Compile Include="..\Shared\HostProcessState.cs" Link="Shared\HostProcessState.cs" />
   </ItemGroup>
 
 </Project>

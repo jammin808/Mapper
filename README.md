@@ -180,8 +180,8 @@ hardware yet (`docs/ROADMAP.md`, round 3). The desk's part of the first wave is 
 that stays (above), proven headless on both CI jobs and not yet tried by operators in a dark room (L19 is not run). So is the
 installer: a per-machine installer built with Inno Setup, unsigned and named `-unsigned` with its `SHA256SUMS`, whose licence page
 carries a section for PlayMap's own terms (none named yet) and Microsoft's licence for `D3D12Core.dll` verbatim, a quiet install
-laying nothing down without `/ACCEPTTERMS=yes`; the supervising service, which starts the engine, restarts it after an exit and
-stops it on its stop event; every machine-level action done by the supervisor's own commands; an install, upgrade or uninstall
+laying nothing down without `/ACCEPTTERMS=yes`; the supervising service, which starts the engine, restarts it after an exit,
+stops it on its stop event and stops a frozen one by its heartbeat; every machine-level action done by the supervisor's own commands; an install, upgrade or uninstall
 refused while the node answers armed or while a live engine does not answer; and STATE's `machine.install` with preflight's
 `install` section — proven elevated on the Windows runner and on no clean machine (L11, L18, L21 and L23's install part are not
 run; `docs/INSTALL.md`).
@@ -200,7 +200,7 @@ run; `docs/INSTALL.md`).
 | `PlayMap.Assistant` | Plain words → PlayMap verbs, with a hosted or a local model. High-risk verbs always wait for a person on the node's own proposal list. |
 | `PlayMap.Render.D3D12` | The Direct3D 12 backend (`docs/round3/design/d3d12.md`), Windows only, on TerraFX's raw bindings: one folder for each part — the device, queues, memory, descriptors, commands, pipelines, shaders, the exporter, the platform, the flip presenters, video, user effects, bindless records, the present barrier and the rebuild path — each a placeholder but the shaders folder, which holds the HLSL library: PlayMap's 40 programs in HLSL with the render hardware interface's conventions, each program's header written by the build from Core's program table, embedded with, on Windows, the DXIL DXC's executable compiles at build time (`docs/round3/design/shaders.md`). Nothing renders through it yet, and neither the engine nor the desk references it; it never references `PlayMap.Render`, so the two backends meet only in Core's contracts |
 | `PlayMap.Platform.Windows` | What a show node claims from Windows (`docs/PLATFORM.md`), Windows only, an edge of Core alone: the process's claims and each thread's by its role (priority, HighQoS with its timer requests honoured, MMCSS, CPU sets; the policy's EcoQoS for background pools, which no node thread claims yet), each read back; the high-resolution deadline timer; keep-awake as a power request; the node's identity (the edition and its support tier, every GPU by LUID with its driver and vendor tier) and capabilities; and the machine's facts for preflight, through Win32 calls and its own DXGI and NVAPI declarations. The engine composes it on Windows, and elsewhere Core's null machine platform, which claims nothing and says so |
-| `PlayMap.Supervisor` | The supervising service's exe (`docs/INSTALL.md`, `docs/round3/design/installer.md`), on Core: as the `PlayMapSupervisor` service (LocalSystem) it starts `PlayMap.exe engine --supervised` in the show user's console session, never session 0, restarts it after an exit with backoff (1 s doubling to 30 s) and stops trying after five restarts in ten minutes, its freeze rule waiting for HEALTH's shown frames, which no engine reports yet; every stop sets the engine's stop event (made for each start under a name drawn for it, `Global\PlayMap-Engine-Stop-` and 32 random hex digits, and named on the engine's command line), on which the engine stops as any asked stop does, and terminates it 5 s later only if it still runs; its commands — `run`, `status`, `stop`, `resume`, `preinstall-check`, `install`, `uninstall`, `upgrade-stop`, `grant`, `revoke`, `rights`, `version-check`, `previous-build`, `session-probe` — are the installer's armed check and every machine-level action of the install (`docs/INSTALL.md`'s table) |
+| `PlayMap.Supervisor` | The supervising service's exe (`docs/INSTALL.md`, `docs/round3/design/installer.md`), on Core: as the `PlayMapSupervisor` service (LocalSystem) it starts `PlayMap.exe engine --supervised` in the show user's console session, never session 0, restarts it after an exit with backoff (1 s doubling to 30 s) and stops trying after five restarts in ten minutes, and stops an engine whose open outputs take no picture for 3 s, or whose render thread draws nothing for 10 s, by the heartbeat that thread writes each frame; every stop sets the engine's stop event (made for each start under a name drawn for it, `Global\PlayMap-Engine-Stop-` and 32 random hex digits, and named on the engine's command line), on which the engine stops as any asked stop does, and terminates it 5 s later only if it still runs; its commands — `run`, `status`, `stop`, `resume`, `preinstall-check`, `install`, `uninstall`, `upgrade-stop`, `grant`, `revoke`, `rights`, `version-check`, `previous-build`, `session-probe` — are the installer's armed check and every machine-level action of the install (`docs/INSTALL.md`'s table) |
 | `PlayMap.App` | The desk (Avalonia 12): starts and watches this machine's engine — on a supervised machine (`Supervised` under `HKLM\SOFTWARE\PlayMap`) it starts none and attaches to the engine the supervisor keeps — or attaches to a node on the network; three workspaces, a show strip, four drawers, a generic card for every package's STATE (the packages' card descriptors built in), right-click menus on everything with entries built from the node's own answers; edits only through the verbs every peer uses, each control asking the node's doors before the press (pairing, the fleet's, the Core show policy, the locks) and greying with the node's own words; its own preferences (Simple or Pro, the look, each unfinished quad) in the user's desk.json, never in the show |
 
 ## Talking to Patterns and Stagewatch
@@ -299,10 +299,24 @@ retail hash. Then:
 - **Linux** fetches, before its restore, FFmpeg 9.0.2's LGPL shared libraries (FFmpeg-Builds' `lgpl-shared`, the build the
   installer carries), which every decode test loads, with its GPL command-line build on the path only to encode test media, and DXC
   v1.9.2609's Linux release, each held to its SHA-256; of the release it keeps `libdxcompiler.so` alone, held to the worker's pin and cached by it, in the folder it names in
-  `PLAYMAP_DXC_DIR` for the build and the suites. It runs the Render suite again on ES 3.00, and the Companion module's tests.
+  `PLAYMAP_DXC_DIR` for the build and the suites. It runs the Render suite again on ES 3.00, and the Companion module's tests. Last,
+  it builds the priority probe (`tools/priority-probe`, below) from its copy outside the checkout, as the dispatched `prioritycost`
+  job builds it, and runs its reader over the hand-made legs in `tools/priority-probe/fixture` (a stall that straddles the window's
+  start, a frozen tick, a pool item still pending at the window's end, one queued in the burning lead and still pending at the
+  window's start, one that never ran, a lower bound shorter than a completed wait, a burning lead, a second run of one kind, a
+  warm-up kept out of its kind's row, a buy leg read as the busy side's own deadline, a whole-core-free leg pinned and one not, the
+  every-process sampler's rows with a stretch no sample covers, the pinned one-free leg, a node leg's own rows (its class, its
+  stamps, its threads by group, STATE's figures), a sample summing past the machine refused and an instance renamed between
+  samples joined by its pid, the build servers and the quiet start read before the legs), each
+  figure the fixture's `expected.csv` names held to its value and each line its `expected-summary.tsv` names looked for in the
+  summary's tables (`tools/priority-probe/selfcheck.sh <folder outside the checkout>` does the same on any bench, in a fresh folder it
+  makes inside the one given and removes at its end): a change under `src/` to what the probe references, or a reader that
+  regresses, fails the step with the words of what it no longer counts.
 - **Windows** fetches, before its build, the same FFmpeg 9.0.2 LGPL shared libraries (its GPL command-line build on the path only
   to encode test media) and Mesa's llvmpipe at their pinned hashes, and SPIRV-Tools' library at its pinned hash for the shader worker (`PLAYMAP_SPIRV_TOOLS_DIR`); its restore downloads Microsoft.Direct3D.DXC
-  1.9.2609.5 from NuGet, whose `dxcompiler.dll` alone the engine's build copies beside the engine. It runs the Direct3D 12 tests
+  1.9.2609.5 from NuGet, whose `dxcompiler.dll` alone the engine's build copies beside the engine. The Media suite's native test
+  doubles (the fake NDI runtime, libvmx) are built with Visual Studio's own clang, found as the installer job finds the one that
+  builds the shipped libvmx (`tools/ci-clang.ps1`, below). It runs the Direct3D 12 tests
   (`Backend=D3D12`) as a leg of their own, on WARP and the Agility SDK, both from NuGet at pinned versions and hashes
   (`tools/ci-d3d12.ps1`), and lists their results apart in the job's summary. It asks the runner what it gives (`bench/r3-probe`:
   the Agility runtime in a .NET apphost, MMCSS, the throttling read-back, the GPU scheduling class, HDR10, the session calls) and
@@ -315,9 +329,18 @@ retail hash. Then:
   publishes the portable exe, which `DxcNativesTests` read again before it is named with its version and `-unsigned` (Versions,
   below); the folder carries its notices (`installer/notices.ps1`) and its `SHA256SUMS` and no file of the Agility SDK,
   `LicenceTests` hold it to DXC's compiler alone and to notices naming every package and native library it carries (their results
-  uploaded on their own, pass or fail), and it is uploaded.
+  uploaded on their own, pass or fail), and it is uploaded. The job ends at 60 minutes (its whole run is under 25), and each test
+  project's `dotnet test`, in the suites and in the Direct3D 12 leg, runs under a deadline of its own (`tools/ci-tests.ps1`: three
+  times its longest normal run, never under 10 minutes, so the blame collector's 5-minute hang timeout and its dump come first;
+  30 minutes for Engine): one still running then has its process tree printed (process and parent ids, names, start times; never a
+  command line, which can carry a phone's join ticket), stopped and failed as `<name>(deadline)`, and the next project runs. Each
+  project's start and end are in the log.
 - **The installer job** (`windows-2025`, elevated) publishes the exe with ReadyToRun and the supervisor, fetches the same pinned LGPL
-  FFmpeg, the Agility SDK's runtime and SPIRV-Tools, builds libvmx from its vendored source with its upstream Windows command, and
+  FFmpeg, the Agility SDK's runtime and SPIRV-Tools, builds libvmx from its vendored source with its upstream Windows command and
+  Visual Studio's own clang++ (`tools/ci-clang.ps1`, which both Windows jobs use: the clang of the newest Visual Studio with the
+  C++ Clang component, `Microsoft.VisualStudio.Component.VC.Llvm.Clang`, the one that Visual Studio's standard library accepts, never
+  an LLVM on the PATH; a runner without it fails with words naming the component and the image; the clang's version, Visual
+  Studio's and the MSVC toolset it compiles against are written as one line to the job's summary), and
   builds this build's installer and the one numbered before it with
   Inno Setup 7.1.0 (pinned by its hash, the release's digest and its publisher's signature checked). It checks the release order
   (`PlayMap.Supervisor.exe version-check`), runs `InstallerTests`, `UnsignedArtifactTests` and `LicenceTests` on the installer and its
@@ -327,6 +350,230 @@ retail hash. Then:
   `SHA256SUMS` and `SHA256SUMS.payload`. It is a hard gate for every merge (`docs/round3/PLAN.md` §5.4 item 5).
 - **A dispatched run** with the `d3d12` input runs only the Windows job's Direct3D 12 leg, narrowed by that test filter. It
   uploads the leg's results, diff images, info-queue log and DRED output, and gives the leg's minutes in the summary.
+- **A dispatched run** with the `hangproof` input runs only the hang guard's proof, a job of its own on `windows-2025` in place of
+  every other (given with `d3d12`, it refuses): `tools/hang-probe`'s one test, which waits on an event nobody sets and is in no
+  solution and no suite (its project file is kept as `PlayMap.HangProbe.csproj.in`, which no `*.csproj` search of the tree meets;
+  the step builds a copy of it outside the checkout), under the blame collector (a 1-minute hang timeout, a mini dump), once with `VSTEST_DUMP_FORCENETDUMP=1` as
+  the Windows job sets it and once without, each under a 6-minute deadline. For each leg it says whether blame ended the host and
+  when, the hang dumps written and their sizes, and whether the pinned dotnet-dump reads the test's managed stack from each; it
+  fails when a host outlived blame. Its run (CI run 481) ended the host at 60 s with and without
+  `VSTEST_DUMP_FORCENETDUMP=1` (`dotnet test` back at 63 s, a 4.2 MB dump whose stack names the test), so the Windows job keeps it.
+- **A dispatched run** with the `nodehostab` input runs only the node host measurement, a job of its own on `windows-2025` in place of
+  every other (given with `d3d12` or `hangproof`, it refuses), 30 minutes at most. It prepares what the Windows job's Test step has
+  for that test (the same SDK, FFmpeg and Mesa steps, `GALLIUM_DRIVER=llvmpipe`, the Engine tests' Release build, Mesa beside their
+  host and `dotnet.exe`) and leaves out what does not reach it (the Agility SDK and WARP, SPIRV-Tools and the `DXC_DXIL_DLL_PATH`
+  guard, since the shader worker starts only with a project's first effect source and the test's project has none, the native test
+  doubles' compiler and the whole-solution build), then `tools/ci-tests.ps1 -NodeHostAB` runs `NodeHostTests`' PING test alone three times with the scheduling
+  probe and the machine sampler, each leg's files apart under `tests/TestResults/nodehostab/leg-<A|B|C>` and uploaded as
+  `nodehostab`: A with the child drawing the default project's 1920 × 1080 60 Hz output at process class HIGH (its home's), B the same with
+  the child's home saved at process class `normal`, C as the suite runs it (the output not enabled); in every leg the test holds the
+  child 5 s after it is seen up, before its PING. The legs are chosen by `PLAYMAP_NODEHOST_HOLD_MS`, `PLAYMAP_NODEHOST_PROCESS`
+  (`high` or `normal`) and `PLAYMAP_NODEHOST_OUTPUT` (`on`: the default project as it is, its output drawn; `off`: its output not
+  enabled), which only this job sets: unset, the test is the suite's own (no hold, the home's defaults, the output not enabled), and
+  any other value fails the test with words. Before its legs, and before the suites in the Windows job, the step prints its own
+  pwsh's and its parent's priority class and base (a reading; a failed read is a warning). The summary gives per leg the child's
+  priority class, its renderer, whether STATE's first output was enabled (the leg's project), the processors it used over the hold
+  (its processor time's rise over the hold's length: near 4 is all four), the probe's largest gap and largest beat gap inside the
+  hold and over the whole window from the child's own up stamp to the kill, how long after it was up the test saw it, the sampler's
+  longest sample, and the test host's own class as it started the child and before the kill. These are readings, never a pass mark:
+  A against C is what the drawn output demands; A against B is who loses at each class, never how much the child burns (run 490: 3.98
+  and 3.80 processors); a stall needs the test host below the child's class as well. The job fails only when a leg's test failed for
+  another reason than a wait running out, ran past its deadline, wrote no files, or ran on another project than its leg's (the test
+  asserts it from STATE in every run: the first output enabled in A and B, none enabled in C and in the suite)
+  (`docs/round2/CARRYOVER.md`, fix-ci-nodehost-measure and fix-ci-nodehost-mend).
+- **A dispatched run** with the `prioritycost` input runs only the priority cost's measurement, a job of its own on `windows-2025`
+  in place of every other (given with `d3d12`, `hangproof` or `nodehostab`, it refuses), 50 minutes at most and about 28 in a
+  normal run: what a process saturating the processors costs a Normal-class process doing real work, with the saturating process
+  at HIGH and at NORMAL, what a deadline loop claiming HIGH keeps beside a competing NORMAL load, and what PlayMap's own node at
+  work costs it and keeps beside such a load (the owner's answer 4 of 2026-11-18, "No change; measure first", and the dispatches
+  the answers after runs 498 and 502 allow; nothing in the product changes).
+  `tools/ci-tests.ps1 -PriorityCost` builds `tools/priority-probe` from a copy outside the checkout (its project file is kept as
+  `PlayMap.PriorityProbe.csproj.in`, in no solution and no suite, and the copy references this checkout's `PlayMap.Core` and
+  `PlayMap.Platform.Windows` through `-p:PlayMapCheckout=`; the Linux job builds the same copy on every push, above) with no build
+  server to outlive it (`-nodeReuse:false`, `-p:UseSharedCompilation=false`, and `DOTNET_CLI_USE_MSBUILD_SERVER=0` for the step),
+  then runs `dotnet build-server shutdown` and names every MSBuild, VBCSCompiler and dotnet process alive after the build and after
+  the shutdown, by name and pid, in the log and the summary (none is expected). It then waits for a **quiet start**: the machine's
+  whole processor time (`\Processor(_Total)\% Processor Time`, the machine sampler's own counter) under half a logical processor
+  (50 % over the logical processors) for 5 readings in a row, at most 90 s; each reading, with the three busiest processes then,
+  is kept, and the bound reached is said and never fails the job. It calibrates once the frame's fixed work (about 10 ms of wall
+  time) and reads the runner's scheduler (Win32PrioritySeparation under `HKLM\SYSTEM\CurrentControlSet\Control\PriorityControl`,
+  the timer's resolution as `NtQueryTimerResolution` gives it to the process, minimum, maximum and current, and the processors'
+  layout: logical processors, cores, SMT; each a reading, guarded, never set: nothing calls `NtSetTimerResolution` or
+  `timeBeginPeriod`), then runs the probe's own order of legs (`PlayMap.PriorityProbe order` prints each place, leg and folder;
+  `Legs.Order` in `Program.cs` is the one place it is written), 20 s each after a 3 s lead, each with its
+  files apart under `tests/TestResults/prioritycost/leg-<place>-<name>`, all uploaded as `prioritycost`; the legs are held to a
+  budget of 34 minutes (each 4 at most), and a leg the budget cannot hold is not started and is said. One machine
+  sampler runs over the whole job, up, raised and writing before the calibration and the first leg (run 510's, started inside each
+  leg, was itself held while a HIGH process burned), and the reader cuts its rows to each leg by time. For this job alone the
+  sampler also lists every process each sample (`machine.processes.csv`: name, pid, its processor share in machine percent and in
+  processors, base priority, and priority class where Windows lets it be read, the sampler and its step noted, then the process's
+  processor time as the counter's raw value, the call's time stamp and its share joined by pid across the sampler's own calls;
+  one file at the root, some 20 to 35 MB, at most 512 rows a sample and 48 MB), and claims High by its own hand with its loop at the highest
+  thread priority (run 502's sampler, at the step's Below Normal, wrote no row in 11 of its 24 legs; at High its loop is above
+  every thread of a HIGH process at that process's own priorities, but not above a thread MMCSS has raised into the realtime band
+  for its share, and a node's render and present threads join MMCSS by default; it is also above the Normal victim in every leg,
+  the synthetic ones too, where runs 493, 498 and 502 sampled from below it, so each leg's figures are read beside the sampler's own
+  share before they are set beside those runs'; its own rows give its share of each leg, so its cost is read beside it; whether the system's kernel trace tools, `wpr`, `logman`, `xperf` and `tracelog`,
+  are on the runner is read into `readings.csv` and said, none used); the default jobs' sampler is as it was. In each leg a **victim** stands for a desk
+  or a supervisor: its class set to Normal by its own hand at its start and read back (run 490 recorded the test host and `dotnet
+  test` at Below Normal, base 6, and a victim left at the runner's class would measure the runner; `victim.csv` records the class it
+  was started at), it runs a frame loop on one thread (the fixed work every 16.667 ms, waiting on the timer the product's platform
+  makes, the high-resolution waitable timer), a light thread that only waits 50 ms on the runtime's own wait and wakes (a UI tick),
+  and one pool item queued at each tick once the one before has run; nothing is allocated in its loops. A fourth thread, at the
+  highest thread priority, only stamps the process's processor time and the timer's current resolution at the window's start and
+  end, each with the instant it took them. A **burner** beside it starts busy threads at a new thread's priority, as the Compute
+  pool's threads are, after claiming its class through the product's own platform (`WindowsMachinePlatform.ClaimProcess` with
+  `MachineSettings` whose `Process` is `high` or `normal`, every other setting its default), reads back the class Windows then
+  reports, and stamps its own processor time at the victim's window's start and end. The leg kinds, and what each answers:
+  `baseline` (no burner: the victim alone); `high-n` and `normal-n` (the burner on every logical processor, at HIGH, then NORMAL:
+  what the burner's class costs a desk at Normal with every logical processor busy); `high-n1` and `normal-n1` (on the logical
+  processors less one, unpinned, which is each of the product's Compute pool's and HAP workers' own width, `Compute.cs` 102 and
+  `HapWorkers.cs` 92, both counting `Environment.ProcessorCount`, logical processors: on a machine with SMT the one left free is
+  the sibling of a busy one, never a whole core; nothing in the product caps the pools' sum, so these legs stand for a node whose
+  whole demand stays at the logical processors less one, which the code does not hold it to); `high-core1` and `normal-core1` (a
+  whole core free: the burner's threads pinned one to each logical processor of every core but the last the OS lists, with
+  `SetThreadAffinityMask`, the free core chosen from the topology `GetLogicalProcessorInformationEx` gives; each leg records the
+  logical processors pinned to and left free; on a machine without SMT it says it is the n1 legs' shape and runs; off Windows
+  nothing is pinned, the leg says so and is never counted as pinned; the victim is unpinned; only the burner's busy threads are
+  pinned: its stamping thread and the runtime's own threads are not, and run briefly, so the free core is free of the burn, not of
+  every thread of the burner's process); `buy-high` and `buy-normal` (what
+  HIGH buys: the victim's own loops, its frame, its tick and its pool item, in a process that claims HIGH or NORMAL through the
+  product's own claim as the burner does and records the class it reads back (both carry the claim's other process settings at
+  their defaults, `MachineSettings.Default`: QoS high, GPU priority normal and the rest `ClaimProcess` makes, each in `victim.csv`'s
+  claim words, so the pair differs only in class; a buy leg whose class was not claimed is kept in a row of its own), beside a burner NORMAL on every logical processor;
+  its rows are read exactly as a victim's and labelled as the busy side's own deadline: a synthetic deadline loop beside a
+  synthetic competing load, not the node's render loop and not a real desk); and `high-n-runner` (HIGH on every logical processor
+  beside a victim left at the runner's own class, the runner's condition, not a desk's). The order is `Legs.Order` in
+  `tools/priority-probe/Program.cs`, the one place it is written: a baseline at each end, the first reading the quiet machine; the **warm-up**, the first burned leg, at place 2 after that first
+  baseline, a `high-n1` (the kind run 498's first burned leg froze in), read as every leg is, kept under its own place and label (`leg-02-high-n1-warmup`) and
+  never counted with its kind; then `high-n1` at the first counted burned place, again in the middle and again at the last burned
+  place, each beside a `normal-n1`, so a freeze that follows `high-n1` to its later places points to the class with one logical
+  processor free and one that stays at the job's start does not; between them the new kinds, two of each, alternated; the
+  every-processor pairs after the middle, three of each; the runner's leg once; with `high-n1-pinned` (the burner HIGH, its
+  threads pinned one to each of the logical processors less one, the last left free: beside `high-n1` it differs in the pinning
+  alone, beside the pinned whole-core leg in the free core and the one thread fewer it takes; two of them, alternated) and the four node kinds below (A B C D, then D C B A): 34
+  legs, about 18 minutes. The summary names each place and why it is there. None of the kinds answers what a Windows 11 client with a desk in the foreground does, what a node's
+  load costs when its outputs are drawn by a GPU and its driver and presented to a display, or what the real desk and the real
+  supervisor see.
+  A leg's **window** is the victim's 20 s cut to the time its burner was burning (both stamp the machine's monotonic clock). The
+  burner starts at the victim's ready, 3 s before the window opens, so it has burned for about 2.6 to 2.8 s (run 493) before the
+  window: that **lead** is a table of its own, its slots, frames and missed slots, its longest stretch with no frame finished and its
+  ticks, and it is never in the window's figures. In the window every frame slot is rebuilt from the frames' rows (each frame's due,
+  then due + k periods for each slot its work ran past): a slot is **missed** when the frame before it is still at work at the
+  slot's end (`Victim.cs`, the frame loop), even if that frame started inside it, so frames and missed slots tile the slots one for
+  one, and a stall that began before the window counts for the slots it held inside it. The due rule's figures (a frame and its
+  missed slots counted by the frame's own due, which drops such a stall) stand beside, labelled. The tables give per leg: the frames
+  and missed slots of the window's slots and per thousand, the longest stretch with no frame finished (in the window, and the whole
+  stretch it belongs to), the frames started in the window and their lateness (start minus due) by start and by due, the frame work's
+  wall time over its processor time with the two sums it is made of (on Windows a frame's `work_cpu_ms` is counted in clock ticks,
+  0 or 15.625 ms, so only a window's sum is meaningful); the ticks by their wake (a tick due before the window that woke in it is
+  counted, with its overshoot) and by the due rule, the longest stretch with no tick woke, the ticks at which the item queued before
+  had still not run; the pool items run and queued by their queue time, the dispatch wait of those run, and any still waiting at the
+  window's end, whose wait is a lower bound printed as `>=` and counted as pending, never as a completed wait, and any queued before
+  the window (in the lead) and not yet run at its start, which held the window from its start and so is the window's too, said
+  apart as pending at the window's start with the part of its wait before the window; the burner's and the
+  victim's processors used in the window from their own stamps (and the burner's from its ready to its stop); the timer's resolution
+  at the window's bounds; the burner's logical processors (pinned to and free, or unpinned); **who else ran**: from the
+  every-process rows, the three processes outside the probe's own (and Idle) with the most processor time in the window and in its
+  longest stretch with no frame finished, each with its pid, its highest base priority read and the sampler's note, a sample
+  counting its share times its overlap with the call's own span (its time less its `sample_ms`, to its time), and a stretch no
+  sample covers said so; before the legs, the build servers and the quiet start; and, per leg kind, each repeat's missed slots,
+  longest stretch, worst tick, longest with no tick woke (which says a tick frozen across the window, where the worst tick has no
+  wake to read) and longest pool wait (the larger of the longest completed wait and the largest lower bound, `>=` only when the
+  bound is the larger), with their lowest and highest (nothing is averaged; the warm-up and a whole-core-free leg not pinned each in
+  a row of their own). On Windows a thread's processor time is counted in clock ticks, so a window's processor
+  figure is good to about a tick per thread. The tick waits on the runtime's own wait, so its overshoot hides a delay under the default
+  timer granularity. A leg that is not ok carries its outcome and words beside its name. A sample the machine held spans long, and
+  its share is spread over its span. A leg's rows (`frames.csv`, `ticks.csv`,
+  `pool.csv`, `victim.csv`, `burner.csv`, `leg.csv`, `scheduler.csv`) and the root's (`machine.processes.csv`, `servers.csv`,
+  `quiet.csv`) are read again with `PlayMap.PriorityProbe read --out <folder>` on the copy built as above, and a folder an older
+  probe wrote (runs 493 and 498) reads too, what it did not record said as not recorded. The probe's processes run as its own exe, so the sampler names them
+  `PlayMap.PriorityProbe`, `PlayMap.PriorityProbe#1`, ... and its lists pair by that name within a row; across rows and to a leg's
+  victim and burner, by the pid `victim.csv` and `burner.csv` carry. These are readings on Windows Server 2025 with the runner's
+  virtual processors and synthetic busy threads, never a pass mark and never a show machine: the job fails only when a leg wrote no
+  files, a process did not start or did not read back the class it was told, a leg ran past its deadline, or the budget left a leg
+  unrun (the probe bounds each ready file at 60 s and a leg at 90 s after its window; the step bounds a leg at 4 minutes, which is
+  past a synthetic leg's bounds but not past a node leg's, about 9 minutes summed: a node leg that slow is stopped by the step, its
+  node with it, as having run past its deadline).
+  The **node legs** put PlayMap's own node in the burner's place: the job builds `tools/PlayMap.Node` (Release, no build server)
+  with Mesa's `opengl32.dll` and llvmpipe beside its exe, makes four HAP Q clips of 3840 x 2160 at 60 fps (one second each, 16
+  chunks a frame, the product's own recipe for that width) with the pinned FFmpeg's hap encoder before the legs (deterministic,
+  never downloaded, kept out of the uploaded folder), and each node leg starts the node headless on a fresh home of its own (in
+  the machine's temporary files, deleted after, so the token and keys the node's first start makes there are never uploaded; its
+  engine log copied into the leg's folder) by its own command line only (`--home`, `--name`, `--no-recover`, and `--http` and
+  `--wire` on ports the machine handed out free just before, a start refused a port taken in that gap started once more on two
+  new ones and said; every other setting the node's own default, one node at a time: it binds every interface and announces
+  itself (the Show Bus hello, mDNS), as a node on a show network does, and that cost is in its figures, not measured apart),
+  gives it its class over its line wire (where the class it claimed, read from STATE's claim, is the leg's, nothing is set; on this
+  runner it draws in software and claims NORMAL, so HIGH is set by `MACHINE SET PROCESS HIGH`, which the node keeps and claims at once, the leg broken with the node's words where Windows does not apply it, so the node
+  claims its class itself; the class is read back from the OS once the node is at work and at the window's end, and STATE's own
+  claim beside it), imports the clips over its line wire and reopens its project with one 64 x 36 output enabled per clip:
+  `node-high` and `node-normal` beside the victim alone (what a real node costs a Normal process), `node-high-load` and
+  `node-normal-load` beside a NORMAL burner on every logical processor (what HIGH buys a real node), that burner started, pinned to
+  nothing and parked before the node is started, and only told its window later, so its start never waits for a processor the node
+  holds; a burner that still burned only after the window had ended is the leg's named outcome, `late burner`, warned and counted
+  with no kind, and does not fail the job. The leg's controller claims
+  High by its own hand and stamps, at the highest thread priority (above the node's own priorities, not above a thread MMCSS
+  raised: the node's row records STATE's MMCSS claims for its render and present threads, so a reader knows whether its stamps
+  could wait on them), the node's processor time and its every thread's (by group: Mesa's llvmpipe, the HAP workers, the HAP
+  decode and read threads, render, the Compute pool, the runtime's pool, the rest, an unnamed thread by the module it was started in;
+  each thread's base and current priority beside it) and STATE's output, pacing and decode figures (fps, dropped,
+  missed vblanks, frame p95; each decoder's dropped and late frames and decode p95, as STATE counts them, a figure STATE does not
+  carry left empty, never a zero; cached: what the node last published, not read at the bound) at the window's bounds, and once the victim has ended stops the node and waits for it to have
+  ended (at most 10 s) before its log is copied and its home deleted;
+  the reader adds the node's share by its pid in the sampler's kept samples. What they answer: what this node, decoding four 4K
+  HAP clips on this runner, costs a Normal process at HIGH and at NORMAL, and what its own frames and decoders keep at each class
+  beside a Normal load on every processor. What they cannot: a node decodes only what an enabled output draws (with none enabled it
+  decodes nothing: 0.08 processors on this tree's Linux bench), and the runner has no GPU, so every draw is Mesa's llvmpipe on the
+  processors and most of the node's demand is Mesa's (on the bench, about 2.2 of the node's 3.1 processors; the HAP workers and
+  decode threads about 0.56), not a GPU driver's; no output reaches a display; the machine is a Windows Server VM, not a Windows 11
+  show machine with a desk in the foreground; and the victim is synthetic, not the real desk or supervisor. The reader refuses a
+  sample of the every-process rows whose processes' cooked shares sum past the logical processors by more than half a logical
+  processor (run 502's #02 and #13 held samples summing to 16.25 and 4.85 on four, the counter having renumbered an instance
+  between its collections), counts the refused samples over the window and over the leg, and joins every process by pid, never by
+  its instance name: who else ran, the sampler's own share and the node's are read from the samples kept alone
+  (`docs/round2/CARRYOVER.md`, fix-ci-priority-measure, fix-priority-probe-reader, fix-priority-probe-third,
+  fix-priority-probe-node and fix-priority-probe-sampler).
+
+Both test jobs set `PLAYMAP_SCHEDULING_PROBE=1` on their suites' step: every test host then runs `tests/Shared/SchedulingProbe.cs`,
+which writes to `tests/<project>/TestResults/<assembly>-<start>-<pid>.latency.csv` a first line of the machine's facts (the
+processor count, the pool's minimum and maximum threads, the periods), the columns, and every 50 ms a row from a thread of its own:
+the UTC time, its wake overshoot past a 10 ms wait, the pool dispatch latency of a work item it queued, the pool's threads (threads
+that exist, not threads that work) and queued items, then, each since the row before, the pool's completed work items, the
+collector's pause and its gen2 count, the working set, the process's user and kernel time, the overshoot of the row's rest wait, how
+long the row before took to write and this row's pool reads took, the age and longest stop of a second thread at the highest
+priority that only stamps the time after each 5 ms wait (so a row tells one thread held from the whole process stood still), and
+how long this row's process reads took. A row
+allocates nothing. The node host test (`NodeHostTests`) starts its child engine with the home's default machine claims (HIGH
+priority class on Windows) on the default project with its one output not enabled, so the child claims and runs and paces its render
+loop but draws no 1920 × 1080 output: that draw, through a software rasteriser on a four-processor runner, held every processor and
+starved a test host below the child's class (runs 480 to 490); the dispatched `nodehostab` job keeps measuring it. The test asserts
+from STATE that no output is enabled and, on Windows, that the child's priority class read once it is up is the one its home claims
+(High). It writes beside the probe, as `<assembly>-<start>-<pid>.nodehost.csv` and in its
+output on every run, when it started the child engine, the child's own process start, the child log's stamps on its first line and
+on its "is up" line, the log's last write when the test saw that line, and when it saw it; and, at the row's end, what the child
+was, each read from the test host and never set: its priority class as the OS reports it once seen up (on Linux what the runtime
+maps its nice value to), the renderer its "is up" line names, its processor time and thread count when seen up, at a leg's hold's end
+and before the kill, the times of the connect, the PING's and STATE's answers, the kill and its exit, the first output's `fps`
+and `frameMsP95` from that STATE (for an offscreen output the loop's present cadence, never the draw's cost), and, last, the test
+host's own priority class as it started the child and just before the kill. On Windows the suites' step also prints
+Defender's status once (`Get-MpComputerStatus`, `Get-MpPreference`: a reading, nothing is changed) and runs a machine sampler from
+before the first project to after the last (`tools/ci-tests.ps1`, `Get-Counter`): one row a second to
+`tests/TestResults/machine-<start>.sampler.csv` of memory available, pages input per second, each physical disk's queue length and
+seconds per transfer, total processor time, the processor time and process id of the processes named testhost, dotnet, MsMpEng,
+pwsh (the step's own and the sampler's) and PlayMap, and, at the row's end, their base priority (6 below normal class, 8 normal, 13
+high) and the system's processor queue length. Each process is named as its counter path names it (a second of one name carries
+the counter's index: `dotnet#1`), and a reader pairs the processor time, process id and base priority lists of one row by that name,
+never by position: the lists' orders can differ within a row (a sample that does not read is left out of its own list only), and
+a reading paired by position once put the Engine test host at base 8 when it was at 13. A name holds within one row only (the
+index is the counter's at that sample and moves when a process of the same name exits): across rows a process is followed by its
+pid.
+All of it is uploaded as `scheduling-probe-linux` and `scheduling-probe-windows` (a suites step that ran and left no probe file
+fails the upload; a sampler that did not start or wrote nothing is a warning, never a failure). Without the variable, as on every
+desk and in every local run, the probe starts nothing; any value but `1` is refused and the host does not load. `tools/probe-read.py`
+(Python's standard library alone) reads a probe file with the project's `.trx`: the episodes where queued work waited, with the
+tests running in each, the gaps where the probe's own thread wrote nothing, and a summary line. These are measurements, never
+gates: no governor follows them without a reading (`docs/round2/CARRYOVER.md`, fix-ci-windows-bounds and fix-ci-stall-measure).
 
 A test whose subject exists on one platform only (EGL, GLX, dmabufs and VA-API on Linux; DXGI, Direct3D 12, Spout and D3D11VA on
 Windows) carries that platform's category (`Category=Linux`, `Category=Windows`) and is skipped on the other with the words.

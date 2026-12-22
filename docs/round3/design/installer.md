@@ -23,8 +23,8 @@ least as much as this agreement"; PlayMap's own terms are the owner's to name, a
 distribution terms, including indemnifying Microsoft (`PLAN.md` §9 decision 23). Builds are
 unsigned this round and say so, with a SHA-256 list beside each. The supervisor (LocalSystem) starts `PlayMap.exe engine
 --supervised` (the one run that writes the machine's pid record) in the auto-logged-on show user's session — never session 0, where
-display devices are out of reach — restarts it with backoff, and stops an engine whose shown-frame count has stopped while HEALTH
-says it should be moving — never during a start or a device rebuild within its measured budget. The installer's version is
+display devices are out of reach — restarts it with backoff, and stops an engine whose shown-frame count has stopped while its
+heartbeat says it should be moving — never during a start or a device rebuild within its measured budget. The installer's version is
 MAJOR.MINOR.BUILD from CI's build number (an MSI's `ProductVersion` next round), so every numbered build upgrades the one before it;
 `main`'s file version and SemVer stay as they are.
 
@@ -179,7 +179,7 @@ upgrade, the supervisor stops the engine through its normal stop (§5) before fi
 ```csharp
 namespace PlayMap.Supervisor;
 
-public sealed record SupervisorPolicy(TimeSpan FirstBackoff, TimeSpan MaxBackoff, TimeSpan HeartbeatStale, TimeSpan HealthSilent,
+public sealed record SupervisorPolicy(TimeSpan FirstBackoff, TimeSpan MaxBackoff, TimeSpan HeartbeatStale, TimeSpan BeatSilent,
     int MaxRestarts, TimeSpan RestartWindow, TimeSpan StopGrace)
 {
     public static readonly SupervisorPolicy Default = new(TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(30),
@@ -196,10 +196,9 @@ public sealed class SupervisorCore
     public SupervisorAction Step(long nowNs, in SupervisorFacts facts);
 }
 
-/// <summary>What the supervisor saw this step. <c>ShownFrames</c> −1 is unknown (an engine from before wp3-stability fills it);
-/// <c>GpuPhase</c> and its start come from HEALTH's <c>gpu</c> record, which the spine reserves.</summary>
-public readonly record struct SupervisorFacts(bool ShowSessionActive, bool EngineAlive, bool HealthAnswered, long ShownFrames,
-    bool OutputsOpen, ObserverStatus Observer, bool StopRequested, GpuPhase GpuPhase, long GpuPhaseSinceNs, long GpuEpoch);
+/// <summary>What the supervisor saw this step: the engine's heartbeat as the section held it (null: none written, or none this
+/// supervisor may read) and how late the step read it.</summary>
+public readonly record struct SupervisorFacts(bool ShowSessionActive, bool EngineAlive, EngineBeatRecord? Beat = null, long LateNs = 0);
 
 public enum GpuPhase { Unknown, Starting, Running, Rebuilding }
 
@@ -210,12 +209,13 @@ public enum SupervisorAction { None, Start, RequestStop, Terminate, WriteStatus,
 |---|---|
 | Where the engine runs | the active console session (`WTSGetActiveConsoleSessionId`) when its user is `ShowUser`; `WTSQueryUserToken`, `CreateEnvironmentBlock`, `CreateProcessAsUser` on `winsta0\default` (M9; a scheduled task at the show user's logon is the fallback, the service then only watching) |
 | Restart | after an exit: 1 s, doubling to 30 s; five restarts in ten minutes → `StoppedTooManyRestarts`, said in the status file, cleared by `PlayMap.Supervisor.exe resume` or the service's restart |
-| The heartbeat | every 500 ms: HEALTH over loopback (each output's `ShownFrames`, wp3-stability) and, as a second path, the observer's status file |
-| Stopping a frozen engine | only while HEALTH's `gpu.phase` is `running`: open outputs whose shown-frame count has not moved for the stale time, or HEALTH silent for 10 s with no shown frames → set the engine's stop event (made for each start under a name drawn for it, `Global\PlayMap-Engine-Stop-<32 hex digits>`, named on the engine's command line, its ACL letting the show user wait on it), wait 5 s for the normal stop (doors closed in reverse, the recovery record written), then terminate; the cause in the supervisor's log and the next engine's journal |
+| The heartbeat | one 64-byte record in a pagefile-backed section the supervisor makes for each engine start, named as that start's stop event with `-beat` after it (Core's `EngineBeat`): a sequence word, the engine's pid, the system counter's stamp, frames drawn, pictures the outputs' windows took, the stamp of that count's last change, the outputs open, the GPU's phase and epoch. The engine's render thread writes it at the end of each frame, allocating nothing and waiting on nothing; the supervisor reads it every 500 ms from memory, so no request exists to be lost, no port is asked and no thread pool is in the way. Its access list: the show user (any signed-in user where the install names none) may write it, SYSTEM and administrators read it, and nobody, its owner included, may change the list; both sides refuse one that neither SYSTEM nor administrators own. Any process of the show user can forge the record: what a forged one can do is stop, or keep from being stopped, an engine that user could stop anyway |
+| Stopping a frozen engine | only while the heartbeat's phase is `running` and an output is open: the shown count has not moved for the stale time, or no new record has been written for 10 s, each counted over steps the supervisor ran on time → set the engine's stop event (made for each start under a name drawn for it, `Global\PlayMap-Engine-Stop-<32 hex digits>`, named on the engine's command line, its ACL letting the show user wait on it), wait 5 s for the normal stop (doors closed in reverse, the recovery record written), then terminate; the cause in the supervisor's log and the next engine's journal. A window that says it is covered is not counted as open. The count is one sum over the outputs, so one frozen output beside a moving one is not caught (the observer's, wp3-stability) |
 | The stale time | the larger of 3 s (180 refreshes at 60 Hz, past any single held frame the degrade order allows) and four times the first-good-frame time `DeviceLossRehearsalTests` record on the Windows job (the multiple L9 allows a real TDR); the longest shown-frame gap outside a rebuild in L11's and L14's runs is recorded beside it, and a gap that comes close changes the floor in one commit citing the record |
-| A start or a rebuild | `starting` or `rebuilding` is exempt up to the same four-times budget from its `since`; past it the engine is treated as frozen, with words naming the phase; a new epoch resets the count |
-| An unknown count | `ShownFrames` −1 (an engine without wp3-stability's heartbeat): the freeze rule is inactive and the status file says so ("the engine reports no shown frames: the freeze rule waits for them"); restarts on exit still apply |
-| What it never does | stop an engine for a slow HEALTH alone while frames move; run as the engine's parent in a way that ends the engine when the service ends (a supervisor restart re-adopts the running engine by its pid file) |
+| A start or a rebuild | `starting` or `rebuilding` is exempt up to the same four-times budget, counted over on-time steps from the first record that names it; past it the engine is treated as frozen, with words naming the phase; a new epoch resets the count |
+| No heartbeat | no section could be made, the engine refused it, or no record is written yet (the engine is still starting: an engine hung before its first frame is not caught): the freeze rule waits and the status file says so ("the engine writes no heartbeat: the freeze rule waits for it"); a render loop that ended writes its phase as unknown, and the rule waits in those words; restarts on exit still apply |
+| A held supervisor | each step carries how late it read the heartbeat against when it was due (one tick after the step before began), on the supervisor's own monotonic clock; a step more than 500 ms late (one tick) decides nothing and its time counts toward no stop and no budget (`SupervisorCore.HeldMargin`), so no hold, however long and however the holds add up, looks like a frozen engine. What was counted before a hold stands. The cost: on a machine kept so busy that the supervisor is held at every step, a truly frozen engine is caught only once the supervisor has run on time. Restarts and the backoff run on exits, which a hold only delays; a hold between a stop's clock read and its event being set shortens the engine's grace by the hold, after a stop already decided. The counter's behaviour through a machine's sleep is unmeasured |
+| What it never does | stop an engine whose outputs go on taking pictures, or whose outputs are all closed, whatever its doors answer; run as the engine's parent in a way that ends the engine when the service ends (a supervisor restart re-adopts the running engine by its pid file) |
 | Dumps *(stretch)* | a watcher on `dumps\`: beside each new dump a manifest — build, commit, engine pid, exit code, the journal's last sequence, when |
 | Its status | `%ProgramData%\PlayMap\supervisor\status.json` (replaced atomically: state, engine pid, restarts, last cause, when), read by the engine into `machine.install` and by the desk |
 | Its pipe | `\\.\pipe\PlayMap.Supervisor` (the show user and administrators): `status` and `resume` only this round |
@@ -301,9 +301,10 @@ edition cannot defer updates"); the build unsigned (grey, **i**).
 | `VersionPropsTests` | both | a build of 256.0.0 fails with the words; a numbered build sets `PlayMapMsiVersion` |
 | `InstallerTermsTests` | both (the pinned package's half on Linux) | the licence page's terms hold Microsoft's licence for `D3D12Core.dll` byte for byte from the pinned Agility SDK package, its SHA-256 the pin's, and a section for PlayMap's own terms that states none; the script shows Inno Setup's own licence page with nothing that skips it or answers it; every package whose files the publish carries is named in `THIRD-PARTY-NOTICES.md` |
 | `InstallerTests` | Windows (elevated) | the MSI builds (from `installer/PlayMap.Installer.wixproj`, outside `PlayMap.sln`); with Smart App Control's state set to evaluating (a test property), a quiet install completes and its log carries the warning's words; the FFmpeg it carries hashes to CI's LGPL pin; a quiet install lays the files, the service with its recovery actions, the firewall rules, the WER values, the registry key; the previous build's MSI (built in the job with a lower build number) upgrades to this one and keeps the node's settings; a downgrade refused with words; a low build refused by the launch condition (a test property); an uninstall removes all but the node's data; with a fake engine on loopback answering armed, the install stops with its words; with a fake engine process that never answers, it stops with "does not answer"; a standard user binds 9940; the licence page holds the terms before anything is laid down; a quiet install without `/ACCEPTTERMS=yes` is refused and lays nothing down |
-| `SupervisorTests` | both | `SupervisorCore` on a manual clock: the backoff, the frozen-engine rule (and not on a slow HEALTH while frames move), the rule inactive while `ShownFrames` is −1, `starting` and `rebuilding` exempt within the budget and frozen past it, the five-in-ten-minutes stop, re-adoption, the dump manifest (with its stretch); on Windows the service installs, starts and stops |
+| `SupervisorTests` | both | `SupervisorCore` on a manual clock: the backoff, the frozen-engine rule on the heartbeat (still pictures and a silent record stop, moving ones never do, a held step decides nothing), the rule waiting with no record, `starting` and `rebuilding` exempt within the budget and frozen past it, the five-in-ten-minutes stop, re-adoption, the dump manifest (with its stretch); on Windows the service installs, starts and stops |
 | `SessionStartProbe` | Windows (a probe, not a gate) | M9's calls on the runner, whose job runs in an interactive session: `WTSGetActiveConsoleSessionId`, `WTSQueryUserToken` and `CreateProcessAsUser` of a child that reports its session id; the answer in the job's summary, L11 the proof |
-| `SupervisorHeartbeatTests` | both (at the merge with stability) | a fake engine on loopback whose shown frames stop → the stop event, then termination after the grace |
+| `EngineBeatTests`, `HeartbeatHostTests` | both | the record's layout, a half-written one never read, a reader beside a writer at full speed never given two records' words; the render thread's record advances for 2 s with every pool worker held |
+| `SupervisorBeatTests` | Windows (elevated for the last) | the section's access list; one another account made refused; through the real section, an engine whose pictures stop → the stop event, and a supervisor held 11 s stops nothing |
 | `DeskAttachTests` | both | a supervised machine's desk attaches and never starts an engine (in `tests/PlayMap.App.Tests/Install/`, this package's area) |
 | `UnsignedArtifactTests` | Windows | the step's notice, the `-unsigned` name, and `SHA256SUMS` matching every file it lists |
 

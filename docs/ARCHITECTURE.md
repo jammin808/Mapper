@@ -53,8 +53,9 @@ Round 3 adds a service above the engine and the fourth role beside it (docs/roun
 docs/round3/design/shaders.md). On an installed node `PlayMap.Supervisor`, a LocalSystem service, starts
 `PlayMap.exe engine --supervised` in the show user's console session, restarts it after an exit with backoff, and stops trying
 after five restarts in ten minutes, saying so in its status file, which STATE's `machine.install` and preflight's `install` section
-read (docs/INSTALL.md). Its rule that stops an engine whose shown frames have stopped while HEALTH says they should move waits for
-HEALTH's shown-frame count, which no engine fills yet (wp3-stability). Every stop it makes sets the engine's stop event, on which
+read (docs/INSTALL.md). It stops an engine whose outputs take no picture while they should: the render thread writes one record a
+frame into a small shared section made for each start (Core's `EngineBeat`), and the service reads it with no request, so neither a
+held thread pool nor a held service reads as a frozen engine. Every stop it makes sets the engine's stop event, on which
 the engine stops as any asked stop does (below), and terminates the engine 5 s later only if it still runs. It starts the engine
 suspended and lets it run once its status file names it. The engine never runs in session 0 and never needs to run as
 administrator: it runs as the user of the show user's console session — the account the install names with `/SHOWUSER=` (meant to be
@@ -456,7 +457,11 @@ reaches the disk, and is renamed into place with the rename flushed (`DurableFil
 be flushed after says so, `NotFlushedException`: the file is in place, only its durability in doubt); every reader of such a file
 opens it shared for write and delete (`DurableFile.OpenRead`) and Windows replaces it with a POSIX-semantics rename, so no reader
 makes a replace fail (a program that opens it sharing no delete still can, and the writer says so), while a record it only reports
-(the journal, preflight reports) and a file it makes again (the NDI runtime's config, a pull's chunk map) are not flushed;
+(the journal, preflight reports) and a file it makes again (the NDI runtime's config, a pull's chunk map) are not flushed; the
+logs' rolls (the engine's `playmap.engine.log` to `.1`, the supervisor's `supervisor.log` to `.1`), a pull's chunk map and an
+unreadable record moved aside are replaced by the same rename unflushed (`DurableFile.Replace`), and a roll that fails loses no line:
+the line stays in the live file and the roll is tried again (the engine's on a wait of its own, its failures counted apart from
+dropped lines; the supervisor's at its next line);
 CPU-bound loops (`Parallel.For`, every one under `src/` held to it by a source scan) and the solves, scan decodes and simulators
 of the scan, align, resolve, blend, mapping, site and stack work, the stage's automatic blend, thumbnails'
 conversion and encode, `MEDIA INSPECT`'s and the decode measure's HAP decodes, the scan views' pictures and ONNX inference with its

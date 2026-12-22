@@ -61,7 +61,19 @@ public static class SupervisorNames
         return at >= 0 && at + 1 < words.Length && IsStopEvent(words[at + 1], prefix) ? words[at + 1] : null;
     }
 
-    /// <summary>Whether a stop event's owner is SYSTEM or administrators, the only owners it is used from: an event any other account
-    /// owns, that account could set or clear (or give itself the right to).</summary>
+    /// <summary>What follows a stop event's name in the name of the same start's heartbeat section.</summary>
+    public const string BeatSuffix = "-beat";
+
+    /// <summary>The heartbeat section (<see cref="EngineBeat"/>) of the engine start whose stop event is <paramref name="stopEvent"/>: the
+    /// same drawn digits, so no account can make it before the supervisor does and the engine needs no name but the one its command line
+    /// gives.</summary>
+    public static string BeatOf(string stopEvent)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(stopEvent);
+        return stopEvent + BeatSuffix;
+    }
+
+    /// <summary>Whether the owner of a stop event, or of a heartbeat section, is SYSTEM or administrators, the only owners
+    /// it is used from: one any other account owns, that account could change (or give itself the right to).</summary>
     public static bool StopEventOwnerTrusted(string? ownerSid) => ownerSid is "S-1-5-18" or "S-1-5-32-544";
 }

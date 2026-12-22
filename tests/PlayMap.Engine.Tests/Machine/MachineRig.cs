@@ -191,7 +191,12 @@ internal sealed class FakeDisplays(params DisplayInfo[] displays) : IOutputBacke
 
     public IReadOnlyList<OutputHealth> Health() => [];
 
-    public string RendererName => "test";
+    public string RendererName => Renderer;
+
+    /// <summary>The renderer's name; software where the product's own list knows it for one.</summary>
+    public string Renderer { get; init; } = "test";
+
+    public bool DrawsInSoftware => PlayMap.Core.Gpu.GpuAdapterInfo.IsSoftwareName(Renderer);
 }
 
 /// <summary>An engine whose machine part (the node's own <see cref="MachineParts"/>, configured and started as the host does) runs on a

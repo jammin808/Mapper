@@ -465,6 +465,17 @@ public static class MachineRows
         return rows.ToImmutable();
     }
 
+    /// <summary>The row of a node drawing in software: information while its process claims NORMAL for it, amber (fixed by MACHINE SET
+    /// PROCESS NORMAL) when a person set HIGH; none on a GPU (<paramref name="renderer"/> "") and at a NORMAL a person set.</summary>
+    public static ImmutableArray<MachineFact> Software(MachineSettings settings, string renderer)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        var words = PlatformPolicy.SoftwareWords(settings, renderer);
+        return words.Length == 0 ? []
+            : settings.ProcessChosen ? [new MachineFact("process.software", Light.Amber, "high", words, "MACHINE SET PROCESS NORMAL")]
+            : [new MachineFact("process.software", Light.Grey, Information, words)];
+    }
+
     /// <summary>A row's label as preflight shows it.</summary>
     public static string Label(string item)
     {
@@ -487,6 +498,7 @@ public static class MachineRows
             "power.sleep" => "Sleep timeout",
             "power.display" => "Display timeout",
             "screensaver" => "Screen saver",
+            "process.software" => "Process class in software",
             "power.usb" => "USB selective suspend",
             "power.pcie" => "PCIe link-state power",
             "notifications" => "Notifications",

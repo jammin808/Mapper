@@ -86,15 +86,26 @@ The router journals who did what and the transports fence by it. The transport i
 
 1. On connect: if the node has a pairing token and the peer is neither loopback (when trusted) nor in the
    trusted-address list, the first line is `NONCE <32 hex>`.
-2. `HELLO <name>` → `OK`; the session becomes a **state listener**: `STATE {json}` at once, then on every change
-   (trailing 200 ms throttle, identical pushes skipped) and at least every second while any playlist plays or
-   anything else STATE shows moves on its own (a rolling timecode with nothing playing).
+2. `HELLO <name>` → `OK`. The greeting `STATE {json}` is owed from the first `HELLO`, said once a connection and only to a
+   paired one, at the first of: at once, when the connection is paired and no line of it waits behind its `HELLO` (a
+   listener); right after `OK paired` or `OK open` (step 3); or right before the answer to its first line, once paired,
+   that is not a handshake word (`HELLO`, `NONCE`, `AUTH`, `AUTH-PROOF`, `PING`, and `LINK <offer> …` or `LINK PROOF …`,
+   Show Bus 1.3 §13.6.4's two forms). From the greeting on the connection is a **state listener**: a push on every change
+   (trailing 200 ms throttle, identical pushes skipped) and at least every second while any playlist plays or anything
+   else STATE shows moves on its own (a rolling timecode with nothing playing); before it, no push reaches it. So a
+   dialler whose handshake follows its `HELLO` — a PeerLink connector's `LINK`, its probe `PING`, its `AUTH` — hears no
+   `STATE` until that handshake ends, and has nothing to discard before its proof (Show Bus 1.3 §13.6.3); the same rule
+   holds on the web port's line channel. Whether a line waits behind `HELLO` is read when the node next reads, never
+   waited for (a blank line or a peer's own answer, which the node skips unanswered, is no line): a dialler whose next
+   line is not in yet then (one that waits for `HELLO`'s `OK` before its `LINK` or its `NONCE`) is greeted as a listener is. A second `HELLO` greets nothing. A `STATE` query or a `SUBSCRIBE STATE` is a read it asks for
+   (step 4), answered as before.
    `SUBSCRIBE STATE|CONTEXT|PROJECT|OFF` adds or stops pushes (`CONTEXT {json}`, and
    `PROJECT {"revision":N,"project":{…}}` — the revision rides beside the document, which does not carry it; a
    reader compares revisions, never contents). Each subscription answers `OK subscribed …` and pushes at once.
-3. `AUTH-PROOF <hex>` = HMAC-SHA256(token, nonce + name) → `OK paired`; wrong → `ERR wrong token — …` and a fresh
-   `NONCE` line; five wrong → closed. `AUTH <token>` only from loopback. Open node: `OK open — this node asks for
-   no token`.
+3. `AUTH-PROOF <hex>` = HMAC-SHA256(token, nonce + name) → `OK paired`, then the greeting `STATE` a HELLO before
+   it owed, if it is still owed; wrong → `ERR wrong token — …` and a fresh `NONCE` line, and no `STATE`; five wrong → closed.
+   `AUTH <token>` only from loopback (its `OK paired` greets as a proof's does). Open node: `OK open — this node asks
+   for no token`.
 4. Queries (STATE, CONTEXT, PING, HELP, VERBS, GET, *LIST*, *STATUS*) are open; mutating verbs need pairing:
    `ERR not paired — this node asks for its pairing token first: AUTH-PROOF on the wire, X-PlayMap-Token on the web`.
 5. `PING <t1>` → `OK PONG t1 t2 t3` (Unix ms on the node's show clock; t2 at read, t3 at write).
@@ -208,7 +219,8 @@ These are the keys every node writes; the packages' keys follow at the end of th
 
 - `scan` is the running or last scan (null before the first): its id from SCAN START's receipt on
   (`OK {"stage":"accepted","effect":"…","scan":"sc…"}`), `state` starting / running / done / failed / cancelled,
-  `stage` the step (preparing, latency, scanning, decoding, calibrating, finding surfaces), patterns shown of all,
+  `stage` the step (preparing, latency, locating, scanning, checking, decoding, calibrating, finding surfaces; `waiting`, with the
+  camera's own words as `message`, only while a Folder camera waits for the picture they ask for), patterns shown of all,
   `progress` and `quality` 0–1, each projector's progress, and once done the `regions` it suggests as surfaces:
   `{"id":"rg1","label":"floor","rect":[x,y,w,h],"confidence":0.98}` with the rectangle 0–1 across and down the
   first projector's smart scan. `pairing` is a phone camera's frame pairing (docs/wire/phonescan.md; null for any other camera);

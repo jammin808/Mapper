@@ -5,11 +5,14 @@ using System.Net;
 using Microsoft.Extensions.Logging;
 using PlayMap.Core.Bus;
 using PlayMap.Core.Machine;
+using PlayMap.Core.Media;
 using PlayMap.Core.Model;
 using PlayMap.Core.Playback;
 using PlayMap.Core.Storage;
 using PlayMap.Core.Time;
 using PlayMap.Core.Wire;
+using PlayMap.Devices.Model;
+using PlayMap.Engine.Devices;
 using PlayMap.Net;
 using PlayMap.Net.Bus;
 using PlayMap.Net.Http;
@@ -20,6 +23,16 @@ using PlayMap.Net.Tls;
 using PlayMap.Net.Wire;
 
 namespace PlayMap.Engine.Host;
+
+/// <summary>When this node's pairing token now in force last came in clear from another machine.</summary>
+public sealed record TokenSighting(ClearSighting Seen, long AtUnixMs);
+
+/// <summary>A network view that knows when the node's pairing token was seen in clear (preflight's links section reads it).</summary>
+public interface ITokenSightings
+{
+    /// <summary>The latest time the token now in force came in clear from another machine; null when it has not since it was made.</summary>
+    TokenSighting? TokenSeenInClear { get; }
+}
 
 /// <summary>What the network host is made from.</summary>
 public sealed record NetworkHostOptions
@@ -69,10 +82,17 @@ public sealed record NetworkHostOptions
 /// services) and opened once the engine exists. A door that cannot open stays closed and says so in STATE's faults;
 /// the node stays up on the others, and only a node with neither the wire nor the web port refuses to start.
 /// <para>The engine calls the controls on its control lane: each one leaves the lane at once and does its work
-/// beside it, and one link or sync change runs at a time.</para></summary>
-public sealed class NetworkHost : INetworkView, INetworkControl, INodeFaults, IMediaTransfers, INodePairing, IAiDoor, IAsyncDisposable
+/// beside it, and one link or sync change runs at a time.</para>
+/// <para>The Stagewatch key lives in the link keys' store (<see cref="NodeCredentialStore.LinkKeysFileName"/>), this host its one
+/// writer; the settings file holds none (an older file's key is moved across at start, and journalled once the settings file is
+/// written without it). The node's own token arriving in clear from another machine changes no gate's answer: it is journalled once
+/// per address and carrier, and marked for preflight (<see cref="ITokenSightings"/>) until a new token is made.</para></summary>
+public sealed class NetworkHost : INetworkView, INetworkControl, INodeFaults, IMediaTransfers, INodePairing, IAiDoor, ITokenSightings, IAsyncDisposable
 {
     private static readonly TimeSpan WatchEvery = TimeSpan.FromMilliseconds(500);
+
+    /// <summary>At most this many addresses and carriers are journalled for one token seen in clear; the mark keeps the latest.</summary>
+    private const int ClearRowsPerToken = 32;
 
     private readonly NetworkHostOptions _o;
     private readonly ILogger _log;
@@ -92,6 +112,10 @@ public sealed class NetworkHost : INetworkView, INetworkControl, INodeFaults, IM
     private readonly CancellationTokenSource _stop = new();
     private readonly HttpClient _http;
     private readonly MediaTransfer _transfer;
+    private readonly NodeCredentialStore _linkKeys;
+    private volatile bool _keyLeftInSettings;
+    private readonly ConcurrentDictionary<string, byte> _clearSaid = new(StringComparer.Ordinal);
+    private volatile TokenSighting? _seenInClear;
     private volatile NodeSettings _stored;
     private volatile NodeSettings _running;
     private volatile EngineCore? _engine;
@@ -109,7 +133,15 @@ public sealed class NetworkHost : INetworkView, INetworkControl, INodeFaults, IM
     private volatile string _stagewatchView = "";
     private volatile string _role = "solo";
     private volatile string? _leader;
-    private bool _patternsBlackedUs;
+    private volatile bool _patternsBlackedUs;
+
+    /// <summary>When (wall ms) the desk's blackout began to be held — its link no longer live and paired, so no live word of the desk's
+    /// stands behind it (Show Bus 1.3 §13.17) — or 0 while none is held.</summary>
+    private long _blackoutHeldSince;
+
+    /// <summary>When (wall ms) Stagewatch's blackout began to be held — its time no longer a fact (the link stale or down, or its show
+    /// stuck), so no live word of Stagewatch's stands behind it (Show Bus 1.3 §13.17) — or 0 while none is held.</summary>
+    private long _swBlackoutHeldSince;
     private SyncQuality _lastQuality = SyncQuality.None;
     private int _lastClients;
     private (LinkView?, LinkView?, string?) _lastLinks;
@@ -126,7 +158,10 @@ public sealed class NetworkHost : INetworkView, INetworkControl, INodeFaults, IM
         _transfer = new MediaTransfer(_http, new TokenBucket(0, options.Mono), options.Pulls, options.Logs.CreateLogger("PlayMap.Net.Media"), options.Mono);
         _transfer.Progress += OnPullProgress;
         _transfer.Trouble += OnPullTrouble;
+        _linkKeys = new NodeCredentialStore(options.Home.KeysFolder, NodeCredentialStore.LinkKeysFileName);
     }
+
+    public TokenSighting? TokenSeenInClear => _seenInClear;
 
     /// <summary>How the node's media pulls ask their peers (<see cref="NetworkHostOptions.Pulls"/>), for the fleet part's pulls.</summary>
     internal MediaTransferOptions? PullOptions => _o.Pulls;
@@ -199,7 +234,7 @@ public sealed class NetworkHost : INetworkView, INetworkControl, INodeFaults, IM
         _engine = engine ?? throw new ArgumentNullException(nameof(engine));
         var logs = _o.Logs;
         var running = _running;
-        var wire = new WireServer(running, engine, _o.Wall, new WireServerOptions(), logs.CreateLogger("PlayMap.Net.Wire"));
+        var wire = new WireServer(running, engine, _o.Wall, new WireServerOptions { SeenInClear = OnTokenSeenInClear }, logs.CreateLogger("PlayMap.Net.Wire"));
         try
         {
             wire.Start();
@@ -220,6 +255,7 @@ public sealed class NetworkHost : INetworkView, INetworkControl, INodeFaults, IM
             LoggerFactory = logs,
             Version = engine.Services.Build.Informational,
             Modules = [.. _modules],
+            SeenInClear = OnTokenSeenInClear,
         });
         try
         {
@@ -262,6 +298,7 @@ public sealed class NetworkHost : INetworkView, INetworkControl, INodeFaults, IM
                 Fault("patterns", ex.Message);
             }
         }
+        MoveStagewatchKeyOutOfSettings();
         if (s.StagewatchEnabled)
             StartStagewatchFromSettings();
         Facts();
@@ -278,6 +315,9 @@ public sealed class NetworkHost : INetworkView, INetworkControl, INodeFaults, IM
         return hello.Peers.Snapshot().Select(p =>
         {
             var live = p.Liveness == PeerLiveness.Live;
+            // Two machines saying one id (Show Bus §2) are shown amber, naming both, whatever either says of itself.
+            if (p.Conflict is { } conflict)
+                return new PeerView(p.Kind, p.Id, p.Name, "amber", conflict.Words, live) { Conflict = true };
             if (patternsContext is not null && p.Kind == ShowBusConstants.KindPatterns && p.Id == patternsContext.NodeId)
                 return new PeerView(p.Kind, p.Id, p.Name, ShowContext.LightWord(patternsContext.Light), patternsContext.Headline, live);
             var words = p.Liveness switch
@@ -294,16 +334,116 @@ public sealed class NetworkHost : INetworkView, INetworkControl, INodeFaults, IM
     {
         if (_patterns is not { } link)
             return null;
+        var live = link.Status == LinkStatus.Live;
         string detail;
-        if (link.Pairing == PairState.Refused)
+        if (HeldBlackout(live, link.Paired) is { } held)
+            detail = held;
+        else if (link.Pairing == PairState.Refused)
             detail = "wrong token — LINK PATTERNS with the desk's pairing token";
+        else if (link.Pairing == PairState.Unprovable)
+            detail = "it asked for a proof with a NONCE that is not 32 hex — no proof is sent and nothing it says is followed (another machine at its address?)";
+        else if (link.Pairing == PairState.NeedsToken)
+            detail = "it asks for a pairing token and this node holds none — LINK PATTERNS with the desk's pairing token";
+        else if (link.Pairing == PairState.TokenUnprovable)
+            detail = Pairing.InvisibleCharacter + " — LINK PATTERNS with the desk's pairing token as it shows it; no proof is sent";
+        else if (live && !link.Paired && link.Pairing == PairState.NotNeeded)
+            detail = "it asks for no proof, so it cannot show it is the desk — the token stays on this machine and nothing it says is followed. "
+                + $"A desk that asks for no token is followed open by LINK PATTERNS {link.Address} with no token; otherwise it is a Patterns "
+                + "older than Show Bus 1.1, or another machine at its address";
+        else if (live && !link.Paired)
+            detail = "pairing — nothing it says is followed until it pairs";
         else if (link.Video is { } v)
             detail = v.RemainingMs is { } left ? $"{Label(v)} {ClipTransport.Format((long)(left * 1e6))}" : Label(v);
         else
-            detail = link.Status == LinkStatus.Live ? "no clip on air" : "";
-        return new LinkView(StatusWord(link.Status), link.Address, link.Paired, detail);
+            detail = live ? "no clip on air" : "";
+        return new LinkView(StatusWord(link.Status), link.Address, link.Paired, detail) { PeerId = HeardId(ShowBusConstants.KindPatterns, link.Address) };
 
         static string Label(PatternsVideo v) => v.Tag.Length > 0 ? v.Tag : v.File;
+    }
+
+    /// <summary>The Show Bus id the hello table gives the far end of a link, whose address is its host, a colon and its port: that of
+    /// the one peer of the kind, still heard, whose hello came from that address — or, where the link's host is a name, says that
+    /// host name — and names that port among its doors, or names no door; "" when no hello fits or more than one does. A hello
+    /// proves nothing: the id is the far end's claim until a link proves it.</summary>
+    private string HeardId(string kind, string address)
+    {
+        var colon = address.LastIndexOf(':');
+        if (_hello is not { } hello || colon <= 0 || !int.TryParse(address.AsSpan(colon + 1), NumberStyles.None, CultureInfo.InvariantCulture, out var port))
+            return "";
+        var host = address[..colon];
+        var named = !IPAddress.TryParse(host, out var at);
+        var fits = hello.Peers.Snapshot().Where(p => p.Kind == kind && p.Liveness != PeerLiveness.Gone
+            && (named ? string.Equals(p.Hello.Host, host, StringComparison.OrdinalIgnoreCase) : IPAddress.TryParse(p.Address, out var from) && from.Equals(at))
+            && (p.Hello.Ports.Count == 0 || p.Hello.Ports.Values.Contains(port))).Take(2).ToList();
+        return fits.Count == 1 ? fits[0].Id : "";
+    }
+
+    /// <summary>The words for the desk's blackout this node holds, or null when it holds none: a blackout taken from a live, paired link
+    /// is held once that link is no longer live and paired, shown with its age (Show Bus 1.3 §13.17: "holding Patterns' blackout since
+    /// 20:14:03 — link lost", or, while a link back has not paired yet, "— the desk has not paired on the link back"), and released only
+    /// by the desk's own word on a live link or by a person, never by the silence. While the air's follow switch is off the air holds
+    /// nothing, so nothing is said held; the fact and its age are kept for the switch. It only reads: <see cref="HoldMoved"/> keeps the
+    /// hold's start.</summary>
+    private string? HeldBlackout(bool live, bool paired)
+    {
+        if (!_patternsBlackedUs || (live && paired) || _engine is { Air.FollowPatternsBlackout: false })
+            return null;
+        var now = _o.Wall.UnixMs;
+        // The watch has not looked since the link left live and paired: the hold begins now.
+        var since = Interlocked.Read(ref _blackoutHeldSince) is > 0 and var started ? started : now;
+        var at = DateTimeOffset.FromUnixTimeMilliseconds(since).ToLocalTime().ToString("HH:mm:ss", CultureInfo.InvariantCulture);
+        var why = live ? "the desk has not paired on the link back" : "link lost";
+        return string.Create(CultureInfo.InvariantCulture,
+            $"holding Patterns' blackout since {at} ({HeldFor(Math.Max(0, now - since))}) — {why}; the desk's own word releases it, or LINK PATTERNS FOLLOW-BLACKOUT OFF");
+    }
+
+    /// <summary>A hold's age as its words say it: seconds under a minute, minutes and seconds past one.</summary>
+    private static string HeldFor(long ms) => ms < 60_000
+        ? string.Create(CultureInfo.InvariantCulture, $"{ms / 1000} s")
+        : string.Create(CultureInfo.InvariantCulture, $"{ms / 60_000} min {ms / 1000 % 60} s");
+
+    /// <summary>The words for Stagewatch's blackout this node holds on its timer, or null when it holds none: the last frame's blackout
+    /// is held while the time is not a fact (the link stale or down — "link lost" — or Stagewatch saying its show is stuck), shown with
+    /// its age (Show Bus 1.3 §13.17), and released only by Stagewatch's next state frame on a live link or by a person, never by the
+    /// silence. It only reads: <see cref="StagewatchHoldMoved"/> keeps the hold's start.</summary>
+    private string? HeldStagewatchBlackout(StagewatchReading reading, LinkStatus status)
+    {
+        if (reading is not { Blackout: true, Trusted: false })
+            return null;
+        var now = _o.Wall.UnixMs;
+        // The watch has not looked since the time stopped being a fact: the hold begins now.
+        var since = Interlocked.Read(ref _swBlackoutHeldSince) is > 0 and var started ? started : now;
+        var at = DateTimeOffset.FromUnixTimeMilliseconds(since).ToLocalTime().ToString("HH:mm:ss", CultureInfo.InvariantCulture);
+        var why = status == LinkStatus.Live ? "Stagewatch says its show is stuck" : "link lost";
+        return string.Create(CultureInfo.InvariantCulture,
+            $"holding Stagewatch's blackout (its timer drawn black) since {at} ({HeldFor(Math.Max(0, now - since))}) — {why}; Stagewatch's next frame releases it, or LINK STAGEWATCH OFF");
+    }
+
+    /// <summary>Keeps the start of Stagewatch's blackout hold: it begins when the last frame's blackout stops having a live word behind
+    /// it (the time no longer a fact) and ends when the reading is a fact again or says no blackout, or when no Stagewatch is followed.
+    /// Run on the link's status and frames and on the watch, which sees a beat make the show stuck (the link raises nothing for it).</summary>
+    private void StagewatchHoldMoved()
+    {
+        if (_stagewatch is { Reading: { Blackout: true, Trusted: false } })
+            Interlocked.CompareExchange(ref _swBlackoutHeldSince, _o.Wall.UnixMs, 0);
+        else
+            Interlocked.Exchange(ref _swBlackoutHeldSince, 0);
+    }
+
+    /// <summary>Keeps the start of the desk's blackout hold: it begins when the link that took the blackout is no longer live and paired,
+    /// and ends when it is again (its word stands behind the blackout once more), when the desk's own word moves it, or when no blackout
+    /// is taken. Run on the link's status and on the watch, which sees a pairing settle (the link raises nothing for it).</summary>
+    private void HoldMoved()
+    {
+        if (!_patternsBlackedUs || _patterns is not { } link)
+        {
+            Interlocked.Exchange(ref _blackoutHeldSince, 0);
+            return;
+        }
+        if (link.Status == LinkStatus.Live && link.Paired)
+            Interlocked.Exchange(ref _blackoutHeldSince, 0);
+        else
+            Interlocked.CompareExchange(ref _blackoutHeldSince, _o.Wall.UnixMs, 0);
     }
 
     public LinkView? Stagewatch()
@@ -311,34 +451,26 @@ public sealed class NetworkHost : INetworkView, INetworkControl, INodeFaults, IM
         if (_stagewatch is not { } link)
             return null;
         var view = _stagewatchView;
-        var detail = link.Words + (view.Length > 0 ? (link.Words.Length > 0 ? " · " : "") + "showing " + view : "");
-        return new LinkView(StatusWord(link.Status), link.Address, link.Status == LinkStatus.Live, detail);
+        var (pairing, refusal, refusedFor) = link.PairingNow;
+        var status = link.Status;
+        var up = status is LinkStatus.Live or LinkStatus.Stale;
+        // A refused key whose hold runs with no connection up is the link's state, held (Show Bus 1.3 §13.16); past its hold the link
+        // is what its dial says, in the dial's words. While a connection is up, a refusal on it is the detail.
+        var held = pairing == PairState.Refused && refusedFor > TimeSpan.Zero && !up;
+        var refused = pairing == PairState.Refused && (up || held);
+        var words = refused ? refusal : link.Words;
+        // A held blackout leads the detail, but a refusal's words lead before it (a held link's row reads them by their start).
+        var hold = HeldStagewatchBlackout(link.Reading, status) ?? "";
+        var showing = view.Length > 0 ? "showing " + view : "";
+        string[] parts = refused ? [words, hold, showing] : [hold, words, showing];
+        var detail = string.Join(" · ", parts.Where(p => p.Length > 0));
+        // Paired is Stagewatch's answer for the key on the connection up now (no key set asks none once the first message is read); a
+        // link that holds its key back (no TLS off this machine) reads the timer and is not paired.
+        var paired = status == LinkStatus.Live && !link.KeyHeldBack && pairing is PairState.Paired or PairState.NotNeeded;
+        return new LinkView(held ? "held" : StatusWord(status), link.Address, paired, detail) { PeerId = HeardId(ShowBusConstants.KindStagewatch, link.Address) };
     }
 
-    public string? StagewatchTimerJson()
-    {
-        if (_stagewatch is not { } link)
-            return null;
-        var reading = link.Reading;
-        return EngineCore.JsonOut(w =>
-        {
-            w.WriteStartObject();
-            var t = reading.Timer;
-            w.WriteString("state", reading.Trusted ? t?.State ?? "idle" : "unknown");
-            w.WriteString("text", reading.Text);
-            if (reading.Trusted && t is not null)
-                w.WriteNumber("seconds", Math.Round(t.Seconds, 1));
-            else
-                w.WriteNull("seconds");
-            w.WriteString("phase", t?.Phase ?? "");
-            w.WriteString("color", t?.Color ?? "");
-            w.WriteString("title", t?.Title ?? "");
-            w.WriteString("message", t?.Message ?? "");
-            w.WriteBoolean("trusted", reading.Trusted);
-            w.WriteString("why", reading.Why);
-            w.WriteEndObject();
-        });
-    }
+    public string? StagewatchTimerJson() => _stagewatch is { } link ? link.Reading.ToStateJson() : null;
 
     /// <summary>The clock sync. A follower's offset is the uncertainty of its leader time (half the best exchange's
     /// round trip): the raw difference between two machines' monotonic clocks says nothing about the show.</summary>
@@ -378,8 +510,14 @@ public sealed class NetworkHost : INetworkView, INetworkControl, INodeFaults, IM
                 ClearFault("patterns");
                 return "stopped following Patterns";
             }
+            // A host refused is repeated only when it holds no private address (a window's, a pass in its query): the refusal reaches
+            // the reply, the journal and the log, which carry no private address.
             var address = PatternsLinkOptions.ParseAddress(host)
-                ?? throw new ArgumentException($"'{host}' is not an address — LINK PATTERNS <host>[:<port>] [<token>]");
+                ?? throw new ArgumentException($"'{PrivateAddress.Shown(host)}' is not an address — LINK PATTERNS <host>[:<port>] [<token>]");
+            // A token typed for the desk is taken only as letters and digits once its dashes and spaces are dropped, with nothing a 1.1
+            // desk reads apart (Show Bus 1.3 §13.5.1, §13.6.8): any other is refused here, in words that never echo it.
+            if (Pairing.Refusal(token) is { } refused)
+                throw new ArgumentException("the pairing token is not kept: " + refused);
             var keep = token ?? (string.Equals(host, _stored.PatternsHost, StringComparison.OrdinalIgnoreCase) ? _stored.PatternsToken : "");
             await StopPatternsAsync();
             StartPatterns(host, keep);
@@ -405,26 +543,32 @@ public sealed class NetworkHost : INetworkView, INetworkControl, INodeFaults, IM
                 if (_stagewatch is null && !_stored.StagewatchEnabled)
                     throw new InvalidOperationException("this node follows no Stagewatch");
                 await StopStagewatchAsync();
-                Persist(s => s with { StagewatchEnabled = false, StagewatchHost = "", StagewatchKey = "" });
+                KeepStagewatchKey("");
+                if (Persist(s => s with { StagewatchEnabled = false, StagewatchHost = "", StagewatchKey = "" }))
+                    SettingsHoldNoKey();
                 return "stopped following Stagewatch";
             }
-            var keep = key ?? (string.Equals(host, _stored.StagewatchHost, StringComparison.OrdinalIgnoreCase) ? _stored.StagewatchKey : "");
+            var keep = key ?? (string.Equals(host, _stored.StagewatchHost, StringComparison.OrdinalIgnoreCase) ? StagewatchKeyNow() : "");
             if (host.Trim().Length == 0)
             {
                 // No address: the first Stagewatch heard on the show network, now or when one is.
                 await StopStagewatchAsync();
-                Persist(s => s with { StagewatchEnabled = true, StagewatchHost = "", StagewatchKey = keep });
+                KeepStagewatchKey(keep);
+                if (Persist(s => s with { StagewatchEnabled = true, StagewatchHost = "", StagewatchKey = "" }))
+                    SettingsHoldNoKey();
                 StartStagewatchFromSettings();
                 return _stagewatch is { } found
-                    ? $"following the Stagewatch heard at {found.Address} as a screen"
+                    ? $"following the Stagewatch heard at {found.Address} {StagewatchAs()}"
                     : "following the first Stagewatch heard — none is heard yet";
             }
             var address = PatternsLinkOptions.ParseAddress(host, ShowBusConstants.StagewatchHttpPort)
-                ?? throw new ArgumentException($"'{host}' is not an address — LINK STAGEWATCH <host>[:<port>] [<key>]");
+                ?? throw new ArgumentException($"'{PrivateAddress.Shown(host)}' is not an address — LINK STAGEWATCH <host>[:<port>] [<key>]");
             await StopStagewatchAsync();
+            KeepStagewatchKey(keep);
             StartStagewatch(StagewatchOptions(address.Host, address.Port, keep));
-            Persist(s => s with { StagewatchEnabled = true, StagewatchHost = host, StagewatchKey = keep });
-            return string.Create(CultureInfo.InvariantCulture, $"following Stagewatch at {address.Host}:{address.Port} as a screen");
+            if (Persist(s => s with { StagewatchEnabled = true, StagewatchHost = host, StagewatchKey = "" }))
+                SettingsHoldNoKey();
+            return string.Create(CultureInfo.InvariantCulture, $"following Stagewatch at {address.Host}:{address.Port} {StagewatchAs()}");
         }
         finally
         {
@@ -480,7 +624,7 @@ public sealed class NetworkHost : INetworkView, INetworkControl, INodeFaults, IM
     /// <summary>Where a follow of <paramref name="nodeId"/> would ask its clock now, by the clock port its latest hello names, as
     /// "address:port" ("" when it is not heard).</summary>
     public string ClockOf(string nodeId) =>
-        FindPeer(nodeId) is { } peer && IPAddress.TryParse(peer.Address, out var ip)
+        FindPeer(nodeId) is { Conflict: null } peer && IPAddress.TryParse(peer.Address, out var ip)
             ? new IPEndPoint(ip, peer.Hello.Port("sync") is > 0 and var port ? port : ShowBusConstants.PlayMapSyncPort).ToString()
             : "";
 
@@ -495,6 +639,9 @@ public sealed class NetworkHost : INetworkView, INetworkControl, INodeFaults, IM
                 ?? throw new InvalidOperationException($"no PlayMap node '{nodeId}' is heard on the show network — NODES lists the ones that are");
             if (peer.Id == _running.NodeId)
                 throw new InvalidOperationException($"a node cannot follow itself — SYNC LEAD {group} makes it the leader");
+            // Two machines say this id (Show Bus §2): no new link goes to it until the mark clears.
+            if (peer.Conflict is { } conflict)
+                throw new InvalidOperationException(conflict.Words + " — no new link to it until that clears");
             if (peer.Liveness != PeerLiveness.Live)
                 throw new InvalidOperationException($"{peer.Name} has gone quiet on the show network — it cannot lead until it is heard again");
             if (!IPAddress.TryParse(peer.Address, out var ip))
@@ -533,10 +680,14 @@ public sealed class NetworkHost : INetworkView, INetworkControl, INodeFaults, IM
         ArgumentNullException.ThrowIfNull(items);
         ct.ThrowIfCancellationRequested();
         await Task.Yield();   // off the control lane: the pulls ask peers for their manifests
-        var peers = (_hello?.Peers.Snapshot() ?? [])
+        var heard = (_hello?.Peers.Snapshot() ?? [])
             .Where(p => p.Kind == ShowBusConstants.KindPlayMap && p.Id != _running.NodeId && p.Liveness == PeerLiveness.Live && p.Hello.Port("http") > 0)
             .Where(p => fromNode is null || p.Id.Equals(fromNode, StringComparison.OrdinalIgnoreCase) || p.Name.Equals(fromNode, StringComparison.OrdinalIgnoreCase))
             .ToList();
+        // Two machines say an id (Show Bus §2): no new link goes to it until the mark clears.
+        var peers = heard.Where(p => p.Conflict is null).ToList();
+        if (peers.Count == 0 && heard.Find(p => p.Conflict is not null) is { Conflict: { } conflict })
+            throw new InvalidOperationException(conflict.Words + " — no new link to it until that clears, so nothing is fetched from it");
         if (peers.Count == 0)
             throw new InvalidOperationException(fromNode is null
                 ? "no other PlayMap node is heard on the show network to fetch from"
@@ -586,6 +737,9 @@ public sealed class NetworkHost : INetworkView, INetworkControl, INodeFaults, IM
             _running = _running with { Token = token };
             _wire?.UpdateSettings(_running);
             _web?.UpdateSettings(_running);
+            // The token seen in clear is gone with it.
+            _seenInClear = null;
+            _clearSaid.Clear();
         }
         Journal("network", "a new pairing token: every paired peer pairs again");
         return $"a new pairing token is in this node's settings ({_o.Home.SettingsPath}) and its Network drawer — every paired peer pairs again with it";
@@ -682,11 +836,16 @@ public sealed class NetworkHost : INetworkView, INetworkControl, INodeFaults, IM
     private void StartPatterns(string host, string token)
     {
         var (h, port) = PatternsLinkOptions.ParseAddress(host)
-            ?? throw new ArgumentException($"the Patterns address '{host}' in the node's settings is not an address — LINK PATTERNS <host>[:<port>]");
+            ?? throw new ArgumentException($"the Patterns address '{PrivateAddress.Shown(host)}' in the node's settings is not an address — LINK PATTERNS <host>[:<port>]");
         var link = new PatternsLink(new PatternsLinkOptions { Host = h, Port = port, Token = token }, _o.Wall, _o.Mono, _o.Logs.CreateLogger("PlayMap.Net.Patterns"));
         link.BlackoutChanged += OnPatternsBlackout;
         link.VideoChanged += _ => Facts();
-        link.StatusChanged += _ => Facts();
+        link.StatusChanged += _ =>
+        {
+            // The link leaving live with the desk's blackout on the air: the hold begins now, whoever reads it later.
+            HoldMoved();
+            Facts();
+        };
         _patterns = link;
         link.Start();
     }
@@ -695,6 +854,8 @@ public sealed class NetworkHost : INetworkView, INetworkControl, INodeFaults, IM
     /// Patterns "Lines" device sends): the air follows it while "Follow Patterns' blackout" is on.</summary>
     private void OnPatternsBlackout(bool on)
     {
+        // The desk's own word, on a live paired link: whatever it says stands, held no longer.
+        Interlocked.Exchange(ref _blackoutHeldSince, 0);
         _patternsBlackedUs = on;
         Fact(on ? "BLACKOUT 1" : "BLACKOUT 0");
     }
@@ -708,17 +869,94 @@ public sealed class NetworkHost : INetworkView, INetworkControl, INodeFaults, IM
         await link.DisposeAsync();
         if (_patternsBlackedUs)
         {
-            // A desk this node no longer follows does not hold its air.
+            // A desk this node no longer follows does not hold its air: a person let it go.
             _patternsBlackedUs = false;
+            Interlocked.Exchange(ref _blackoutHeldSince, 0);
             Fact("BLACKOUT 0");
         }
         Facts();
     }
 
+    /// <summary>The Stagewatch key this node holds: the link keys' store's, or — while an older settings file's key could not be moved
+    /// into the store — the file's.</summary>
+    private string StagewatchKeyNow() =>
+        _linkKeys.Find(NodeCredentialStore.StagewatchKey)?.Secret is { Length: > 0 } key ? key : _stored.StagewatchKey;
+
+    /// <summary>Keeps the Stagewatch key in the link keys' store ("" forgets it); a store that cannot be written holds it for this run
+    /// and says so in the faults. The settings file is never where it goes. The fault clears only once the store is written and the
+    /// settings file is known to hold no key.</summary>
+    private void KeepStagewatchKey(string key)
+    {
+        if (key.Length > 0)
+            _linkKeys.Set(NodeCredentialStore.StagewatchKey, new Credential("", key));
+        else
+            _linkKeys.Remove(NodeCredentialStore.StagewatchKey);
+        if (_linkKeys.Problem.Length > 0)
+            Fault("stagewatch-key", "the Stagewatch key is held for this run only: " + _linkKeys.Problem);
+        else if (!_keyLeftInSettings)
+            ClearFault("stagewatch-key");
+    }
+
+    /// <summary>The settings file was written with no Stagewatch key: a key an older file held is out of it now.</summary>
+    private void SettingsHoldNoKey()
+    {
+        _keyLeftInSettings = false;
+        if (_linkKeys.Problem.Length == 0)
+            ClearFault("stagewatch-key");
+    }
+
+    /// <summary>A settings file an older node wrote may hold the Stagewatch key in the clear. It is moved into the link keys' store
+    /// and taken out of the settings file only after the store holds it, and the move is journalled only once the settings file is
+    /// written without it. A store that cannot be written leaves the key where it was; a settings file that cannot be written keeps
+    /// it in the clear beside the store's copy (the next start, or LINK STAGEWATCH, takes it out). Each says so as the fault
+    /// <c>stagewatch-key</c>.</summary>
+    private void MoveStagewatchKeyOutOfSettings()
+    {
+        var plain = _stored.StagewatchKey;
+        if (plain.Length == 0)
+            return;
+        _keyLeftInSettings = true;
+        _linkKeys.Set(NodeCredentialStore.StagewatchKey, new Credential("", plain));
+        if (_linkKeys.Problem.Length > 0)
+        {
+            Fault("stagewatch-key", "the Stagewatch key is still in the node's settings file in the clear — it could not be moved into the "
+                + "credential store: " + _linkKeys.Problem);
+            return;
+        }
+        if (!Persist(s => s with { StagewatchKey = "" }))
+        {
+            Fault("stagewatch-key", "the Stagewatch key is in the credential store and still in the node's settings file in the clear — the "
+                + "settings file could not be written without it; the next start, or LINK STAGEWATCH, takes it out");
+            return;
+        }
+        _keyLeftInSettings = false;
+        Journal("network", "the Stagewatch key moved from the node's settings file into its credential store — the settings file holds no key now");
+    }
+
+    /// <summary>The node's own token came in clear from another machine (the wire's and the web port's gates report it): marked for
+    /// preflight, and journalled once per address and carrier for this token (a client that sends it with every request writes one
+    /// row).</summary>
+    internal void OnTokenSeenInClear(ClearSighting seen)
+    {
+        ArgumentNullException.ThrowIfNull(seen);
+        _seenInClear = new TokenSighting(seen, _o.Wall.UnixMs);
+        var said = seen.From + " " + seen.Carrier;
+        if (_clearSaid.ContainsKey(said) || _clearSaid.Count >= ClearRowsPerToken || !_clearSaid.TryAdd(said, 0))
+            return;
+        var words = $"this node's pairing token came in clear from {seen.From} ({seen.How}) — anyone on the network between could have read it; "
+            + "PAIRING NEW makes a new one";
+        _log.LogWarning("The pairing token came in clear from {From} ({How}).", seen.From, seen.How);
+        Journal("network", words, ok: false);
+    }
+
+    /// <summary>How this node is followed, as its link dials: on a node link when its id is a Show Bus id, else as a screen (a Stagewatch
+    /// older than 2.18 reads either as a screen).</summary>
+    private string StagewatchAs() => StagewatchLink.DialsAsNode(_running.NodeId) ? "on a node link" : "as a screen";
+
     private StagewatchLinkOptions StagewatchOptions(string host, int port, string key)
     {
-        // A Stagewatch heard at that address is met as itself (TLS pinned by its id, approvals when it is a desk);
-        // a typed address no hello names is plain, pinned by the address.
+        // A Stagewatch heard at that address is met as itself (pinned by its id, TLS or nothing when its hello names a certificate,
+        // approvals when it is a desk); a typed address no hello names is pinned by the address and tries TLS first.
         var heard = (_hello?.Peers.Live(ShowBusConstants.KindStagewatch) ?? [])
             .FirstOrDefault(p => string.Equals(p.Address, host, StringComparison.OrdinalIgnoreCase) || string.Equals(p.Hello.Host, host, StringComparison.OrdinalIgnoreCase));
         if (heard is not null)
@@ -742,22 +980,32 @@ public sealed class NetworkHost : INetworkView, INetworkControl, INodeFaults, IM
         if (s.StagewatchHost.Length > 0)
         {
             if (PatternsLinkOptions.ParseAddress(s.StagewatchHost, ShowBusConstants.StagewatchHttpPort) is { } a)
-                StartStagewatch(StagewatchOptions(a.Host, a.Port, s.StagewatchKey));
+                StartStagewatch(StagewatchOptions(a.Host, a.Port, StagewatchKeyNow()));
             else
-                Fault("stagewatch", $"the Stagewatch address '{s.StagewatchHost}' in the node's settings is not an address — LINK STAGEWATCH <host>[:<port>]");
+                Fault("stagewatch", $"the Stagewatch address '{PrivateAddress.Shown(s.StagewatchHost)}' in the node's settings is not an address — LINK STAGEWATCH <host>[:<port>]");
             return;
         }
         if (_hello?.Peers.Live(ShowBusConstants.KindStagewatch) is { Count: > 0 } heard)
-            StartStagewatch(StagewatchLinkOptions.FromPeer(heard[0], s.StagewatchKey, s.NodeId, s.Name));
+            StartStagewatch(StagewatchLinkOptions.FromPeer(heard[0], StagewatchKeyNow(), s.NodeId, s.Name));
     }
 
     private void StartStagewatch(StagewatchLinkOptions options)
     {
         var engine = _engine ?? throw new InvalidOperationException("the engine is not running yet");
         var link = new StagewatchLink(options, engine, _o.Wall, _o.Pins, _o.Mono, _o.Logs.CreateLogger("PlayMap.Net.Stagewatch"));
-        link.StatusChanged += _ => Facts();
-        link.FrameReceived += _ => Facts();
-        link.ScreenCommand += OnScreenCommand;
+        // The link leaving live, or a frame, moves the hold of Stagewatch's blackout before anything reads it.
+        link.StatusChanged += _ =>
+        {
+            StagewatchHoldMoved();
+            Facts();
+        };
+        link.PairingChanged += _ => Facts();
+        link.FrameReceived += _ =>
+        {
+            StagewatchHoldMoved();
+            Facts();
+        };
+        link.ScreenCommand += command => OnScreenCommand(command, options.DisconnectHold);
         _stagewatch = link;
         link.Start();
         Facts();
@@ -769,39 +1017,32 @@ public sealed class NetworkHost : INetworkView, INetworkControl, INodeFaults, IM
             return;
         _stagewatch = null;
         _stagewatchView = "";
+        // A Stagewatch this node no longer follows holds nothing on it: a person let it go.
+        Interlocked.Exchange(ref _swBlackoutHeldSince, 0);
         await link.DisposeAsync();
         Facts();
     }
 
-    /// <summary>Stagewatch's operator, from its Screens page: identify flashes this node's outputs' names, redirect
-    /// picks the view this node shows as its timer, reload and disconnect are noted (the link redials by itself).</summary>
-    private void OnScreenCommand(StagewatchScreenCommand command)
+    /// <summary>Stagewatch's operator, from its Screens page, through <see cref="StagewatchScreenCommands"/>: redirect picks the
+    /// view this node shows as its timer; each of the four is one journal row naming Stagewatch as who asked (the link redials by
+    /// itself after a disconnect). A screen command runs no line on the engine: this node's outputs are on the air, and no screen
+    /// command is Stagewatch's to flash them with.</summary>
+    private void OnScreenCommand(StagewatchScreenCommand command, TimeSpan disconnectHold)
     {
-        switch (command.Type)
-        {
-            case "identify":
-                Run("OUTPUT IDENTIFY ALL 5", StagewatchSession);
-                break;
-            case "redirect":
-                _stagewatchView = command.To;
-                Journal("network", $"Stagewatch's operator shows {(command.To.Length > 0 ? command.To : "the default view")} on this node's timer");
-                Facts();
-                break;
-            case "reload":
-                Journal("network", "Stagewatch's operator asked this screen to reload: its timer is read afresh from the next frame");
-                Facts();
-                break;
-            case "disconnect":
-                Journal("network", "Stagewatch's operator disconnected this screen; the link dials again in 30 s");
-                Facts();
-                break;
-        }
+        if (StagewatchScreenCommands.Plan(command, disconnectHold) is not { } plan)
+            return;
+        if (plan.View is { } view)
+            _stagewatchView = view;
+        Journal("network", plan.Row, who: StagewatchScreenCommands.Who);
+        Facts();
     }
 
     private void OnPeer(PeerChange change)
     {
         Facts();
-        if (change.Peer.Kind == ShowBusConstants.KindStagewatch && change.Kind is PeerChangeKind.Added && _stagewatch is null
+        // A Stagewatch first heard, or one whose hello or conflict mark changed, is followed when none is: the follow reads only the
+        // peers no mark stands on (PeerTable.Live; §2 dials no new link to an id in conflict), so a mark clearing is when it is followed.
+        if (change.Peer.Kind == ShowBusConstants.KindStagewatch && change.Kind is PeerChangeKind.Added or PeerChangeKind.Changed && _stagewatch is null
             && _running.StagewatchEnabled && _running.StagewatchHost.Length == 0 && _engine is not null)
             Background(AutoStagewatchAsync(_stop.Token));
     }
@@ -1011,7 +1252,10 @@ public sealed class NetworkHost : INetworkView, INetworkControl, INodeFaults, IM
                     Facts();
                 }
                 // A link's view moves without an event of its own: pairing completes, a clip counts down, a timer is
-                // counted on locally, a frame goes stale. What STATE shows of the links is looked at here.
+                // counted on locally, a frame goes stale, a beat says the show is stuck. What STATE shows of the links is looked at here,
+                // the blackouts' holds first.
+                HoldMoved();
+                StagewatchHoldMoved();
                 var links = (Patterns(), Stagewatch(), StagewatchTimerJson());
                 if (links != _lastLinks)
                 {
@@ -1061,8 +1305,6 @@ public sealed class NetworkHost : INetworkView, INetworkControl, INodeFaults, IM
             .Where(p => p.Kind == ShowBusConstants.KindPlayMap)
             .FirstOrDefault(p => p.Name.Equals(idOrName, StringComparison.OrdinalIgnoreCase));
 
-    private SessionInfo StagewatchSession => new("link-stagewatch", "stagewatch", _stagewatch?.Address ?? "", false, "Stagewatch", Paired: true);
-
     private SessionInfo PatternsSession => new("link-patterns", "patterns", _patterns?.Address ?? "", false, "Patterns", Paired: true);
 
     /// <summary>A Patterns fact line ("BLACKOUT 1") through the engine's command path, which takes it in silently.</summary>
@@ -1082,7 +1324,9 @@ public sealed class NetworkHost : INetworkView, INetworkControl, INodeFaults, IM
             _log.LogInformation("The engine refused {Verb} from the {Transport} link: {Why}", line.Verb, session.Transport, reply.Payload);
     }
 
-    private void Persist(Func<NodeSettings, NodeSettings> edit)
+    /// <summary>Makes a link's change to the running settings and keeps it in the settings file; answers whether the file holds it now
+    /// (a write that fails leaves the change running and says so as the fault <c>settings</c>).</summary>
+    private bool Persist(Func<NodeSettings, NodeSettings> edit)
     {
         using (EnterSettings())
         {
@@ -1091,10 +1335,12 @@ public sealed class NetworkHost : INetworkView, INetworkControl, INodeFaults, IM
             {
                 _stored = edit(Fresh());
                 WriteSettingsLocked(_stored);
+                return true;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 Fault("settings", "the node's settings could not be written — the link holds until the node restarts: " + ex.Message);
+                return false;
             }
         }
     }
@@ -1117,7 +1363,7 @@ public sealed class NetworkHost : INetworkView, INetworkControl, INodeFaults, IM
             Facts();
     }
 
-    private void Journal(string kind, string text, bool ok = true) => _engine?.Journal.Add(kind, text, ok: ok);
+    private void Journal(string kind, string text, bool ok = true, string? who = null) => _engine?.Journal.Add(kind, text, who, ok: ok);
 
     private void Facts() => _engine?.FactsChanged();
 

@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using Microsoft.Extensions.Logging;
 using PlayMap.Core.Machine;
 using PlayMap.Core.Model;
 using PlayMap.Core.Time;
@@ -87,6 +88,7 @@ internal sealed class MachineParts : IEngineExtension
     {
         ArgumentNullException.ThrowIfNull(engine);
         _engine = engine;
+        ClaimForRenderer(engine);
         foreach (var c in _platform?.Claims ?? [])
             if (!c.Applied && c.Asked.Length > 0)
                 engine.Journal.Add("machine", $"{c.What} {c.Asked} was refused: {c.Words}", ok: false);
@@ -100,6 +102,23 @@ internal sealed class MachineParts : IEngineExtension
             _node.Changed += OnSettings;
         Hold();
         return Task.CompletedTask;
+    }
+
+    /// <summary>The render host is up before any part starts, so what draws is known here and was not in Configure: a node drawing in
+    /// software makes the process's claims again under it, and the journal and the node's log say why.</summary>
+    private void ClaimForRenderer(EngineCore engine)
+    {
+        var outputs = engine.Services.Outputs;
+        if (_platform is not { } platform || platform.Name == "none" || !outputs.DrawsInSoftware)
+            return;
+        platform.SoftwareRenderer = outputs.RendererName;
+        var settings = _node?.Saved ?? MachineSettings.Default;
+        _ = platform.ClaimProcess(settings);
+        if (PlatformPolicy.SoftwareWords(settings, outputs.RendererName) is { Length: > 0 } words)
+        {
+            engine.Journal.Add("machine", words);
+            _setup?.Logs.CreateLogger("PlayMap.Engine.Machine").LogWarning("{Words}", words);
+        }
     }
 
     private void OnProject(long revision) => Hold();

@@ -337,7 +337,7 @@ public sealed class SupervisorStopTests
         stop.GetAccessControl().GetAccessRules(true, false, typeof(SecurityIdentifier)).Cast<EventWaitHandleAccessRule>().ToList();
 
     /// <summary>A launcher that starts Windows' ping in the engine's place, keeping the arguments each start was given.</summary>
-    private sealed class Helpers : IDisposable
+    internal sealed class Helpers : IDisposable
     {
         private readonly List<(string Arguments, EngineIdentityWindowsTests.Helper Helper)> _started = [];
         private readonly HashSet<int> _ended = [];
@@ -363,6 +363,9 @@ public sealed class SupervisorStopTests
         /// <summary>That event, opened as the engine opens it.</summary>
         public EventWaitHandle StopEvent(int index, EngineIdentityWindowsTests.Place place) =>
             EventWaitHandleAcl.OpenExisting(StopEventName(index, place), EventWaitHandleRights.Synchronize | EventWaitHandleRights.ReadPermissions);
+
+        /// <summary>The pid of the <paramref name="index"/>th start's process.</summary>
+        public int Pid(int index) => _started[index].Helper.Pid;
 
         /// <summary>Ends the <paramref name="index"/>th start's process, as an engine that exits.</summary>
         public void End(int index)

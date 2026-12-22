@@ -7,8 +7,9 @@ using PlayMap.Core.Wire;
 namespace PlayMap.Net.Links;
 
 /// <summary>The desk's view of an engine over the line wire — its own engine on loopback or a node across the
-/// network (docs/ARCHITECTURE.md §1: the desk has no private API). It says HELLO PlayMapDesk (which makes it a STATE
-/// listener), proves the node's token when the node asks, subscribes to PROJECT pushes, and mirrors STATE and the
+/// network (docs/ARCHITECTURE.md §1: the desk has no private API). It says HELLO PlayMapDesk (a STATE listener from the
+/// greeting the node says once the link is paired and its handshake is over: at HELLO, at OK paired, or before its
+/// subscription's answer), proves the node's token when the node asks, subscribes to PROJECT pushes, and mirrors STATE and the
 /// project latest-wins (a reader takes the newest; nothing is queued per change). Lines carry request ids and their
 /// replies are matched by them; nothing is queued while the link is down; it redials with the contract's backoff.</summary>
 public sealed class EngineLinkClient : IEngineLink
@@ -39,7 +40,9 @@ public sealed class EngineLinkClient : IEngineLink
             OnConnected = async ct =>
             {
                 var reply = await _wire!.SendAsync("SUBSCRIBE PROJECT", ct);
-                if (!reply.Ok)
+                if (reply.IsUnconfirmed)
+                    _log?.LogWarning("The engine did not answer the project subscription: {Words}", reply.Text);
+                else if (!reply.Ok)
                     _log?.LogWarning("The engine refused the project subscription: {Words}", reply.Text);
             },
         }, wall ?? ShowWallClock.System(), log);
@@ -98,6 +101,8 @@ public sealed class EngineLinkClient : IEngineLink
 
     public void Start() => _wire.Start();
 
+    /// <summary>The line wire's reply with its outcome: a command written that the engine did not answer within the reply wait (30 s), or
+    /// whose connection ended first, is unconfirmed — it may have run — never refused; one never written is not-sent.</summary>
     public Task<WireReply> SendAsync(string line, CancellationToken ct = default) => _wire.SendAsync(line, ct);
 
     private void OnLine(string line)

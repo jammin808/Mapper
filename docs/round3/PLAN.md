@@ -839,10 +839,10 @@ The MSI's design is kept for the next round, when an MSI is revisited.*
 5. The supervisor (`PlayMap.Supervisor`, a LocalSystem service with recovery actions on crashes and on non-zero stops): starts
    `PlayMap.exe engine --supervised` (the one run that writes the machine's pid record) in the auto-logged-on show user's session (`WTSQueryUserToken`, `CreateProcessAsUser`; M9 — the same on
    every edition, and on Home the only kiosk there is), restarts it with backoff (1 s doubling to 30 s), and stops an engine whose
-   shown-frame heartbeat has not advanced for the stale time while HEALTH's `gpu.phase` says `running` (HEALTH over loopback: the
-   fields the spine reserves, wp3-stability fills) — the stale time the larger of 3 s and four times the rebuild's first-good-frame
+   shown-frame heartbeat has not advanced for the stale time while its phase says `running` (the record the engine's render
+   thread writes into the section made for its start, read with no request; `design/installer.md` §5) — the stale time the larger of 3 s and four times the rebuild's first-good-frame
    time the Windows job records, a start or a rebuild exempt up to that budget, and the rule inactive, said in the status file,
-   while the count is unknown (−1) — and journals why; it stops trying after five restarts in ten minutes and says so in a status
+   while no record is written — and journals why; it stops trying after five restarts in ten minutes and says so in a status
    file the engine, the desk and the fleet read; the desk attaches to a supervised engine instead of starting its own; the
    installer's `preinstall-check` fails closed — no engine process: the install goes on; an engine answering armed: refused with the
    node's words; an engine process alive that does not answer: refused with words, never read as "not armed". (6 h)
@@ -875,7 +875,7 @@ The MSI's design is kept for the next round, when an MSI is revisited.*
 11. *(stretch)* A per-build SBOM as a CI artifact.
 
 **Preflight.** Section `install`: not installed (a folder run, amber on a show node), the supervisor's state (restarts, stopped,
-the freeze rule waiting for shown frames), auto-logon on and for which user, the show machine's policies (on Home "not on this
+the freeze rule waiting for the heartbeat), auto-logon on and for which user, the show machine's policies (on Home "not on this
 edition", an information row), the build unsigned (grey, **i**). **INDEX.** None.
 
 **Owns.** `installer/**`, `src/PlayMap.Supervisor/**`, `src/PlayMap.Engine/Install/**` (STATE `machine.install` from the install's
@@ -911,8 +911,8 @@ EngineSupervisor.cs` (attach to a supervised engine; after desk-ux); the FFmpeg 
   test property standing in for the registry value), a quiet install completes and its log carries the warning's words; the
   licence page holds the terms before anything is laid down and the install keeps them byte for byte; a quiet install without
   `/ACCEPTTERMS=yes` is refused with words and lays nothing down; the notices and licence texts lie beside the files they cover.
-- `SupervisorTests` (pure, both): the backoff schedule, the heartbeat rule on a manual clock, the rule inactive while the count is
-  −1, `starting` and `rebuilding` exempt within the budget and frozen past it, the five-in-ten-minutes stop; on Windows the service
+- `SupervisorTests` (pure, both): the backoff schedule, the heartbeat rule on a manual clock, the rule waiting while no
+  record is written, `starting` and `rebuilding` exempt within the budget and frozen past it, the five-in-ten-minutes stop; on Windows the service
   installs, starts and stops on the runner.
 - `SessionStartProbe` (Windows, a probe, not a gate): M9's calls on the runner, whose job runs in an interactive session; the
   answer in the summary.
@@ -1203,8 +1203,9 @@ GPU's are claimed.
    with nothing observed, refused with the reason; the source in `NodeSettings.Observe`, this node's), `OBSERVE STATUS`, a red
    preflight row, HEALTH's outputs category. (8 h)
 3. The heartbeat: HEALTH's reserved `ShownFrames` (the present ledger's count, from display statistics where there are any, swap
-   returns on GL) and `ObservedFrames` filled, −1 until known, and HEALTH's `gpu` phase kept `running`; the supervisor's rule reads
-   them. (2 h)
+   returns on GL) and `ObservedFrames` filled, −1 until known, and HEALTH's `gpu` phase kept `running`, for the desk, `/health` and the
+   fleet. The supervisor's rule no longer reads them: its heartbeat (fix-engine-beat, in place of fix-engine-health-thread by the
+   owner's answer of 2026-12-22) is the render thread's own record, and this item changes nothing in it. (2 h)
 4. `LATENCY STEP`: a step in the watermark's region (or, through a camera in rehearsal, the whole output) at chosen leader
    instants, observed; glass-to-glass p50 and p95 per output; refused while armed (Heavy), refused with neither an observer nor a
    camera, naming both. wp3-present adds each stage's share. (5 h)
@@ -2292,7 +2293,7 @@ They need two packages; the second package's review session writes them.
 | d3d12-core, stability | `WatermarkRenderTests` on WARP |
 | d3d12-core, d3d12-passes | `PlanWalkTests` and `AliasingParityTests` on WARP |
 | platform, d3d12-core | the direct queue's priority from `MACHINE SET`; the identity's Agility field filled |
-| installer, stability | `SupervisorHeartbeatTests`: the supervisor stops an engine whose shown frames stop while its phase is `running` (a fake engine on loopback), and not while the count is −1 |
+| installer, stability | `SupervisorHeartbeatTests`, built as `SupervisorBeatTests`: the supervisor stops an engine whose shown frames stop while its phase is `running`, through the real section, and nothing while it was held itself |
 | installer, stability-2 | `SupervisorRebuildTests`: a rehearsed removal under the supervisor's rule: no stop within the rebuild's budget × 4 |
 | d3d12-passes-2, shaders-2 | `UserPipelineWarmTests`: an armed show's user programs made before ARM answers |
 | present, stability | `LatencyStepTests` with each stage's share; `HeartbeatTests` from D3D12 frame statistics where WARP gives them |
