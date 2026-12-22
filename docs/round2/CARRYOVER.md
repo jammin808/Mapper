@@ -7103,8 +7103,20 @@ Round 2 W1 notes:
   the thread's module and priority) is first run by the dispatch.
 - Files: `tools/priority-probe/*.cs`, `selfcheck.sh`, `fixture-job/`; `tools/ci-tests.ps1`; `.github/workflows/build.yml` (words);
   `README.md`; this entry.
-- Open: the dispatch's reading. Legs of this run are set beside run 510's with the sampler's cost in mind: it now also runs over the
-  calibration.
+- The dispatch's reading ("run 511", Actions run 51165848096 on 16aca4a1; the same kind of runner, 4 processors, Mesa's software renderer;
+  a window is 1200 frames of the victim at 60 Hz):
+  - The mends held. The sampler wrote 893 rows from before the first leg to after the last, at High, for 0.035 to 0.084 of a processor;
+    no leg had a late burner, so node-high-load is measured for the first time. Every leg's class read as claimed.
+  - No contention: both baselines missed 0 of 1200.
+  - Node at HIGH: the victim finished 35 and 38 of 1200 frames, its longest gaps 1691 and 944 ms; the node held 3.83 and 3.85 of the 4
+    processors. With the CPU burner beside it: 15 of 1118 and 14 of 1200 finished, gaps of 3.1 to 5.0 s.
+  - Node at NORMAL: 326 and 229 of 1200 missed (27 % and 19 %), the node on 3.00 and 3.28 processors. With the burner: 378 of 710 and 476 of
+    1013 missed (53 % and 47 %), the node on 1.36 and 1.76; the burner was ready 8.2 s and 3.1 s into those windows, so they are short.
+  - The four unnamed threads were Mesa's, read by module: 3.32 to 3.40 processors at HIGH (about 88 % of the node), 2.48 to 2.61 at NORMAL.
+  - What HIGH bought the node: 6.8 to 7.1 pictures a second against 5.3 to 6.0 by the end of a NORMAL window (8.0 to 8.1 at its start), and
+    decode p95 of 9 to 15 ms against 22 to 71 ms (STATE's cached figures).
+  - So on a software renderer HIGH takes the whole machine from everything else for about one picture a second, which is what
+    fix-software-class stops. Not measured, and not decided by this: a node with a GPU, a full-rate decode, the desk in front on Windows 11.
 
 ## Integrator notes from the round-2 fix batch (fix-engine-beat)
 
@@ -7151,3 +7163,5 @@ Round 2 W1 notes:
   - `tests/e2e/phonescan/load.mjs` takes a global Playwright's module object as it is when it shows more than one export; the one on
     this bench (1.63) shows fourteen, none of them `chromium`, so the three page tests of `PageTests` fail here before a page opens.
     Not this batch's. Where no Playwright is installed those tests are skipped.
+- CI on this batch (67a07d01): Linux, Windows and the installer green, so the section's access list, the refusal of another account's
+  section and the frozen engine stopped through the real section are proved on `windows-2025`; not on an installed node with a display (L11).
