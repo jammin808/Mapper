@@ -72,16 +72,16 @@ public sealed partial class NodeHostTests(ITestOutputHelper output)
                 if (OperatingSystem.IsWindows())
                 {
                     // The default claim stays a field: once seen up, the child has made its claims, and its class is the one its home
-                    // asks (HIGH unless a leg names normal). An empty read of a child that has already exited is that exit, the first
+                    // asks on its renderer (the default is HIGH on a GPU and NORMAL in software; a leg's word is claimed as named). An empty read of a child that has already exited is that exit, the first
                     // fault, said as such; an empty read of a child that runs is a failure of its own, never taken as a class.
-                    var claimed = NodeChildReadings.ClaimedClass(saved.Machine);
+                    var claimed = NodeChildReadings.ClaimedClass(saved.Machine, child.Renderer ?? "");
                     if (child.PriorityClass is null && node.HasExited)
                     {
                         Assert.Fail(string.Create(CultureInfo.InvariantCulture,
                             $"the child exited (exit {node.ExitCode}) after it was seen up and before its priority class was read; {times.Words()}; its output ends:\n{said.Tail}"));
                     }
                     Assert.True(child.PriorityClass == claimed,
-                        $"the child runs and its priority class read {child.PriorityClass ?? "nothing (the system would not say)"}, not {claimed} as its home's process class '{saved.Machine.Process}' asks");
+                        $"the child runs and its priority class read {child.PriorityClass ?? "nothing (the system would not say)"}, not {claimed} as its home's process class '{saved.Machine.Process}' asks on {child.Renderer ?? "a renderer its log does not name"}");
                 }
                 if (leg.HoldMs > 0)
                 {
@@ -291,7 +291,7 @@ public sealed partial class NodeHostTests(ITestOutputHelper output)
         var settings = NodeSettings.CreateDefault("Node host");
         Assert.Same(settings, NodeHostLeg.Today.Home(settings));
         Assert.Equal("normal", new NodeHostLeg(0, "normal", null).Home(settings).Machine.Process);
-        Assert.Equal(settings.Machine with { Process = "normal" }, new NodeHostLeg(0, "normal", null).Home(settings).Machine);
+        Assert.Equal(settings.Machine with { Process = "normal", ProcessChosen = true }, new NodeHostLeg(0, "normal", null).Home(settings).Machine);
         var untouched = Directory.CreateTempSubdirectory("playmap-node-leg-on-");
         try
         {
@@ -303,8 +303,11 @@ public sealed partial class NodeHostTests(ITestOutputHelper output)
             untouched.Delete(recursive: true);
         }
 
-        Assert.Equal("High", NodeChildReadings.ClaimedClass(settings.Machine));
-        Assert.Equal("Normal", NodeChildReadings.ClaimedClass(new NodeHostLeg(0, "normal", null).Home(settings).Machine));
+        const string Gpu = "OpenGL 3.3 NVIDIA RTX PRO 4000 Blackwell/PCIe/SSE2", Software = "OpenGL 3.3 llvmpipe (LLVM 20.1.2, 256 bits)";
+        Assert.Equal("High", NodeChildReadings.ClaimedClass(settings.Machine, Gpu));
+        Assert.Equal("Normal", NodeChildReadings.ClaimedClass(settings.Machine, Software));
+        Assert.Equal("High", NodeChildReadings.ClaimedClass(new NodeHostLeg(0, "high", null).Home(settings).Machine, Software));
+        Assert.Equal("Normal", NodeChildReadings.ClaimedClass(new NodeHostLeg(0, "normal", null).Home(settings).Machine, Gpu));
     }
 
     /// <summary>The project the suite's child (and a leg's set <c>off</c>) starts on is the default project with its one output not

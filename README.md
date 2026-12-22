@@ -365,7 +365,7 @@ retail hash. Then:
   guard, since the shader worker starts only with a project's first effect source and the test's project has none, the native test
   doubles' compiler and the whole-solution build), then `tools/ci-tests.ps1 -NodeHostAB` runs `NodeHostTests`' PING test alone three times with the scheduling
   probe and the machine sampler, each leg's files apart under `tests/TestResults/nodehostab/leg-<A|B|C>` and uploaded as
-  `nodehostab`: A with the child drawing the default project's 1920 × 1080 60 Hz output at the default class (HIGH), B the same with
+  `nodehostab`: A with the child drawing the default project's 1920 × 1080 60 Hz output at process class HIGH (its home's), B the same with
   the child's home saved at process class `normal`, C as the suite runs it (the output not enabled); in every leg the test holds the
   child 5 s after it is seen up, before its PING. The legs are chosen by `PLAYMAP_NODEHOST_HOLD_MS`, `PLAYMAP_NODEHOST_PROCESS`
   (`high` or `normal`) and `PLAYMAP_NODEHOST_OUTPUT` (`on`: the default project as it is, its output drawn; `off`: its output not

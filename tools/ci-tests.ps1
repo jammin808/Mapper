@@ -11,8 +11,8 @@
 #   -NodeHostAB   the node host measurement, run only when the workflow is dispatched with the nodehostab input: NodeHostTests' PING
 #                 test alone (on the Engine tests' Release build, with Mesa beside their host and dotnet.exe and the scheduling probe
 #                 on, as the nodehostab job prepares them), three times, each leg with the machine sampler running and its files in a folder of its own
-#                 under tests/TestResults/nodehostab: A with the child drawing the default project's 1080p output at the default
-#                 class, B the same with the child's home at process class normal, C as the suite runs it (the output not enabled);
+#                 under tests/TestResults/nodehostab: A with the child drawing the default project's 1080p output, its home at
+#                 process class high (a node drawing in software claims NORMAL by default), B the same with the child's home at process class normal, C as the suite runs it (the output not enabled);
 #                 each held 5 s after it is seen up. Per leg, the child's priority
 #                 class, renderer, first output enabled (the leg's project, from STATE), processors used over the hold, the probe's
 #                 largest gap and beat gap in the hold and from the child's up stamp to the kill, the child's up to the test's seeing
@@ -656,7 +656,7 @@ if ($NodeHostAB) {
     # A and B draw the default project's 1080p output (PLAYMAP_NODEHOST_OUTPUT=on), the saturating case the suite no longer runs;
     # C is the suite's own test, nothing set but the hold.
     $legs = @(
-        [pscustomobject]@{ Name = 'A'; Label = 'its output drawn, the default class'; Process = ''; Output = 'on'; Enabled = 'true' },
+        [pscustomobject]@{ Name = 'A'; Label = 'its output drawn, the home''s process class high'; Process = 'high'; Output = 'on'; Enabled = 'true' },
         [pscustomobject]@{ Name = 'B'; Label = "its output drawn, the home's process class normal"; Process = 'normal'; Output = 'on'; Enabled = 'true' },
         [pscustomobject]@{ Name = 'C'; Label = 'as the suite runs it (its output not enabled)'; Process = ''; Output = ''; Enabled = 'false' })
     $summary = @('### The node host test held 5 s after its child is up, in three legs (a measurement, never a pass mark)', '',

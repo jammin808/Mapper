@@ -311,11 +311,12 @@ internal sealed record NodeHostLeg(int HoldMs, string? ProcessClass, string? Out
         return new NodeHostLeg(hold, process, output);
     }
 
-    /// <summary>The child's home settings: <paramref name="settings"/> itself unless the leg names a process class.</summary>
+    /// <summary>The child's home settings: <paramref name="settings"/> itself unless the leg names a process class, saved as MACHINE SET
+    /// PROCESS saves it, so the child claims it whatever draws.</summary>
     public NodeSettings Home(NodeSettings settings)
     {
         ArgumentNullException.ThrowIfNull(settings);
-        return ProcessClass is null ? settings : settings with { Machine = settings.Machine with { Process = ProcessClass } };
+        return ProcessClass is null ? settings : settings with { Machine = settings.Machine with { Process = ProcessClass, ProcessChosen = true } };
     }
 
     /// <summary>The project file the child is started on, written into <paramref name="folder"/> through the product's own serializer
@@ -406,12 +407,13 @@ internal sealed class NodeChildReadings(NodeHostLeg leg)
     public double? HoldProcessors => UpRead is { } from && HoldEnd is { } to && CpuUpMs is { } a && CpuHoldEndMs is { } b
         && (to - from).TotalMilliseconds > 0 ? (b - a) / (to - from).TotalMilliseconds : null;
 
-    /// <summary>The priority class the child's own claim sets on Windows for <paramref name="machine"/>'s process class, as the
-    /// platform's process claim maps it: HIGH for <c>high</c>, NORMAL for any other word (realtime never).</summary>
-    public static string ClaimedClass(MachineSettings machine)
+    /// <summary>The priority class the child's own claim sets on Windows for <paramref name="machine"/>'s process class on
+    /// <paramref name="renderer"/>, as the platform's process claim maps it: HIGH for <c>high</c>, NORMAL for any other word (realtime
+    /// never) and for the default on a software renderer.</summary>
+    public static string ClaimedClass(MachineSettings machine, string renderer)
     {
         ArgumentNullException.ThrowIfNull(machine);
-        return machine.Process == "high" ? nameof(ProcessPriorityClass.High) : nameof(ProcessPriorityClass.Normal);
+        return PlatformPolicy.ForRenderer(machine, PlayMap.Core.Gpu.GpuAdapterInfo.IsSoftwareName(renderer)).Process == "high" ? nameof(ProcessPriorityClass.High) : nameof(ProcessPriorityClass.Normal);
     }
 
     /// <summary>The test host as it starts the child: its own priority class, which the child's is read against.</summary>

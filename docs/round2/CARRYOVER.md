@@ -7042,3 +7042,38 @@ Round 2 W1 notes:
 - Tests: the class `StagewatchLinkTests` whole, run three times.
 - Files: `tests/PlayMap.Net.Tests/StagewatchLinkTests.cs`; this entry.
 - Open: none.
+
+## Integrator notes from the round-2 fix batch (fix-software-class)
+
+- Cause, measured: the fourth `prioritycost` dispatch (Actions run 44985717411 on 990847f3, "run 510": a hosted Windows Server VM, 4
+  logical processors on 2 cores, no GPU, two legs a kind). A NORMAL process that alone misses 0 of 1200 frames finished 17 and 29 of
+  1200 beside a node drawing in software at HIGH (the node on 3.83 and 3.84 processors), and missed 262 and 285 of 1200 beside the same
+  node at NORMAL. The class HIGH is documented for a process whose threads are mostly blocked; a software renderer's are not.
+- Done (the owner's yes to decision O2 of the cross-app plan; `MachineSettings.cs`, `PlatformPolicy.cs`, `MachineRows.cs`, `GpuDevice.cs`,
+  `GlBackend.cs`, `Seams.cs` and `RenderHost.cs` are round 3 packages' files, so through the amendment lane, round 3 PLAN §5.7):
+  - `GpuAdapterInfo.IsSoftwareName` is the one list of software renderers by name (it was the GL backend's own); a name it does not know
+    is a GPU's and keeps today's class. `IOutputBackend.DrawsInSoftware` carries the device's answer to the engine.
+  - `PlatformPolicy.ForRenderer`: the default HIGH is claimed as NORMAL while the node draws in software. `MachineSettings.ProcessChosen`
+    says a person set the class by `MACHINE SET PROCESS`; that class is claimed as set. A settings file from before the field reads
+    false: a HIGH in it was the default (setting HIGH was refused as "already high").
+  - The class is claimed in Configure as before, when nothing has drawn, and once more under the renderer as the parts start: a node on
+    software is at HIGH from its first claim until its render host is up.
+  - Said in the `process.priority` claim's words (STATE, `MACHINE STATUS`, `MACHINE SET`'s receipt), a journal row, a warning in the
+    node's log, and preflight's row `machine.process.software`: information at the default, amber with the fix `MACHINE SET PROCESS NORMAL`
+    where a person set HIGH.
+  - `tools/ci-tests.ps1`: the node host measurement's leg A asks for process class high by its home (the default is now NORMAL there).
+  - `tools/setup-dev.sh`: the bench's FFmpeg came from a "latest" address that now answers 404; it takes the release the CI jobs pin,
+    held to its published hash.
+- Tests: `SoftwareRendererTests` (the table of names, an unknown one among them; a person's class; a GPU's refusal unchanged);
+  `PreflightMachineTests` (a fake renderer's name through the claim, STATE, the row, the journal, `MACHINE STATUS`, `MACHINE SET PROCESS
+  HIGH` and its fix; a GPU's name says nothing); `PlatformPolicyTests`; `NodeHostTests` reads the class the renderer calls for back from
+  Windows on the Windows job. Run: the whole build, no warning; Core's suite whole (1687); Platform.Windows' whole (88, 8 Windows only);
+  the Engine suite's `Machine`, `Spine` and `SettingsMissing` classes (179, 4 Windows only); Render's `Gl` classes (88). The other suites were left to the CI
+  jobs this push starts.
+- Files: the seven above; `src/PlayMap.Engine/EngineCore.Machine.cs`, `Machine/MachineNode.cs`, `Machine/MachineParts.cs`,
+  `Machine/MachinePreflight.cs`; the tests named, `MachineRig.cs`, `NodeExe.cs`; `docs/PLATFORM.md`, `docs/wire/machine.md`,
+  `docs/round3/design/platform.md`, `README.md`, `.github/workflows/build.yml` (two comments), the two tools; this entry.
+- Open:
+  - A node with a GPU that keeps every processor busy for another reason (decode past its budget) still claims HIGH: the show machine's
+    figure decides that (the lab line in `docs/ROADMAP.md`).
+  - `DmaBufImporter`'s own list of software renderers answers another question (which importers to try) and stays its own.

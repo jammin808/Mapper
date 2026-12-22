@@ -22,6 +22,10 @@ public sealed record MachineSettings
     /// <summary>high | normal: the process's priority class (realtime never).</summary>
     public string Process { get; init; } = "high";
 
+    /// <summary>A person set <see cref="Process"/> by MACHINE SET PROCESS: the node then claims that word whatever draws. False: the
+    /// word is the default, which a node drawing in software claims as normal (<see cref="PlatformPolicy.ForRenderer"/>).</summary>
+    public bool ProcessChosen { get; init; }
+
     /// <summary>auto | off | one-cache: the critical threads on the highest efficiency class's CPU sets, the background on the rest;
     /// ONE-CACHE confines the critical threads further, to that class's first last-level cache domain (a dual-CCD CPU's first CCD).</summary>
     public string CpuSets { get; init; } = "auto";

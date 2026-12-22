@@ -88,6 +88,52 @@ public sealed class PreflightMachineTests
     }
 
     [Fact]
+    public async Task ANodeDrawingInSoftwareClaimsNormalAndSaysWhyUntilAPersonSetsHigh()
+    {
+        await using var rig = new MachineRig(outputs: new FakeDisplays { Renderer = "OpenGL 3.3 llvmpipe (LLVM 20.1.2, 256 bits)" });
+        System.Text.Json.JsonElement Claim() => rig.Machine().GetProperty("platform").GetProperty("claims").EnumerateArray()
+            .Single(c => c.GetProperty("what").GetString() == "process.priority");
+
+        // Claimed once in Configure, before anything draws, and again once the renderer is known.
+        Assert.Equal(["high", "normal"], rig.Platform.Asked.Select(s => s.Process));
+        Assert.Equal(("normal", true, "normal", "green"), (Claim().GetProperty("asked").GetString(), Claim().GetProperty("applied").GetBoolean(),
+            Claim().GetProperty("readBack").GetString(), Claim().GetProperty("light").GetString()));
+        var why = Claim().GetProperty("words").GetString()!;
+        Assert.Contains("draws in software (OpenGL 3.3 llvmpipe", why, StringComparison.Ordinal);
+        var row = Assert.Single(await Rows(rig), r => r.Id == "machine.process.software");
+        Assert.Equal((Light.Grey, MachineRows.Information, why, null), (row.Light, row.Value, row.Note, row.Fix));
+        Assert.Contains(rig.Engine.Journal.Recent(20), e => e.Kind == "machine" && e.Text == why);
+        Assert.Contains(why, (await rig.Ok("MACHINE STATUS")).GetProperty("words").GetString(), StringComparison.Ordinal);
+        Assert.Empty(rig.Saved);
+
+        // Another process claim made again keeps the class.
+        await rig.Ok("MACHINE SET QOS AUTO");
+        Assert.Equal(("normal", "auto"), (rig.Platform.Asked[^1].Process, rig.Platform.Asked[^1].Qos));
+
+        // A person's HIGH wins, and preflight says what it costs with the line that undoes it.
+        var set = await rig.Ok("MACHINE SET PROCESS HIGH");
+        Assert.Equal(("normal", "high"), (set.GetProperty("was").GetString(), set.GetProperty("asked").GetString()));
+        Assert.Contains("as it was set", set.GetProperty("words").GetString(), StringComparison.Ordinal);
+        Assert.Equal(("high", true), (rig.Platform.Asked[^1].Process, rig.Saved[^1].ProcessChosen));
+        Assert.Equal("high", Claim().GetProperty("readBack").GetString());
+        row = Assert.Single(await Rows(rig), r => r.Id == "machine.process.software");
+        Assert.Equal((Light.Amber, "high", "MACHINE SET PROCESS NORMAL"), (row.Light, row.Value, row.Fix));
+        await rig.Ok(row.Fix!);
+        Assert.Equal("normal", rig.Platform.Asked[^1].Process);
+        Assert.DoesNotContain(await Rows(rig), r => r.Id == "machine.process.software");
+        Assert.Equal("", Claim().GetProperty("words").GetString());
+    }
+
+    [Fact]
+    public async Task ANodeDrawingOnAGpuKeepsTheDefaultHighAndSaysNothing()
+    {
+        await using var rig = new MachineRig(outputs: new FakeDisplays { Renderer = "OpenGL 3.3 NVIDIA RTX PRO 4000 Blackwell/PCIe/SSE2" });
+        Assert.Equal(["high"], rig.Platform.Asked.Select(s => s.Process));
+        Assert.DoesNotContain(await Rows(rig), r => r.Id == "machine.process.software");
+        Assert.Equal("The process priority is already high", await rig.Refused("MACHINE SET PROCESS HIGH"));
+    }
+
+    [Fact]
     public async Task EveryFixLineTheSectionOffersIsACatalogueLine()
     {
         await using var rig = new MachineRig();

@@ -183,6 +183,7 @@ public sealed partial class RenderHost : IRenderHost
     // Published.
     private volatile IReadOnlyList<DisplayInfo> _displays = [];
     private volatile string _rendererName = "OpenGL";
+    private volatile bool _drawsInSoftware;
     private long _frames;
     private long _framePathBytes;
     private int _frameWaiterCount;
@@ -309,6 +310,8 @@ public sealed partial class RenderHost : IRenderHost
     }
 
     public string RendererName => _rendererName;
+
+    public bool DrawsInSoftware => _drawsInSoftware;
 
     public IReadOnlyList<DisplayInfo> Displays() => _displays;
 
@@ -527,6 +530,7 @@ public sealed partial class RenderHost : IRenderHost
                     $"render: the pipeline warm-up did not finish within {RenderEngine.WarmUpBound.TotalSeconds:0} s; the first draws make what it had not");
             ContextModules(_renderer);
             _rendererName = string.Create(CultureInfo.InvariantCulture, $"{device.Adapter.Api} {device.Adapter.Name}");
+            _drawsInSoftware = device.Adapter.Software;
             _windows = new OutputWindows(_platform, _renderer);
             RefreshDisplays();
         }

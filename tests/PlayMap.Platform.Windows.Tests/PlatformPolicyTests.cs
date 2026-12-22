@@ -103,6 +103,6 @@ public sealed class PlatformPolicyTests
             Assert.Equal(value.ToLowerInvariant(), PlatformPolicy.ValueOf(next, word));
             s = next;
         }
-        Assert.Equal(MachineSettings.Default with { Qos = "auto", Timer = "default", Mmcss = "off", Process = "normal", CpuSets = "off", GpuPriority = "high", Gc = "show", Awake = "off" }, s);
+        Assert.Equal(MachineSettings.Default with { Qos = "auto", Timer = "default", Mmcss = "off", Process = "normal", ProcessChosen = true, CpuSets = "off", GpuPriority = "high", Gc = "show", Awake = "off" }, s);
     }
 }

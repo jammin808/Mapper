@@ -52,6 +52,9 @@ public interface IOutputBackend
     IReadOnlyList<OutputHealth> Health();
 
     string RendererName { get; }
+
+    /// <summary>Whether this node's drawing is a software rasteriser's, so processor work; false where nothing draws.</summary>
+    bool DrawsInSoftware => false;
 }
 
 /// <summary>What a scan asks of the outputs: one structured-light frame on one output, everything else the
