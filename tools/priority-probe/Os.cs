@@ -354,7 +354,10 @@ internal static partial class Os
     /// <summary>Every thread of a process with its name and its processor time in milliseconds, read now: on Windows each thread opened for
     /// limited query (its description, which the runtime sets from a managed thread's name, and its times, counted in clock ticks); on
     /// Linux /proc/PID/task (each thread's comm and its user and system time in clock ticks). A thread that ends between the list and
-    /// its read, or cannot be opened, is left out; a thread with no name reads "(no name)". Empty where the process cannot be read.</summary>
+    /// its read, or cannot be opened, is left out; a thread with no name reads "(no name)". Beside them its base and its current
+    /// priority (on Windows the kernel's own, MMCSS's and every boost in the current one; on Linux its nice value and the kernel's
+    /// priority) and, on Windows where it opens for full query, the address it was started at (<see cref="ModuleAt"/> names its module).
+    /// Empty where the process cannot be read.</summary>
     public static List<ThreadTime> Threads(int pid)
     {
         var list = new List<ThreadTime>();
@@ -369,19 +372,61 @@ internal static partial class Os
                                       or UnauthorizedAccessException or NotSupportedException)
         {
             // The process is gone or not readable: the threads read so far stand, the rest are not there to read.
-            list.Add(new ThreadTime(-1, "(not read: " + e.GetType().Name + ")", double.NaN));
+            list.Add(new ThreadTime(-1, "(not read: " + e.GetType().Name + ")", double.NaN, "", "", 0));
         }
         return list;
     }
 
     private const uint ThreadQueryLimitedInformation = 0x0800;
+    private const uint ThreadQueryInformation = 0x0040;
+
+    /// <summary>NtQueryInformationThread's class for the address a thread was started at (ThreadQuerySetWin32StartAddress).</summary>
+    private const int ThreadStartAddress = 9;
+
+    /// <summary>A process's loaded modules as (name, first address, size), read now; empty where they cannot be read.</summary>
+    public static List<(string Name, long Base, long Size)> Modules(int pid)
+    {
+        var list = new List<(string, long, long)>();
+        try
+        {
+            using var p = Process.GetProcessById(pid);
+            foreach (ProcessModule m in p.Modules)
+                list.Add((Clean(m.ModuleName), m.BaseAddress.ToInt64(), m.ModuleMemorySize));
+        }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException)
+        {
+            // The process is gone or not readable: the modules read so far stand, and a thread in none of them is named by none.
+            return list;
+        }
+        return list;
+    }
+
+    /// <summary>The module an address lies in, or "" where none holds it (or no address was read).</summary>
+    public static string ModuleAt(IReadOnlyList<(string Name, long Base, long Size)> modules, long address) =>
+        address == 0 ? "" : modules.FirstOrDefault(m => address >= m.Base && address < m.Base + m.Size).Name ?? "";
+
+    /// <summary>A thread's cell of a reading that can be refused: its value, or "" where Windows refuses it.</summary>
+    private static string Read(Func<int> value)
+    {
+        try
+        {
+            return value().ToString(CultureInfo.InvariantCulture);
+        }
+        catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException)
+        {
+            return "";
+        }
+    }
 
     private static void WindowsThreads(int pid, List<ThreadTime> list)
     {
         using var p = Process.GetProcessById(pid);
         foreach (ProcessThread t in p.Threads)
         {
-            var handle = OpenThread(ThreadQueryLimitedInformation, false, (uint)t.Id);
+            var handle = OpenThread(ThreadQueryLimitedInformation | ThreadQueryInformation, false, (uint)t.Id);
+            var full = handle != IntPtr.Zero;
+            if (!full)
+                handle = OpenThread(ThreadQueryLimitedInformation, false, (uint)t.Id);
             if (handle == IntPtr.Zero)
                 continue;
             try
@@ -396,7 +441,8 @@ internal static partial class Os
                     if (!string.IsNullOrWhiteSpace(read))
                         name = read;
                 }
-                list.Add(new ThreadTime(t.Id, Clean(name), (kernel + user) / 1e4));
+                var address = full && NtQueryInformationThread(handle, ThreadStartAddress, out var at, IntPtr.Size, IntPtr.Zero) >= 0 ? at.ToInt64() : 0;
+                list.Add(new ThreadTime(t.Id, Clean(name), (kernel + user) / 1e4, Read(() => t.BasePriority), Read(() => t.CurrentPriority), address));
             }
             finally
             {
@@ -431,7 +477,8 @@ internal static partial class Os
                 continue;
             var name = raw[(open + 1)..close];
             list.Add(new ThreadTime(int.Parse(Path.GetFileName(dir), NumberStyles.Integer, CultureInfo.InvariantCulture),
-                Clean(name.Length > 0 ? name : "(no name)"), (utime + stime) * perTick));
+                Clean(name.Length > 0 ? name : "(no name)"), (utime + stime) * perTick,
+                fields.Length > 16 ? fields[16] : "", fields.Length > 15 ? fields[15] : "", 0));
         }
     }
 
@@ -450,6 +497,9 @@ internal static partial class Os
     [LibraryImport("kernel32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool CloseHandle(IntPtr handle);
+
+    [LibraryImport("ntdll.dll")]
+    private static partial int NtQueryInformationThread(IntPtr thread, int what, out IntPtr value, int length, IntPtr returned);
 
     [LibraryImport("libc")]
     private static partial long sysconf(int name);
@@ -483,7 +533,7 @@ internal static partial class Os
 }
 
 /// <summary>One thread of a process as <see cref="Os.Threads"/> read it: its id, its name and its processor time in milliseconds.</summary>
-internal readonly record struct ThreadTime(int Id, string Name, double CpuMs);
+internal readonly record struct ThreadTime(int Id, string Name, double CpuMs, string Base, string Current, long StartAddress);
 
 /// <summary>One physical core: its processor group and its logical processors' numbers within it.</summary>
 internal sealed record CoreSet(int Group, IReadOnlyList<int> Processors);

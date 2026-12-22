@@ -260,16 +260,22 @@ internal static class Legs
                 new("high-core1", $"the burner HIGH {core}; the victim at Normal and unpinned", plan.Threads, "high", "normal", "core1"),
                 new("normal-core1", $"the burner NORMAL {core}; the victim at Normal and unpinned", plan.Threads, "normal", "normal", "core1"),
                 new("high-n1-pinned", $"the burner HIGH {pinnedOne}; the victim at Normal and unpinned", one.Threads, "high", "normal", "n1"),
-                new("node-high", $"{nodeWork}, its process class high (its default); the victim at Normal", 0, "", "normal", Node: "high"),
-                new("node-normal", $"{nodeWork}, its process class normal (MACHINE SET PROCESS NORMAL); the victim at Normal", 0, "", "normal", Node: "normal"),
-                new("node-high-load", $"{nodeWork}, its process class high (its default), beside a burner NORMAL on every logical processor ({n} threads); the victim at Normal", n, "normal", "normal", Node: "high"),
-                new("node-normal-load", $"{nodeWork}, its process class normal (MACHINE SET PROCESS NORMAL), beside a burner NORMAL on every logical processor ({n} threads); the victim at Normal", n, "normal", "normal", Node: "normal"),
+                new("node-high", $"{nodeWork}, its process class high (its own claim or MACHINE SET PROCESS HIGH where it claims another); the victim at Normal", 0, "", "normal", Node: "high"),
+                new("node-normal", $"{nodeWork}, its process class normal (its own claim or MACHINE SET PROCESS NORMAL where it claims another); the victim at Normal", 0, "", "normal", Node: "normal"),
+                new("node-high-load", $"{nodeWork}, its process class high (its own claim or MACHINE SET PROCESS HIGH where it claims another), beside a burner NORMAL on every logical processor ({n} threads); the victim at Normal", n, "normal", "normal", Node: "high"),
+                new("node-normal-load", $"{nodeWork}, its process class normal (its own claim or MACHINE SET PROCESS NORMAL where it claims another), beside a burner NORMAL on every logical processor ({n} threads); the victim at Normal", n, "normal", "normal", Node: "normal"),
             ];
         }
     }
 
     public static LegSpec Find(string name) =>
         All.FirstOrDefault(l => l.Name == name) ?? throw new ArgumentException($"'{name}' is not a leg: {string.Join(", ", All.Select(l => l.Name))}");
+
+    /// <summary>The outcome of a leg whose burner burned only after the victim's window: a named result, never a broken leg.</summary>
+    public const string LateBurner = "late burner";
+
+    /// <summary>The file that gives a parked burner its window (from,to,until in the machine's monotonic nanoseconds, then "whole").</summary>
+    public const string BurnerWindow = "burner.window";
 
     public const double ReadyBoundSeconds = 60;
     public const double AfterWindowBoundSeconds = 90;
@@ -287,8 +293,11 @@ internal static class Legs
 
     /// <summary>Runs one leg: for a node leg the node first, started, given its class and brought to work (<see cref="NodeRun"/>); then
     /// the victim started and ready, then the burner started into the victim's window and told to stop a second after it, both waited
-    /// for under the leg's deadline; a node is stopped once the victim has ended. Writes the leg's row; 0, or 1 when the leg is broken
-    /// (the words say why).</summary>
+    /// for under the leg's deadline; a node is stopped once the victim has ended. A node leg's burner is started and parked before the
+    /// node goes to work and only given its window here, so its start never waits for a processor the node holds. A burner that came to
+    /// burn only after the victim's window had ended measured nothing of what the leg asks: the leg's outcome is
+    /// <see cref="LateBurner"/>, named in the summary and never counted with its kind, and the leg is not broken, since how long a busy
+    /// machine holds a process is a reading. Writes the leg's row; 0, or 1 when the leg is broken (the words say why).</summary>
     public static async Task<int> RunAsync(string root, (int Place, Placed At, LegSpec Spec) at, double seconds, double lead, NodeGiven? node = null)
     {
         if (seconds <= 0)
@@ -296,7 +305,7 @@ internal static class Legs
         var leg = at.Spec;
         var dir = Path.Combine(root, Folder(at.Place, at.At));
         Directory.CreateDirectory(dir);
-        if (new[] { "victim.ready", "burner.ready", "victim.csv", "burner.csv", "leg.csv", NodeRun.File }.Any(f => File.Exists(Path.Combine(dir, f))))
+        if (new[] { "victim.ready", "burner.ready", "burner.armed", BurnerWindow, "victim.csv", "burner.csv", "leg.csv", NodeRun.File }.Any(f => File.Exists(Path.Combine(dir, f))))
             throw new ArgumentException($"{dir} holds a leg's files already: a leg is written into a folder of its own");
         var started = DateTime.UtcNow;
         var problems = new List<string>();
@@ -304,6 +313,7 @@ internal static class Legs
         var burnerExit = "";
         var victimReadyUtc = "";
         var burnerReadyUtc = "";
+        var late = "";
         var name = leg.Name + (at.At.Warmup ? " (the warm-up)" : "");
         Program.Say($"leg {at.Place.ToString(CultureInfo.InvariantCulture)} {name}: {leg.Label}, {seconds.ToString("0.#", CultureInfo.InvariantCulture)} s");
 
@@ -319,18 +329,28 @@ internal static class Legs
         }
         else
         {
-            if (leg.IsNode)
-            {
-                // The node first: started, given its class and brought to work before the victim's window is made, so the window
-                // never holds the node's start; the controller stamps it from a process of the class the node cannot hold.
-                nodeRun = await NodeRun.StartAsync(dir, node!, leg.Node, problems);
-            }
-            var deadline = Stopwatch.StartNew();
-            var bound = TimeSpan.FromSeconds(ReadyBoundSeconds + lead + seconds + AfterWindowBoundSeconds);
-            Child? victim = null;
             Child? burner = null;
+            if (leg.IsNode && leg.Threads > 0)
+            {
+                burner = Child.Start(dir, "burner", ["--dir", dir, "--threads", Num(leg.Threads), "--class", leg.BurnerClass,
+                    "--window", Path.Combine(dir, BurnerWindow), "--pin", leg.Pin]);
+                if (burner is null)
+                    problems.Add("the burner did not start");
+                else if (await WaitForFileAsync(Path.Combine(dir, "burner.armed"), burner, TimeSpan.FromSeconds(ReadyBoundSeconds)) is null)
+                    problems.Add($"the burner was not up and parked within {ReadyBoundSeconds} s, before the node was started");
+            }
+            var bound = TimeSpan.FromSeconds(ReadyBoundSeconds + lead + seconds + AfterWindowBoundSeconds);
+            var windowGiven = false;
+            Child? victim = null;
             try
             {
+                if (leg.IsNode)
+                {
+                    // The node first: started, given its class and brought to work before the victim's window is made, so the window
+                    // never holds the node's start; the controller stamps it from a process of the class the node cannot hold.
+                    nodeRun = await NodeRun.StartAsync(dir, node!, leg.Node, problems);
+                }
+                var deadline = Stopwatch.StartNew();
                 // The victim is started inside the try whose finally stops the node, so a fault at its start never leaves a node at
                 // work through the later legs.
                 victim = nodeRun is { Working: false } ? null
@@ -357,20 +377,28 @@ internal static class Legs
                         var start = long.Parse(cells[0], NumberStyles.Integer, CultureInfo.InvariantCulture);
                         var end = long.Parse(cells[1], NumberStyles.Integer, CultureInfo.InvariantCulture);
                         nodeRun?.StampAt(start, end);
+                        windowGiven = true;
                         if (leg.Threads > 0)
                         {
                             // The burner stops itself a second after the victim's window, on the machine's monotonic clock: nothing waits on
                             // this controller, whose own class is the runner's and which a HIGH burner can hold.
-                            burner = Child.Start(dir, "burner", ["--dir", dir, "--threads", Num(leg.Threads), "--class", leg.BurnerClass,
-                                "--from", Num(start), "--to", Num(end), "--until", Num(end + 1_000_000_000L), "--pin", leg.Pin]);
-                            if (burner is null)
+                            if (leg.IsNode)
                             {
-                                problems.Add("the burner did not start");
+                                Files.WriteAllLines(Path.Combine(dir, BurnerWindow), [$"{Num(start)},{Num(end)},{Num(end + 1_000_000_000L)},whole"]);
                             }
                             else
                             {
+                                burner = Child.Start(dir, "burner", ["--dir", dir, "--threads", Num(leg.Threads), "--class", leg.BurnerClass,
+                                    "--from", Num(start), "--to", Num(end), "--until", Num(end + 1_000_000_000L), "--pin", leg.Pin]);
+                                if (burner is null)
+                                    problems.Add("the burner did not start");
+                            }
+                            if (burner is not null)
+                            {
                                 var burnerReady = await WaitForFileAsync(Path.Combine(dir, "burner.ready"), burner, TimeSpan.FromSeconds(ReadyBoundSeconds));
-                                if (burnerReady is null)
+                                if (burnerReady is null && !burner.Exited && MonoClock.Instance.NowNs >= end)
+                                    late = $"the burner was not burning {ReadyBoundSeconds} s after it was given its window, which had ended";
+                                else if (burnerReady is null)
                                     problems.Add($"the burner wrote no ready file within {ReadyBoundSeconds} s");
                                 else
                                 {
@@ -378,8 +406,9 @@ internal static class Legs
                                     var said = burnerReady.Split(',');
                                     if (said.Length > 1 && said[1] != "ok")
                                         problems.Add("the burner: " + said[1]);
-                                    if (long.Parse(said[0], NumberStyles.Integer, CultureInfo.InvariantCulture) >= end)
-                                        problems.Add("the burner was ready only after the victim's window had ended");
+                                    var burnedFrom = long.Parse(said[0], NumberStyles.Integer, CultureInfo.InvariantCulture);
+                                    if (burnedFrom >= end)
+                                        late = $"the burner burned only {((burnedFrom - end) / 1e9).ToString("0.000", CultureInfo.InvariantCulture)} s after the victim's window had ended";
                                 }
                             }
                         }
@@ -388,8 +417,18 @@ internal static class Legs
                 var left = bound - deadline.Elapsed;
                 if (victim is not null)
                     victimExit = await victim.EndAsync(left, problems);
+                if (!windowGiven)
+                {
+                    // Parked and given no window: there is nothing for it to end on.
+                    burner?.Dispose();
+                    burner = null;
+                }
+                // A late burner still held when the leg ends is stopped and said with its lateness: the same reading, not another fault.
+                var burnerEnd = late.Length > 0 ? new List<string>() : problems;
                 if (burner is not null)
-                    burnerExit = await burner.EndAsync(bound - deadline.Elapsed, problems);
+                    burnerExit = await burner.EndAsync(bound - deadline.Elapsed, burnerEnd);
+                if (late.Length > 0 && burnerEnd.Count > 0)
+                    late += "; " + string.Join("; ", burnerEnd);
             }
             finally
             {
@@ -409,7 +448,7 @@ internal static class Legs
             else if (burnerExit is not "" and not "0")
                 problems.Add($"the burner ended with exit {burnerExit}");
             var files = new List<string> { "victim.csv", "frames.csv", "ticks.csv", "pool.csv" };
-            if (leg.Threads > 0)
+            if (leg.Threads > 0 && late.Length == 0)
                 files.Add("burner.csv");
             if (leg.IsNode)
                 files.Add(NodeRun.File);
@@ -420,15 +459,16 @@ internal static class Legs
             }
         }
 
-        var outcome = problems.Count == 0 ? "ok" : "broken";
+        var outcome = problems.Count > 0 ? "broken" : late.Length > 0 ? LateBurner : "ok";
+        var words = string.Join("; ", late.Length > 0 ? problems.Append(late) : problems);
         Files.WriteCsv(Path.Combine(dir, "leg.csv"), Rows.LegHeader,
         [[
             leg.Name, leg.Label, Num(leg.Threads), leg.BurnerClass, leg.VictimClass, Num(seconds), Num(lead),
             started.ToString("o", CultureInfo.InvariantCulture), victimReadyUtc, burnerReadyUtc, DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture),
-            victimExit, burnerExit, outcome, string.Join("; ", problems), at.Place.ToString(CultureInfo.InvariantCulture),
+            victimExit, burnerExit, outcome, words, at.Place.ToString(CultureInfo.InvariantCulture),
             at.At.Label, at.At.Note,
         ]]);
-        Program.Say($"leg {at.Place.ToString(CultureInfo.InvariantCulture)} {name}: {outcome}{(problems.Count > 0 ? ": " + string.Join("; ", problems) : "")}");
+        Program.Say($"leg {at.Place.ToString(CultureInfo.InvariantCulture)} {name}: {outcome}{(words.Length > 0 ? ": " + words : "")}");
         return problems.Count == 0 ? 0 : 1;
     }
 

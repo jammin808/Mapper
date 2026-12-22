@@ -7077,3 +7077,31 @@ Round 2 W1 notes:
   - A node with a GPU that keeps every processor busy for another reason (decode past its budget) still claims HIGH: the show machine's
     figure decides that (the lab line in `docs/ROADMAP.md`).
   - `DmaBufImporter`'s own list of software renderers answers another question (which importers to try) and stays its own.
+
+## Integrator notes from the round-2 fix batch (fix-priority-probe-sampler)
+
+- Asked: the owner's yes to decision O3 of the cross-app plan, "fix the probe and run it again", after the fourth dispatch (run 510)
+  lost its sampler's first seconds in some legs, failed on a burner that came up late beside a HIGH node, and could not say which of
+  the node's threads were Mesa's. Tools and papers only: nothing in the product changes.
+- Done:
+  - One machine sampler for the whole job, up, raised to High and writing before the calibration and the first leg (waited for at most
+    60 s, a warning past it), stopped after the last. Its every-process file is the root's (48 MB at most; it was one a leg of 4 MB); the
+    reader cuts it to each leg by time, a line at a time, and still reads a leg's own file where an older run wrote one.
+  - A node leg's burner is started, claims its class and parks its threads before the node is started (`burner.armed`), and is given the
+    victim's window by file (`burner.window`). One that burned only after the window is the leg's outcome `late burner`: exit 0, warned by
+    the job, named in the tables, counted with no kind.
+  - The node's class is compared with the class it claimed (STATE's `process.priority` claim), no longer with its setting: since
+    fix-software-class a node on this runner claims NORMAL while its setting reads high, so the HIGH legs now set it.
+  - `node.threads.csv` gains each thread's base and current priority at both bounds and the module it was started in
+    (NtQueryInformationThread, Windows). An unnamed thread is grouped by that module: Mesa's where it is one of Mesa's files, else
+    `unnamed (<module>)`, since a library that starts threads through the C runtime reads as the runtime's.
+  - STATE's output and decoder figures are headed as cached: what the node last published, not a reading taken at the bound.
+- Tests: `tools/priority-probe/selfcheck.sh`, the first fixture unchanged (114 figures and lines) and a second, `fixture-job` (9: the
+  job's one file cut to a leg, priorities and modules by group, a late burner's leg). On this Linux bench two live node legs of 5 s
+  (node-high-load, node-normal), both whole, the burner parked before the node and burning 3 s before the window; a burner given a window
+  already past still wrote its files and ended 0. `tools/ci-tests.ps1` parsed by PowerShell 7.5, not run: its Windows half (the sampler,
+  the thread's module and priority) is first run by the dispatch.
+- Files: `tools/priority-probe/*.cs`, `selfcheck.sh`, `fixture-job/`; `tools/ci-tests.ps1`; `.github/workflows/build.yml` (words);
+  `README.md`; this entry.
+- Open: the dispatch's reading. Legs of this run are set beside run 510's with the sampler's cost in mind: it now also runs over the
+  calibration.

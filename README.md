@@ -400,13 +400,15 @@ retail hash. Then:
   the timer's resolution as `NtQueryTimerResolution` gives it to the process, minimum, maximum and current, and the processors'
   layout: logical processors, cores, SMT; each a reading, guarded, never set: nothing calls `NtSetTimerResolution` or
   `timeBeginPeriod`), then runs the probe's own order of legs (`PlayMap.PriorityProbe order` prints each place, leg and folder;
-  `Legs.Order` in `Program.cs` is the one place it is written), 20 s each after a 3 s lead, each with the machine sampler and its
+  `Legs.Order` in `Program.cs` is the one place it is written), 20 s each after a 3 s lead, each with its
   files apart under `tests/TestResults/prioritycost/leg-<place>-<name>`, all uploaded as `prioritycost`; the legs are held to a
-  budget of 34 minutes (each 4 at most), and a leg the budget cannot hold is not started and is said. For this job alone the
+  budget of 34 minutes (each 4 at most), and a leg the budget cannot hold is not started and is said. One machine
+  sampler runs over the whole job, up, raised and writing before the calibration and the first leg (run 510's, started inside each
+  leg, was itself held while a HIGH process burned), and the reader cuts its rows to each leg by time. For this job alone the
   sampler also lists every process each sample (`machine.processes.csv`: name, pid, its processor share in machine percent and in
   processors, base priority, and priority class where Windows lets it be read, the sampler and its step noted, then the process's
   processor time as the counter's raw value, the call's time stamp and its share joined by pid across the sampler's own calls;
-  about 0.45 MB a leg, at most 512 rows a sample and 4 MB a file), and claims High by its own hand with its loop at the highest
+  one file at the root, some 20 to 35 MB, at most 512 rows a sample and 48 MB), and claims High by its own hand with its loop at the highest
   thread priority (run 502's sampler, at the step's Below Normal, wrote no row in 11 of its 24 legs; at High its loop is above
   every thread of a HIGH process at that process's own priorities, but not above a thread MMCSS has raised into the realtime band
   for its share, and a node's render and present threads join MMCSS by default; it is also above the Normal victim in every leg,
@@ -481,10 +483,9 @@ retail hash. Then:
   bound is the larger), with their lowest and highest (nothing is averaged; the warm-up and a whole-core-free leg not pinned each in
   a row of their own). On Windows a thread's processor time is counted in clock ticks, so a window's processor
   figure is good to about a tick per thread. The tick waits on the runtime's own wait, so its overshoot hides a delay under the default
-  timer granularity. A leg that is not ok carries its outcome and words beside its name. The machine sampler's rows thin out or stop
-  while a burner holds the processors, as the runner's own processes are held (the sampler and the leg's controller run at the
-  runner's class), so a held sample spans long and its share is spread over its span. A leg's rows (`frames.csv`, `ticks.csv`,
-  `pool.csv`, `victim.csv`, `burner.csv`, `leg.csv`, `scheduler.csv`, `machine.processes.csv`) and the root's (`servers.csv`,
+  timer granularity. A leg that is not ok carries its outcome and words beside its name. A sample the machine held spans long, and
+  its share is spread over its span. A leg's rows (`frames.csv`, `ticks.csv`,
+  `pool.csv`, `victim.csv`, `burner.csv`, `leg.csv`, `scheduler.csv`) and the root's (`machine.processes.csv`, `servers.csv`,
   `quiet.csv`) are read again with `PlayMap.PriorityProbe read --out <folder>` on the copy built as above, and a folder an older
   probe wrote (runs 493 and 498) reads too, what it did not record said as not recorded. The probe's processes run as its own exe, so the sampler names them
   `PlayMap.PriorityProbe`, `PlayMap.PriorityProbe#1`, ... and its lists pair by that name within a row; across rows and to a leg's
@@ -503,18 +504,22 @@ retail hash. Then:
   `--wire` on ports the machine handed out free just before, a start refused a port taken in that gap started once more on two
   new ones and said; every other setting the node's own default, one node at a time: it binds every interface and announces
   itself (the Show Bus hello, mDNS), as a node on a show network does, and that cost is in its figures, not measured apart),
-  gives it its class over its line wire (HIGH is the node's default and is not set; NORMAL by `MACHINE SET PROCESS NORMAL`,
-  which the node keeps and claims at once, the leg broken with the node's words where Windows does not apply it, so the node
+  gives it its class over its line wire (where the class it claimed, read from STATE's claim, is the leg's, nothing is set; on this
+  runner it draws in software and claims NORMAL, so HIGH is set by `MACHINE SET PROCESS HIGH`, which the node keeps and claims at once, the leg broken with the node's words where Windows does not apply it, so the node
   claims its class itself; the class is read back from the OS once the node is at work and at the window's end, and STATE's own
   claim beside it), imports the clips over its line wire and reopens its project with one 64 x 36 output enabled per clip:
   `node-high` and `node-normal` beside the victim alone (what a real node costs a Normal process), `node-high-load` and
-  `node-normal-load` beside a NORMAL burner on every logical processor (what HIGH buys a real node). The leg's controller claims
+  `node-normal-load` beside a NORMAL burner on every logical processor (what HIGH buys a real node), that burner started, pinned to
+  nothing and parked before the node is started, and only told its window later, so its start never waits for a processor the node
+  holds; a burner that still burned only after the window had ended is the leg's named outcome, `late burner`, warned and counted
+  with no kind, and does not fail the job. The leg's controller claims
   High by its own hand and stamps, at the highest thread priority (above the node's own priorities, not above a thread MMCSS
   raised: the node's row records STATE's MMCSS claims for its render and present threads, so a reader knows whether its stamps
   could wait on them), the node's processor time and its every thread's (by group: Mesa's llvmpipe, the HAP workers, the HAP
-  decode and read threads, render, the Compute pool, the runtime's pool, the rest) and STATE's output, pacing and decode figures (fps, dropped,
+  decode and read threads, render, the Compute pool, the runtime's pool, the rest, an unnamed thread by the module it was started in;
+  each thread's base and current priority beside it) and STATE's output, pacing and decode figures (fps, dropped,
   missed vblanks, frame p95; each decoder's dropped and late frames and decode p95, as STATE counts them, a figure STATE does not
-  carry left empty, never a zero) at the window's bounds, and once the victim has ended stops the node and waits for it to have
+  carry left empty, never a zero; cached: what the node last published, not read at the bound) at the window's bounds, and once the victim has ended stops the node and waits for it to have
   ended (at most 10 s) before its log is copied and its home deleted;
   the reader adds the node's share by its pid in the sampler's kept samples. What they answer: what this node, decoding four 4K
   HAP clips on this runner, costs a Normal process at HIGH and at NORMAL, and what its own frames and decoders keep at each class
@@ -527,8 +532,8 @@ retail hash. Then:
   processor (run 502's #02 and #13 held samples summing to 16.25 and 4.85 on four, the counter having renumbered an instance
   between its collections), counts the refused samples over the window and over the leg, and joins every process by pid, never by
   its instance name: who else ran, the sampler's own share and the node's are read from the samples kept alone
-  (`docs/round2/CARRYOVER.md`, fix-ci-priority-measure, fix-priority-probe-reader, fix-priority-probe-third and
-  fix-priority-probe-node).
+  (`docs/round2/CARRYOVER.md`, fix-ci-priority-measure, fix-priority-probe-reader, fix-priority-probe-third,
+  fix-priority-probe-node and fix-priority-probe-sampler).
 
 Both test jobs set `PLAYMAP_SCHEDULING_PROBE=1` on their suites' step: every test host then runs `tests/Shared/SchedulingProbe.cs`,
 which writes to `tests/<project>/TestResults/<assembly>-<start>-<pid>.latency.csv` a first line of the machine's facts (the

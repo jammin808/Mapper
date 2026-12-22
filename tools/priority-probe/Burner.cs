@@ -16,22 +16,28 @@ namespace PlayMap.PriorityProbe;
 /// to one logical processor of the plan <see cref="Os.WholeCoreFree"/> makes (every core but the last the OS lists) before it counts
 /// itself started; told --pin n1 (the pinned one-free leg), to one of the logical processors less one, the last left free
 /// (<see cref="Os.LessOnePinned"/>); the row says which logical processors were pinned and which left free; off Windows nothing is
-/// pinned and the row says so, never as pinned.</summary>
+/// pinned and the row says so, never as pinned. Told --window instead of the three instants (a node leg's burner, started while the
+/// processors are still free, before the node goes to work), it claims its class, starts and pins its threads, parks them and says so
+/// (burner.armed); it burns nothing until its control thread reads the window's three instants from that file, then lets every thread go
+/// at once: a process that is already up has only to be woken beside a busy node, not started there.</summary>
 internal static class Burner
 {
+    /// <summary>How long a parked burner waits for its window's file: past a node leg's own bounds up to the victim's ready file.</summary>
+    public static readonly TimeSpan WindowBound = TimeSpan.FromMinutes(8);
+
     private static int _stop;
 
     /// <summary>burner --dir D --threads N --class high|normal --from MONO_NS --to MONO_NS --until MONO_NS [--pin none|core1|n1]: exit 0, or 3
     /// when the class it was told is not the class Windows reads back (its row is written either way). --from and --to are the victim's
-    /// window.</summary>
+    /// window. --window FILE in place of the three instants: parked until the file holds them as from,to,until (exit 4 with no row when
+    /// it does not within <see cref="WindowBound"/>).</summary>
     public static int Run(Args args)
     {
         var dir = args.Text("dir");
         var threads = (int)Math.Min(args.Integer("threads"), 1024);
         var cls = args.Word("class", "high", "normal");
-        var from = args.Integer("from");
-        var to = args.Integer("to");
-        var until = args.Integer("until");
+        var windowFile = args.Has("window") ? args.Text("window") : null;
+        var (from, to, until) = windowFile is null ? (args.Integer("from"), args.Integer("to"), args.Integer("until")) : (0L, 0L, 0L);
         if (from > to || to > until)
             throw new ArgumentException("--from, --to and --until are instants in that order");
         var pin = args.Has("pin") ? args.Word("pin", "none", "core1", "n1") : "none";
@@ -62,6 +68,8 @@ internal static class Burner
         var classOk = !told || (readClass == expected && claimApplied == "yes");
 
         var started = 0;
+        var burning = 0;
+        using var go = new ManualResetEventSlim(windowFile is null);
         var pinWords = new string[threads];
         var pinTo = new int[threads];
         for (var i = 0; i < threads; i++)
@@ -75,6 +83,8 @@ internal static class Burner
                 // Pinned before it counts itself started, so the ready file is written only once every thread is where the plan put it.
                 pinWords[at] = pinTo[at] >= 0 ? Os.PinCurrentThread(pinTo[at]) : "";
                 Interlocked.Increment(ref started);
+                go.Wait();
+                Interlocked.Increment(ref burning);
                 while (Volatile.Read(ref _stop) == 0)
                     Work.Run(20_000);
             })
@@ -83,6 +93,25 @@ internal static class Burner
         }
         var spin = new SpinWait();
         while (Volatile.Read(ref started) < threads)
+            spin.SpinOnce(sleep1Threshold: -1);
+        if (windowFile is not null)
+        {
+            Files.WriteAllLines(Path.Combine(dir, "burner.armed"),
+                [string.Create(CultureInfo.InvariantCulture, $"{MonoClock.Instance.NowNs},parked,{Environment.ProcessId}")]);
+            if (WaitForWindow(windowFile) is not { } window)
+            {
+                Program.Say($"the burner was given no window within {WindowBound.TotalMinutes.ToString("0", CultureInfo.InvariantCulture)} min");
+                Volatile.Write(ref _stop, 1);
+                go.Set();
+                foreach (var w in workers)
+                    w.Join();
+                return 4;
+            }
+            (from, to, until) = window;
+            go.Set();
+        }
+        spin.Reset();
+        while (Volatile.Read(ref burning) < threads)
             spin.SpinOnce(sleep1Threshold: -1);
 
         var readyNs = MonoClock.Instance.NowNs;
@@ -127,6 +156,34 @@ internal static class Burner
             pinOutcome, pinnedCell, freeCell, pinCell,
         ]]);
         return classOk ? 0 : 3;
+    }
+
+    /// <summary>The window's three instants (from, to, until) once the file holds them whole and in order, looked for every 5 ms; null when
+    /// it does not within <see cref="WindowBound"/>.</summary>
+    private static (long From, long To, long Until)? WaitForWindow(string path)
+    {
+        using var timer = new RuntimeDeadlineTimer();
+        var end = MonoClock.Instance.NowNs + (long)WindowBound.TotalMilliseconds * 1_000_000L;
+        while (MonoClock.Instance.NowNs < end)
+        {
+            if (File.Exists(path))
+            {
+                try
+                {
+                    var cells = (File.ReadAllLines(path).FirstOrDefault() ?? "").Split(',');
+                    if (cells.Length == 4 && cells[3] == "whole" && long.TryParse(cells[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out var from)
+                        && long.TryParse(cells[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out var to)
+                        && long.TryParse(cells[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out var until) && from <= to && to <= until)
+                        return (from, to, until);
+                }
+                catch (IOException)
+                {
+                    // Read while its writer still holds it: read again at the next look.
+                }
+            }
+            timer.WaitUntil(MonoClock.Instance.NowNs + 5_000_000L);
+        }
+        return null;
     }
 
     /// <summary>The row's pin cells: "none" (not asked), "pinned" (every thread pinned as the plan put it), or "not pinned" (off Windows, no

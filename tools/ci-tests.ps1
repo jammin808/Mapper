@@ -28,21 +28,22 @@
 #                 calibrated once on the quiet runner (and the runner's scheduler read: Win32PrioritySeparation, the timer's resolution,
 #                 the processors' layout), then the legs of the probe's own order (its `order` mode gives each place, leg and folder;
 #                 Legs.Order is the one place it is written, and this script never repeats it), the warm-up first, one after another,
-#                 each a process of the probe's own with the machine sampler running (here listing every process each sample, not only
-#                 the named ones) and its files in a folder of its own, by its place, under tests/TestResults/prioritycost: a victim (a
+#                 each a process of the probe's own, one machine sampler running over them all from before the first (here listing every
+#                 process each sample, not only the named ones, its rows cut to each leg by time in the reader), and its files in a folder of its own, by its place, under tests/TestResults/prioritycost: a victim (a
 #                 desk's kind of work at Normal, set by its own hand) alone, beside a burner whose class the product's own platform
 #                 claims, HIGH or NORMAL, on every logical processor, on the logical processors less one and pinned to every core but one,
 #                 HIGH on every logical processor beside a victim left at the runner's own class, and the victim's own loops claiming
 #                 HIGH or NORMAL beside a NORMAL burner on every logical processor (what HIGH buys), the burner HIGH pinned to the
 #                 logical processors less one, and PlayMap's own node (tools/PlayMap.Node, built here with no build server, Mesa beside
 #                 its exe) playing the job's HAP clips (made here by the pinned FFmpeg's hap encoder before the legs, never downloaded)
-#                 at its process class HIGH (its default) or NORMAL (its own MACHINE SET PROCESS), on a home its first start fills
+#                 at its process class HIGH or NORMAL (its own claim, or its own MACHINE SET PROCESS where it claims another), on a home its first start fills
 #                 with its own defaults, beside the victim alone and beside a NORMAL burner on every logical
 #                 processor; then the probe's reader makes the tables, in the log and the summary. The legs run inside a budget (34
 #                 minutes, each leg 4 at most), so the job stays inside its 50; a leg the budget cannot hold is not started and is said.
 #                 Whether the system's own kernel trace tools (wpr, logman, xperf) are on the runner is read and said, never used. A
 #                 reading is never a pass mark: it fails only when a leg wrote no files, a process did not start or did not read back
-#                 the class it was told, a node did not get to work, a leg ran past its deadline, or the budget left a leg unrun.
+#                 the class it was told, a node did not get to work, a leg ran past its deadline, or the budget left a leg unrun; a
+#                 burner that burned only after its leg's window is a named outcome, warned and never counted.
 #   -Sample <csv> -Parent <pid> -Counters <a|b> [-EveryProcess <csv>]
 #                 the machine sampler -Suites starts as a process of its own (never run by hand): one row a second of the named
 #                 performance counters to <csv> until its parent is gone or 75 minutes have passed; with -EveryProcess (the
@@ -227,8 +228,9 @@ if (@(@($Suites.IsPresent, $HangProof.IsPresent, $NodeHostAB.IsPresent, $Priorit
 # threads join MMCSS by default, and the node's row records STATE's MMCSS claims); it is then above the Normal victim in every leg of
 # the job, the synthetic ones too, where runs 493, 498 and 502 sampled from below it (base 6), so a leg's figures are read beside the
 # sampler's own share before they are set beside those runs'; its own rows carry its share and base, so its cost is read beside every
-# leg, and its first row's note says what it claimed and read back. About 150 processes on the runner at about 110 bytes is some 17 kB a sample, some 0.45 MB for a
-# leg of 25 samples; at most 512 rows a sample, and past 4 MB the file takes no more rows and says so in a last row.
+# leg, and its first row's note says what it claimed and read back. About 150 processes on the runner at about 110 bytes is some 17 kB a sample, so the whole job's one
+# file, some 20 to 35 MB for its 20 to 34 minutes of legs; at most 512 rows a sample, and past 48 MB the file takes no more rows and
+# says so in a last row.
 if ($Sample) {
     $ErrorActionPreference = 'Continue'
     $paths = @($Counters -split '\|' | Where-Object { $_ })
@@ -347,8 +349,8 @@ if ($Sample) {
                     $written++
                 }
                 if ($cpuBefore.Count -ge 8192) { $cpuBefore.Clear() }
-                if ($everyStream.Length -ge 4MB) {
-                    $everyWriter.WriteLine("$utc,$took,,,,,,,the file holds 4 MB: no more process rows are written,,,")
+                if ($everyStream.Length -ge 48MB) {
+                    $everyWriter.WriteLine("$utc,$took,,,,,,,the file holds 48 MB: no more process rows are written,,,")
                     $everyFull = $true
                 }
             }
@@ -950,38 +952,47 @@ if ($PriorityCost) {
     $spent = [Diagnostics.Stopwatch]::StartNew()
     $nodeLegs = @($legs | Where-Object { $_.Name -like 'node-*' }).Count
     Write-Host "the legs: $($legs.Count) in the probe's order ($(($legs | ForEach-Object { "$($_.Place) $($_.Name)" }) -join ', ')), about $([math]::Ceiling((($legs.Count - $nodeLegs) * 25 + $nodeLegs * 50) / 60)) minutes expected, $($budget.TotalMinutes) at most"
-    $run = Invoke-WithDeadline -Name 'the calibration' -FileName $exe -Arguments @('calibrate', '--out', $root) -Deadline ([TimeSpan]::FromMinutes(2))
-    if (-not $run.Ended -or $run.ExitCode -ne 0) { $broken += "the calibration (exit $($run.ExitCode))" }
-    else {
-        foreach ($leg in $legs) {
-            if ($budget - $spent.Elapsed -lt $legDeadline) {
-                $left = @($legs | Where-Object { $_.Place -ge $leg.Place } | ForEach-Object { "$($_.Place) $($_.Name)" })
-                $broken += "not run, the step's budget of $($budget.TotalMinutes) minutes spent after $($spent.Elapsed.TotalMinutes.ToString('0.0', [Globalization.CultureInfo]::InvariantCulture)): legs $($left -join ', ')"
-                break
-            }
-            $csv = Join-Path $root "$($leg.Folder)/machine.sampler.csv"
-            $sampler = Start-MachineSampler $csv (Join-Path $root "$($leg.Folder)/machine.processes.csv")
-            Write-Host "::group::leg $($leg.Place) $($leg.Name)"
-            try {
+    # One sampler for the whole job, up, raised and writing before the calibration and the first leg: started inside a leg it was itself
+    # held while a HIGH process burned, so some legs had no row of their first seconds. The probe's reader cuts its rows to each leg by time.
+    $csv = Join-Path $root 'machine.sampler.csv'
+    $everyCsv = Join-Path $root 'machine.processes.csv'
+    $sampler = Start-MachineSampler $csv $everyCsv
+    $samplerClock = [Diagnostics.Stopwatch]::StartNew()
+    # Its first row of processes is longer than the header alone; past the bound the legs run all the same and the job says so.
+    while ($sampler -and -not $sampler.HasExited -and $samplerClock.Elapsed.TotalSeconds -lt 60 -and
+        -not ((Test-Path $everyCsv) -and (Get-Item $everyCsv).Length -gt 512)) { Start-Sleep -Milliseconds 250 }
+    if ((Test-Path $everyCsv) -and (Get-Item $everyCsv).Length -gt 512) { Write-Host "the sampler was writing $($samplerClock.Elapsed.TotalSeconds.ToString('0.0', $invariant)) s after its start, before the first leg" }
+    else { Write-Host '::warning::the machine sampler had written no process row before the first leg: who else ran may not be read' }
+    try {
+        $run = Invoke-WithDeadline -Name 'the calibration' -FileName $exe -Arguments @('calibrate', '--out', $root) -Deadline ([TimeSpan]::FromMinutes(2))
+        if (-not $run.Ended -or $run.ExitCode -ne 0) { $broken += "the calibration (exit $($run.ExitCode))" }
+        else {
+            foreach ($leg in $legs) {
+                if ($budget - $spent.Elapsed -lt $legDeadline) {
+                    $left = @($legs | Where-Object { $_.Place -ge $leg.Place } | ForEach-Object { "$($_.Place) $($_.Name)" })
+                    $broken += "not run, the step's budget of $($budget.TotalMinutes) minutes spent after $($spent.Elapsed.TotalMinutes.ToString('0.0', [Globalization.CultureInfo]::InvariantCulture)): legs $($left -join ', ')"
+                    break
+                }
+                Write-Host "::group::leg $($leg.Place) $($leg.Name)"
                 # Every leg is given the node and its clips; only a node leg starts it.
                 $run = Invoke-WithDeadline -Name "leg $($leg.Place) $($leg.Name)" -FileName $exe -Deadline $legDeadline -Arguments @(
                     'leg', '--out', $root, '--run', "$($leg.Place)", '--seconds', '20', '--lead', '3', '--node', $nodeExe, '--clips', $clips)
-            }
-            finally {
-                Stop-MachineSampler $sampler $csv
-            }
-            Write-Host '::endgroup::'
-            # The leg's own row says why it is broken (no files, a process that did not start or did not read back its class, a
-            # deadline); exit 1 is that, any other end is the probe's own failure.
-            if (-not $run.Ended) { $broken += "leg $($leg.Place) $($leg.Name) ran past its deadline" }
-            elseif ($run.ExitCode -ne 0) {
+                Write-Host '::endgroup::'
+                # The leg's own row says why it is broken (no files, a process that did not start or did not read back its class, a
+                # deadline); exit 1 is that, any other end is the probe's own failure. A burner that came only after the window is the leg's
+                # named outcome, exit 0: a reading of what the machine held, said here and in the summary, and never what fails the job.
                 $legCsv = Join-Path $root "$($leg.Folder)/leg.csv"
                 $row = if (Test-Path $legCsv) { @(Import-Csv $legCsv) | Select-Object -First 1 } else { $null }
-                $words = if ($row) { $row.words } else { "no leg row (exit $($run.ExitCode))" }
-                $broken += "leg $($leg.Place) $($leg.Name)`: $words"
+                if (-not $run.Ended) { $broken += "leg $($leg.Place) $($leg.Name) ran past its deadline" }
+                elseif ($run.ExitCode -ne 0) {
+                    $words = if ($row) { $row.words } else { "no leg row (exit $($run.ExitCode))" }
+                    $broken += "leg $($leg.Place) $($leg.Name)`: $words"
+                }
+                elseif ($row -and $row.outcome -eq 'late burner') { Write-Host "::warning::leg $($leg.Place) $($leg.Name)`: $($row.outcome), $($row.words)" }
             }
         }
     }
+    finally { Stop-MachineSampler $sampler $csv }
     $read = Invoke-WithDeadline -Name 'the reader' -FileName $exe -Arguments @('read', '--out', $root) -Deadline ([TimeSpan]::FromMinutes(2))
     if (-not $read.Ended -or $read.ExitCode -ne 0) { $broken += "the reader (exit $($read.ExitCode))" }
     $summary = Join-Path $root 'summary.md'

@@ -87,9 +87,9 @@ internal static class Reader
         md.Add("");
         if (runs.Any(r => r.Readable && r.Node is not null))
         {
-            md.Add("#### The node (PlayMap's own node as the busy process; its class its own default (high) or set by its own MACHINE SET PROCESS, read back from the OS; it binds every interface and announces itself (the Show Bus hello, mDNS) as a node on a show network does, a cost in its figures not measured apart; its figures STATE's at each bound, as STATE counts them; its processors include the draw of its enabled outputs, which on a machine with no GPU is Mesa's llvmpipe on the processors: its threads' groups say how much)");
+            md.Add("#### The node (PlayMap's own node as the busy process; its class its own claim or set by its own MACHINE SET PROCESS, read back from the OS; it binds every interface and announces itself (the Show Bus hello, mDNS) as a node on a show network does, a cost in its figures not measured apart; its outputs' and decoders' figures are STATE's, cached: what the node had last published when it was asked at each bound, not a reading taken at the bound, so a node held off the processors shows them older than its stamps; its processors include the draw of its enabled outputs, which on a machine with no GPU is Mesa's llvmpipe on the processors: its threads' groups say how much)");
             md.Add("");
-            md.Add("| Leg | Class asked / read at work / read at the window's end (STATE's claim) | Clips, outputs, renderer | Node processors in the window (its stamps) | By the sampler (pid, samples kept) | Its threads by group (processors in the window) | Outputs at the window's start / end: fps; dropped; missed vblanks; frame p95 at the end | Decoders at the end: dropped start / end; late start / end; decode p95 at the end |");
+            md.Add("| Leg | Class asked / read at work / read at the window's end (STATE's claim) | Clips, outputs, renderer | Node processors in the window (its stamps) | By the sampler (pid, samples kept) | Its threads by group (processors in the window; their priorities where read) | Outputs at the window's start / end (STATE's, cached): fps; dropped; missed vblanks; frame p95 at the end | Decoders at the end (STATE's, cached): dropped start / end; late start / end; decode p95 at the end |");
             md.Add("|---|---|---|---|---|---|---|---|");
             foreach (var r in runs.Where(r => r.Readable && r.Node is not null))
                 md.Add(r.NodeRow());
@@ -131,17 +131,18 @@ internal static class Reader
             "competing load, not the node's render loop and not a real desk. high-n-runner is the victim at the class the runner started it " +
             "at, not a desk's. high-n1-pinned is high-n1 with its threads pinned one to each of the logical processors less one (beside " +
             "high-n1 the pinning alone differs, beside high-core1 the free core and its one thread fewer). The node legs put PlayMap's own " +
-            "node in the burner's place, its class its own default, high, or normal by its own MACHINE SET PROCESS, every other setting its own " +
+            "node in the burner's place, its class its own claim or set by its own MACHINE SET PROCESS (drawing in software it claims normal unless told), every other setting its own " +
             "default (it binds every interface and announces itself, the Show Bus hello and mDNS, a cost in its figures not measured apart) " +
             "(node-high, node-normal beside the victim alone; node-high-load, " +
             "node-normal-load beside a NORMAL burner on every logical processor): it decodes only what an enabled output draws, so each clip " +
             "has a 64 x 36 output, and on a machine with no GPU each draw is Mesa's on the processors, so its threads by group say how much " +
-            "of it is Mesa's and how much the node's own decode, render and pools'. The warm-up is the job's first burned leg, read as every leg is and never counted with its kind. The machine " +
+            "of it is Mesa's and how much the node's own decode, render and pools'. A node leg whose burner burned only after the window " +
+            "had ended is a late burner: its files are kept, its figures are not read, and it is counted with no kind. The warm-up is the job's first burned leg, read as every leg is and never counted with its kind. The machine " +
             "sampler's rows thin out or stop while a burner holds the processors, as the runner's own processes are held; who else ran is " +
             "read from its every-process rows, each sample's span the call's own (its row's time less its sample_ms, to its time), so a " +
             "held sample spans long and its share is spread over it. Synthetic busy threads on the machine named above, not a show machine " +
             "and not a Windows 11 client with a desk in the foreground (docs/round2/CARRYOVER.md, fix-ci-priority-measure, " +
-            "fix-priority-probe-reader, fix-priority-probe-third and fix-priority-probe-node).");
+            "fix-priority-probe-reader, fix-priority-probe-third, fix-priority-probe-node and fix-priority-probe-sampler).");
         md.Add("");
         File.WriteAllLines(Path.Combine(root, SummaryMd), md, new UTF8Encoding(false));
         Files.WriteCsv(Path.Combine(root, SummaryCsv), LegRead.CsvHeader, runs.Select(r => r.Csv()));
@@ -427,7 +428,11 @@ internal static class Reader
         foreach (var t in ticks.Where(t => t.Woke < from && !t.Pending && !queuedRuns.Contains(t.Woke)))
             r.PendingAtStart.Add(new PoolWait(((waitEnd ?? to) - t.Woke) / 1e6, true, $"queued {Rows.Ms(from - t.Woke)} ms before the window's start; {NeverRan()}"));
 
-        r.Others(Files.ReadCsv(Path.Combine(dir, ProcessesFile)), File.Exists(Path.Combine(dir, ProcessesFile)), victim, from, to,
+        // The leg's own sampler file where its run wrote one a leg; else the whole job's, at the root, cut to the leg by time.
+        var own = Path.Combine(dir, ProcessesFile);
+        var whole = Path.Combine(root, ProcessesFile);
+        r.Others(File.Exists(own) || legRow is null ? Files.ReadCsv(own) : Files.ReadSamples(whole, Utc(legRow["started_utc"]), Utc(legRow["ended_utc"])),
+            File.Exists(own) || File.Exists(whole), victim, from, to,
             node is not null && Cell(node, "pid") is { } nodePid ? nodePid : null);
 
         if ((burner is not null || node is not null) && r.LeadFrom < from)
@@ -445,6 +450,8 @@ internal static class Reader
         r.Readable = true;
         return r;
     }
+
+    private static DateTime Utc(string cell) => DateTime.Parse(cell, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind).ToUniversalTime();
 
     public const string ProcessesFile = "machine.processes.csv";
     public const string NodeThreads = NodeRun.ThreadsFile;
@@ -928,6 +935,7 @@ internal sealed class NodeRead
         {
             var span = (Reader.Long(t1) - Reader.Long(t0)) / 1e6;
             var by = new SortedDictionary<string, double>(StringComparer.Ordinal);
+            var priorities = new Dictionary<string, (SortedSet<int> Base, SortedSet<int> Current)>(StringComparer.Ordinal);
             var gone = 0;
             foreach (var t in threads)
             {
@@ -939,10 +947,17 @@ internal sealed class NodeRead
                 var start = Reader.Cell(t, "cpu_ms_at_window_start") is { } s ? Reader.Dbl(s) : 0;
                 var g = Reader.Cell(t, "group") ?? "other";
                 by[g] = by.GetValueOrDefault(g) + (Reader.Dbl(end) - start);
+                if (!priorities.TryGetValue(g, out var p))
+                    priorities[g] = p = ([], []);
+                foreach (var (column, set) in new[] { ("base_at_window_start", p.Base), ("base_at_window_end", p.Base), ("current_at_window_start", p.Current), ("current_at_window_end", p.Current) })
+                {
+                    if (Reader.Cell(t, column) is { } v)
+                        set.Add((int)Reader.Long(v));
+                }
             }
             groups = span <= 0 ? "its stamps span no time"
                 : string.Join("; ", by.Where(e => e.Value > 0).OrderByDescending(e => e.Value).ThenBy(e => e.Key, StringComparer.Ordinal)
-                      .Select(e => $"{e.Key} {(e.Value / span).ToString("0.00", CultureInfo.InvariantCulture)}"))
+                      .Select(e => $"{e.Key} {(e.Value / span).ToString("0.00", CultureInfo.InvariantCulture)}{PriorityWords(priorities[e.Key])}"))
                   + (gone > 0 ? $" ({gone.ToString(CultureInfo.InvariantCulture)} thread{(gone == 1 ? "" : "s")} gone by the end, not counted)" : "");
         }
         var claim = Reader.Cell(node, "state_claim_read_back") is { } rb ? $"STATE's claim {rb}{(Reader.Cell(node, "state_claim_applied") is { } a ? ", applied " + a : "")}" : "STATE's claim not read";
@@ -967,6 +982,14 @@ internal sealed class NodeRead
             Decode = $"dropped {C("decode_dropped_at_start")} / {C("decode_dropped_at_end")}; late {C("decode_late_at_start")} / {C("decode_late_at_end")}; p95 {C("decode_ms_p95_at_end")} ms",
             Decoders = $"{C("decoders_at_end")} open: dropped {C("decode_dropped_at_start")} / {C("decode_dropped_at_end")}; late {C("decode_late_at_start")} / {C("decode_late_at_end")}; decode p95 {C("decode_ms_p95_at_end")} ms",
         };
+    }
+
+    /// <summary>A group's threads' priorities at the window's bounds, where they were read: the base's range and the current's.</summary>
+    private static string PriorityWords((SortedSet<int> Base, SortedSet<int> Current) p)
+    {
+        static string Range(SortedSet<int> s) => s.Min == s.Max ? s.Min.ToString(CultureInfo.InvariantCulture)
+            : $"{s.Min.ToString(CultureInfo.InvariantCulture)} to {s.Max.ToString(CultureInfo.InvariantCulture)}";
+        return p.Base.Count == 0 ? "" : $" (base {Range(p.Base)}{(p.Current.Count > 0 ? ", current " + Range(p.Current) : "")})";
     }
 
     /// <summary>The node's processors between its stamps at the window's bounds (the controller's, at the highest thread priority), with

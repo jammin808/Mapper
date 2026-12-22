@@ -5,6 +5,8 @@
 # start, a frozen tick, a pool item still pending at the window's end, one pending at the window's start, one that never ran, a burning
 # lead, a second run of one kind), each figure the fixture's expected.csv names held to its value and each line its expected-summary.tsv
 # names looked for in summary.md: a reader that regresses fails the step with the words of what it no longer counts.
+# tools/priority-probe/fixture-job is the same for a job with one sampler file at its root (cut to each leg by time), its node's threads'
+# priorities and start modules, and a leg whose burner came late.
 #   tools/priority-probe/selfcheck.sh <folder outside the checkout> [dotnet build arguments...]
 # The copy is built in Release in a fresh folder the script makes inside the one given (priority-probe.XXXXXX) and removes at its end:
 # nothing the script did not make is ever deleted. The build arguments go to dotnet build as given (the Linux job passes the run's
@@ -24,4 +26,6 @@ trap 'rm -rf -- "$out"' EXIT
 cp "$here"/*.cs "$out"/
 cp "$here/PlayMap.PriorityProbe.csproj.in" "$out/PlayMap.PriorityProbe.csproj"
 dotnet build "$out/PlayMap.PriorityProbe.csproj" -c Release -v minimal "-p:PlayMapCheckout=$checkout/" "$@"
-dotnet "$out/bin/Release/net10.0/PlayMap.PriorityProbe.dll" selfcheck --fixture "$here/fixture"
+for fixture in fixture fixture-job; do
+  dotnet "$out/bin/Release/net10.0/PlayMap.PriorityProbe.dll" selfcheck --fixture "$here/$fixture"
+done

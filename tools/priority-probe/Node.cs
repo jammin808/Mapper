@@ -32,20 +32,20 @@ internal sealed record NodeGiven(string Program, string Clips)
 
 /// <summary>PlayMap's own node as a leg's busy process, given its home and its class only through the product's own paths. Its home is a
 /// fresh folder of the machine's temporary files, which the node's first start fills with its own defaults (a new node id and pairing
-/// token, loopback trusted, the process class high; its keys folder the node's keys), so neither the token nor the keys ever land in
+/// token, loopback trusted, the process class its own; its keys folder the node's keys), so neither the token nor the keys ever land in
 /// the leg's uploaded folder: the home is deleted once the node has stopped, its engine log copied into the leg's folder first. Its
 /// command line is the documented one (EngineEntry.Usage): headless, the home, a name, no recovery, and the web and wire ports the
 /// machine handed this controller free just before (--http, --wire; a start refused one of them because another process took it in the
 /// gap is started once more on two new ports, said in the row); the rest is the node's defaults, one node at a time (it binds every
 /// interface and announces itself as a node on a show network does, its sync port the default). Started, it is brought to work over its
-/// own line wire: first its class, read from STATE (machine.platform.settings.process) and, where the leg asks another, set by MACHINE
-/// SET PROCESS, which the node keeps and claims at once (its answer "applies now" and, on Windows, its claim applied; anything else
+/// own line wire: first its class, read from STATE (the class its process.priority claim asked, which on a node drawing in software is not
+/// machine.platform.settings.process) and, where the leg asks another, set by MACHINE SET PROCESS, which the node keeps and claims at once (its answer "applies now" and, on Windows, its claim applied; anything else
 /// breaks the leg with the node's words), so the node claims its class itself and the probe never sets it; then each clip imported
 /// (MEDIA IMPORT), the project reopened with one output per clip, 64 x 36 and enabled, showing it (a node decodes only what an enabled
 /// output draws: RenderEngine skips a disabled output and EngineSources opens a source only for a draw; the smallest output keeps the
 /// draw's own share as small as the node allows), and every clip's decoder seen open in STATE. Then its class is read back from the OS and from STATE's claim. A thread of this
 /// controller, which claims HIGH by its own hand first on Windows (the measurement's class, never the node's) and stamps at the highest
-/// thread priority, reads at the victim's window's start and end the node's processor time, its every thread's name and processor time,
+/// thread priority, reads at the victim's window's start and end the node's processor time, its every thread's name, processor time and priority,
 /// and STATE's decode, output and pacing figures. The rows are written once the node has been stopped. A reading, never a pass mark: the
 /// leg is broken only when the node did not come up, did not take its class, did not get to work, or read back another class than the
 /// leg asked (Windows).</summary>
@@ -89,6 +89,7 @@ internal sealed partial class NodeRun : IDisposable
     private (string ReadBack, string Applied) _presentMmcss = ("", "");
     private Stamp? _start;
     private Stamp? _end;
+    private List<(string Name, long Base, long Size)> _modules = [];
     private bool _stopped;
 
     private NodeRun(string dir, string home, string asked, List<string> clips)
@@ -220,8 +221,9 @@ internal sealed partial class NodeRun : IDisposable
         return (((IPEndPoint)http.LocalEndpoint).Port, ((IPEndPoint)wire.LocalEndpoint).Port);
     }
 
-    /// <summary>The leg's class through the node's own verb: STATE's machine.platform.settings.process and the platform's name read first;
-    /// where the setting is the class the leg asks (high, the node's default), nothing is set; otherwise MACHINE SET PROCESS, which the
+    /// <summary>The leg's class through the node's own verb: the class the node claimed (STATE's process.priority claim, its asked; the
+    /// setting machine.platform.settings.process where STATE carries no such claim, as on a platform that claims nothing) and the
+    /// platform's name read first; where it is the class the leg asks, nothing is set; otherwise MACHINE SET PROCESS, which the
     /// node keeps and claims at once (docs/wire/machine.md: PROCESS applies now, so the node is never restarted for it). On a platform
     /// that claims (windows) the class is taken only when the answer's claim says applied: a claim refused or missing is the node's own
     /// words breaking the leg, never "applied" in the row; on the platform none the class is kept and said not claimed. Null, or the
@@ -238,6 +240,8 @@ internal sealed partial class NodeRun : IDisposable
                 if (platform.TryGetProperty("settings", out var settings) && settings.TryGetProperty("process", out var process)
                     && process.ValueKind == JsonValueKind.String)
                     has = process.GetString();
+                if (has is not null && ClaimOf(state, "process.priority", "asked").ReadBack is "high" or "normal")
+                    has = ClaimOf(state, "process.priority", "asked").ReadBack;
                 if (platform.TryGetProperty("name", out var name) && name.ValueKind == JsonValueKind.String)
                     platformName = name.GetString();
             }
@@ -248,7 +252,7 @@ internal sealed partial class NodeRun : IDisposable
             return "STATE named no machine.platform.name";
         if (has == _asked)
         {
-            _words.Add($"process {_asked}: the node's own setting at its start, not set");
+            _words.Add($"process {_asked}: the node's own claim at its start, not set");
             return null;
         }
         var reply = _wire!.Payload("c", "MACHINE SET PROCESS " + _asked.ToUpperInvariant(), out var refused);
@@ -409,8 +413,8 @@ internal sealed partial class NodeRun : IDisposable
     }
 
     /// <summary>The claim <paramref name="name"/> (process.priority, thread.render.mmcss, ...) wherever STATE lists the platform's claims:
-    /// its read back and whether it applied; "not in STATE" where STATE names no such claim.</summary>
-    private static (string ReadBack, string Applied) ClaimOf(JsonDocument? state, string name)
+    /// its read back (or its <paramref name="member"/>) and whether it applied; "not in STATE" where STATE names no such claim.</summary>
+    private static (string ReadBack, string Applied) ClaimOf(JsonDocument? state, string name, string member = "readBack")
     {
         if (state is null)
             return ("not read", "");
@@ -420,7 +424,7 @@ internal sealed partial class NodeRun : IDisposable
             {
                 if (e.TryGetProperty("what", out var what) && what.ValueKind == JsonValueKind.String && what.GetString() == name)
                 {
-                    var read = e.TryGetProperty("readBack", out var r) ? r.GetString() ?? "" : "";
+                    var read = e.TryGetProperty(member, out var r) ? r.GetString() ?? "" : "";
                     var applied = e.TryGetProperty("applied", out var a) && a.ValueKind is JsonValueKind.True or JsonValueKind.False ? (a.GetBoolean() ? "yes" : "no") : "";
                     return (read, applied);
                 }
@@ -456,6 +460,8 @@ internal sealed partial class NodeRun : IDisposable
             _start = Take();
             timer.WaitUntil(end);
             _end = Take();
+            // After the window's last stamp: the modules are a slower read, and none of it is in the window.
+            _modules = Os.Modules(_pid);
             _classAtEnd = Os.ReadClassOf(_pid);
         })
         { IsBackground = true, Name = "node stamps", Priority = ThreadPriority.Highest };
@@ -544,15 +550,24 @@ internal sealed partial class NodeRun : IDisposable
         {
             var name = after.TryGetValue(id, out var a) ? a.Name : before[id].Name;
             string Ms(Dictionary<int, ThreadTime> d) => d.TryGetValue(id, out var t) && !double.IsNaN(t.CpuMs) ? t.CpuMs.ToString("0.0", CultureInfo.InvariantCulture) : "";
-            rows.Add([id.ToString(CultureInfo.InvariantCulture), name, Group(name), Ms(before), Ms(after)]);
+            string Of(Dictionary<int, ThreadTime> d, Func<ThreadTime, string> f) => d.TryGetValue(id, out var t) ? f(t) : "";
+            var address = a.StartAddress != 0 ? a.StartAddress : before.TryGetValue(id, out var b) ? b.StartAddress : 0;
+            var module = Os.ModuleAt(_modules, address);
+            rows.Add([id.ToString(CultureInfo.InvariantCulture), name, Group(name, module), Ms(before), Ms(after),
+                Of(before, t => t.Base), Of(before, t => t.Current), Of(after, t => t.Base), Of(after, t => t.Current), module]);
         }
         Files.WriteCsv(Path.Combine(_dir, ThreadsFile), Rows.NodeThreadsHeader, rows);
     }
 
+    /// <summary>The files of Mesa beside the node's exe (the job's Mesa step): its opengl32.dll and the driver it loads.</summary>
+    private static readonly string[] MesaFiles = ["libgallium", "opengl32", "llvmpipe", "osmesa"];
+
     /// <summary>A thread's group by its name: Mesa's llvmpipe rasterizer threads, the HAP workers (the second stage), each clip's HAP
     /// decode and read threads, the render thread, the Compute pool, the runtime's pool, and the rest. On Linux a name is cut to 15
-    /// characters; on Windows a thread with no description reads "(no name)", which counts with the rest.</summary>
-    public static string Group(string name) =>
+    /// characters. On Windows a thread with no description reads "(no name)" and is grouped by the module it was started in: Mesa's
+    /// where that is one of Mesa's files, else said by that module's name, since a library that starts its threads through the C
+    /// runtime reads as the runtime's (ucrtbase.dll) and is not told apart from another that does; with no module read, with the rest.</summary>
+    public static string Group(string name, string module = "") =>
         name.StartsWith("llvmpipe", StringComparison.Ordinal) ? "mesa llvmpipe"
         : name.StartsWith("hap worker", StringComparison.Ordinal) ? "hap workers"
         : name.StartsWith("hap decode", StringComparison.Ordinal) ? "hap decode"
@@ -560,6 +575,7 @@ internal sealed partial class NodeRun : IDisposable
         : name == "render" ? "render"
         : name.StartsWith("PlayMap compute", StringComparison.Ordinal) ? "compute pool"
         : name.StartsWith(".NET TP Worker", StringComparison.Ordinal) ? "thread pool"
+        : name == "(no name)" && module.Length > 0 ? MesaFiles.Any(m => module.StartsWith(m, StringComparison.OrdinalIgnoreCase)) ? "mesa (unnamed)" : "unnamed (" + module + ")"
         : "other";
 
     /// <summary>On Windows this controller claims HIGH by its own hand and reads it back, so the thread that stamps the node (at the

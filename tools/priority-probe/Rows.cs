@@ -46,8 +46,10 @@ internal static class Rows
     ];
 
     /// <summary>The node's threads at the window's bounds: each one's id, name, group (<see cref="NodeRun.Group"/>) and processor time
-    /// at the window's start and end (empty where it was not there).</summary>
-    public static readonly string[] NodeThreadsHeader = ["tid", "name", "group", "cpu_ms_at_window_start", "cpu_ms_at_window_end"];
+    /// at the window's start and end (empty where it was not there); then its base and its current priority at both bounds and the module
+    /// it was started in, each empty where it was not read.</summary>
+    public static readonly string[] NodeThreadsHeader = ["tid", "name", "group", "cpu_ms_at_window_start", "cpu_ms_at_window_end",
+        "base_at_window_start", "current_at_window_start", "base_at_window_end", "current_at_window_end", "start_module"];
 
     public static readonly string[] LegHeader =
     [
@@ -108,6 +110,48 @@ internal static class Files
         {
             var cells = line.Split(',');
             if (cells.Length != header.Length)
+                continue;
+            var row = new Dictionary<string, string>(StringComparer.Ordinal);
+            for (var i = 0; i < header.Length; i++)
+                row[header[i]] = cells[i];
+            rows.Add(row);
+        }
+        return rows;
+    }
+
+    /// <summary>The rows of the machine sampler's every-process file whose sample (its row's time less its sample_ms, to its time)
+    /// overlaps [<paramref name="from"/>, <paramref name="to"/>): the file is the whole job's and is read a line at a time, only the
+    /// rows kept held in memory, and no further than the first sample that starts past the end (the sampler writes in time's order).</summary>
+    public static List<Dictionary<string, string>> ReadSamples(string path, DateTime from, DateTime to)
+    {
+        var rows = new List<Dictionary<string, string>>();
+        if (!File.Exists(path))
+            return rows;
+        string[]? header = null;
+        var stamp = "";
+        var keep = false;
+        foreach (var line in File.ReadLines(path))
+        {
+            var cells = line.Split(',');
+            if (header is null)
+            {
+                header = cells;
+                if (cells.Length < 2 || cells[0] != "utc" || cells[1] != "sample_ms")
+                    throw new InvalidDataException($"{path}: its first columns are not utc and sample_ms");
+                continue;
+            }
+            if (cells.Length != header.Length)
+                continue;
+            if (cells[0] != stamp)
+            {
+                stamp = cells[0];
+                var end = DateTime.Parse(stamp, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind).ToUniversalTime();
+                var start = end.AddMilliseconds(-double.Parse(cells[1], NumberStyles.Float, CultureInfo.InvariantCulture));
+                if (start >= to)
+                    break;
+                keep = end > from;
+            }
+            if (!keep)
                 continue;
             var row = new Dictionary<string, string>(StringComparer.Ordinal);
             for (var i = 0; i < header.Length; i++)
