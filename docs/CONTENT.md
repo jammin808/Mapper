@@ -42,8 +42,11 @@ along a bar is no more than the bar is high (5.6 % of the raster: 40 rows of 720
 that cuts a bar costs that bar. A picture costs what is in it: on one shared machine, a release build, the pattern itself took
 about 0.1 s at 1920 × 1080 and at 3840 × 2160, but a picture full of fine detail and no code, where every slope is tried, about
 2 s and 7 s. A long recording with no code in it is slow to say so. These are measured on pictures made in software. A real
-capture card, a real camera and a real projector are not run, and Direct3D 12 does not draw the pattern yet. The reader has no
-tool yet; that a command-line tool is enough, with no verb or desk pane, is assumed for the owner to say.
+capture card, a real camera and a real projector are not run, and Direct3D 12 does not draw the pattern yet.
+
+`PlayMap.FrameRead` reads a whole recording and says what each output showed; its commands, the layout, how to film a wall and what no
+recording can say are in `docs/FRAMECODE.md`. That a command-line tool is enough, with no verb or desk pane, is assumed for the owner
+to say.
 
 **On a stage surface.** A surface-aware effect (`effect.sweep`, `effect.outline`, `effect.relight`) shown on a surface is drawn by
 the projector pass from the surface's own geometry, on the same own time it draws at anywhere else: `RETIME` moves it there too,

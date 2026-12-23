@@ -327,6 +327,11 @@ off size field
 
 ### 3.7 The frame code and the sync certificate
 
+**The layout below is superseded; the purpose stands.** What is built is `pattern.framecode` (`docs/FRAMECODE.md`): each bit's inverse beside
+it and not in a row below, which a tear or a rolling shutter can part; a CRC-16 and not a parity bit a field, which passes half of all
+damaged codes; the node's own tag and not a slot the leader assigns; 16 bits of frame (18.2 minutes at 60) and not 12 (68 seconds), with
+the quarter of it. The sync certificate, its phase under a frame and `SYNC CERTIFY` are not built.
+
 **`pattern.synccode`** is a new generator. It is catalogued as a *technical pattern*, like the scan's structured light: its flicker is confined to ≤ 10 % of the raster, and `SYNC MARKS` is High and refused while armed. Each output draws, as a pure function of show time:
 
 - A **band** of 28 cells across the middle 80 % of the raster's width, with cell height = cell width. Each band is a **data row** with its **complement row** directly below. The pair repeats **6 times** down the band, for redundancy and rolling-shutter sampling. Cells left to right:

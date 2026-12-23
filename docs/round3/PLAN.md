@@ -2204,7 +2204,8 @@ files unknowing. It keeps `docs/round2/design/framelock.md` §3.7's purpose with
 of a recording, beside stability's watermark (§3.9), which is drawn over content during the show and read by the observer. Two things
 are assumed for the owner, who has not been asked: a command-line tool is enough for now (no verb, desk pane or STATE block), and the
 node's tag, the last four hexadecimal digits of its id, may stand on the wall in digits. Not run, for want of the hardware or the
-backend: a real capture card, a real camera, a real projector, and Direct3D 12's drawing of the pattern.
+backend: a real capture card, a real camera, a real projector, and Direct3D 12's drawing of the pattern. L12's capture card would serve
+here too: record an output showing the pattern and read it with `PlayMap.FrameRead read capture` (`docs/FRAMECODE.md`). Not run.
 
 ---
 
