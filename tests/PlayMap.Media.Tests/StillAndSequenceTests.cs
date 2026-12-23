@@ -1,6 +1,11 @@
+using System.Buffers.Binary;
+using System.IO.Compression;
+using PlayMap.Core.Mapping;
 using PlayMap.Core.Media;
 using PlayMap.Core.Time;
+using PlayMap.Media.Ffmpeg;
 using PlayMap.Media.Sources;
+using PlayMap.Media.Stills;
 
 namespace PlayMap.Media.Tests;
 
@@ -28,6 +33,68 @@ public sealed class StillAndSequenceTests
         Assert.True(still.Health.Ready);
         Assert.Equal(1, still.Health.FramesDecoded);
         Assert.True(still.Info.HasAlpha);
+    }
+
+    [Fact]
+    public async Task APngIsOneWhateverItsBytesLookLike()
+    {
+        // Every row is 188 bytes and holds a transport stream's marks where a packet has them.
+        const int w = 187, h = 40;
+        TestMedia.Ensure();
+        var rows = new byte[h * (w + 1)];
+        for (var y = 0; y < h; y++)
+            (rows[y * (w + 1) + 1], rows[y * (w + 1) + 4]) = (0x47, 0x10);
+        var path = Path.Combine(TestMedia.Dir, "looks-like-ts.png");
+        File.WriteAllBytes(path, Png(w, h, rows));
+
+        var grey = StillImageReader.Read(path);
+        Assert.Equal((w, h, (byte)0x47, (byte)0), (grey.Width, grey.Height, grey.Gray8[0], grey.Gray8[1]));
+        using var still = new ImageSource(path);
+        Assert.True(await still.Opened, still.Health.Status);
+        using var lease = still.Acquire(0)!;
+        Assert.Equal((w, h), (lease.Width, lease.Height));
+        Assert.Equal((0x47, 0x47, 0x47, 255), Pixel(lease, 0, 0));
+    }
+
+    [Fact]
+    public void AnAnimatedPngIsStillReadAsAnAnimation()
+    {
+        TestMedia.Ensure();
+        var path = Path.Combine(TestMedia.Dir, "moving.png");
+        TestMedia.Run("-f", "lavfi", "-i", "testsrc=s=64x48:r=10:d=1", "-f", "apng", path);
+        using var input = MediaInput.Open(path);
+        Assert.Equal("apng", input.ContainerName);
+        using var still = MediaInput.Open(TestMedia.Clip("still.png"));
+        Assert.Equal("png_pipe", still.ContainerName);
+    }
+
+    /// <summary>An 8-bit grey PNG whose rows, each behind its filter byte, lie in the file as they are.</summary>
+    private static byte[] Png(int width, int height, byte[] rows)
+    {
+        using var file = new MemoryStream();
+        file.Write([0x89, (byte)'P', (byte)'N', (byte)'G', 0x0D, 0x0A, 0x1A, 0x0A]);
+        var header = new byte[13];
+        BinaryPrimitives.WriteInt32BigEndian(header, width);
+        BinaryPrimitives.WriteInt32BigEndian(header.AsSpan(4), height);
+        header[8] = 8;
+        Chunk("IHDR"u8, header);
+        using var packed = new MemoryStream();
+        using (var z = new ZLibStream(packed, CompressionLevel.NoCompression, true))
+            z.Write(rows);
+        Chunk("IDAT"u8, packed.ToArray());
+        Chunk("IEND"u8, []);
+        return file.ToArray();
+
+        void Chunk(ReadOnlySpan<byte> type, byte[] data)
+        {
+            Span<byte> number = stackalloc byte[4];
+            BinaryPrimitives.WriteInt32BigEndian(number, data.Length);
+            file.Write(number);
+            file.Write(type);
+            file.Write(data);
+            BinaryPrimitives.WriteUInt32BigEndian(number, PngWriter.Crc32(PngWriter.Crc32(0xFFFFFFFFu, type), data) ^ 0xFFFFFFFFu);
+            file.Write(number);
+        }
     }
 
     [Fact]

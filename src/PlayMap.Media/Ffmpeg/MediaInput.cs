@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using FFmpeg.AutoGen;
@@ -117,6 +118,11 @@ internal sealed unsafe class MediaInput : IDisposable
             if (inputFormat is null)
                 throw new MediaOpenException(MediaProblem.CannotOpen, $"this FFmpeg build has no input format \"{formatName}\"");
         }
+        else if (IsStillPng(url))
+        {
+            // Null in a build without it: FFmpeg guesses, as for every other file.
+            inputFormat = ffmpeg.av_find_input_format("png_pipe");
+        }
         var interrupt = (int*)NativeMemory.AllocZeroed(sizeof(int));
         var ctx = ffmpeg.avformat_alloc_context();
         if (ctx is null)
@@ -161,6 +167,36 @@ internal sealed unsafe class MediaInput : IDisposable
             }
         }
         return input;
+    }
+
+    /// <summary>Whether a file named .png is one still picture by its own signature and chunks. FFmpeg's guess is by likeness, and a PNG
+    /// whose packed bytes happen to hold an MPEG transport stream's marks 188 apart is guessed to be one and does not open. An animated
+    /// PNG has a reader of its own and is left to the guess, as is a file that cannot be read here.</summary>
+    private static bool IsStillPng(string url)
+    {
+        if (!url.EndsWith(".png", StringComparison.OrdinalIgnoreCase) || !File.Exists(url))
+            return false;
+        try
+        {
+            using var file = new FileStream(url, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            Span<byte> head = stackalloc byte[8];
+            if (file.ReadAtLeast(head, 8, false) < 8 || !head.SequenceEqual((ReadOnlySpan<byte>)[0x89, (byte)'P', (byte)'N', (byte)'G', 0x0D, 0x0A, 0x1A, 0x0A]))
+                return false;
+            // An animation says so before its first picture.
+            for (var chunk = 0; chunk < 64 && file.ReadAtLeast(head, 8, false) == 8; chunk++)
+            {
+                if (head[4..].SequenceEqual("IDAT"u8))
+                    return true;
+                if (head[4..].SequenceEqual("acTL"u8))
+                    return false;
+                file.Seek(BinaryPrimitives.ReadUInt32BigEndian(head) + 4L, SeekOrigin.Current);
+            }
+            return false;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
