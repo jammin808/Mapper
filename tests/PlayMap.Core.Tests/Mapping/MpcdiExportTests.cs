@@ -18,7 +18,39 @@ public class MpcdiExportTests
     {
         const int w = 7, h = 5;
         var values = Enumerable.Range(0, w * h).Select(i => i / (float)(w * h - 1)).ToArray();
-        var png = PngWriter.Gray16(values, w, h);
+        var bytes = Rows(PngWriter.Gray16(values, w, h), w, h, 16);
+        Assert.Equal(h * (1 + w * 2), bytes.Length);
+        for (var y = 0; y < h; y++)
+        {
+            Assert.Equal(0, bytes[y * (1 + w * 2)]);
+            for (var x = 0; x < w; x++)
+            {
+                var s = BinaryPrimitives.ReadUInt16BigEndian(bytes.AsSpan(y * (1 + w * 2) + 1 + x * 2));
+                Assert.Equal((ushort)Math.Round(values[y * w + x] * 65535.0), s);
+            }
+        }
+        // The CRC of the standard check string.
+        Assert.Equal(0xCBF43926u, PngWriter.Crc32(0xFFFFFFFFu, "123456789"u8) ^ 0xFFFFFFFFu);
+    }
+
+    [Fact]
+    public void AnEightBitPngHoldsItsSamplesAsTheyAre()
+    {
+        const int w = 7, h = 5;
+        var samples = Enumerable.Range(0, w * h).Select(i => (byte)(i * 7)).ToArray();
+        var bytes = Rows(PngWriter.Gray8(samples, w, h), w, h, 8);
+        Assert.Equal(h * (1 + w), bytes.Length);
+        for (var y = 0; y < h; y++)
+        {
+            Assert.Equal(0, bytes[y * (1 + w)]);
+            Assert.Equal(samples[(y * w)..((y + 1) * w)], bytes[(y * (1 + w) + 1)..((y + 1) * (1 + w))]);
+        }
+        Assert.Throws<ArgumentException>(() => PngWriter.Gray8(samples, w, h + 1));
+    }
+
+    /// <summary>A grey PNG's rows, each behind its filter byte, once its chunks and their checks are right.</summary>
+    private static byte[] Rows(byte[] png, int w, int h, int depth)
+    {
         Assert.Equal([0x89, (byte)'P', (byte)'N', (byte)'G', 0x0D, 0x0A, 0x1A, 0x0A], png[..8]);
         var idat = new MemoryStream();
         var o = 8;
@@ -35,7 +67,7 @@ public class MpcdiExportTests
             {
                 Assert.Equal(w, BinaryPrimitives.ReadInt32BigEndian(data));
                 Assert.Equal(h, BinaryPrimitives.ReadInt32BigEndian(data[4..]));
-                Assert.Equal(16, data[8]);
+                Assert.Equal(depth, data[8]);
                 Assert.Equal(0, data[9]);
             }
             if (type == "IDAT")
@@ -47,19 +79,7 @@ public class MpcdiExportTests
         using var z = new ZLibStream(idat, CompressionMode.Decompress);
         var raw = new MemoryStream();
         z.CopyTo(raw);
-        var bytes = raw.ToArray();
-        Assert.Equal(h * (1 + w * 2), bytes.Length);
-        for (var y = 0; y < h; y++)
-        {
-            Assert.Equal(0, bytes[y * (1 + w * 2)]);
-            for (var x = 0; x < w; x++)
-            {
-                var s = BinaryPrimitives.ReadUInt16BigEndian(bytes.AsSpan(y * (1 + w * 2) + 1 + x * 2));
-                Assert.Equal((ushort)Math.Round(values[y * w + x] * 65535.0), s);
-            }
-        }
-        // The CRC of the standard check string.
-        Assert.Equal(0xCBF43926u, PngWriter.Crc32(0xFFFFFFFFu, "123456789"u8) ^ 0xFFFFFFFFu);
+        return raw.ToArray();
     }
 
     [Fact]

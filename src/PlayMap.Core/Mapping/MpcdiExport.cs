@@ -8,7 +8,7 @@ using PlayMap.Core.Threading;
 
 namespace PlayMap.Core.Mapping;
 
-/// <summary>A minimal PNG encoder for 16-bit greyscale images (blend and black-level maps): one IHDR, one
+/// <summary>A minimal PNG encoder for greyscale images, 16-bit (blend and black-level maps) and 8-bit (the frame code's pictures): one IHDR, one
 /// zlib-compressed IDAT of unfiltered rows, IEND, each chunk with its CRC-32. Big-endian samples, as PNG
 /// stores them.</summary>
 public static class PngWriter
@@ -33,6 +33,23 @@ public static class PngWriter
                 BinaryPrimitives.WriteUInt16BigEndian(raw.AsSpan(row + 1 + x * 2, 2), s);
             }
         }
+        return Grey(raw, width, height, 16);
+    }
+
+    /// <summary>A width × height 8-bit greyscale PNG of samples as they are, rows tight.</summary>
+    public static byte[] Gray8(ReadOnlySpan<byte> samples, int width, int height)
+    {
+        if (width <= 0 || height <= 0 || samples.Length < width * height)
+            throw new ArgumentException("The samples do not fill the image.", nameof(samples));
+        var raw = new byte[height * (1 + width)];
+        for (var y = 0; y < height; y++)
+            samples.Slice(y * width, width).CopyTo(raw.AsSpan(y * (1 + width) + 1));
+        return Grey(raw, width, height, 8);
+    }
+
+    /// <summary>The file around rows that each begin with their filter byte (0: none).</summary>
+    private static byte[] Grey(byte[] raw, int width, int height, byte depth)
+    {
         byte[] compressed;
         using (var ms = new MemoryStream())
         {
@@ -45,7 +62,7 @@ public static class PngWriter
         Span<byte> ihdr = stackalloc byte[13];
         BinaryPrimitives.WriteInt32BigEndian(ihdr, width);
         BinaryPrimitives.WriteInt32BigEndian(ihdr[4..], height);
-        ihdr[8] = 16; // bit depth
+        ihdr[8] = depth;
         ihdr[9] = 0;  // colour type: greyscale
         ihdr[10] = 0; // compression: deflate
         ihdr[11] = 0; // filter method

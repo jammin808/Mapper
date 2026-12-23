@@ -246,6 +246,31 @@ public sealed class FrameCodeReaderTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public void APictureLikeTheLastIsReadAlongTheLastsSlopes()
+    {
+        var a = FrameCode.OfStep(4000, 1, 0xC0DE);
+        var b = FrameCode.OfStep(4004, 2, 0xC0DE);
+        FrameCodeReading Of(FrameCodeFields said, double degrees, FrameCodeReading? like) =>
+            _reader.Read(Grey(1280, 720, (said, 640, 0.9, degrees, false)), 1280, 720, 0, 0, like);
+        var before = Of(a, 5, null);
+        Three(before, a);
+        // The next picture from the same place says as much as a whole search does.
+        var next = Of(b, 5, before);
+        Three(next, b);
+        Assert.Equal(Of(b, 5, null).Sightings.AsEnumerable(), next.Sightings);
+        // Moved, it is searched whole; and so it is after a picture that said nothing, or stood level.
+        Three(Of(b, -9, before), b);
+        Three(Of(b, 5, Of(b, 0, null)), b);
+        Three(Of(b, 5, _reader.Read(new byte[1280 * 720], 1280, 720)), b);
+
+        // What it saves is the other slopes: a second output come in at another tilt waits for the next search.
+        var one = _reader.Read(Grey(1280, 720, (a, 320, 0.45, 8, false)), 1280, 720);
+        var two = Grey(1280, 720, (a, 320, 0.45, 8, false), (b, 960, 0.45, -8, false));
+        Assert.All(_reader.Read(two, 1280, 720, 0, 0, one).Sightings, s => Assert.Equal(1, s.Fields.Output));
+        Assert.Equal([1, 1, 1, 2, 2, 2], _reader.Read(two, 1280, 720).Sightings.Select(s => s.Fields.Output));
+    }
+
+    [Fact]
     public void ADamagedStripKeepsNoOtherOutputsStripFromBeingRead()
     {
         const int w = 1280, h = 420;

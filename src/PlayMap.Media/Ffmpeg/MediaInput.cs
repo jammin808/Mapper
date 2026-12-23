@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using FFmpeg.AutoGen;
@@ -85,6 +86,16 @@ public sealed record DecoderOptions
     /// <summary>Frames queued ahead on a zero-copy path (each holds a decoder surface).</summary>
     public int QueueFramesHw { get; init; } = 8;
 
+    /// <summary>The most pixels a picture may have; 0 leaves FFmpeg's own limit. A larger one is refused before anything is allocated
+    /// for it.</summary>
+    public long MaxPixels { get; init; }
+
+    /// <summary>A picture decoded from broken bytes is never passed off as a good one: a decoder that patches it and marks it does so (the
+    /// frame's error flags), one that would patch it without a word fails on it instead (but for TIFF's, which then fails on every tag it
+    /// does not know too), and a frame whose packet the container itself calls corrupt has something in its <c>opaque</c>. It decodes on one
+    /// thread. Playback wants the patched picture and leaves this off.</summary>
+    public bool TellDamage { get; init; }
+
     public static readonly DecoderOptions Default = new();
 }
 
@@ -106,9 +117,11 @@ internal sealed unsafe class MediaInput : IDisposable
     public string ContainerName => _format is null || _format->iformat is null ? "" : FfmpegUtil.Text(_format->iformat->name);
 
     /// <summary>Opens a url (a path, a device name, a network url). <paramref name="formatName"/> forces a
-    /// demuxer or device ("v4l2", "lavfi", "image2"); options are demuxer/device options.</summary>
+    /// demuxer or device ("v4l2", "lavfi", "image2"); options are demuxer/device options. With <paramref name="maxPixels"/> a video
+    /// stream that says it is larger is refused, and no picture larger than that is decoded to find out what a stream is, but for a stream
+    /// the container names only as it comes (FLV, an MPEG program stream): FFmpeg takes no limit for one.</summary>
     public static MediaInput Open(string url, string? formatName = null, IReadOnlyDictionary<string, string>? options = null,
-        bool lowLatency = false, bool findStreamInfo = true)
+        bool lowLatency = false, bool findStreamInfo = true, long maxPixels = 0)
     {
         FfmpegLoader.EnsureLoaded();
         AVInputFormat* inputFormat = null;
@@ -155,11 +168,22 @@ internal sealed unsafe class MediaInput : IDisposable
             throw new MediaOpenException(MediaProblem.CannotOpen, $"cannot open {url}: {FfmpegUtil.ErrorText(r)}");
         }
         var input = new MediaInput(ctx, interrupt);
+        if (maxPixels > 0 && input.Larger(maxPixels) is { } size)
+        {
+            input.Dispose();
+            throw TooLarge(size);
+        }
         if (findStreamInfo)
         {
             if (lowLatency)
                 ctx->max_analyze_duration = 0;
-            r = ffmpeg.avformat_find_stream_info(ctx, null);
+            r = input.FindStreams(maxPixels);
+            // A stream first met here, or whose header gives no size, has one now.
+            if (maxPixels > 0 && input.Larger(maxPixels) is { } found)
+            {
+                input.Dispose();
+                throw TooLarge(found);
+            }
             if (r < 0)
             {
                 input.Dispose();
@@ -167,6 +191,42 @@ internal sealed unsafe class MediaInput : IDisposable
             }
         }
         return input;
+
+        MediaOpenException TooLarge(string size) => new(MediaProblem.CannotOpen, $"{Path.GetFileName(url)} is {size}: too large to read");
+    }
+
+    /// <summary>The size of the first video stream the container says is larger than so many pixels, in words; null when none is.</summary>
+    private string? Larger(long maxPixels)
+    {
+        for (var i = 0; i < (int)_format->nb_streams; i++)
+        {
+            var par = _format->streams[i]->codecpar;
+            if (par->codec_type == AVMediaType.AVMEDIA_TYPE_VIDEO && !IsAttachedPicture(i) && (long)par->width * par->height > maxPixels)
+                return string.Create(CultureInfo.InvariantCulture, $"{par->width} x {par->height}");
+        }
+        return null;
+    }
+
+    /// <summary>Finds out what the streams are, which decodes a picture of one whose header does not say enough: under the same limit as
+    /// every picture after it.</summary>
+    private int FindStreams(long maxPixels)
+    {
+        if (maxPixels <= 0)
+            return ffmpeg.avformat_find_stream_info(_format, null);
+        var count = (int)_format->nb_streams;
+        var options = (AVDictionary**)NativeMemory.AllocZeroed((nuint)Math.Max(1, count), (nuint)sizeof(AVDictionary*));
+        try
+        {
+            for (var i = 0; i < count; i++)
+                ffmpeg.av_dict_set_int(&options[i], "max_pixels", maxPixels, 0);
+            return ffmpeg.avformat_find_stream_info(_format, options);
+        }
+        finally
+        {
+            for (var i = 0; i < count; i++)
+                ffmpeg.av_dict_free(&options[i]);
+            NativeMemory.Free(options);
+        }
     }
 
     /// <summary>Whether a file named .png is one still picture by its own signature and chunks. FFmpeg's guess is by likeness, and a PNG
@@ -366,6 +426,14 @@ internal sealed unsafe class StreamDecoder : IDisposable
         {
             FfmpegUtil.Check(ffmpeg.avcodec_parameters_to_context(ctx, par), "decoder parameters");
             ctx->pkt_timebase = stream->time_base;
+            if (options.MaxPixels > 0)
+                ctx->max_pixels = options.MaxPixels;
+            if (options.TellDamage)
+            {
+                ctx->flags |= ffmpeg.AV_CODEC_FLAG_COPY_OPAQUE;
+                if (!MarksWhatItPatches(par->codec_id) && par->codec_id != AVCodecID.AV_CODEC_ID_TIFF)
+                    ctx->err_recognition |= ffmpeg.AV_EF_CRCCHECK | ffmpeg.AV_EF_EXPLODE;
+            }
             if (par->codec_type == AVMediaType.AVMEDIA_TYPE_VIDEO && options.AllowHardware)
             {
                 device = TryZeroCopy(codec, ctx, options, out hwFormat, out rung, ref why);
@@ -381,6 +449,11 @@ internal sealed unsafe class StreamDecoder : IDisposable
                 ctx->flags |= ffmpeg.AV_CODEC_FLAG_LOW_DELAY;
                 ctx->thread_type = ffmpeg.FF_THREAD_SLICE;
                 ctx->thread_count = options.Threads;
+            }
+            else if (options.TellDamage)
+            {
+                // Among threads a patched picture can go out before its error is on it, and an error in a slice's own thread is said by nobody.
+                ctx->thread_count = 1;
             }
             else if (device is not null)
             {
@@ -418,6 +491,10 @@ internal sealed unsafe class StreamDecoder : IDisposable
             throw;
         }
     }
+
+    /// <summary>The decoders that patch a broken picture and mark it, all by FFmpeg's one error resilience.</summary>
+    private static bool MarksWhatItPatches(AVCodecID codec) => codec is AVCodecID.AV_CODEC_ID_H264 or AVCodecID.AV_CODEC_ID_MPEG1VIDEO
+        or AVCodecID.AV_CODEC_ID_MPEG2VIDEO or AVCodecID.AV_CODEC_ID_MPEG4 or AVCodecID.AV_CODEC_ID_H263;
 
     /// <summary>The user-space libraries FFmpeg binds a device type to through generated stubs that abort the whole process
     /// when a library is missing or a symbol it calls is not in it: this FFmpeg build's VA-API (reached through a DRM render

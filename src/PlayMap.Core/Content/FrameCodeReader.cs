@@ -30,6 +30,10 @@ public enum FrameCodeRefusal
 
     /// <summary>Alternate lines say two different frames: two fields woven into one picture.</summary>
     Interlaced,
+
+    /// <summary>The recording's own bytes are broken here, or in a picture this one is built on. The reader never says it: whoever took the
+    /// picture out of the file does, and gives no reading of it, for a decoder patches such a picture out of its neighbours.</summary>
+    Damaged,
 }
 
 /// <summary>One strip read: what it says, the picture rows its lines cross the picture's middle column at (a tear leaves two sightings
@@ -56,13 +60,14 @@ public sealed record FrameCodeReading(int Width, int Height, ImmutableArray<Fram
         FrameCodeRefusal.CheckBitsWrong => "check bits wrong",
         FrameCodeRefusal.LinesDisagree => "lines disagree",
         FrameCodeRefusal.Interlaced => "interlaced: give a progressive capture",
+        FrameCodeRefusal.Damaged => "the file is damaged here, or in a picture this one is built on",
         _ => "no strip",
     };
 }
 
 /// <summary>
 /// Reads frame codes (<see cref="FrameCode"/>) out of one grey picture: a capture card's or a camera's, which finds the strips by itself
-/// wherever they lie. Grey bytes in, sightings and refusals out; it holds no picture and no clock, and the same bytes read the same.
+/// wherever they lie. Grey bytes in, sightings and refusals out; it holds no picture and no clock, and the same call reads the same.
 ///
 /// <para><b>A line.</b> The four whites of the start guard are found against a local threshold (half way between the darkest and the
 /// brightest within about twelve modules, at several module sizes), read either way; their length is the module. The pairs are then
@@ -115,6 +120,10 @@ public sealed class FrameCodeReader
     /// <summary>The module sizes the local threshold is taken for, an octave apart: a strip between two is found at either.</summary>
     private static readonly double[] Scales = [1.25, 2.5, 5, 10, 20, 40, 80];
 
+    /// <summary>The slopes tried where level lines do not do: every two degrees up to twelve, either way.</summary>
+    private static readonly double[] Slopes =
+        [.. Enumerable.Range(1, 6).SelectMany(i => (double[])[-Math.Tan(2 * i * Math.PI / 180), Math.Tan(2 * i * Math.PI / 180)])];
+
     /// <summary>What one line found at one place.</summary>
     private readonly record struct Hit(int Row, FrameCodeRefusal Reason, FrameCodeFields Fields, double Left, double Right, double Module, bool Reversed)
     {
@@ -145,8 +154,10 @@ public sealed class FrameCodeReader
 
     /// <summary>Reads a picture: rows of <paramref name="stride"/> bytes (0: tightly packed), top row first. <paramref name="turn"/> is
     /// how many degrees clockwise the camera's picture is turned first (0, 90, 180 or 270): rows and columns answered are the turned
-    /// picture's.</summary>
-    public FrameCodeReading Read(ReadOnlySpan<byte> grey, int width, int height, int stride = 0, int turn = 0)
+    /// picture's. <paramref name="like"/> is what a picture just before this one from the same place said: where this one says as much along
+    /// the same slopes, no other is tried. A strip that has only now come in at another slope is then not found, so a recording is read
+    /// without it every so many pictures.</summary>
+    public FrameCodeReading Read(ReadOnlySpan<byte> grey, int width, int height, int stride = 0, int turn = 0, FrameCodeReading? like = null)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(width, 1);
         ArgumentOutOfRangeException.ThrowIfLessThan(height, 1);
@@ -160,9 +171,9 @@ public sealed class FrameCodeReader
         {
             var turned = Turned(grey, width, height, stride, turn);
             var (across, down) = turn == 180 ? (width, height) : (height, width);
-            return Upright(turned, across, down, across);
+            return Upright(turned, across, down, across, like);
         }
-        return Upright(grey, width, height, stride);
+        return Upright(grey, width, height, stride, like);
     }
 
     /// <summary>What one line of grey says by itself: the first code read on it, or the refusal of the strip on it. The three-line rule
@@ -199,7 +210,7 @@ public sealed class FrameCodeReader
 
     // ---- the picture -----------------------------------------------------------------------------------------
 
-    private FrameCodeReading Upright(ReadOnlySpan<byte> grey, int width, int height, int stride)
+    private FrameCodeReading Upright(ReadOnlySpan<byte> grey, int width, int height, int stride, FrameCodeReading? like)
     {
         _hits.Clear();
         for (var y = 0; y < height; y++)
@@ -221,23 +232,30 @@ public sealed class FrameCodeReader
             from = sloping.Min(r => r.FirstRow);
             to = sloping.Max(r => r.LastRow) + 1;
         }
-        for (var degrees = 2; degrees <= 12; degrees += 2)
+        double[] known = like is null ? [] : [.. like.Sightings.Select(s => s.Slope).Where(s => s != 0).Distinct()];
+        foreach (var slope in known)
+            Along(grey, width, height, stride, slope, from, to, sightings);
+        if (known.Length == 0 || sightings.Count < like!.Sightings.Length)
         {
-            for (var side = -1; side <= 1; side += 2)
-            {
-                var slope = side * Math.Tan(degrees * Math.PI / 180);
-                var over = (int)Math.Ceiling(Math.Abs(slope) * width / 2);
-                // Every third line first: a slope no line reads at is left at a third of its cost.
-                if (!Sloped(grey, width, height, stride, slope, from - over, to + over, NearRows))
-                    continue;
-                Sloped(grey, width, height, stride, slope, from - over, to + over, 1);
-                foreach (var s in Gather(slope).Sightings)
-                    Keep(sightings, s);
-            }
+            foreach (var slope in Slopes)
+                if (!known.Contains(slope))
+                    Along(grey, width, height, stride, slope, from, to, sightings);
         }
         // What a level line refused and a sloped one read was read.
         refusals.RemoveAll(r => sightings.Exists(s => s.Slope != 0 && s.Left < r.Right && r.Left < s.Right && Beside(s, r, width)));
         return Answer(width, height, sightings, refusals);
+    }
+
+    /// <summary>Reads along one slope and keeps what it says. Every third line first: a slope no line reads at is left at a third of its
+    /// cost.</summary>
+    private void Along(ReadOnlySpan<byte> grey, int width, int height, int stride, double slope, int from, int to, List<FrameCodeSighting> sightings)
+    {
+        var over = (int)Math.Ceiling(Math.Abs(slope) * width / 2);
+        if (!Sloped(grey, width, height, stride, slope, from - over, to + over, NearRows))
+            return;
+        Sloped(grey, width, height, stride, slope, from - over, to + over, 1);
+        foreach (var s in Gather(slope).Sightings)
+            Keep(sightings, s);
     }
 
     /// <summary>Whether a refusal's rows touch a sloped sighting's own, at either end of it.</summary>
