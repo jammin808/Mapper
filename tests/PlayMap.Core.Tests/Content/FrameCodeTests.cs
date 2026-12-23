@@ -207,6 +207,18 @@ public sealed class FrameCodeTests
         Assert.Throws<ArgumentException>(() => FrameCode.Layout(200, 200));
     }
 
+    [Fact]
+    public void TheKindKeepsTheLeadersClockAndMayFlashAndTakesNoPrecisionWarning()
+    {
+        var kind = GeneratorCatalog.Find("pattern.framecode")!;
+        Assert.Equal(("pattern", true, 0), (kind.Family, kind.Animated, kind.Params.Count));
+        var traits = GeneratorTraits.Of("pattern.framecode");
+        Assert.Equal((TimeClass.Pure, true, false, false), (traits.Time, traits.MayFlash, traits.ReadsAudio, traits.DrawsBindings));
+        Assert.True(GeneratorTraits.OnLeaderClock("pattern.framecode"));
+        // RETIME moves nothing of it, so a warning whose fix is RETIME would have no answer.
+        Assert.False(ContentTime.PrecisionLost("pattern.framecode", 1e6));
+    }
+
     private static FrameCodeFields Any(ref Pcg32 rng) =>
         FrameCode.OfStep(rng.NextInt(FrameCode.Steps), rng.NextInt(64), rng.NextInt(65536));
 }

@@ -562,6 +562,8 @@ public sealed partial class RenderHost : IRenderHost
                 // The role is claimed once the engine is attached: the node's host points ThreadClaims at its platform before it starts
                 // the render host, which this thread waited for. The claim holds for the loop.
                 using var claim = Core.Machine.ThreadClaims.Claim(Core.Machine.ThreadRole.Render);
+                // The node's id is the engine's, not the options': the frame code says it from the first frame.
+                _renderer.NodeTag = Core.Content.FrameCode.NodeTag(engine.Services.Settings.NodeId);
                 try
                 {
                     Loop(engine);

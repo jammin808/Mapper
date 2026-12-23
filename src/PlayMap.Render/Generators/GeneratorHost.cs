@@ -19,8 +19,8 @@ public sealed record GeneratorFault(string GeneratorId, string Kind, string Mess
 /// late shows the same particles.
 ///
 /// <para>Each generator draws on its own clock: seconds since its origin (<see cref="Generator.OriginNs"/>), or — when a playlist
-/// routes it now — its item's clip time (<see cref="ContentFrame"/>, the frame's modulation); the sync marks alone keep the leader's
-/// grid. Its bindings are evaluated through the frame's bus before it draws (kinds that read their numbers every frame), its draw
+/// routes it now — its item's clip time (<see cref="ContentFrame"/>, the frame's modulation); the sync marks and the frame code
+/// alone keep the leader's grid. Its bindings are evaluated through the frame's bus before it draws (kinds that read their numbers every frame), its draw
 /// is timed on the GPU, and what it did is reported to the frame's <see cref="ContentStats"/>. A surface-aware effect the stage shader
 /// draws with a surface's own geometry (<see cref="OnStage"/>) reads the same own time and is reported the same way.</para></summary>
 internal sealed class GeneratorHost : IDisposable
@@ -79,7 +79,8 @@ internal sealed class GeneratorHost : IDisposable
 
     /// <summary>True for the kinds whose picture depends on who it is drawn for.</summary>
     public static bool ReadsContext(string kindId) =>
-        kindId.Equals("pattern.testcard", StringComparison.OrdinalIgnoreCase) || kindId.Equals("pattern.identify", StringComparison.OrdinalIgnoreCase);
+        kindId.Equals("pattern.testcard", StringComparison.OrdinalIgnoreCase) || kindId.Equals("pattern.identify", StringComparison.OrdinalIgnoreCase)
+        || kindId.Equals(FrameCode.KindId, StringComparison.OrdinalIgnoreCase);
 
     public void BeginFrame(long frame) => _frame = frame;
 
@@ -207,7 +208,8 @@ internal sealed class GeneratorHost : IDisposable
     }
 
     /// <summary>A generator's own time this frame in whole nanoseconds (integers, exact days into a show) and the leader ns it counts
-    /// from: its item's clip time when a playlist routes it, else the time since its origin; the sync marks keep the leader's clock.</summary>
+    /// from: its item's clip time when a playlist routes it, else the time since its origin; the sync marks and the frame code keep the
+    /// leader's clock.</summary>
     public static long OwnNs(Generator generator, in GeneratorFrame frame, ContentFrame? content, out long originNs)
     {
         ArgumentNullException.ThrowIfNull(generator);
@@ -336,6 +338,8 @@ internal sealed class GeneratorHost : IDisposable
                 return new ColorCycleGenerator(s, kind, width, height, context);
             case "pattern.syncmarks":
                 return new SyncMarksGenerator(s, kind, width, height, context);
+            case FrameCode.KindId:
+                return new FrameCodeGenerator(s, kind, width, height, context);
             case "particles.field":
                 return new ParticleGenerator(s, kind, width, height, context);
             case "reactive.scene":

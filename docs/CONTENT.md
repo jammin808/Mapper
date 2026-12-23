@@ -24,6 +24,15 @@ playlists route one generator, the first in the show's order sets its time.
 The **sync marks** (`pattern.syncmarks`) keep the leader's own grid whatever their origin: a flash on every node at the same leader
 second is what they are for.
 
+The **frame code** (`pattern.framecode`) keeps the leader's clock too. Three bars, at the top, the middle and the bottom, say in
+black and white modules the show's frame (and the quarter of it), the output's number and the node's tag, with a check that
+catches up to five wrong bits; the same numbers stand between the bars in digits. A recording or a camera's picture of them
+tells a repeated, a missed and a torn frame from a good one. A raster under 292 × 54 pixels, or an output past number 63, says
+so in words and draws no bars. The fine detail changes every frame and the flash guard would break it, so it is not applied
+(`GENERATOR KINDS` says the kind may flash). The node's tag (the last four hexadecimal digits of its id) makes this one kind's
+picture differ between a primary and its hot backup by design; every other picture of a backup stays the primary's to the byte.
+That the tag may stand in digits on a wall is assumed, for the owner to say.
+
 **On a stage surface.** A surface-aware effect (`effect.sweep`, `effect.outline`, `effect.relight`) shown on a surface is drawn by
 the projector pass from the surface's own geometry, on the same own time it draws at anywhere else: `RETIME` moves it there too,
 the shader is handed only the seconds since its origin, and STATE counts the surface's draw (`ok`, on the air, its `timeS`). An

@@ -118,6 +118,7 @@ A frame is a pure function of the show, its playlists' anchors, the air and the 
 primary, each with the leader instant it takes effect, and follows the primary's clock, so it draws the same frame for the same
 instant — to the byte (`BackupRenderTests`: two render hosts on llvmpipe, playing a clip's HAP Q version, under a blackout and through a
 panic fade). The output stage's dither is seeded by the show frame, so it does not break that.
+One kind differs by design: the frame code (`pattern.framecode`) says which node drew it (`docs/CONTENT.md`).
 
 **Joining.** `FLEET BACKUP <primary> [HOT]` on the machine that stands by. The primary must lead a sync group (its clock is the
 backup's) and hear its peers' HEALTH (its fleet monitor on: what it hears there is its fence); the backup proves the primary's

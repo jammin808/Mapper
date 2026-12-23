@@ -28,6 +28,8 @@ public sealed record GeneratorTraits(TimeClass Time, double PeriodSeconds, doubl
                 new(TimeClass.Pure, 0, 0, true, true, true),
             // The sync check counts on the leader's own grid: its period is the mark's.
             "pattern.syncmarks" => new(TimeClass.Pure, 2, 0, false, true, false),
+            // Fine detail that changes every frame; the flash guard would break the code, so it is not applied.
+            FrameCode.KindId => new(TimeClass.Pure, 0, 0, false, true, false),
             "pattern.motion" or "pattern.colorcycle" or "pattern.checker" => new(TimeClass.Pure, 0, 0, false, true, true),
             _ => Pure,
         };
@@ -40,8 +42,9 @@ public sealed record GeneratorTraits(TimeClass Time, double PeriodSeconds, doubl
     public static string Word(TimeClass t) => t.ToString().ToLowerInvariant();
 
     /// <summary>True for the kinds that keep the leader's own clock whatever their origin: the sync marks flash on the leader's grid,
-    /// which is what they are for.</summary>
-    public static bool OnLeaderClock(string? kindId) => string.Equals(kindId, "pattern.syncmarks", StringComparison.OrdinalIgnoreCase);
+    /// and the frame code says the show's own frame, which is what they are for.</summary>
+    public static bool OnLeaderClock(string? kindId) =>
+        string.Equals(kindId, "pattern.syncmarks", StringComparison.OrdinalIgnoreCase) || string.Equals(kindId, FrameCode.KindId, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>True for a number a kind reads once per change, never per frame (it fixes a field's schedule or a target's size), so
     /// a binding on it is drawn at its base: a particle field's lives, a raymarched fractal's render scale.</summary>

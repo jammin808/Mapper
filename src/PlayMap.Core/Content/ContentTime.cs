@@ -29,7 +29,8 @@ public static class ContentTime
     public static double Wrap(double seconds, double period) =>
         period > 0 ? seconds - Math.Floor(seconds / period) * period : seconds;
 
-    /// <summary>True when a generator of this kind running this long has lost float precision on the GPU.</summary>
+    /// <summary>True when a generator of this kind running this long has lost float precision on the GPU. Never for a kind on the
+    /// leader's clock: RETIME moves nothing of it, and it hands the GPU no running time.</summary>
     public static bool PrecisionLost(string kindId, double seconds) =>
-        Math.Abs(seconds) > PrecisionSeconds && GeneratorTraits.Of(kindId).PeriodSeconds <= 0;
+        Math.Abs(seconds) > PrecisionSeconds && GeneratorTraits.Of(kindId).PeriodSeconds <= 0 && !GeneratorTraits.OnLeaderClock(kindId);
 }
