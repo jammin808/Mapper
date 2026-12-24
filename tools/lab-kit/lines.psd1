@@ -6,10 +6,10 @@
 #   Group: the question a person answers once for all its lines (load, present, watch).
 @{
     Lines = @(
-        @{ Id = 'K1'; Group = 'load'; Built = $false; Minutes = 9; Needs = @('programs', 'gpu', 'mains', 'no-show-app'); Why = ''
+        @{ Id = 'K1'; Group = 'load'; Built = $true; Minutes = 9; Needs = @('programs', 'gpu', 'mains', 'no-show-app'); Why = ''
            Question = 'What does PlayMap cost this machine at process class HIGH and at NORMAL, drawing on its own GPU?'
            Environment = 'No window; four 4K60 HAP Q clips into 64 x 36 outputs; alone, then beside a load on every logical processor' }
-        @{ Id = 'K2'; Group = 'load'; Built = $false; Minutes = 7; Needs = @('programs', 'gpu', 'mains', 'no-show-app'); Why = ''
+        @{ Id = 'K2'; Group = 'load'; Built = $true; Minutes = 8; Needs = @('programs', 'gpu', 'mains', 'no-show-app'); Why = ''
            Question = 'What does it cost with the desk open in front?'
            Environment = 'As K1, with PlayMap''s desk attached and in front for the whole of each reading' }
         @{ Id = 'K3'; Group = 'present'; Built = $false; Minutes = 2; Needs = @('programs', 'mains', 'no-show-app'); Why = ''

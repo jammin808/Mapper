@@ -93,7 +93,25 @@ $script:Reasons = @{
     'playmap-not-open'  = @{ Text = 'It watches your own project. Open it in PlayMap first, not armed.'; Slots = @{} }
 
     # A line's that started.
+    'other-probe'       = @{ Text = 'The measuring program in this folder is not the one this kit knows.'; Slots = @{} }
+    'blocked'           = @{ Text = 'Windows did not let the kit start one of its programs. The kit does not work around that.'; Slots = @{} }
+    'would-not-start'   = @{ Text = 'One of the kit''s programs did not start or did not come to its end. The raw folder has what it said.'; Slots = @{} }
+    'own-fault'         = @{ Text = 'The kit met a fault of its own in this line. The raw folder has it.'; Slots = @{} }
+    'leg-not-whole'     = @{ Text = 'Reading {place} did not come to its end. The raw folder has why.'; Slots = @{ place = 'integer' } }
+    'leg-late'          = @{ Text = 'On reading {place} the load came too late to be measured.'; Slots = @{ place = 'integer' } }
+    'software-drawn'    = @{ Text = 'On reading {place} the processor drew the pictures, not a graphics card, so nothing here says what PlayMap costs on one.'; Slots = @{ place = 'integer' } }
+    'class-not-read'    = @{ Text = 'On reading {place} Windows did not say that PlayMap kept the priority it was given.'; Slots = @{ place = 'integer' } }
+    'figure-missing'    = @{ Text = 'Reading {place} has no {column}.'; Slots = @{ place = 'integer'; column = 'figure' } }
+    'desk-not-open'     = @{ Text = 'On reading {place} PlayMap''s window was not open and connected in time.'; Slots = @{ place = 'integer' } }
+    'desk-not-in-front' = @{ Text = 'On reading {place} another window was in front of PlayMap''s for part of the time.'; Slots = @{ place = 'integer' } }
+    'desk-not-watched'  = @{ Text = 'On reading {place} the kit could not see for part of the time which window was in front.'; Slots = @{ place = 'integer' } }
+    'not-playing'       = @{ Text = 'On reading {place} PlayMap no longer played all of its films at the end.'; Slots = @{ place = 'integer' } }
+    'mains-gone'        = @{ Text = 'This computer went onto its battery while this ran, so the kit stopped it.'; Slots = @{} }
+    'mains-not-read'    = @{ Text = 'The kit could no longer read whether this computer is plugged in, so it stopped this.'; Slots = @{} }
     'took-too-long'     = @{ Text = 'It took far longer than it should, so the kit stopped it.'; Slots = @{} }
+
+    # Notes beside the figures.
+    'gap-not-shown'     = @{ Text = 'No difference between HIGH and NORMAL is shown in {figure}: two readings of one kind differ by more than the two kinds do.'; Slots = @{ figure = 'figure' } }
 }
 
 $script:SummaryText = @{
@@ -153,13 +171,17 @@ $script:ManifestSchema = [ordered]@{
 $script:LegColumns = [ordered]@{
     place = 'integer'; kind = 'set:baseline|high-n1|node-high|node-normal|node-high-load|node-normal-load'; counted = 'truth'
     started_utc = 'utc?'; class_asked = 'set:high|normal?'; class_at_work = 'set:High|Normal?'; class_at_end = 'set:High|Normal?'
-    renderer = 'device-name?'; processors = 'integer?'; node_processors = 'number?'; fps_at_end = 'number?'; output_dropped = 'integer?'
+    renderer = 'device-name?'; processors = 'integer?'; node_processors = 'number?'; fps_at_end = 'number?'; output_late_10s = 'integer?'
     frame_ms_p95 = 'number?'; missed_vblanks = 'integer?'; decoders = 'integer?'; decode_dropped = 'integer?'; decode_late = 'integer?'
     decode_ms_p95 = 'number?'; beside_missed_per_1000 = 'number?'; beside_late_p99_ms = 'number?'; beside_late_max_ms = 'number?'
     beside_tick_late_p99_ms = 'number?'
 }
+$script:DeskLegColumns = [ordered]@{}
+foreach ($name in $script:LegColumns.Keys) { $script:DeskLegColumns[$name] = $script:LegColumns[$name] }
+$script:DeskLegColumns['desk_in_front'] = 'truth'
 $script:LineFiles = @{
     K1 = @{ 'legs.csv' = $script:LegColumns }
+    K2 = @{ 'legs.csv' = $script:DeskLegColumns }
 }
 
 function Get-LabReadingSchema { $script:ReadingSchemas }

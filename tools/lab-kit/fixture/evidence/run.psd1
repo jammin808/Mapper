@@ -27,7 +27,7 @@
     Legs     = @(
         @{ place = 1; kind = 'baseline'; counted = $true; started_utc = '2026-12-24 10:00:10Z'; processors = 20; beside_late_p99_ms = 0.31 }
         @{ place = 10; kind = 'node-high'; counted = $true; started_utc = '2026-12-24 10:01:20Z'; class_asked = 'high'; class_at_work = 'High'; class_at_end = 'High'
-            renderer = 'NVIDIA GeForce RTX 4070 Laptop GPU/PCIe/SSE2 4.6.0 NVIDIA 560.94'; processors = 20; node_processors = 0.412; fps_at_end = 59.9; output_dropped = 0
+            renderer = 'NVIDIA GeForce RTX 4070 Laptop GPU/PCIe/SSE2 4.6.0 NVIDIA 560.94'; processors = 20; node_processors = 0.412; fps_at_end = 59.9; output_late_10s = 0
             words = 'a column the kit does not keep' }
     )
     Own      = @{ Names = @('canaryperson', 'CANARY-PC', 'bo', 'User'); Addresses = @('10.11.12.13', 'fe80::11:22ff:fe33:4455', '00:11:22:33:44:55') }

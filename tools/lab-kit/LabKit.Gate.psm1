@@ -418,7 +418,11 @@ function Wait-LabProgram($Process, [scriptblock] $Read, [string] $Kit, [string] 
             if ($why) { Stop-LabPrograms; return @{ Ended = $false; Reason = $why } }
         }
         if ($null -ne $OnLook) { & $OnLook }
-        if ($Process.WaitForExit([Math]::Min($LookMs, $EveryMs))) { return @{ Ended = $true; Reason = '' } }
+        if ($Process.WaitForExit([Math]::Min($LookMs, $EveryMs))) {
+            # Off Windows the program's output is still being copied to its file when it ends; this waits for the last of it.
+            $Process.WaitForExit()
+            return @{ Ended = $true; Reason = '' }
+        }
         if ($clock.ElapsedMilliseconds -ge $LimitMs) {
             Stop-LabPrograms
             return @{ Ended = $false; Reason = (New-LabReason 'took-too-long') }

@@ -288,6 +288,44 @@ namespace LabKit
             return new int[] { status.Line, status.Battery };
         }
 
+        [DllImport("kernel32.dll")]
+        private static extern uint SetThreadExecutionState(uint state);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetForegroundWindow();
+
+        [DllImport("user32.dll")]
+        private static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+
+        [DllImport("user32.dll")]
+        private static extern bool SetForegroundWindow(IntPtr window);
+
+        /// <summary>Asks Windows to leave the screen on and the machine awake while this thread lives, or lets it go again. It is a
+        /// request of this program's, not a setting: it ends with the kit.</summary>
+        public static void StayAwake(bool on)
+        {
+            const uint Continuous = 0x80000000;
+            const uint System = 1;
+            const uint Display = 2;
+            SetThreadExecutionState(on ? Continuous | System | Display : Continuous);
+        }
+
+        /// <summary>The process whose window is in front, 0 when Windows names none (a locked screen, a question of its own).</summary>
+        public static int InFront()
+        {
+            uint process;
+            IntPtr window = GetForegroundWindow();
+            if (window == IntPtr.Zero || GetWindowThreadProcessId(window, out process) == 0)
+                return 0;
+            return (int)process;
+        }
+
+        /// <summary>Asks Windows to bring a window to the front. Windows may refuse; what is in front is read, never assumed.</summary>
+        public static void BringForward(IntPtr window)
+        {
+            SetForegroundWindow(window);
+        }
+
         /// <summary>The active power plan's id. Its name is not read: a person can have typed it.</summary>
         public static string Plan()
         {
@@ -303,6 +341,48 @@ namespace LabKit
             {
                 LocalFree(scheme);
             }
+        }
+    }
+
+    /// <summary>Looks ten times a second at whose window is in front, on a thread of its own: the gate's reading of the open programs can
+    /// take longer than the second each look has to fall in, and must not hold them up. It never moves a window.</summary>
+    public sealed class FrontWatch : IDisposable
+    {
+        private readonly List<long[]> _looks = new List<long[]>();
+        private readonly ManualResetEvent _ended = new ManualResetEvent(false);
+        private readonly Thread _thread;
+
+        public FrontWatch()
+        {
+            _thread = new Thread(Look);
+            _thread.IsBackground = true;
+            _thread.Priority = ThreadPriority.Highest;
+            _thread.Start();
+        }
+
+        /// <summary>Every look so far: the monotonic nanoseconds (Stopwatch's clock) and the process in front.</summary>
+        public long[][] Looks()
+        {
+            lock (_looks)
+                return _looks.ToArray();
+        }
+
+        public void Dispose()
+        {
+            _ended.Set();
+            _thread.Join(5000);
+        }
+
+        private void Look()
+        {
+            do
+            {
+                long at = (long)(Stopwatch.GetTimestamp() * (1e9 / Stopwatch.Frequency));
+                long process = Machine.InFront();
+                lock (_looks)
+                    _looks.Add(new long[] { at, process });
+            }
+            while (!_ended.WaitOne(100));
         }
     }
 }

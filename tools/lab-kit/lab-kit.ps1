@@ -40,7 +40,9 @@ function Read-Answer([string] $Name, [string] $Question) {
 $groups = [ordered]@{
     load    = @('These measure the processor. For part of the time every processor is kept busy, and the computer will feel stuck. That passes.'
         'A PlayMap of the kit''s own runs with no window. For these minutes other PlayMaps on this network may list "Priority probe node".'
-        'Leave the show network first if you can. If Windows Firewall asks, Cancel is fine.')
+        'Leave the show network first if you can. If Windows Firewall asks, Cancel is fine.'
+        'In K2 PlayMap''s own window opens in front eight times. The kit asks you then to leave the mouse and the keyboard alone.'
+        'Closing this window stops everything the kit started.')
     present = @('The display you choose goes black and flashes white for a minute. Anyone sensitive to flashing should look away.'
         'Windows asks once whether PresentMon may run as administrator. It only watches.')
     watch   = @('This only watches the PlayMap you have open. It sends it nothing but the question whether a show runs.'
@@ -100,6 +102,8 @@ function Invoke-Kit {
     $raw = if ($seam) { $seam.Hardware } else { Read-LabHardware }
     $hardware = ConvertTo-LabHardware $raw
     $parts = Get-LabParts $kit
+    $programs = @(Get-LabPrograms $parts)
+    if ($seam -and $seam.ContainsKey('Parts')) { foreach ($name in $seam.Parts.Keys) { $parts[$name] = $seam.Parts[$name] } }
     Say
     Show-Hardware $hardware
 
@@ -147,13 +151,35 @@ function Invoke-Kit {
             $why = if ($gate.Verdict -eq 'refused') { $gate.Reasons[0] } else { Test-LabNeeds $line $hardware $gate $parts }
         }
         if ($why) { , (New-LabResult $line.Id 'NOT RUN' $why); continue }
-        throw "$($line.Id) has no code to run it"
+        $own = Join-Path $rawFolder $line.Id
+        $began = [DateTime]::UtcNow
+        Say
+        Say "$($line.Id) $($line.Question)"
+        if ($line.Id -eq 'K2') {
+            Say '  PlayMap''s window opens in front for each reading and closes after it. Leave the mouse and the keyboard alone until K2 is finished.'
+            Say '  If its window opens behind another one, click on it once.'
+        }
+        $context = @{ Kit = $kit; Parts = $parts; Raw = $own; Read = $readPrograms; AnswerMs = $answerMs; Say = { param($text) Say $text }
+            Power = $(if ($seam) { { $hardware['power'] } } else { { Read-LabPower } }) }
+        # A line that breaks, however it breaks, is this line's own row, and the lines before it keep theirs.
+        try {
+            [void] (New-Item -ItemType Directory -Path $own)
+            $answer = Invoke-LabNodeLine $line.Id $context
+        }
+        catch {
+            Write-LabRawFault $rawFolder $_
+            $answer = New-LabResult $line.Id 'BLOCKED' (New-LabReason 'own-fault')
+            $answer['started_utc'] = Format-LabUtc $began
+            $answer['ended_utc'] = Format-LabUtc ([DateTime]::UtcNow)
+        }
+        Say "$($line.Id) $($answer['result'])$(if ($answer['reason']) { ". $($answer['reason'])" })"
+        , $answer
     }
 
     $about = @{ version = 'from a checkout'; commit = 'not said' }
     $build = Join-Path $kit 'kit.psd1'
     if (Test-Path -LiteralPath $build) { $said = Import-PowerShellDataFile -LiteralPath $build; $about = @{ version = $said.Version; commit = $said.Commit } }
-    $hardware['programs'] = @(Get-LabPrograms $parts)
+    $hardware['programs'] = $programs
     $record = @{ version = $about.version; commit = $about.commit; run = $run; practice = ($null -ne $seam); answered_by = $(if ($null -ne $given) { 'a file' } else { 'a person' })
         started_utc = (Format-LabUtc $started); ended_utc = (Format-LabUtc ([DateTime]::UtcNow)) }
     $faults = @(Save-LabEvidence $folder $table $record $hardware @($results) (Get-LabOwnNames))
@@ -187,7 +213,7 @@ if ($Answers) {
 
 try {
     $kit = (Get-Item -LiteralPath $PSScriptRoot).FullName
-    foreach ($module in 'LabKit', 'LabKit.Gate', 'LabKit.Hardware') { Import-Module (Join-Path $kit "$module.psm1") -Force }
+    foreach ($module in 'LabKit', 'LabKit.Gate', 'LabKit.Hardware', 'LabKit.Node') { Import-Module (Join-Path $kit "$module.psm1") -Force }
 
     # What a test hands in for this computer's own readings: the hardware as Windows would give it and the open programs. A run with them is
     # marked practice in every file it writes, and is evidence of nothing.

@@ -12,6 +12,7 @@ $checkout = [System.IO.Path]::GetFullPath([System.IO.Path]::Combine($here, '..',
 Import-Module (Join-Path $here 'LabKit.psm1') -Force
 Import-Module (Join-Path $here 'LabKit.Gate.psm1') -Force
 Import-Module (Join-Path $here 'LabKit.Hardware.psm1') -Force
+Import-Module (Join-Path $here 'LabKit.Node.psm1') -Force
 $table = Read-LabLines (Join-Path $here 'lines.psd1')
 
 if ($Folder) {
@@ -732,6 +733,336 @@ Check 'a run where nothing can be measured still writes a folder that holds, wit
     $manifest = Read-Manifest $folders[0].FullName
     Assert-Same "$($manifest.practice) $($manifest.answered_by)" 'True a file' 'how it was made'
     foreach ($l in $manifest.lines) { Assert ($l.result -ceq 'NOT RUN' -and $l.reason) "$($l.id) is $($l.result)" }
+}
+
+# ---------------------------------------------------------------------------------------------------------------- K1 and K2
+
+$legsFixture = [System.IO.Path]::Combine($here, 'fixture', 'node', 'legs')
+$legFolders = @{}
+foreach ($d in @(Get-ChildItem -LiteralPath $legsFixture -Directory)) { $legFolders[[int] ($d.Name -split '-')[1]] = $d.Name }
+# A copy of the hand-made legs with cells changed: each change is a place, a file of its leg ('summary' for its row there), a column, a value.
+function New-Legs($Changes = @()) {
+    $at = New-Place
+    Copy-Item -LiteralPath $legsFixture -Destination $at -Recurse
+    foreach ($c in $Changes) {
+        $file = if ($c[1] -eq 'summary') { Join-Path $at 'summary.csv' } else { [System.IO.Path]::Combine($at, $legFolders[$c[0]], "$($c[1]).csv") }
+        $rows = @(Import-Csv -LiteralPath $file)
+        foreach ($r in $rows) { if ($c[1] -ne 'summary' -or $r.folder -eq $legFolders[$c[0]]) { Assert ($null -ne $r.PSObject.Properties[$c[2]]) "$($c[2]) is no column"; $r.($c[2]) = $c[3] } }
+        $rows | Export-Csv -LiteralPath $file -NoTypeInformation
+    }
+    return $at
+}
+function Read-Fixture-Answer([string] $Id, [string] $At, $Front = $null) {
+    $rows = @(); $why = ''
+    foreach ($place in (Get-LabPlaces $Id)) {
+        $summary = @{}
+        foreach ($s in @(Import-Csv -LiteralPath (Join-Path $At 'summary.csv'))) { if ($s.folder -eq $legFolders[$place]) { foreach ($p in $s.PSObject.Properties) { $summary[$p.Name] = $p.Value } } }
+        $read = Read-LabLeg $At $place $legFolders[$place] $summary
+        if ($Id -eq 'K2') {
+            $away = if ($null -eq $Front) { '' } else { & $Front $read.Victim $place }
+            $read.Row['desk_in_front'] = (-not $away)
+            if (-not $why) { $why = $away }
+        }
+        if (-not $why) { $why = $read.Why }
+        $rows += , $read.Row
+    }
+    $answer = Get-LabNodeAnswer $Id $rows $why
+    $answer['started_utc'] = '2026-12-24 10:00:00Z'
+    return $answer
+}
+function Get-Figure($Answer, [string] $Name) { return (@($Answer['figures'] | Where-Object { $_['name'] -eq $Name } | ForEach-Object { Format-LabCell $_['value'] }) -join ' and ') }
+function Assert-Blocked($Answer, [string] $Reason, [string] $What) {
+    Assert-Same "$($Answer['result']): $($Answer['reason'])" "BLOCKED: $Reason" $What
+    Assert-Same (@($Answer['figures']).Count + @($Answer['notes']).Count) 0 "$What, its figures and notes"
+    $said = 'place', 'kind', 'counted', 'started_utc', 'class_asked', 'class_at_work', 'class_at_end', 'renderer', 'processors', 'desk_in_front'
+    foreach ($r in $Answer['rows']['legs.csv']) {
+        Assert (-not $r['counted']) "$What, and reading $($r['place']) is counted"
+        foreach ($name in $r.Keys) { if ($said -cnotcontains $name) { Assert ($null -eq $r[$name]) "$What, and reading $($r['place']) still says its $name" } }
+    }
+}
+
+Check 'the kit''s places, the columns it reads and the hand-made legs are the probe''s own, and its list of software renderers has all of PlayMap''s' {
+    $probe = [System.IO.Path]::Combine($checkout, 'tools', 'priority-probe')
+    $program = Read-Text (Join-Path $probe 'Program.cs')
+    $list = [regex]::Match($program, '(?s)IReadOnlyList<Placed> Order =\s*\[(.*?)\n    \];').Groups[1].Value
+    $order = @([regex]::Matches($list, 'new\("([a-z0-9-]+)"(?:, "(\w+)")?') | ForEach-Object { $_.Groups[1].Value + $(if ($_.Groups[2].Success) { ':' + $_.Groups[2].Value }) })
+    Assert ($order.Count -gt 30) 'the probe''s order was not found'
+    $kinds = Get-LabPlaceKinds
+    foreach ($place in $kinds.Keys) { Assert-Same $order[$place - 1] $kinds[$place] "place $place of the probe" }
+    $headers = @{}
+    foreach ($h in @(@('leg', 'Rows.cs', 'LegHeader'), @('node', 'Rows.cs', 'NodeHeader'), @('victim', 'Rows.cs', 'VictimHeader'), @('summary', 'Reader.cs', 'CsvHeader'))) {
+        $text = [regex]::Match((Read-Text (Join-Path $probe $h[1])), "(?s)$($h[2]) =\s*\[(.*?)\];").Groups[1].Value
+        $headers[$h[0]] = @([regex]::Matches($text, '"([^"]+)"') | ForEach-Object { $_.Groups[1].Value })
+        $file = if ($h[0] -eq 'summary') { Join-Path $legsFixture 'summary.csv' } else { [System.IO.Path]::Combine($legsFixture, $legFolders[12], "$($h[0]).csv") }
+        Assert-Same ((Read-Text $file) -split "`n")[0] ($headers[$h[0]] -join ',') "the columns of the hand-made $($h[0]).csv"
+    }
+    $reads = Read-Text (Join-Path $here 'LabKit.Node.psm1')
+    foreach ($m in [regex]::Matches($reads, "\((?:ConvertTo-LabNumber|Get-LabCell) \`$(node|leg|victim|Summary) '([a-z0-9_]+)'\)|= (?:ConvertTo-LabNumber|Get-LabCell) \`$(node|leg|victim|Summary) '([a-z0-9_]+)'")) {
+        $file = "$($m.Groups[1].Value)$($m.Groups[3].Value)".ToLowerInvariant(); $column = "$($m.Groups[2].Value)$($m.Groups[4].Value)"
+        Assert ($headers[$file] -ccontains $column) "the kit reads $column, which the probe's $file.csv does not have"
+    }
+    foreach ($m in [regex]::Matches($reads, "Get-LabRise \`$node '([a-z_]+)'")) { foreach ($end in 'start', 'end') { Assert ($headers['node'] -ccontains "$($m.Groups[1].Value)_at_$end") "$($m.Groups[1].Value) is no count of the probe's" } }
+    $names = [regex]::Match((Read-Text ([System.IO.Path]::Combine($checkout, 'src', 'PlayMap.Core', 'Gpu', 'GpuDevice.cs'))), '(?s)SoftwareNames =\s*\[(.*?)\];').Groups[1].Value
+    $found = @([regex]::Matches($names, '"([^"]+)"') | ForEach-Object { $_.Groups[1].Value })
+    Assert ($found.Count -ge 7) 'PlayMap''s list was not found'
+    foreach ($name in $found + 'GDI Generic') { Assert (Test-LabSoftware "X $name 1.0") "$name is taken for a graphics card" }
+    Assert (-not (Test-LabSoftware 'NVIDIA GeForce RTX 4070 Laptop GPU/PCIe/SSE2 4.6.0')) 'a graphics card is taken for software'
+}
+
+Check 'eleven whole readings answer K1: the means, the warm-up never counted, and a difference two like readings swallow said as not shown' {
+    $answer = Read-Fixture-Answer 'K1' (New-Legs)
+    Assert-Same "$($answer['result'])$($answer['reason'])" 'PASS' 'K1'
+    foreach ($f in @(@('high.alone.node_processors', '0.51'), @('normal.alone.node_processors', '0.45'), @('high.loaded.node_processors', '0.63'), @('normal.loaded.node_processors', '0.59'), @('high.loaded.fps_at_end', '59.6'),
+            @('normal.loaded.fps_at_end', '42.1'), @('high.loaded.beside_missed_per_1000', '10'), @('normal.loaded.beside_missed_per_1000', '4.2'), @('without_playmap.beside_missed_per_1000', '0'), @('without_playmap.beside_late_p99_ms', '0.3'))) {
+        Assert-Same (Get-Figure $answer $f[0]) $f[1] $f[0]
+    }
+    $rows = @($answer['rows']['legs.csv'])
+    Assert-Same (@($rows | Where-Object { -not $_['counted'] } | ForEach-Object { $_['place'] }) -join ' ') '2' 'the readings not counted'
+    Assert-Same "$($rows[4]['output_late_10s']) $($rows[4]['decode_late']) $($rows[4]['decoders'])" '14 2 4' 'the counts of a window'
+    Assert ($null -eq $rows[4]['missed_vblanks']) 'a count the node did not carry was written as a number'
+    $again = @((Read-Fixture-Answer 'K1' (New-Legs @(, @(12, 'node', 'decode_late_at_end', '0'))))['rows']['legs.csv'])
+    Assert ($null -eq $again[4]['decode_late']) 'a count that began again in the window was written as a rise'
+    Assert-Same (@($answer['notes']).Count) 0 "the notes ($($answer['notes'] -join ' '))"
+    # HIGH's two readings 0.12 apart, the two classes 0.09: not shown.
+    $answer = Read-Fixture-Answer 'K1' (New-Legs @(, @(24, 'node', 'cpu_ms_at_window_end', '13400.0')))
+    Assert-Same ($answer['notes'] -join ' ') 'No difference between HIGH and NORMAL is shown in alone.node_processors: two readings of one kind differ by more than the two kinds do.' 'the note'
+    $at = New-Place
+    $all = @(Get-MadeResults | Where-Object { $_['id'] -ne 'K1' }) + @(, $answer)
+    Assert-Same (@(Save-LabEvidence $at $table $made.Run $made.Hardware $all $made.Own) -join '; ') '' 'its folder'
+    foreach ($word in 'canary', 'mov') { Assert (-not (Read-Text ([System.IO.Path]::Combine($at, 'lines', 'K1', 'legs.csv'))).Contains($word)) "the folder holds $word" }
+}
+
+Check 'a reading the processor drew is never a graphics card''s: the line is BLOCKED and gives no figure' {
+    foreach ($renderer in 'llvmpipe (LLVM 20.1.8; 256 bits) 4.5', 'GDI Generic 1.1.0', 'ANGLE (Google; Vulkan 1.3.0 (SwiftShader Device)) ', 'D3D12 (Microsoft Basic Render Driver)') {
+        Assert-Blocked (Read-Fixture-Answer 'K1' (New-Legs @(, @(22, 'node', 'renderer', $renderer)))) 'On reading 22 the processor drew the pictures, not a graphics card, so nothing here says what PlayMap costs on one.' $renderer
+    }
+}
+
+Check 'a reading whose class was not read back, that broke, whose load came late, or that lacks a figure is not whole' {
+    foreach ($case in @(@(@(24, 'node', 'class_at_end', ''), 'On reading 24 Windows did not say that PlayMap kept the priority it was given.'), @(@(11, 'node', 'class_at_work', 'High'), 'On reading 11 Windows did not say that PlayMap kept the priority it was given.'),
+            @(@(10, 'node', 'class_at_end', 'Normal'), 'On reading 10 Windows did not say that PlayMap kept the priority it was given.'), @(@(13, 'leg', 'outcome', 'broken'), 'Reading 13 did not come to its end. The raw folder has why.'),
+            @(@(12, 'node', 'at_work', 'no'), 'Reading 12 did not come to its end. The raw folder has why.'), @(@(2, 'leg', 'outcome', 'broken'), 'Reading 2 did not come to its end. The raw folder has why.'),
+            @(@(12, 'leg', 'outcome', 'late burner'), 'On reading 12 the load came too late to be measured.'), @(@(23, 'node', 'cpu_stamp_end_mono_ns', ''), 'Reading 23 has no node_processors.'),
+            @(@(34, 'summary', 'missed_per_1000', '-'), 'Reading 34 has no beside_missed_per_1000.'), @(@(12, 'node', 'renderer', ''), 'Reading 12 has no renderer.'),
+            @(@(22, 'node', 'fps_at_end', ''), 'Reading 22 has no fps_at_end.'), @(@(10, 'node', 'decoders_at_end', '0'), 'On reading 10 PlayMap no longer played all of its films at the end.'),
+            @(@(24, 'node', 'decoders_at_end', '3'), 'On reading 24 PlayMap no longer played all of its films at the end.'), @(@(24, 'node', 'decoders_at_end', ''), 'On reading 24 PlayMap no longer played all of its films at the end.'))) {
+        Assert-Blocked (Read-Fixture-Answer 'K1' (New-Legs @(, $case[0]))) $case[1] "$($case[0][2]) of $($case[0][0]) as '$($case[0][3])'"
+        Assert (Test-LabReason $case[1] $table) "'$($case[1])' is not one of the kit's reasons"
+    }
+    $gone = New-Legs
+    Remove-Item -LiteralPath ([System.IO.Path]::Combine($gone, $legFolders[21], 'leg.csv'))
+    Assert-Blocked (Read-Fixture-Answer 'K1' $gone) 'Reading 21 did not come to its end. The raw folder has why.' 'a leg with no row'
+}
+
+Check 'a mean is given only from every reading its kind has: one that is missing, or that lacks the figure, is said' {
+    $rows = { @((Read-Fixture-Answer 'K1' (New-Legs))['rows']['legs.csv']) }
+    Assert-Same (Get-LabNodeAnswer 'K1' (& $rows) '')['result'] 'PASS' 'the whole order'
+    Assert-Blocked (Get-LabNodeAnswer 'K1' @(& $rows | Where-Object { $_['place'] -ne 22 }) '') 'Reading 22 did not come to its end. The raw folder has why.' 'a reading short'
+    foreach ($case in @(12, 'fps_at_end'), @(34, 'beside_late_p99_ms')) {
+        $lacks = & $rows
+        foreach ($r in $lacks) { if ($r['place'] -eq $case[0]) { $r[$case[1]] = $null } }
+        Assert-Blocked (Get-LabNodeAnswer 'K1' $lacks '') "Reading $($case[0]) has no $($case[1])." "no $($case[1])"
+    }
+}
+
+# Looks at the front window from two seconds before a reading to one after it, four a second: the desk is process 9.
+function New-Looks([long] $Start, [long] $End, [scriptblock] $Who) {
+    for ($t = $Start - 2000000000; $t -lt $End + 1000000000; $t += 250000000) { $id = & $Who (($t - $Start) / 1e9); if ($null -ne $id) { @{ At = $t; Id = $id } } }
+}
+Check 'K2 answers only when the desk was in front for every second: another window for 3 seconds, one look away, or 3 seconds nobody looked are each said' {
+    $judge = { param($who) { param($victim, $place)
+            $start = [long] $victim['window_start_mono_ns']; $end = [long] $victim['window_end_mono_ns']
+            Test-LabInFront @(New-Looks $start $end $(if ($place -eq 12) { $who } else { { 9 } })) 9 $start $end $place }.GetNewClosure() }
+    $away = 'On reading 12 another window was in front of PlayMap''s for part of the time.'
+    $answer = Read-Fixture-Answer 'K2' (New-Legs) (& $judge { param($s) if ($s -lt 0 -or $s -ge 20) { 7 } else { 9 } })
+    Assert-Same "$($answer['result'])$($answer['reason'])" 'PASS' 'another window before and after the reading alone'
+    Assert-Same (@($answer['rows']['legs.csv'] | Where-Object { $_['desk_in_front'] -and $_['counted'] }).Count) 8 'the readings with the desk in front'
+    $blocked = Read-Fixture-Answer 'K2' (New-Legs) (& $judge { param($s) if ($s -ge 8 -and $s -lt 11) { 7 } else { 9 } })
+    Assert-Blocked $blocked $away 'another window for 3 seconds'
+    Assert-Same (@($blocked['rows']['legs.csv'] | Where-Object { -not $_['desk_in_front'] } | ForEach-Object { $_['place'] }) -join ' ') '12' 'the reading it is said of'
+    Assert-Blocked (Read-Fixture-Answer 'K2' (New-Legs) (& $judge { param($s) if ($s -eq 19.75) { 7 } else { 9 } })) $away 'one look away'
+    Assert-Blocked (Read-Fixture-Answer 'K2' (New-Legs) (& $judge { param($s) if ($s -eq 5) { 0 } else { 9 } })) $away 'a locked screen for one look'
+    Assert-Blocked (Read-Fixture-Answer 'K2' (New-Legs) (& $judge { param($s) if ($s -ge 8 -and $s -lt 11) { $null } else { 9 } })) 'On reading 12 the kit could not see for part of the time which window was in front.' '3 seconds nobody looked'
+}
+
+Check 'the desk is opened once on the node''s wire, brought forward only until it has been in front once, and has to be connected before the reading' {
+    $world = @{ Looks = @(); Now = [long] 0; Opened = 0; Raised = 0; Front = 7; Joins = $false }
+    $do = @{ Now = { $world.Now }; Wire = { if ($world.Now -ge 2e9) { 29941 } else { 0 } }; Open = { param($w) $world.Opened++; Assert-Same $w.Wire 29941 'the wire'; 9 }
+        Front = { $world.Front }; Raise = { $world.Raised++; if ($world.Raised -eq 2) { $world.Front = 9 } }; Joined = { $world.Joins }; Looks = { $world.Looks } }
+    $watch = New-LabDeskWatch $do
+    $run = { param($until) while ($world.Now -lt $until) { Step-LabDesk $watch; $world.Looks += @{ At = $world.Now; Id = $world.Front }; $world.Now += 250000000 } }
+    & $run 8e9
+    Assert-Same "$($world.Opened) $($world.Raised)" '1 2' 'the times it was opened and brought forward'
+    $victim = @{ window_start_mono_ns = '10000000000'; window_end_mono_ns = '15000000000' }
+    $world.Joins = $true
+    & $run 11e9
+    $world.Front = 7
+    & $run 14e9
+    Assert-Same $world.Raised 2 'a window that comes in front later is pushed away'
+    Assert-Same (Test-LabDeskWatch $watch $victim 12) 'On reading 12 another window was in front of PlayMap''s for part of the time.' 'the reading'
+    $watch.JoinedAt = [long] 10500000000
+    Assert-Same (Test-LabDeskWatch $watch $victim 12) 'On reading 12 PlayMap''s window was not open and connected in time.' 'a desk that connected late'
+    Assert-Same (Test-LabDeskWatch (New-LabDeskWatch $do) $victim 12) 'On reading 12 PlayMap''s window was not open and connected in time.' 'a desk that never opened'
+}
+
+Check 'a probe whose order is another is refused' {
+    $said = foreach ($place in @((Get-LabPlaceKinds).Keys | Sort-Object)) { "$place $((Get-LabPlaceKinds)[$place]) $($legFolders[$place])" }
+    Assert-Same (Read-LabOrder $said)[24] 'leg-24-node-high' 'the folder of a place'
+    Assert ($null -eq (Read-LabOrder @($said -replace '^10 node-high', '10 node-normal'))) 'another kind at a place was taken'
+    Assert ($null -eq (Read-LabOrder @($said | Select-Object -Skip 1))) 'a missing place was taken'
+}
+
+# A made-up probe: it answers order, calibrate, leg and read as the real one does, from the hand-made legs, and writes down where its
+# temporary files would go. It starts no node, so K2 finds no wire to open the desk on. <InTheWay> has it leave a folder where K2's raw folder
+# goes once it has read K1's legs; <Slow> has a leg take ten seconds.
+function New-Probe([string] $Legs, [switch] $InTheWay, [switch] $Slow) {
+    $at = New-Place
+    [void] (New-Item -ItemType Directory -Path $at)
+    $order = Join-Path $at 'order.txt'
+    [System.IO.File]::WriteAllLines($order, [string[]] @(foreach ($place in @((Get-LabPlaceKinds).Keys | Sort-Object)) { "$place $((Get-LabPlaceKinds)[$place]) $($legFolders[$place])" }))
+    if ($windows) {
+        $probe = Join-Path $at 'probe.cmd'
+        $lines = '@echo off', "echo %TEMP%> `"$at\temp.txt`"", "if `"%1`"==`"order`" type `"$order`"", "if `"%1`"==`"calibrate`" mkdir %3",
+        "if `"%1`"==`"leg`" for /d %%d in (`"$Legs\leg-%5-*`" `"$Legs\leg-0%5-*`") do xcopy /e /i /q `"%%d`" %3\%%~nxd > nul", "if `"%1`"==`"read`" copy `"$Legs\summary.csv`" %3 > nul"
+        if ($InTheWay) { $lines += "if `"%1`"==`"read`" mkdir %3\..\..\K2" }
+        if ($Slow) { $lines += "if `"%1`"==`"leg`" ping -n 11 127.0.0.1 > nul" }
+        $lines += 'exit /b 0'
+        [System.IO.File]::WriteAllText($probe, ($lines -join "`r`n") + "`r`n")
+    }
+    else {
+        $probe = Join-Path $at 'probe.sh'
+        $more = ''
+        if ($InTheWay) { $more += "[ `$1 = read ] && mkdir `"`$3/../../K2`"`n" }
+        if ($Slow) { $more += "[ `$1 = leg ] && sleep 10`n" }
+        [System.IO.File]::WriteAllText($probe, "#!/bin/sh`necho `"`$TMPDIR`" > '$at/temp.txt'`ncase `$1 in order) cat '$order' ;; calibrate) mkdir -p `"`$3`" ;; leg) cp -r '$Legs'/leg-`$(printf %02d `$5)-* `"`$3`" ;; read) cp '$Legs/summary.csv' `"`$3`" ;; esac`n${more}exit 0`n")
+        [System.IO.File]::SetUnixFileMode($probe, [System.IO.UnixFileMode] 'UserRead,UserWrite,UserExecute')
+    }
+    return @{ Path = $probe; Temp = (Join-Path $at 'temp.txt') }
+}
+
+Check 'what a program wrote is whole in its file once the kit has waited for it' {
+    $raw = New-Place
+    [void] (New-Item -ItemType Directory -Path $raw)
+    $long = Join-Path $raw 'long.txt'
+    [System.IO.File]::WriteAllText($long, (("7`n" * 100000) -replace "`n", [Environment]::NewLine))
+    $whole = (Get-Item -LiteralPath $long).Length
+    $program, $arguments = if ($windows) { $env:ComSpec, @('/c', 'type', $long) } else { '/bin/cat', @(, $long) }
+    foreach ($n in 1..3) {
+        $wrote = Start-LabProgram $program $arguments $raw "long-$n"
+        Assert (Wait-LabProgram $wrote { } $raw 'none' 60000).Ended 'it did not end'
+        Assert-Same ([System.IO.FileInfo] (Join-Path $raw "long-$n.out.txt")).Length $whole 'the size of its file'
+    }
+}
+
+Check 'the command runs K1 and K2 to a folder that holds, with K1''s answer, its command and what each program would have left deleted' {
+    $probe = New-Probe $legsFixture
+    $seams = Write-Seams 'two-gpus' ''
+    [System.IO.File]::WriteAllText($seams, (Read-Text $seams).Replace('    AnswerMs = 600', "    AnswerMs = 600`n    Parts = @{ playmap = '$($probe.Path)'; probe = '$($probe.Path)'; clips = '$legsFixture' }"))
+    $place = New-Place
+    $ran = Invoke-Command-Line @('-Seams', $seams, '-Out', $place, '-Answers', (Write-Answers "show = 'no'; load = 'yes'"))
+    Assert-Same $ran.Code 0 "the exit ($($ran.Said) $($ran.Fault))"
+    $folder = @(Get-ChildItem -LiteralPath $place | Where-Object { $_.Name -notlike '*-raw-DO-NOT-COMMIT' })
+    Assert-Same $folder.Count 1 'the evidence folders'
+    Assert-Same (@(Test-LabEvidence $folder[0].FullName $table (Get-LabOwnNames)) -join '; ') '' 'its check'
+    $lines = (Read-Manifest $folder[0].FullName).lines
+    $k1 = @($lines | Where-Object { $_.id -eq 'K1' })[0]
+    Assert-Same "$($k1.result) $($k1.reason)" 'PASS ' "K1 ($($ran.Said))"
+    Assert-Same ($k1.argv[1..5] -join ' ') 'leg --out <raw>/K1/legs --run 34' 'its last command'
+    $k2 = @($lines | Where-Object { $_.id -eq 'K2' })[0]
+    Assert-Same "$($k2.result): $($k2.reason)" 'BLOCKED: On reading 10 PlayMap''s window was not open and connected in time.' 'K2'
+    $used = (Read-Text $probe.Temp).Trim()
+    Assert ($used -match 'lab-kit-[0-9a-f]{8}$') "the programs' temporary folder was '$used'"
+    Assert (-not (Test-Path -LiteralPath $used)) 'the programs'' temporary folder is still there'
+}
+
+# A desk that Windows is already ending: it refuses to be ended again. A broken one cannot even be waited for.
+Add-Type -TypeDefinition 'namespace LabKitCheck { public class EndingDesk { public int Kills; public bool Broken; public int Id { get { return 9; } } public bool HasExited { get { return false; } }
+    public void Kill() { Kills++; throw new System.ComponentModel.Win32Exception(5); } public bool WaitForExit(int ms) { if (Broken) throw new System.SystemException("broken"); return true; } } }'
+$mains = { @{ read = $true; source = 'mains' } }
+function New-Raw { $at = New-Place; [void] (New-Item -ItemType Directory -Path $at); return $at }
+
+Check 'a show that arms while the desk is open is the line''s reason though ending the desk is refused, and the node''s keys are deleted all the same' {
+    $probe = New-Probe $legsFixture -Slow
+    $stopped = 'The kit could no longer be sure that no show runs (PlayMap), so it stopped this.'
+    # The last of them breaks as it opens, so that it is still there when the line cleans up after itself.
+    foreach ($case in @(@($false, $true, $stopped), @($true, $true, $stopped), @($true, $false, 'The kit met a fault of its own in this line. The raw folder has it.'))) {
+        $broken = $case[0]
+        $desk = New-Object LabKitCheck.EndingDesk
+        $desk.Broken = $broken
+        $node = Get-Module LabKit.Node
+        $kept = & $node { param($desk, $opens) $script:DeskActs; $script:Ending = $desk; $script:Opens = $opens
+            $script:DeskActs = @{ Now = { Get-LabMono }; Wire = { 1 }; Open = { $script:Desk = $script:Ending; if (-not $script:Opens) { throw 'no window' }; 9 }; Front = { 9 }; Raise = { }; Joined = { $true }; Looks = { } } } $desk $case[1]
+        try {
+            $looks = @{ Count = 0 }
+            $shown = New-Engine $armed
+            $raw = New-Raw
+            $before = [Environment]::GetEnvironmentVariable('TMPDIR')
+            # Six looks bring the line to its first reading, at the head of it; the seventh is two seconds in.
+            $answer = Invoke-LabNodeLine 'K2' @{ Kit = $kitFolder; Parts = @{ playmap = $probe.Path; probe = $probe.Path; clips = $legsFixture }; Raw = $raw; AnswerMs = 600; Say = { }; Power = $mains
+                Read = { $looks.Count++; if ($looks.Count -ge 7) { $shown } } }
+        }
+        finally { & $node { param($kept) $script:DeskActs = $kept } $kept }
+        Assert-Blocked $answer $case[2] "K2 ($($looks.Count) looks)"
+        Assert ($desk.Kills -gt 0) 'the desk was not ended'
+        Assert-Same ([Environment]::GetEnvironmentVariable('TMPDIR')) $before 'the temporary folder of this program'
+        Assert (-not (Test-Path -LiteralPath (Read-Text $probe.Temp).Trim())) 'the programs'' temporary folder is still there'
+        Assert-Same (Test-Path -LiteralPath (Join-Path $raw 'kit-fault.txt')) $broken 'whether a fault was written down'
+    }
+}
+
+Check 'a computer that goes onto its battery during a line, or whose power can no longer be read, ends the line with no figure' {
+    $probe = New-Probe $legsFixture
+    # The first reading asks for the power before its program starts, at each look while it runs and once it has ended: whichever of the
+    # three finds it gone, no second reading is begun.
+    foreach ($case in @(@(1, $null, $false), @(2, 'battery', $true), @(3, 'battery', $true))) {
+        $asks = @{ Count = 0; Reading = $false }
+        $answer = Invoke-LabNodeLine 'K1' @{ Kit = $kitFolder; Parts = @{ playmap = $probe.Path; probe = $probe.Path; clips = $legsFixture }; Raw = (New-Raw); AnswerMs = 600; Read = { }
+            Say = { param($text) $asks.Reading = $true }
+            Power = { if ($asks.Reading) { $asks.Count++ }; if ($asks.Count -eq $case[0]) { @{ read = $case[2]; source = $case[1] } } else { @{ read = $true; source = 'mains' } } } }
+        $should = if ($case[2]) { 'This computer went onto its battery while this ran, so the kit stopped it.' } else { 'The kit could no longer read whether this computer is plugged in, so it stopped this.' }
+        Assert-Blocked $answer $should "the power at its question $($case[0])"
+        Assert-Same @($answer['rows']['legs.csv']).Count 1 "the readings begun, the power gone at question $($case[0])"
+        Assert (Test-LabReason $should $table) 'the reason is not one of the kit''s'
+    }
+}
+
+Check 'a K2 that breaks before it can start keeps K1''s answer and its folder' {
+    $probe = New-Probe $legsFixture -InTheWay
+    $seams = Write-Seams 'two-gpus' ''
+    [System.IO.File]::WriteAllText($seams, (Read-Text $seams).Replace('    AnswerMs = 600', "    AnswerMs = 600`n    Parts = @{ playmap = '$($probe.Path)'; probe = '$($probe.Path)'; clips = '$legsFixture' }"))
+    $place = New-Place
+    $ran = Invoke-Command-Line @('-Seams', $seams, '-Out', $place, '-Answers', (Write-Answers "show = 'no'; load = 'yes'"))
+    Assert-Same $ran.Code 0 "the exit ($($ran.Said) $($ran.Fault))"
+    $folder = @(Get-ChildItem -LiteralPath $place | Where-Object { $_.Name -notlike '*-raw-DO-NOT-COMMIT' })[0].FullName
+    Assert-Same (@(Test-LabEvidence $folder $table (Get-LabOwnNames)) -join '; ') '' 'its check'
+    $lines = (Read-Manifest $folder).lines
+    Assert-Same (@($lines | Where-Object { $_.id -eq 'K1' })[0].result) 'PASS' 'K1'
+    $k2 = @($lines | Where-Object { $_.id -eq 'K2' })[0]
+    Assert-Same "$($k2.result): $($k2.reason)" 'BLOCKED: The kit met a fault of its own in this line. The raw folder has it.' 'K2'
+}
+
+Check 'no yes to the load means NOT RUN; a show program that opens between two readings, or a program that will not start, ends the line with no figure' {
+    $probe = New-Probe $legsFixture
+    $looks = @{ Count = 0 }
+    $shown = New-Engine $disarmed
+    $raw = New-Place
+    [void] (New-Item -ItemType Directory -Path $raw)
+    $answer = Invoke-LabNodeLine 'K1' @{ Kit = $kitFolder; Parts = @{ playmap = $probe.Path; probe = $probe.Path; clips = $legsFixture }; Raw = $raw; AnswerMs = 600; Say = { }; Power = $mains
+        Read = { $looks.Count++; if ($looks.Count -gt 9) { $shown } } }
+    Assert-Same $answer['result'] 'BLOCKED' 'K1'
+    Assert ('PlayMap is open. Close it first.', 'PlayMap was opened while this ran, so the kit stopped it.' -contains $answer['reason']) "its reason: $($answer['reason'])"
+    Assert-Same @($answer['figures']).Count 0 'its figures'
+    $gone = Join-Path $raw 'gone'
+    $answer = Invoke-LabNodeLine 'K1' @{ Kit = $kitFolder; Parts = @{ playmap = $gone; probe = $gone; clips = $legsFixture }; Raw = $raw; AnswerMs = 600; Say = { }; Read = { }; Power = $mains }
+    Assert-Same "$($answer['result']): $($answer['reason'])" 'BLOCKED: The kit met a fault of its own in this line. The raw folder has it.' 'a program that is not there'
+    Assert (Test-Path -LiteralPath (Join-Path $raw 'kit-fault.txt')) 'the raw folder does not have the fault'
+    $seams = Write-Seams 'two-gpus' ''
+    [System.IO.File]::WriteAllText($seams, (Read-Text $seams).Replace('    AnswerMs = 600', "    AnswerMs = 600`n    Parts = @{ playmap = '$($probe.Path)'; probe = '$($probe.Path)'; clips = '$legsFixture' }"))
+    $place = New-Place
+    $ran = Invoke-Command-Line @('-Seams', $seams, '-Out', $place, '-Answers', (Write-Answers "show = 'no'; load = 'no'"))
+    Assert-Same $ran.Code 0 "the exit ($($ran.Said) $($ran.Fault))"
+    $lines = (Read-Manifest @(Get-ChildItem -LiteralPath $place)[0].FullName).lines
+    foreach ($id in 'K1', 'K2') { Assert-Same @($lines | Where-Object { $_.id -eq $id })[0].reason 'You did not say yes to it.' $id }
 }
 
 OnWindows 'this Windows computer''s own readings: each one asked for is read as its type, or is said as not read' {
