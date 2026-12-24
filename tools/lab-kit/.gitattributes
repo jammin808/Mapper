@@ -1,0 +1,2 @@
+# cmd.exe reads its own files with the line ends Windows writes.
+*.cmd text eol=crlf

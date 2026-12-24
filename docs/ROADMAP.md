@@ -210,8 +210,7 @@ The lab checks still to do:
   the one the batch's fixes used, a clock the test moves, a hold the test lets go, a wait for the writer's own count, or a
   measure of the work rather than the stopwatch): `OptimiseWorkerEndTests`' other tests on a 500 ms real stop grace (they
   wait for facts, not for the kill's order; `OptimiseOptions.Time` now lets them move it),
-  `VideoSourceTests.InRealTimeTheLoopNeverRunsDry` (2 s of wall-clock playback with no miss; a hand-moved position, as its 4× twin
-  steps, closes it), `AnchorFeedTests.AGoOnTheLeaderPutsTheFollowerOnTheSameItemAndAnchorAndTheGroupsAirLandsOnBothAtOneInstant`
+  `AnchorFeedTests.AGoOnTheLeaderPutsTheFollowerOnTheSameItemAndAnchorAndTheGroupsAirLandsOnBothAtOneInstant`
   (the follower's adoption within 800 ms by the stopwatch, a 4× ceiling on a lab bar; the facts kept and the time logged closes it),
   `ClockSyncTests`' best round trip within 20 ms over real loopback, the real-time throughput bars the Windows job runs at 1×
   (`PerformanceTests.A1080pH264DecodesFasterThanRealTimeInSoftware`,
@@ -328,7 +327,8 @@ still waits: nothing in it claims a hardware fact.
   `Backend=D3D12` tests are a leg listed apart, with a dispatch input that runs one filtered leg and uploads its evidence.
   The one Direct3D 12 test makes a WARP device through TerraFX and says its feature level. The runner's answers to M7 and M14
   are in the job's summary. The Linux job runs the Render suite whole in ES 3.00 too.
-- **Bench.** `bench/r3-present`, the bench for M1 and M3, is built on the Windows job and waits for the lab (L1, L4).
+- **Bench.** `bench/r3-present`, the bench for M1 and M3, is built on the Windows job and waits for the lab (L1, L4). The lab
+  kit (below) carries it.
 
 **Built: the render hardware interface (W1, `wp3-rhi`).** Every frame draws through Core's contracts, and GL stands behind them
 with its pixel goldens unedited and holding within their tolerances.
@@ -580,6 +580,12 @@ What only real hardware can show — Direct3D 12 against GL on the present ledge
 Sync wall, real TDRs, a Home node, two projectors on a screen, a capture card's loop-through — is the plan's lab checklist
 (`docs/round3/PLAN.md` §7). No lab exists yet, so every line will be reported not run, and AUTO will stay OpenGL on every machine; it
 becomes Direct3D 12 on a GPU tier only with that tier's parity record.
+
+**Built beside the round: the lab kit (E4).** `tools/lab-kit` is one command for one Windows laptop on no show: what PlayMap costs at process
+class HIGH and at NORMAL, alone, beside a full load and with the desk in front (K1, K2), how its OpenGL picture gets to a display (K3), the
+composition swapchain (L4), and the open project's own graphics time (K5). It gives every other line of §7 its reason, and the Windows job
+builds it. **Not run on a real computer yet**: no figure exists, and L4 stays not run until a folder is in `docs/round3/lab/records/`. K4, a
+made load at the display's own size, is not built; it is worth building only if K5 leaves the question open (`docs/round3/lab/KIT.md`).
 
 ## 1. How we chose the order
 

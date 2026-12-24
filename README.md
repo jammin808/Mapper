@@ -259,6 +259,7 @@ tests (`docs/FLEET.md`); until then it draws PlayMap as a grey app heard on the 
 - `docs/round3/README.md` — where PlayMap is going: the round's index, its plan (`PLAN.md`: the installed, Windows-native node
   and the desk's workflows, with the owner's answers), the designs that go beyond the plan (`design/`) and the research behind
   its choices (`research/`)
+- `docs/round3/lab/KIT.md` — the lab kit: one command that measures what PlayMap costs a Windows laptop, and how to read what it writes
 - `THIRD-PARTY-NOTICES.md` — what PlayMap ships or loads from others, with their licences
 
 ## Build
@@ -325,16 +326,21 @@ retail hash. Then:
   the summary, failing when the suite wrote none. Its build compiles the HLSL library with that package's `dxc.exe` into the DXIL
   `PlayMap.Render.D3D12` embeds, started without `DXC_DXIL_DLL_PATH` (the job names a path with nothing there in it, so a `dxc.exe`
   that saw it would fail the build) so that dxcompiler's built-in validator signs it, and it uploads every entry's PDB as
-  `hlsl-symbols` (failing when there is none). It builds the lab's present bench (`bench/r3-present`) without running it, and
+  `hlsl-symbols` (failing when there is none). It builds the lab's present bench (`bench/r3-present`), measuring nothing with it, and
   publishes the portable exe, which `DxcNativesTests` read again before it is named with its version and `-unsigned` (Versions,
   below); the folder carries its notices (`installer/notices.ps1`) and its `SHA256SUMS` and no file of the Agility SDK,
   `LicenceTests` hold it to DXC's compiler alone and to notices naming every package and native library it carries (their results
-  uploaded on their own, pass or fail), and it is uploaded. The job ends at 60 minutes (its whole run is under 25), and each test
+  uploaded on their own, pass or fail), and it is uploaded. The job ends at 60 minutes (its whole run was under 25 before the lab kit's steps), and each test
   project's `dotnet test`, in the suites and in the Direct3D 12 leg, runs under a deadline of its own (`tools/ci-tests.ps1`: three
   times its longest normal run, never under 10 minutes, so the blame collector's 5-minute hang timeout and its dump come first;
   30 minutes for Engine): one still running then has its process tree printed (process and parent ids, names, start times; never a
   command line, which can carry a phone's join ticket), stopped and failed as `<name>(deadline)`, and the next project runs. Each
   project's start and end are in the log.
+- **The lab kit** (`tools/lab-kit`, `docs/round3/lab/KIT.md`) is held in both jobs by `tools/lab-kit/selfcheck.ps1`, in Windows PowerShell 5.1
+  and in PowerShell 7 on Windows. The Windows job ends by building the folder a person carries (`tools/lab-kit/build.ps1`: PlayMap, the
+  priority probe, the present bench, the LGPL FFmpeg, four clips, and PresentMon from its own release page, held to its hash) and running it
+  whole (`tools/lab-kit/run-in-ci.ps1`). The runner has no graphics card, so every line has to be NOT RUN with its reason. It uploads
+  `PlayMap-lab-kit-<MAJOR.MINOR.PATCH>.<build>-win-x64-unsigned`, kept for 30 days.
 - **The installer job** (`windows-2025`, elevated) publishes the exe with ReadyToRun and the supervisor, fetches the same pinned LGPL
   FFmpeg, the Agility SDK's runtime and SPIRV-Tools, builds libvmx from its vendored source with its upstream Windows command and
   Visual Studio's own clang++ (`tools/ci-clang.ps1`, which both Windows jobs use: the clang of the newest Visual Studio with the
