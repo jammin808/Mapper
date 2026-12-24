@@ -257,7 +257,11 @@ These are the keys every node writes; the packages' keys follow at the end of th
   token or key with it, and comes back at the next start. `OFF` forgets both.
 - `MEDIA LIST` rows carry `state` — `ready`, `missing` (no file, or not the bytes the project names), `fetching`,
   `unplayable` (the right bytes, nothing here decodes them) or `unknown` (not hashed or not checked yet) — and
-  `progress` (0–1, a fetch's fraction).
+  `progress` (0–1, a fetch's fraction). An image sequence's row ends with `frames` (how many pictures) and `rate` (`"50/1"`,
+  `""` while nobody has said it); pictures that are not one sequence are `unplayable`, with why in `words`.
+- `MEDIA IMPORT` takes a folder of numbered pictures, or a pattern that picks one run of them (`titles/s_%05d.png`, `s_#####.png`),
+  as one image sequence; what is refused, and what gives it its rate, is in `docs/OPTIMISE.md`. `MEDIA RATE <media> <rate>` says the
+  rate (`docs/wire/optimise.md`).
 
 ## Projector control, credentials and the assistant
 

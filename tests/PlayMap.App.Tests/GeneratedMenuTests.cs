@@ -6,7 +6,7 @@ using PlayMap.App.ViewModels;
 
 namespace PlayMap.App.Tests;
 
-/// <summary>The right-click entries generated from what the node can do (Add effect ▸, Modulate ▸, Bind ▸, Optimise ▸,
+/// <summary>The right-click entries generated from what the node can do (Add effect ▸, Modulate ▸, Bind ▸, Optimise ▸, Rate ▸,
 /// Use input ▸): every one is the same action its object's inspector toolbar shows, each sends a catalogue line with the
 /// engine's meaning, and an entry whose verb the node does not run is not shown.</summary>
 public class GeneratedMenuTests
@@ -178,6 +178,36 @@ public class GeneratedMenuTests
         DeskHarness.Pump();
         Assert.Same(modulate, desk.Main.ExtrasFor(gn).Single(e => e.Id == "gen.mod"));
         window.Close();
+    }
+
+    [AvaloniaFact]
+    public async Task OnlyAnImageSequenceHasARateToGive()
+    {
+        await using var desk = new DeskHarness();
+        DeskHarness.Pump();
+        var clip = desk.Main.Play.Media.First(m => desk.Link.CurrentProject.FindMedia(m.Id)!.Kind == PlayMap.Core.Model.MediaKind.Video);
+        Assert.DoesNotContain(desk.Main.ExtrasFor(clip), e => e.Id == "gen.rate");
+        Assert.True((await desk.Session.SendAsync("MEDIA IMPORT /shows/titles/ Titles", Ct)).Ok);
+        Assert.True((await desk.Session.SendAsync("MEDIA IMPORT /shows/refused/ Two", Ct)).Ok);
+        DeskHarness.Pump();
+        MediaItemViewModel Item(string name) => desk.Main.Play.Media.Single(m => m.Name == name);
+        // Both have the id the node gave them, not the demo's: a library item has its entries by being in the library.
+        Assert.Contains(desk.Main.ExtrasFor(Item("Two")), e => e.Id == "gen.optimise");
+        Assert.DoesNotContain(desk.Main.ExtrasFor(Item("Two")), e => e.Id == "gen.rate");
+        var id = Item("Titles").Id;
+        var rate = desk.Main.ExtrasFor(Item("Titles")).Single(e => e.Id == "gen.rate");
+        Assert.Equal(["24", "25", "30", "50", "60", "24000/1001", "30000/1001", "60000/1001"], rate.Children.Select(c => c.Verb[$"MEDIA RATE {id} ".Length..]));
+        Assert.All(rate.Children, c =>
+        {
+            Assert.StartsWith($"MEDIA RATE {id} ", c.Verb, StringComparison.Ordinal);
+            Assert.Null(DeskVerbRuleTests.Fault(c.Verb));
+            Assert.True(PlayMap.Core.Media.SequenceRate.TryRead(c.Verb.Split(' ')[^1], out _, out var why), why);
+        });
+        await rate.Children.Single(c => c.Label.StartsWith("29.97", StringComparison.Ordinal)).Command.ExecuteAsync();
+        DeskHarness.Pump();
+        Assert.Equal("30000/1001", desk.Link.CurrentProject.FindMedia(id)!.Info.FrameRate);
+        // The item's other facts moving leave its entries where an open menu has them.
+        Assert.Same(rate, desk.Main.ExtrasFor(Item("Titles")).Single(e => e.Id == "gen.rate"));
     }
 
     [AvaloniaFact]

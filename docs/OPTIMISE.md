@@ -39,6 +39,40 @@ queue nothing; `MEDIA OPTIMISE` runs the rules by hand) and does nothing under `
 The target nodes are this node alone: the block families its renderer samples and no hardware decoder (proving those is
 wp2-zerocopy's decode-path ladder), so long-GOP at 1080p and larger becomes HAP Q here.
 
+## Image sequences
+
+A folder of numbered pictures is one item of the library, `imagesequence`. `Core/Media/SequenceFrames.cs` reads its names,
+purely; import, the hash, readiness, the open and the decode all take the pictures from that one reading.
+
+**What is a sequence.** The pictures of the folder itself (PNG, JPEG, TIFF, EXR, DPX, WebP, BMP, TGA, JPEG XL, JPEG 2000 and
+HDR), in the order of the last number that moves between their names: `s2_00010.png` follows `s2_00009.png`. Hidden files are
+nobody's frames: a name that begins with a dot is left out, macOS' `._` files among them. A location can also be a pattern in
+its folder, `titles/s_%05d.png` or `titles/s_#####.png`, which picks one run of pictures out of several; a file of exactly
+that name is that file.
+
+**What is refused.** Names that are two runs ("import one by its pattern", with both patterns said), two pictures with one
+number, several pictures with no number, a number too long to be one, a folder with no picture. A refused import keeps its
+place in the library with no hash and no facts, `MEDIA LIST` says `unplayable` with the words, and it never opens. A gap is
+not refused: the pictures play on without the missing ones, and the words count them.
+
+**What a sequence's bytes are.** SHA-256 over each picture's name and hash, in order. The hash cache holds one entry for a
+sequence, stamped with the names, sizes and times of its pictures, so a check of one that has not changed reads no picture.
+
+**The rate.** Pictures carry none. A sequence plays at 25 pictures a second until its rate is given, and says so in
+`MEDIA LIST`, on the desk's card and in preflight. It is given in one of two ways:
+
+- **`MEDIA RATE <media> <rate>`** (the desk's right-click Rate ▸), from 1 to 240: `50`, `30000/1001`, or a decimal within a
+  hundredth of 23.976, 29.97, 59.94 or 119.88.
+- **Patterns' list.** `patterns-export.json`, versions 1 and 2, which Patterns writes last beside a set of lower thirds
+  (`Core/Media/PatternsExportList.cs`). It is looked for in the pictures' folder and the two above. A file it names there that is
+  not there, or has another size, refuses the import by name ("copy the set again"), and so does a set Patterns has not
+  finished (`patterns-export.part`). No path in it is opened, and a list that cannot be gone by is said and not used.
+
+**A show made before this.** Its sequences keep the rate they hold (25/1) and the order they play in, two runs in one folder
+included; its item then says what is wrong with the folder, and only a new import is refused. A folder that held `._` files,
+which could not play, now plays. One that held some other hidden picture loses that picture: its bytes are no longer the ones
+the project names, which the item says, and it plays.
+
 ## Jobs
 
 `NodeHome/optimise/jobs.json` holds the queue, written whole through a temporary file and a rename on every state change. A job is
