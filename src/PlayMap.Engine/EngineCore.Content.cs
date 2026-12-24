@@ -11,6 +11,7 @@ using ImageSequence = PlayMap.Media.ImageSequence;
 using MediaCheck = PlayMap.Engine.Show.MediaCheck;
 using PrivateAddress = PlayMap.Core.Media.PrivateAddress;
 using ProjectFile = PlayMap.Core.Model.ProjectJson;
+using SequenceRate = PlayMap.Core.Media.SequenceRate;
 
 namespace PlayMap.Engine;
 
@@ -685,14 +686,25 @@ public sealed partial class EngineCore
             var ready = never ?? Services.Media?.Readiness(m);
             w.WriteBoolean("present", ready?.Present ?? !m.IsFile);
             w.WriteBoolean("ready", ready is { Present: true, Decodable: true } || (!m.IsFile && never is null));
-            w.WriteString("words", ready?.Words ?? (m.IsFile ? "no media engine" : "a URL"));
+            w.WriteString("words", RateWords(m, ready?.Words ?? (m.IsFile ? "no media engine" : "a URL")));
             var (state, progress) = Availability(m, ready, transfers);
             w.WriteString("state", state);
             w.WriteNumber("progress", Math.Round(progress, 3));
+            if (m.Kind == MediaKind.ImageSequence)
+            {
+                w.WriteNumber("frames", SequenceRate.Count(m.Info));
+                w.WriteString("rate", m.Info.FrameRate);
+            }
             w.WriteEndObject();
         }
         w.WriteEndArray();
     });
+
+    /// <summary>What the check found of an item, and then that its rate is not given, read off the item: the check is kept from before a
+    /// rate was said.</summary>
+    private static string RateWords(MediaItem m, string words) =>
+        !SequenceRate.Missing(m) || words == Host.MediaBackend.Checking ? words
+            : words == "ready" ? SequenceRate.NotGiven : words + "; " + SequenceRate.NotGiven;
 
     /// <summary>Where an item stands on this node, in the desk's words: fetching (with how far); missing (no file here, or
     /// a file whose bytes are not the ones the project names — a fetch brings the right one); unplayable (the right bytes,

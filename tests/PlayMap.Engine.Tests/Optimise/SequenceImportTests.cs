@@ -87,7 +87,7 @@ public sealed class SequenceImportTests
         Assert.True(ContentHasher.IsValid(item.ContentHash));
         Assert.Equal(3 * 40_000_000, item.Info.DurationNs);
         var row = await Row(rig, id);
-        Assert.Equal(("ready", "2 pictures missing, first 00002"), (row.GetProperty("state").GetString(), row.GetProperty("words").GetString()));
+        Assert.Equal(("ready", "2 pictures missing, first 00002; rate not given: plays at 25"), (row.GetProperty("state").GetString(), row.GetProperty("words").GetString()));
         Assert.Single(rig.Engine.Journal.Recent(50), r => r.Text == "s imported: 2 pictures missing, first 00002");
         using var source = rig.Media.Open(item);
         Assert.NotNull(source);

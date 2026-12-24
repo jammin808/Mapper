@@ -13,7 +13,8 @@ namespace PlayMap.Engine.Optimise;
 /// with the line that makes a version the GPU plays; a show with none is one green row. The clips and their path are the decode
 /// section's (<see cref="Decode.DecodePathCheck.FourKClips"/>, <see cref="Decode.DecodePathCheck.CpuPath"/>): the version this node
 /// plays is not a HAP codec, it is of the 4K class, and its frames come through system memory (a clip the decoder serves zero-copy is
-/// on the GPU already), so the two sections always name the same clips.</summary>
+/// on the GPU already), so the two sections always name the same clips. An image sequence the show plays whose rate nobody has said is
+/// amber in a row of its own (<c>optimise.sequence-rate</c>), with no fix: only a person knows the number.</summary>
 public sealed class OptimisePreflight : IPreflightCheck
 {
     public string Section => "optimise";
@@ -41,6 +42,12 @@ public sealed class OptimisePreflight : IPreflightCheck
         }
         if (rows.Count == 0)
             rows.Add(new PreflightRow("optimise.cpu", node, Section, "4K on the CPU", Light.Green, "none", "no 4K clip the show plays decodes on the CPU here", null));
+        var shown = ShowMedia.Of(project);
+        foreach (var item in project.Media.Where(m => shown.Contains(m.Id) && SequenceRate.Missing(m)))
+        {
+            rows.Add(new PreflightRow("optimise.sequence-rate:" + item.Id, node, Section, item.Name, Light.Amber, "no rate given",
+                $"{item.Name} is {SequenceRate.Words(item)} — MEDIA RATE {item.Id} <pictures a second> says the rate it was made at", null));
+        }
         return Task.FromResult<IReadOnlyList<PreflightRow>>(rows);
     }
 }

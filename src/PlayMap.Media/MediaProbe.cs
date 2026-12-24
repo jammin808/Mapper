@@ -1,5 +1,5 @@
-using System.Globalization;
 using FFmpeg.AutoGen;
+using PlayMap.Core.Media;
 using PlayMap.Core.Model;
 using PlayMap.Core.Time;
 using PlayMap.Media.Ffmpeg;
@@ -28,7 +28,7 @@ public sealed record ProbeResult(
 public static unsafe class MediaProbe
 {
     /// <summary>The frame rate an image sequence plays at when nothing says otherwise.</summary>
-    public static readonly FrameRate DefaultSequenceRate = FrameRate.Fps25;
+    public static readonly FrameRate DefaultSequenceRate = SequenceRate.Default;
 
     /// <summary>Probes on the compute threads: a probe decodes the first frame (software or HAP), CPU work the pool's lanes and
     /// sockets must not wait behind.</summary>
@@ -39,15 +39,15 @@ public static unsafe class MediaProbe
     public static Task<ProbeResult> ProbeSequenceAsync(string location, FrameRate rate, CancellationToken cancellationToken = default) =>
         Core.Threading.Compute.RunAsync(() => Probe(location, rate, cancellationToken), cancellationToken);
 
-    /// <summary>Probes synchronously. <paramref name="sequenceRate"/> is the rate an image sequence plays at
-    /// (default 25).</summary>
+    /// <summary>Probes synchronously. <paramref name="sequenceRate"/> is the rate an image sequence was given; without one the facts hold
+    /// no rate, and the duration it has at the rate it plays at until then.</summary>
     public static ProbeResult Probe(string path, FrameRate? sequenceRate = null, CancellationToken cancellationToken = default)
     {
         if (!FfmpegLoader.TryLoad(out var why))
             return Failed(GuessKind(path), MediaProblem.LibrariesMissing, why);
         cancellationToken.ThrowIfCancellationRequested();
         if (ImageSequence.IsSequenceLocation(path))
-            return ProbeSequence(path, sequenceRate ?? DefaultSequenceRate);
+            return ProbeSequence(path, sequenceRate);
         if (!File.Exists(path))
             return Failed(GuessKind(path), MediaProblem.CannotOpen, "no such file: " + path);
 
@@ -94,7 +94,7 @@ public static unsafe class MediaProbe
         }
     }
 
-    private static ProbeResult ProbeSequence(string location, FrameRate rate)
+    private static ProbeResult ProbeSequence(string location, FrameRate? rate)
     {
         var files = ImageSequence.Resolve(location);
         if (files.Count == 0)
@@ -102,8 +102,8 @@ public static unsafe class MediaProbe
         var first = Probe(files[0]);
         var info = first.Info with
         {
-            DurationNs = rate.TimeOf(files.Count),
-            FrameRate = string.Create(CultureInfo.InvariantCulture, $"{rate.Numerator}/{rate.Denominator}"),
+            DurationNs = (rate ?? DefaultSequenceRate).TimeOf(files.Count),
+            FrameRate = rate is { } given ? SequenceRate.Word(given) : "",
             Container = "sequence",
         };
         return first with { Kind = MediaKind.ImageSequence, Info = info, FrameCount = files.Count };
