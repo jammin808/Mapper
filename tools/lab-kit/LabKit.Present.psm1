@@ -313,11 +313,87 @@ function Get-LabPace($Frames, [int] $Step, [long] $Frequency) {
     return Get-LabRank @(for ($i = $Step; $i -lt $list.Count; $i++) { ($list[$i].At - $list[$i - $Step].At) * 1000.0 / $Frequency }) 0.5
 }
 
-# K5 from PresentMon's frames of the open project alone: there is no record beside it, so what should have been presented is the median pace
-# over the whole time watched. PlayMap shows each of its frames on every output in turn, so <Outputs> presents one after another are one
-# frame: as many as there are swap chains, or, where PresentMon tells no output from another, <Pictures>, the windows PlayMap had open
-# ($null where that is not known). PresentMon counts the graphics card's time for the whole program and begins again at every present, so
-# one frame's time is the sum over its presents. <Hags> is the reading of hardware-accelerated GPU scheduling, with which GPU times read high.
+# Where the record of one output's frames <Rows> has a hole from <From> on: a row says how long before it the present before it was, and no row
+# is there. A frame that took two refreshes leaves none. Each hole has At, the time of a present that has no row, and Missing, how many are taken
+# to be: as many as go into the time without a row at <Apart> ms from one to the next.
+function Get-LabHoles($Rows, [double] $Apart, [long] $From, [long] $Frequency) {
+    $list = @($Rows)
+    $tick = 1000.0 / $Frequency
+    return @(for ($i = 1; $i -lt $list.Count; $i++) {
+            $between = $list[$i].Between
+            if ($null -eq $between -or $between -le 0) { continue }
+            # PresentMon writes the time to a ten-thousandth of a millisecond, so a hundredth tells one present from another.
+            for ($j = $i - 1; $j -ge 0; $j--) { $gap = ($list[$i].At - $list[$j].At) * $tick - $between; if ($gap -ge -0.01) { break } }
+            if ($j -lt 0 -or $gap -le 0.01) { continue }
+            $at = $list[$j].At + [long] ($gap / $tick)
+            if ($at -lt $From) { continue }
+            $gap = [Math]::Min($gap, ($at - $From) * $tick + $Apart)
+            @{ At = $at; Missing = [Math]::Max(1, [int] [Math]::Round($gap / $Apart)) }
+        })
+}
+
+# The graphics card's time of whole frames, each one present of every output, added up: no frame is counted twice, and none is made of the parts
+# of two. PresentMon does not say which present begins a frame, and the time between them does not either, for PlayMap waits for the display
+# inside a frame, after its first present. But it hands the graphics card a frame's whole drawing before that one, so the first is the output
+# whose part is the largest, and Sure says that it is so in all but a few frames. Ways has the frames' times ($null where a part was not
+# measured) for each present that could be the first, that one's before the others'. <Lost> has the times of presents with no row: no
+# frame goes over one.
+function Get-LabFrameTimes($Frames, [int] $Outputs, [bool] $Named, [long[]] $Lost) {
+    $gone = @($Lost | Sort-Object)
+    $n = 0
+    $runs = New-Object System.Collections.ArrayList
+    foreach ($f in $Frames) {
+        $broken = $runs.Count -eq 0
+        while ($n -lt $gone.Count -and $gone[$n] -lt $f.At) { $broken = $true; $n++ }
+        if ($broken) { [void] $runs.Add((New-Object System.Collections.ArrayList)) }
+        [void] $runs[$runs.Count - 1].Add($f)
+    }
+    $middle = { param($list) if (@($list).Count) { Get-LabRank $list 0.5 } else { 0.0 } }
+    $parts = @(for ($k = 0; $k -lt $Outputs; $k++) { , (New-Object System.Collections.ArrayList) })
+    # Which output each row of a run is of. Where PresentMon does not tell them apart they are counted from the largest, one after another.
+    $places = @(foreach ($run in $runs) {
+            $lead = 0
+            $most = -1.0
+            for ($k = 0; $k -lt $Outputs -and -not $Named; $k++) {
+                $part = & $middle @(for ($i = $k; $i -lt $run.Count; $i += $Outputs) { if ($null -ne $run[$i].Gpu) { $run[$i].Gpu } })
+                if ($part -gt $most) { $most = $part; $lead = $k }
+            }
+            , @(for ($i = 0; $i -lt $run.Count; $i++) {
+                    $k = if ($Named) { $run[$i].Output - 1 } else { ($i - $lead + $Outputs) % $Outputs }
+                    if ($null -ne $run[$i].Gpu) { [void] $parts[$k].Add($run[$i].Gpu) }
+                    $k
+                })
+        })
+    $order = @(0..($Outputs - 1) | Sort-Object { - (& $middle $parts[$_]) })
+    $sure = $true
+    foreach ($k in @($order | Select-Object -Skip 1)) { if ($parts[$order[0]].Count -and $parts[$k].Count -and (Get-LabRank $parts[$order[0]] 0.05) -le (Get-LabRank $parts[$k] 0.95)) { $sure = $false } }
+    $ways = foreach ($first in $order) {
+        $sums = New-Object System.Collections.ArrayList
+        for ($r = 0; $r -lt $runs.Count; $r++) {
+            $run = $runs[$r]
+            $place = $places[$r]
+            for ($i = 0; $i -le $run.Count - $Outputs; $i++) {
+                if ($place[$i] -ne $first) { continue }
+                $seen = @{}
+                $sum = 0.0
+                for ($k = $i; $k -lt $i + $Outputs; $k++) {
+                    $seen[$place[$k]] = $true
+                    $sum = if ($null -eq $sum -or $null -eq $run[$k].Gpu) { $null } else { $sum + $run[$k].Gpu }
+                }
+                if ($seen.Count -eq $Outputs) { [void] $sums.Add($sum) }
+            }
+        }
+        @{ Sums = $sums }
+    }
+    return @{ Sure = $sure; Runs = $runs.Count; Ways = @($ways) }
+}
+
+# K5 from PresentMon's frames of the open project alone. PlayMap shows each of its frames on every output in turn, so <Outputs> presents one
+# after another are one frame: as many as there are swap chains, or, where PresentMon tells no output from another, <Pictures>, the windows
+# PlayMap had open ($null where that is not known). PresentMon counts the graphics card's time for the whole program and begins again at
+# every present, so one frame's time is the sum over its presents. There is no record beside PresentMon's: what is missing is what its own rows
+# point at, and an output's time without a row at either end. A pace that was not kept is said and is no missing row. <Hags> is the reading
+# of hardware-accelerated GPU scheduling, with which GPU times read high.
 function Get-LabWatchAnswer($Read, [long] $Frequency, $Hags, $Pictures) {
     if ($Read.Why) { return New-LabBlocked 'K5' $Read.Why }
     $all = @($Read.Frames)
@@ -335,50 +411,72 @@ function Get-LabWatchAnswer($Read, [long] $Frequency, $Hags, $Pictures) {
         return $answer
     }
     $outputs = if ($named) { $told.Count } else { [int] $Pictures }
+    # How many presents of one row of outputs.csv make one frame.
+    $step = if ($named) { 1 } else { $outputs }
     $rows = New-Object System.Collections.ArrayList
+    $holes = New-Object System.Collections.ArrayList
+    $missed = 0
+    $slow = $null
     foreach ($output in $told) {
-        $own = @($frames | Where-Object { $_.Output -eq $output })
-        # How many of these presents make one frame.
-        $step = if ($named) { 1 } else { $outputs }
+        $every = @($all | Where-Object { $_.Output -eq $output })
+        $own = @($every | Where-Object { $_.At -ge $from })
         if ($step -eq 1) {
-            # PresentMon's own time since the present before, so that rows its file lacks are missed.
+            # PresentMon's own time since the present before, so that rows its file lacks do not change it.
             $paces = @($own | Where-Object { $null -ne $_.Between -and $_.Between -gt 0 } | ForEach-Object { $_.Between })
             if ($paces.Count -eq 0) { return New-LabBlocked 'K5' (New-LabReason $(if ($own.Count) { 'no-column' } else { 'watched-short' }) @{ column = 'MsBetweenPresents' }) }
             $pace = Get-LabRank $paces 0.5
         }
         elseif ($own.Count -le $step) { return New-LabBlocked 'K5' (New-LabReason 'watched-short') }
         else { $pace = Get-LabPace $own $step $Frequency }
-        $expected = $step * [int] [Math]::Floor(($last - $from) * 1000.0 / $Frequency / $pace)
-        if ($own.Count -lt $script:Whole * $expected) { return New-LabBlocked 'K5' (New-LabReason 'frames-missing' @{ read = $own.Count; expected = $expected }) }
+        $fit = { param([long] $Ticks) $step * [int] [Math]::Floor($Ticks * 1000.0 / $Frequency / $pace) }
+        # An output that has a row before <from> has a hole wherever one is missing after it.
+        $missing = $(if ($every[0].At -ge $from) { & $fit ($every[0].At - $from) } else { 0 }) + (& $fit ($last - $own[$own.Count - 1].At))
+        foreach ($hole in @(Get-LabHoles $every ($pace / $step) $from $Frequency)) { $missing += $hole.Missing; [void] $holes.Add($hole.At) }
+        if ($own.Count -lt $script:Whole * ($own.Count + $missing)) { return New-LabBlocked 'K5' (New-LabReason 'frames-missing' @{ read = $own.Count; expected = $own.Count + $missing }) }
+        $missed += $missing
+        $usual = & $fit ($last - $from)
+        if ($own.Count -lt $script:Whole * $usual -and ($null -eq $slow -or $own.Count / $usual -lt $slow.read / $slow.usual)) { $slow = @{ read = $own.Count; usual = $usual } }
         $times = @($own | Where-Object { $null -ne $_.Gpu } | ForEach-Object { $_.Gpu })
         $row = [ordered]@{ output = [int] $output; frames = $own.Count; fps = [Math]::Round(1000.0 / $pace, 2); gpu_ms_p50 = $null; gpu_ms_p99 = $null }
         if ($times.Count) { $row['gpu_ms_p50'] = [Math]::Round((Get-LabRank $times 0.5), 3); $row['gpu_ms_p99'] = [Math]::Round((Get-LabRank $times 0.99), 3) }
         [void] $rows.Add($row)
     }
-    # One present of every output, from each present on: whichever comes first in a frame, each sum has one part of every output.
-    $sums = New-Object System.Collections.ArrayList
-    $whole = $frames.Count - $outputs + 1
-    for ($i = 0; $i -lt $whole; $i++) {
-        $sum = 0.0
-        for ($k = $i; $k -lt $i + $outputs; $k++) { if ($null -eq $frames[$k].Gpu) { $sum = $null; break }; $sum += $frames[$k].Gpu }
-        if ($null -ne $sum) { [void] $sums.Add($sum) }
+    $rate = if (@($rows | Where-Object { $_['fps'] -gt 55 }).Count) { 60 } else { 50 }
+    $limit = $script:Targets[$rate]
+    $times = Get-LabFrameTimes $frames $outputs $named $holes.ToArray()
+    $whole = $times.Ways[0].Sums.Count
+    # The 99th percentile for each present that could be a frame's first: the one that is, where that is sure.
+    $each = @(foreach ($way in $times.Ways) {
+            $sums = @($way.Sums | Where-Object { $null -ne $_ })
+            if ($sums.Count -and $sums.Count -ge $script:Whole * $whole) { [Math]::Round((Get-LabRank $sums 0.99), 3) }
+            if ($times.Sure) { break }
+        })
+    # A missing row costs the frame it was of, and the first and the last can be cut by the ends of the record.
+    $loose = $frames.Count - $outputs * ($whole + $missed + 2)
+    $why = ''
+    if ($loose -gt (1 - $script:Whole) * $frames.Count) { $why = New-LabReason 'frames-not-told' }
+    elseif ($each.Count -lt $(if ($times.Sure) { 1 } else { $outputs })) { $why = New-LabReason 'gpu-time-not-read' }
+    # Where it is not sure, what is so whichever it is stands, and the largest of the figures is given. Rows that no output is told of
+    # begin again after each hole, at any of them.
+    elseif (-not $times.Sure -and -not $named -and $times.Runs -gt 1) { $why = New-LabReason 'frames-not-told' }
+    else {
+        $time = ($each | Measure-Object -Maximum).Maximum
+        if (@($each | Where-Object { ($_ -le $limit) -ne ($time -le $limit) }).Count) { $why = New-LabReason 'frames-not-told' }
     }
-    if ($sums.Count -lt $script:Whole * $whole) {
+    if ($why) {
         # What was seen of the ways to the display is kept in its file. A line without its GPU time gives no figure and no answer.
         foreach ($row in $rows) { $row['gpu_ms_p50'] = $null; $row['gpu_ms_p99'] = $null }
-        $answer = New-LabBlocked 'K5' (New-LabReason 'gpu-time-not-read')
+        $answer = New-LabBlocked 'K5' $why
         $answer['rows'] = @{ 'modes.csv' = $modes.Rows; 'outputs.csv' = $rows.ToArray() }
         return $answer
     }
     $answer = New-LabResult 'K5' $(if ($modes.Why) { 'FAIL' } else { 'PASS' }) $modes.Why
-    $time = [Math]::Round((Get-LabRank $sums 0.99), 3)
-    $rate = if (@($rows | Where-Object { $_['fps'] -gt 55 }).Count) { 60 } else { 50 }
-    $limit = $script:Targets[$rate]
     $answer['target'] = if ($time -le $limit) { 'within' } else { 'over' }
     $answer['figures'] = @($modes.Figures) + @([ordered]@{ name = 'gpu_time_p99'; value = $time; unit = 'ms' }, [ordered]@{ name = 'gpu_time_target'; value = $limit; unit = 'ms' })
     $answer['rows'] = @{ 'modes.csv' = $modes.Rows; 'outputs.csv' = $rows.ToArray() }
     $notes = @(New-LabReason 'gpu-target' @{ value = $time; word = $answer['target']; ms = $limit; fps = $rate })
     if (-not $named -and $outputs -gt 1) { $notes += New-LabReason 'outputs-together' @{ outputs = $outputs } }
+    if ($null -ne $slow) { $notes += New-LabReason 'pace-not-kept' $slow }
     if (-not $Hags['read']) { $notes += New-LabReason 'hags-not-read' } elseif ($Hags['value'] -eq 'on') { $notes += New-LabReason 'hags-on' }
     $answer['notes'] = $notes
     return $answer

@@ -83,7 +83,7 @@ and the kit says how long that still takes when a line stops early.
 - **K4, the graphics card's time for a made load at the display's own size.** Not in this version of the kit: it is always NOT RUN, and says so.
   It is worth building only if K5 leaves the question open.
 - **K5, is the time to draw one frame inside the target.** PresentMon watches the PlayMap you have open for 60 seconds. Its figure is the
-  99th percentile of the GPU time of a whole frame: PresentMon gives each output a part of it, and the kit adds the parts of one frame. The
+  99th percentile of the GPU time of a whole frame: PresentMon gives each output a part of it, and the kit adds the parts of one frame, never of two. The
   target (12.5 ms above 55 frames a second, else 15 ms) is provisional, so the page gives it beside the figure and it decides nothing: PASS
   says that the figure is whole and every frame shown went straight to the display.
 
@@ -95,9 +95,17 @@ not the ones Windows shows with Identify. The kit cannot put its number on each 
 arrangement in Windows' display settings before you choose; if the wrong display lights up, close the window. A display that is unplugged,
 mirrored or moved while a line runs ends the line.
 
-Fewer than 95 percent of the frames recorded is BLOCKED, never a figure. PresentMon writes a GPU time it did not measure as `0.0000`, so a
-zero is read as not measured. `modes.csv` has the share of each way a frame went to the display, for each output. The frame rows themselves
-stay in the raw folder.
+Fewer than 95 percent of the frames recorded is BLOCKED, never a figure. K3 and L4 count against the bench's own record. For K5 there is none,
+so the kit counts what PresentMon's own rows point at: each says how long before it the present before it was. A frame that came late is not
+a missing one. A project too heavy for its rate therefore gets its figure, over the target, and `SUMMARY.md` says that it did not keep its pace.
+A frame Windows never told PresentMon of looks the same as a late one, so that sentence names both.
+
+PresentMon writes a GPU time it did not measure as `0.0000`, so a zero is read as not measured. `modes.csv` has the share of each way a frame
+went to the display, for each output. The frame rows themselves stay in the raw folder.
+
+**Which present begins a frame** is in no record. PlayMap hands the graphics card a frame's whole drawing before it shows the first output, so
+the kit takes the output with the largest part as the first. Where none stands out, it works the figure out for each output that could be the first.
+If all fall on one side of the target it gives the largest. If they do not, K5 is BLOCKED and says so.
 
 **Frames that never reached a display** went no way, so they are in no share of `modes.csv`. `SUMMARY.md` has theirs. More than 5 in 100 of
 them is a FAIL. PlayMap draws every output at one rate, so a second display with a lower rate drops frames by design and fails K5 so: its GPU

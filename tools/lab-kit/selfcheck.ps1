@@ -1284,7 +1284,7 @@ Check 'an output with no swap chain of its own is never told from another by the
         Assert-Same "$($two['target']) $(Get-Figure $two 'gpu_time_p99')" 'within 13' 'their time'
         Assert-Same $two['notes'][1] 'PresentMon did not say which of the 2 outputs each frame was for, so the shares are of all of them together.' 'what is said of them'
         $lost = Get-Watched { param($i, $c, $o) if ($i % 10) { & $shared $i $c $o } } @{ Outputs = 2 } @{ read = $true; value = 'off' } 2
-        Assert-Answer $lost 'BLOCKED' 'PresentMon recorded 900 of 996 frames, too few to answer from.' 'a tenth of their frames lost'
+        Assert-Answer $lost 'BLOCKED' 'PresentMon recorded 900 of 998 frames, too few to answer from.' 'a tenth of their frames lost'
         foreach ($none in $null, 0) {
             $answer = Get-Watched $shared @{ Outputs = 2 } @{ read = $true; value = 'off' } $none
             Assert-Answer $answer 'BLOCKED' 'Neither PresentMon nor Windows said how many outputs PlayMap has open, so the time for one frame is not known. How the frames went to the display is in this line''s files.' 'as many outputs as nobody said'
@@ -1293,10 +1293,80 @@ Check 'an output with no swap chain of its own is never told from another by the
     }
 }
 
+# A made-up project's record of one minute at 60 Hz, whole: <Frame> is handed a frame's number and gives how many refreshes it took and the graphics card's
+# time of each output's part. As PlayMap does, a frame waits for the display after its first present and shows the others at once. Without
+# <Named> its outputs share address 0, and PresentMon's time since the present before is then any output's. A <Lost> row is not written.
+function Get-Project([scriptblock] $Frame, [int] $Outputs = 1, [bool] $Named = $true, [scriptblock] $Lost = { $false }) {
+    $refresh = [long] ($frequency / 60)
+    $culture = [cultureinfo]::InvariantCulture
+    $lines = New-Object System.Collections.ArrayList
+    [void] $lines.Add($headings -join ',')
+    $vblank = [long] 5000
+    $was = @{}
+    for ($i = 0; $vblank -lt 60 * $frequency; $i++) {
+        $refreshes, $parts = & $Frame $i
+        for ($o = 0; $o -lt $Outputs; $o++) {
+            # The first present is ready 0.3 ms before the vertical blank it waits for; the others follow it.
+            $at = if ($o) { $vblank + 500 * $o } elseif ($Outputs -gt 1) { $vblank - 3000 } else { $vblank }
+            $chain = if ($Named) { "0x1F0A2B3C${o}40" } else { '0x0' }
+            $before = if ($was.ContainsKey($chain)) { $was[$chain] } else { $at }
+            $was[$chain] = $at
+            if (& $Lost $i $o) { continue }
+            $cells = @{}
+            foreach ($h in $headings) { $cells[$h] = '0.0000' }
+            $cells['ProcessID'] = '77'; $cells['SwapChainAddress'] = $chain; $cells['PresentMode'] = 'Hardware: Independent Flip'; $cells['MsUntilDisplayed'] = '20.0000'
+            $cells['TimeInQPC'] = "$at"; $cells['MsBetweenPresents'] = (($at - $before) * 1000.0 / $frequency).ToString('0.0000', $culture); $cells['MsGPUTime'] = ([double] @($parts)[$o]).ToString('0.0000', $culture)
+            [void] $lines.Add((@($headings | ForEach-Object { $cells[$_] }) -join ','))
+        }
+        $vblank += $refreshes * $refresh
+    }
+    $file = (New-Place) + '.csv'
+    [System.IO.File]::WriteAllLines($file, [string[]] $lines)
+    return Get-LabWatchAnswer (Read-LabFrames $file 77) $frequency @{ read = $true; value = 'off' } $(if ($Named) { $null } else { $Outputs })
+}
+
+Check 'a project too heavy for its rate is over its target with a whole record, and is never said to be missing frames' {
+    foreach ($many in 8, 30) {
+        # A light frame takes 9 ms of the graphics card; a heavy one 20, and so two refreshes.
+        $late = { param($i) $heavy = $i * $many % 100 -lt $many; if ($heavy) { 2 } else { 1 }; , @(if ($heavy) { 19, 1 } else { 8, 1 }) }.GetNewClosure()
+        $one = { param($i) $refreshes, $parts = & $late $i; $refreshes; , @(($parts[0] + $parts[1])) }.GetNewClosure()
+        foreach ($case in @(@($one, 1, $true, 'one output'), @($late, 2, $true, 'two outputs'), @($late, 2, $false, 'two outputs with address 0'))) {
+            $answer = Get-Project $case[0] $case[1] $case[2]
+            Assert-Answer $answer 'PASS' '' "$($case[3]), $many in 100 late"
+            Assert-Same "$($answer['target']) $(Get-Figure $answer 'gpu_time_p99') of $(Get-Figure $answer 'gpu_time_target')" 'over 20 of 12.5' "$($case[3]), $many in 100 late"
+            Assert (($answer['notes'] -join ' ') -match 'PresentMon recorded \d+ frames in a time that holds \d+ at PlayMap''s usual pace\.') "$($case[3]), $many in 100 late: nothing is said of the pace"
+        }
+    }
+    $steady = Get-Project { 1; , @(8, 1) } 2
+    Assert-Same "$($steady['result']) $($steady['target']) $($steady['notes'].Count)" 'PASS within 1' 'a project that kept its pace'
+}
+
+Check 'a frame''s time on the graphics card is the parts of that one frame, never the parts of two' {
+    # Every frame 11 ms; what the second output's part costs changes from one frame to the next.
+    foreach ($named in $true, $false) {
+        $steady = Get-Project { param($i) 1; , @(if ([Math]::Floor($i / 20) % 2) { 10.5, 0.5 } else { 6, 5 }) } 2 $named
+        Assert-Same "$($steady['result']) $($steady['target']) $(Get-Figure $steady 'gpu_time_p99')" 'PASS within 11' "every frame 11 ms, outputs told apart: $named"
+        # A row that was lost costs its own frame, not the frames after it.
+        $gap = Get-Project { param($i) 1; , @(if ([Math]::Floor($i / 20) % 2) { 10.5, 0.5 } else { 6, 5 }) } 2 $named { param($i, $o) $i % 100 -eq 50 -and $o -eq [Math]::Floor($i / 100) % 2 }
+        Assert-Same "$($gap['result']) $($gap['target']) $(Get-Figure $gap 'gpu_time_p99')" 'PASS within 11' "the same with a row in 200 lost, outputs told apart: $named"
+    }
+    # No output's part stands out as the one that has the frame's drawing. What differs by where a frame begins is not told: 14 or 11, 11 or 20.
+    $why = 'The record does not show which pictures of PlayMap''s outputs made one frame, so the time for one frame is not known. How the frames went to the display is in this line''s files.'
+    foreach ($named in $true, $false) {
+        $even = Get-Project { param($i) 1; , @(if ($i % 67) { 4, 4 } else { 7, 7 }) } 2 $named
+        Assert-Answer $even 'BLOCKED' $why "one frame in 67 of 14 ms, split evenly, outputs told apart: $named"
+        Assert-Same "$($even['rows']['modes.csv'][0]['percent']) $($even['rows']['outputs.csv'][0]['gpu_ms_p99'])" '100 ' 'what is kept of it'
+        Assert-Answer (Get-Project { param($i) 1; , @(if ([Math]::Floor($i / 20) % 2) { 10, 1 } else { 1, 10 }) } 2 $named) 'BLOCKED' $why "the heavy part changes its output, outputs told apart: $named"
+        # What is so wherever a frame begins is an answer.
+        $same = Get-Project { param($i) 1; , @(if ($i % 67) { 4, 4 } else { 6, 6 }) } 2 $named
+        Assert-Same "$($same['result']) $($same['target']) $(Get-Figure $same 'gpu_time_p99')" 'PASS within 12' "both within, outputs told apart: $named"
+    }
+}
+
 Check 'K5 is whole only when every output was there and read for the whole of it' {
-    Assert-Answer (Get-Watched { param($i, $c) if ($i % 2 -or $i -eq 0) { $c } }) 'BLOCKED' 'PresentMon recorded 250 of 499 frames, too few to answer from.' 'half the frames'
+    Assert-Answer (Get-Watched { param($i, $c) if ($i % 2 -or $i -eq 0) { $c } }) 'BLOCKED' 'PresentMon recorded 250 of 500 frames, too few to answer from.' 'half the frames'
     $late = Get-Watched { param($i, $c, $o) if (-not $o -or $i -gt 300) { $c } } @{ Outputs = 2 }
-    Assert-Answer $late 'BLOCKED' 'PresentMon recorded 299 of 499 frames, too few to answer from.' 'an output opened half-way'
+    Assert-Answer $late 'BLOCKED' 'PresentMon recorded 299 of 500 frames, too few to answer from.' 'an output opened half-way'
     Assert-Answer (Get-Watched { param($i, $c, $o) if (-not $o -or $i -lt 50) { $c } } @{ Outputs = 2 }) 'BLOCKED' 'PlayMap, or one of its outputs, was not open for the whole of it.' 'an output closed after 5 seconds'
     Assert-Answer (Get-Watched { param($i, $c) if ($i -lt 400) { $c } }) 'BLOCKED' 'PlayMap, or one of its outputs, was not open for the whole of it.' 'PlayMap closed after 40 seconds'
 }

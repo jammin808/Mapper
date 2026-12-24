@@ -128,6 +128,7 @@ $script:Reasons = @{
     'software-picture'    = @{ Text = 'The processor drew the picture, not a graphics card, so nothing here says what a graphics card gets.'; Slots = @{} }
     'not-on-rtx'          = @{ Text = 'Another graphics card than the RTX one drives the display you chose.'; Slots = @{} }
     'outputs-not-told'    = @{ Text = 'Neither PresentMon nor Windows said how many outputs PlayMap has open, so the time for one frame is not known. How the frames went to the display is in this line''s files.'; Slots = @{} }
+    'frames-not-told'     = @{ Text = 'The record does not show which pictures of PlayMap''s outputs made one frame, so the time for one frame is not known. How the frames went to the display is in this line''s files.'; Slots = @{} }
     'did-not-wait'        = @{ Text = 'The test picture ran at {fps} frames a second on a display of {hz}: it did not wait for the display, as PlayMap does in a show. A setting of the graphics driver can do that.'; Slots = @{ fps = 'integer'; hz = 'integer' } }
     'gpu-time-not-read'   = @{ Text = 'PresentMon did not say how long the graphics card worked, so that is not known. How the frames went to the display is in this line''s files.'; Slots = @{} }
     'not-independent'     = @{ Text = 'Only {percent} percent of the frames went straight to the display (Independent Flip).'; Slots = @{ percent = 'number' } }
@@ -140,6 +141,8 @@ $script:Reasons = @{
     'gpu-target'          = @{ Text = 'Of every 100 frames, 99 took {value} ms or less on the graphics card. That is {word} the provisional target of {ms} ms for {fps} frames a second.'
         Slots = @{ value = 'number'; word = 'set:within|over'; ms = 'number'; fps = 'integer' } }
     'outputs-together'    = @{ Text = 'PresentMon did not say which of the {outputs} outputs each frame was for, so the shares are of all of them together.'; Slots = @{ outputs = 'integer' } }
+    'pace-not-kept'       = @{ Text = 'PresentMon recorded {read} frames in a time that holds {usual} at PlayMap''s usual pace. PlayMap was late with some, or PresentMon missed them: its record does not say which.'
+        Slots = @{ read = 'integer'; usual = 'integer' } }
     'taken-by-device'     = @{ Text = 'Windows took the first of the two ways the test picture asks: the Direct3D 12 device itself.'; Slots = @{} }
     'taken-by-queue'      = @{ Text = 'Windows refused the first of the two ways the test picture asks, the Direct3D 12 device itself, and took the second, its command queue.'; Slots = @{} }
     'hags-on'             = @{ Text = 'Hardware-accelerated GPU scheduling is on. With it, times on the graphics card read higher than they are.'; Slots = @{} }
