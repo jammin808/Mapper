@@ -62,6 +62,9 @@ public sealed class MediaBackend : IMediaBackend, IMediaStore, IAsyncDisposable
     private volatile EngineCore? _engine;
     private volatile string? _indexedFolder;
     private int _reindexQueued;
+
+    /// <summary>What the pass under way added to the index: the worker's own.</summary>
+    private int _added;
     private int _saidFfmpeg;
     private volatile int _formats = (int)(BlockFormats.Bc1 | BlockFormats.Bc3 | BlockFormats.Bc4);
     private volatile bool _rendererSaid;
@@ -90,6 +93,9 @@ public sealed class MediaBackend : IMediaBackend, IMediaStore, IAsyncDisposable
 
     /// <summary>Files the index holds verified now.</summary>
     public int IndexedFiles => _index.Count;
+
+    /// <summary>How often the hash cache was written to disk since the node started.</summary>
+    public long HashCacheSaves => _cache.Saves;
 
     /// <summary>Starts reading the library from a running engine: its project's folder, its items and whether a show
     /// plays (the project folder is not hashed while one does — the disk is the show's).</summary>
@@ -567,33 +573,61 @@ public sealed class MediaBackend : IMediaBackend, IMediaStore, IAsyncDisposable
             Queue(ReindexAsync);
     }
 
-    /// <summary>Hashes (once per file, through the cache) what the node's store and the project's folder hold. The
-    /// project's folder waits while a show plays; what is left is taken at the next sweep.</summary>
+    /// <summary>Hashes (once per file, through the cache) what the node's store and the project's folder hold, but the pictures a
+    /// sequence of the project names: the sequence has a hash of its own, and no node asks for one picture of it. The
+    /// project's folder waits while a show plays; what is left is taken at the next sweep. The cache is written once a pass.</summary>
     private async Task ReindexAsync(CancellationToken ct)
     {
         Volatile.Write(ref _reindexQueued, 0);
         var folder = ProjectFolder();
-        var added = await IndexFolderAsync(_home.MediaStore, 0, ct);
-        if (folder is not null)
+        var misses = _cache.Misses;
+        _added = 0;
+        try
         {
-            if (_engine?.IsAnimating == true)
-                return;   // the folder stays un-indexed; the next sweep sees it has not been and asks again
-            added += await IndexFolderAsync(folder, FolderDepth, ct);
+            await IndexFolderAsync(_home.MediaStore, 0, [], ct);
+            if (folder is not null)
+            {
+                if (_engine?.IsAnimating == true)
+                    return;   // the folder stays un-indexed; the next sweep sees it has not been and asks again
+                await IndexFolderAsync(folder, FolderDepth, SequencePictures(), ct);
+            }
+            _indexedFolder = folder;
         }
-        _indexedFolder = folder;
-        if (added > 0)
+        finally
         {
-            await _cache.SaveAsync(ct);
-            Changed?.Invoke();
+            // What was hashed is kept also when the node stops half way: a clip of many gigabytes is not read twice for that.
+            if (_cache.Misses != misses)
+                await _cache.SaveAsync(CancellationToken.None);
+            if (_added > 0)
+                Changed?.Invoke();
         }
     }
 
-    private async Task<int> IndexFolderAsync(string folder, int depth, CancellationToken ct)
+    /// <summary>Every picture the open project's sequences are made of.</summary>
+    private HashSet<string> SequencePictures()
+    {
+        var pictures = new HashSet<string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        foreach (var item in _engine?.Store.Project.Media ?? [])
+        {
+            if (!item.IsFile || MediaLibrary.ResolvePath(item, ProjectFolder()) is not { Length: > 0 } path || !ImageSequence.IsSequenceLocation(path))
+                continue;
+            try
+            {
+                pictures.UnionWith(ImageSequence.Resolve(path));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                _log.LogDebug(ex, "The pictures of {Item} could not be listed for the media index.", item.Name);
+            }
+        }
+        return pictures;
+    }
+
+    private async Task IndexFolderAsync(string folder, int depth, HashSet<string> leftOut, CancellationToken ct)
     {
         if (!Directory.Exists(folder))
-            return 0;
-        var added = 0;
-        IEnumerable<string> files;
+            return;
+        List<string> files;
         try
         {
             files = Directory.EnumerateFiles(folder, "*", new EnumerationOptions
@@ -607,27 +641,27 @@ public sealed class MediaBackend : IMediaBackend, IMediaStore, IAsyncDisposable
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             _log.LogDebug(ex, "The folder {Folder} could not be listed for the media index.", folder);
-            return 0;
+            return;
         }
+        var known = _index.Values.Select(e => (e.Path, e.Stat)).ToHashSet();
         foreach (var file in files)
         {
             ct.ThrowIfCancellationRequested();
             if (file.EndsWith(".part", StringComparison.Ordinal) || file.EndsWith(".map", StringComparison.Ordinal) || file.EndsWith(".new", StringComparison.Ordinal))
                 continue;   // a pull in progress: indexed when it is verified, never before
-            if (Stat(file) is not { } stat || _index.Values.Any(e => e.Path == file && e.Stat == stat))
+            if (leftOut.Contains(file) || Stat(file) is not { } stat || known.Contains((file, stat)))
                 continue;
             try
             {
-                var hash = await _hasher.HashAsync(file, null, ct);
+                var hash = await _hasher.HashAsync(file, save: false, cancellationToken: ct);
                 _index[Hex(hash)] = new Indexed(file, stat, Path.GetFileName(file));
-                added++;
+                _added++;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 _log.LogDebug(ex, "{File} could not be hashed for the media index.", file);
             }
         }
-        return added;
     }
 
     private void Queue(Func<CancellationToken, Task> work) => _work.Writer.TryWrite(work);

@@ -1,5 +1,7 @@
 using System.Buffers;
+using System.Buffers.Binary;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using PlayMap.Core.Storage;
@@ -21,7 +23,12 @@ public sealed class ContentHasher
 
     /// <summary>The file's hash, from the cache when its size and last-write time match, else computed (and
     /// remembered).</summary>
-    public async Task<string> HashAsync(string path, IProgress<double>? progress = null, CancellationToken cancellationToken = default)
+    public Task<string> HashAsync(string path, IProgress<double>? progress = null, CancellationToken cancellationToken = default) =>
+        HashAsync(path, save: true, progress, cancellationToken);
+
+    /// <summary>The same for someone who hashes many files: with <paramref name="save"/> false the cache is not written, and the caller
+    /// writes it once after the last. Writing it for each makes the work grow with the square of the files.</summary>
+    public async Task<string> HashAsync(string path, bool save, IProgress<double>? progress = null, CancellationToken cancellationToken = default)
     {
         var full = Path.GetFullPath(path);
         var file = new FileInfo(full);
@@ -37,9 +44,66 @@ public sealed class ContentHasher
         {
             file.Refresh();
             Cache.Put(full, file.Length, file.LastWriteTimeUtc, hash);
-            await Cache.SaveAsync(cancellationToken).ConfigureAwait(false);
+            if (save)
+                await Cache.SaveAsync(cancellationToken).ConfigureAwait(false);
         }
         return hash;
+    }
+
+    /// <summary>An image sequence's hash and size: SHA-256 over "&lt;file name&gt; &lt;file hash&gt;\n" for each picture in order. The cache
+    /// holds one entry for the whole sequence, at its location: the total size and a stamp over every picture's name, size and last-write
+    /// time. A sequence none of whose pictures changed is known from their listing alone, and its pictures never push a clip's entry
+    /// out. Pictures that changed while they were read are hashed but not remembered.</summary>
+    public async Task<(string Hash, long Size)> HashSequenceAsync(string location, IReadOnlyList<string> files, IProgress<double>? progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(files);
+        var full = Path.GetFullPath(location);
+        var (stamp, size) = StampOf(files);
+        if (Cache is not null && Cache.TryGet(full, size, stamp, out var cached))
+        {
+            progress?.Report(1);
+            return (cached, size);
+        }
+        using var manifest = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        for (var i = 0; i < files.Count; i++)
+        {
+            var hash = await ComputeAsync(files[i], null, cancellationToken).ConfigureAwait(false);
+            manifest.AppendData(Encoding.UTF8.GetBytes(Path.GetFileName(files[i]) + " " + hash + "\n"));
+            progress?.Report((i + 1) / (double)files.Count);
+        }
+        var whole = Prefix + Convert.ToHexStringLower(manifest.GetHashAndReset());
+        if (Cache is not null && StampOf(files) == (stamp, size))
+        {
+            Cache.Put(full, size, stamp, whole);
+            await Cache.SaveAsync(cancellationToken).ConfigureAwait(false);
+        }
+        return (whole, size);
+    }
+
+    /// <summary>A digest as the time a cache entry keeps: its first 61 bits, for a <see cref="DateTime"/> ends below the 62nd.</summary>
+    public static DateTime Stamp(ReadOnlySpan<byte> digest) =>
+        new((long)(BinaryPrimitives.ReadUInt64BigEndian(digest) >> 3), DateTimeKind.Utc);
+
+    private static (DateTime Stamp, long Size) StampOf(IReadOnlyList<string> files)
+    {
+        using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        Span<byte> numbers = stackalloc byte[16];
+        long total = 0;
+        foreach (var path in files)
+        {
+            var file = new FileInfo(path);
+            if (!file.Exists)
+                throw new FileNotFoundException("no such file", path);
+            // A name holds no zero byte, so one name's end is never another's beginning.
+            sha.AppendData(Encoding.UTF8.GetBytes(file.Name));
+            sha.AppendData([0]);
+            BinaryPrimitives.WriteInt64BigEndian(numbers, file.Length);
+            BinaryPrimitives.WriteInt64BigEndian(numbers[8..], file.LastWriteTimeUtc.Ticks);
+            sha.AppendData(numbers);
+            total += file.Length;
+        }
+        return (Stamp(sha.GetHashAndReset()), total);
     }
 
     /// <summary>Reads and hashes the whole file (no cache).</summary>
@@ -101,7 +165,8 @@ public sealed class ContentHasher
 
 /// <summary>Remembered hashes keyed by (full path, size, last-write time), persisted to a small JSON file
 /// (written whole to a temp file beside it and moved over it, so a crash never leaves half a file). A change to
-/// any of the three is a different key: an edited file is hashed again. Thread-safe.</summary>
+/// any of the three is a different key: an edited file is hashed again. An image sequence has one entry, at its location
+/// (<see cref="ContentHasher.HashSequenceAsync"/>). Thread-safe.</summary>
 public sealed class HashCache : IDisposable
 {
     private const int MaxEntries = 20_000;
@@ -113,6 +178,7 @@ public sealed class HashCache : IDisposable
     private readonly SemaphoreSlim _saving = new(1, 1);
     private long _hits;
     private long _misses;
+    private long _saves;
 
     /// <summary>A cache persisted to a file (loaded now if it exists), or kept in memory only when the file is
     /// null.</summary>
@@ -147,6 +213,9 @@ public sealed class HashCache : IDisposable
 
     public long Hits => Interlocked.Read(ref _hits);
     public long Misses => Interlocked.Read(ref _misses);
+
+    /// <summary>How often the cache was written to its file.</summary>
+    public long Saves => Interlocked.Read(ref _saves);
 
     public int Count
     {
@@ -209,6 +278,7 @@ public sealed class HashCache : IDisposable
             var temp = File + ".tmp";
             await System.IO.File.WriteAllTextAsync(temp, JsonSerializer.Serialize(doc, Json), cancellationToken).ConfigureAwait(false);
             DurableFile.MoveIntoPlace(temp, File);
+            Interlocked.Increment(ref _saves);
         }
         finally
         {

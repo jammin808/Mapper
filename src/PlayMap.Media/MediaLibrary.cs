@@ -1,6 +1,4 @@
 using System.Collections.Immutable;
-using System.Security.Cryptography;
-using System.Text;
 using PlayMap.Core.Media;
 using PlayMap.Core.Model;
 using PlayMap.Core.Time;
@@ -77,7 +75,7 @@ public static class MediaLibrary
         string hash;
         long size;
         if (sequence)
-            (hash, size) = await HashSequenceAsync(full, hasher, hashProgress, cancellationToken).ConfigureAwait(false);
+            (hash, size) = await hasher.HashSequenceAsync(full, ImageSequence.Resolve(full), hashProgress, cancellationToken).ConfigureAwait(false);
         else
         {
             hash = await hasher.HashAsync(full, hashProgress, cancellationToken).ConfigureAwait(false);
@@ -133,7 +131,7 @@ public static class MediaLibrary
         else
         {
             var hash = sequence
-                ? (await HashSequenceAsync(path, hasher, null, cancellationToken).ConfigureAwait(false)).Hash
+                ? (await hasher.HashSequenceAsync(path, ImageSequence.Resolve(path), null, cancellationToken).ConfigureAwait(false)).Hash
                 : await hasher.HashAsync(path, null, cancellationToken).ConfigureAwait(false);
             verified = string.Equals(hash, item.ContentHash, StringComparison.Ordinal);
             if (!verified)
@@ -161,23 +159,6 @@ public static class MediaLibrary
         var cut = name.IndexOfAny(['%', '#']);
         var stem = (cut > 0 ? name[..cut] : name).TrimEnd('_', '-', '.', ' ');
         return stem.Length > 0 ? stem : Path.GetFileName(Path.GetDirectoryName(full)) ?? name;
-    }
-
-    // A sequence's identity: SHA-256 over "<file name> <file hash>\n" for each frame in order.
-    private static async Task<(string Hash, long Size)> HashSequenceAsync(string location, ContentHasher hasher, IProgress<double>? progress,
-        CancellationToken cancellationToken)
-    {
-        var files = ImageSequence.Resolve(location);
-        using var manifest = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        long size = 0;
-        for (var i = 0; i < files.Count; i++)
-        {
-            var h = await hasher.HashAsync(files[i], null, cancellationToken).ConfigureAwait(false);
-            manifest.AppendData(Encoding.UTF8.GetBytes(Path.GetFileName(files[i]) + " " + h + "\n"));
-            size += new FileInfo(files[i]).Length;
-            progress?.Report((i + 1) / (double)files.Count);
-        }
-        return (ContentHasher.Prefix + Convert.ToHexStringLower(manifest.GetHashAndReset()), size);
     }
 
     private sealed class Relay(Action<double> report) : IProgress<double>
