@@ -109,6 +109,22 @@ public sealed class SequenceHashTests : IDisposable
         Assert.Equal(1, cache.Hits);
     }
 
+    /// <summary>The cache file is anybody's to spoil: whatever is in it, the node starts, and keeps the rows that are whole.</summary>
+    [Theory]
+    [InlineData("", 0)]
+    [InlineData("null", 0)]
+    [InlineData("[]", 0)]
+    [InlineData("""{"version":1,"entries":null}""", 0)]
+    [InlineData("""{"version":1,"entries":[null]}""", 0)]
+    [InlineData("""{"version":1,"entries":[null,{"size":1},{"path":"/a","size":1,"mtime":1,"hash":null},{"path":"/b","size":1,"mtime":1,"hash":"HASH"}]}""", 1)]
+    public void ADamagedCacheKeepsItsWholeRows(string text, int rows)
+    {
+        var file = Path.Combine(_dir.FullName, "spoiled.json");
+        File.WriteAllText(file, text.Replace("HASH", ContentHasher.Prefix + new string('a', 64), StringComparison.Ordinal));
+        using var cache = new HashCache(file);
+        Assert.Equal(rows, cache.Count);
+    }
+
     /// <summary>A picture written while the others are read: what was read has a hash, but no later look may take it for what is there.</summary>
     [Fact]
     public async Task PicturesThatMoveUnderTheHashAreNotRemembered()

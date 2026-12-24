@@ -194,7 +194,8 @@ public sealed class HashCache : IDisposable
                 return;
             foreach (var e in doc.Entries)
             {
-                if (!string.IsNullOrEmpty(e.Path) && ContentHasher.IsValid(e.Hash))
+                // A row can be null, or its path or hash, whatever its type says: the file is anybody's.
+                if (e is { Path.Length: > 0 } && ContentHasher.IsValid(e.Hash))
                     _entries[e.Path] = e;
             }
         }
@@ -203,7 +204,7 @@ public sealed class HashCache : IDisposable
             // A damaged cache is only lost time: it starts empty and is rewritten on the next hash.
             _entries.Clear();
         }
-        catch (IOException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             _entries.Clear();
         }
