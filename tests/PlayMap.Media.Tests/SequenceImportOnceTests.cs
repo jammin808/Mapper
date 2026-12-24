@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using PlayMap.Core.Mapping;
 using PlayMap.Core.Model;
 
@@ -125,6 +126,29 @@ public sealed class SequenceImportOnceTests : IDisposable
         using var shell = Process.Start(new ProcessStartInfo("sh") { ArgumentList = { "-c", line }, WorkingDirectory = folder })!;
         await shell.WaitForExitAsync();
         Assert.Equal(0, shell.ExitCode);
+    }
+
+    /// <summary>Links in a set are the pictures they lead to: their sizes are the ones the list is held to, and the import's.</summary>
+    [LinuxFact]
+    public async Task ASetOfLinksIsTheSetTheyLeadTo()
+    {
+        var kept = _dir.CreateSubdirectory("kept").FullName;
+        var pictures = _dir.CreateSubdirectory("set").CreateSubdirectory("p0001").CreateSubdirectory("4x4").FullName;
+        long[] sizes = new long[2];
+        for (var i = 0; i < 2; i++)
+        {
+            var name = string.Create(CultureInfo.InvariantCulture, $"s_{i:D5}.png");
+            Picture("kept/" + name, width: 4 + i * 80);
+            sizes[i] = new FileInfo(Path.Combine(kept, name)).Length;
+            File.CreateSymbolicLink(Path.Combine(pictures, name), Path.Combine(kept, name));
+        }
+        await File.WriteAllTextAsync(At("set/patterns-export.json"), string.Create(CultureInfo.InvariantCulture, $$"""
+            { "kind": "patterns lower thirds", "version": 1, "as": "sequence", "rate": "50",
+              "files": { "p0001/4x4/s_00000.png": {{sizes[0]}}, "p0001/4x4/s_00001.png": {{sizes[1]}} } }
+            """));
+        var import = await MediaLibrary.ImportAsync(pictures, _hasher);
+        Assert.True(import.Ok, import.Message);
+        Assert.Equal(("50/1", sizes[0] + sizes[1]), (import.Info.FrameRate, import.SizeBytes));
     }
 
     /// <summary>A number wider than any name is long picks nothing, and costs nobody more than that.</summary>

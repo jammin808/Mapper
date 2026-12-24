@@ -47,7 +47,8 @@ public sealed class OptimisePreflight : IPreflightCheck
         var shown = ShowMedia.Of(project);
         foreach (var item in project.Media.Where(m => shown.Contains(m.Id) && SequenceRate.Missing(m)))
         {
-            var beside = MediaLibrary.RateBeside(item.Location) is { } made ? SequenceRate.Word(made) : null;
+            // A location can be written from the project's folder: read from the process's own it would be nothing, or another set.
+            var beside = MediaLibrary.RateBeside(MediaLibrary.ResolvePath(item, engine.ProjectFolderForFiles)) is { } made ? SequenceRate.Word(made) : null;
             rows.Add(new PreflightRow("optimise.sequence-rate:" + item.Id, node, Section, item.Name, Light.Amber, "no rate given",
                 $"{item.Name} is {SequenceRate.Words(item)} — " + (beside is null
                     ? $"MEDIA RATE {item.Id} <pictures a second> says the rate it was made at"

@@ -75,7 +75,7 @@ public static class MediaLibrary
     /// <summary>The rate Patterns' list beside a sequence's pictures gives them; null without a list that is used, or for a set that is not
     /// whole. Reads the disk.</summary>
     public static FrameRate? RateBeside(string location) =>
-        PatternsSet.Beside(location) && PatternsSet.Read(location) is { Problem.Length: 0 } set ? set.Rate : null;
+        PatternsSet.Beside(location) && PatternsSet.Read(location, SequenceFolder.Look(location).Sizes) is { Problem.Length: 0 } set ? set.Rate : null;
 
     /// <summary>Probes and hashes a path. A file that cannot be played still imports (its problem says why); a
     /// path that is not there throws <see cref="FileNotFoundException"/>. A folder or a pattern whose pictures are not one sequence, or
@@ -108,7 +108,7 @@ public static class MediaLibrary
         var (folder, set) = await Core.Threading.Compute.RunAsync(() =>
         {
             var look = SequenceFolder.Look(full);
-            return (look, look.Reading.Refused ? default : PatternsSet.Read(full));
+            return (look, look.Reading.Refused ? default : PatternsSet.Read(full, look.Sizes));
         }, cancellationToken).ConfigureAwait(false);
         if (folder.Reading.Refused)
             return Refused(folder.Reading.Problem);
@@ -173,7 +173,7 @@ public static class MediaLibrary
         // in the order it had, and says what is wrong.
         if (folder is not null && !hashed && ImageSequence.FolderExists(path))
         {
-            var refusal = folder.Reading.Refused ? folder.Reading.Problem : PatternsSet.Read(path).Problem;
+            var refusal = folder.Reading.Refused ? folder.Reading.Problem : PatternsSet.Read(path, folder.Sizes).Problem;
             if (refusal.Length == 0 && WasRefused(item))
                 refusal = folder.Unread is { } picture ? picture.Words + " — copy it again, then import it again" : WholeNow;
             if (refusal.Length > 0)

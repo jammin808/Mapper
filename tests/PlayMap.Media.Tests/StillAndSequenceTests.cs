@@ -243,6 +243,15 @@ public sealed class StillAndSequenceTests
         Assert.Equal("no pictures here — this is a Patterns set: import 1280x720", ImageSequence.Read(Path.Combine(set, "p0002")).Problem);
         Assert.Equal("no pictures in 1280x720", ImageSequence.Read(Path.Combine(set, "p0002", "1280x720")).Problem);
         Assert.Equal("no pictures match s_%05d.png", ImageSequence.Read(Path.Combine(set, "s_%05d.png")).Problem);
+        // A person's folder has the name the set's list gives it: where the list stands, whatever the name.
+        Directory.CreateDirectory(Path.Combine(set, "id-1042", "1920x1080"));
+        Assert.Equal("no pictures in id-1042", ImageSequence.Read(Path.Combine(set, "id-1042")).Problem);
+        var sheet = Path.Combine(TestMedia.Dir, "Sheet");
+        Directory.CreateDirectory(Path.Combine(sheet, "id-1042", "1920x1080"));
+        Assert.Equal("no pictures in Sheet", ImageSequence.Read(sheet).Problem);
+        File.WriteAllText(Path.Combine(sheet, "patterns-export.json"), "{}");
+        Assert.Equal("no pictures here — this is a Patterns set: import id-1042/1920x1080", ImageSequence.Read(sheet).Problem);
+        Assert.Equal("no pictures here — this is a Patterns set: import 1920x1080", ImageSequence.Read(Path.Combine(sheet, "id-1042")).Problem);
         Assert.StartsWith("no folder ", ImageSequence.Read(Path.Combine(set, "gone")).Problem, StringComparison.Ordinal);
         Assert.StartsWith("no folder ", ImageSequence.Read(Path.Combine(set, "gone", "s_%d.png")).Problem, StringComparison.Ordinal);
     }

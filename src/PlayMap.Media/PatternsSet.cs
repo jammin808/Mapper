@@ -5,7 +5,7 @@ namespace PlayMap.Media;
 
 /// <summary>What Patterns left beside a folder of its pictures: a set it is still writing, or the list it wrote last. It is looked for in
 /// the pictures' folder and the two above it (a set is person, size, picture) and no further, the nearest list counts, and nothing the list
-/// names is opened: the folder is listed, and the two are compared.</summary>
+/// names is opened: it is compared with the pictures' folder as that was listed.</summary>
 internal readonly record struct PatternsSet
 {
     /// <summary>How many folders up from the pictures a set's own folder can be.</summary>
@@ -26,26 +26,21 @@ internal readonly record struct PatternsSet
     public static bool Beside(string location) =>
         Folders(location).Any(f => File.Exists(Path.Combine(f.Folder, PatternsExportList.UnfinishedName)) || File.Exists(Path.Combine(f.Folder, PatternsExportList.FileName)));
 
-    /// <summary>What stands by the pictures at a sequence's location (a folder, or a pattern in one). Reads the disk.</summary>
-    public static PatternsSet Read(string location)
+    /// <summary>What stands by the pictures at a sequence's location (a folder, or a pattern in one). <paramref name="here"/> is their folder
+    /// as it was looked at: the size of each of its files, by name. Reads the disk.</summary>
+    public static PatternsSet Read(string location, Dictionary<string, long> here)
     {
         try
         {
             var folders = Folders(location);
             if (folders.Exists(f => File.Exists(Path.Combine(f.Folder, PatternsExportList.UnfinishedName))))
-                return None with { Problem = "Patterns has not finished this set" };
+                return None with { Problem = "Patterns has not finished this set — import it again when it has" };
             var (folder, under) = folders.Find(f => File.Exists(Path.Combine(f.Folder, PatternsExportList.FileName)));
             if (folder is null)
                 return None;
-            PatternsExportList list;
-            using (var stream = new FileStream(Path.Combine(folder, PatternsExportList.FileName), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1))
-                list = PatternsExportList.Read(stream, under, OperatingSystem.IsWindows());
-            if (list.Unused.Length > 0)
-                return None with { Note = list.Unused };
-            var here = new Dictionary<string, long>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
-            foreach (var file in new DirectoryInfo(folders[0].Folder).EnumerateFiles())
-                here[file.Name] = file.Length;
-            return None with { Rate = list.Rate, Problem = list.Lacks(here) };
+            using var stream = new FileStream(Path.Combine(folder, PatternsExportList.FileName), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1);
+            var list = PatternsExportList.Read(stream, under, here);
+            return None with { Rate = list.Rate, Problem = list.Lacks, Note = list.Unused };
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

@@ -77,14 +77,18 @@ public static class ImageSequence
     internal static SequenceReading Unlisted(Exception why) => new() { Problem = "the folder cannot be read: " + why.Message };
 
     /// <summary>The first folder of pictures in a set Patterns wrote ("p0001/1920x1080"): a person's folder, and in it one for each size.
-    /// Null when the folder is no such set.</summary>
+    /// Where the set's list stands a person's folder has whatever name it was given; without one only Patterns' own numbered name is known
+    /// for a person's. Null when the folder is no such set.</summary>
     private static string? TakeFromSet(string folder)
     {
+        static bool Listed(string? folder) => folder is not null && File.Exists(Path.Combine(folder, PatternsExportList.FileName));
         static IEnumerable<string> In(string folder, Func<string, bool> named) =>
-            Directory.EnumerateDirectories(folder).Select(d => Path.GetFileName(d)).Where(named).Order(StringComparer.Ordinal);
-        return IsPerson(Path.GetFileName(Path.TrimEndingDirectorySeparator(folder)))
-            ? In(folder, IsSize).FirstOrDefault()
-            : In(folder, IsPerson).SelectMany(person => In(Path.Combine(folder, person), IsSize).Select(size => person + "/" + size)).FirstOrDefault();
+            Directory.EnumerateDirectories(folder).Select(d => Path.GetFileName(d)).Where(d => !SequenceFrames.IsHidden(d) && named(d)).Order(StringComparer.Ordinal);
+        var whole = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
+        if (IsPerson(Path.GetFileName(whole)) || Listed(Path.GetDirectoryName(whole)))
+            return In(folder, IsSize).FirstOrDefault();
+        return In(folder, Listed(whole) ? _ => true : IsPerson)
+            .SelectMany(person => In(Path.Combine(folder, person), IsSize).Select(size => SequenceFrames.Shown(person) + "/" + size)).FirstOrDefault();
     }
 
     private static bool IsPerson(string name) => name.Length == 5 && name[0] == 'p' && !name.AsSpan(1).ContainsAnyExceptInRange('0', '9');

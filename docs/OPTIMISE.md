@@ -67,7 +67,7 @@ with facts and no hash, from an older project, plays if its pictures are one seq
 
 **What a sequence's bytes are.** SHA-256 over each picture's name and hash, in order. The hash cache holds one entry for a
 sequence, stamped with the names, sizes and times of its pictures, so a check of one that has not changed reads no picture.
-A symbolic link counts as the file it leads to, in the stamp and the import's size.
+A symbolic link counts as the file it leads to, in the stamp, the import's size and Patterns' list.
 
 **The rate.** Pictures carry none. A sequence plays at 25 pictures a second until its rate is given, and says so in
 `MEDIA LIST`, on the desk's card and in preflight. It is given in one of two ways:
@@ -76,8 +76,10 @@ A symbolic link counts as the file it leads to, in the stamp and the import's si
   hundredth of 23.976, 29.97, 59.94 or 119.88.
 - **Patterns' list.** `patterns-export.json`, versions 1 and 2, which Patterns writes last beside a set of lower thirds
   (`Core/Media/PatternsExportList.cs`). It is looked for in the pictures' folder and the two above. A file it names there that is
-  not there, or has another size, refuses the import by name ("copy the set again"), and so does a set Patterns has not
-  finished (`patterns-export.part`). No path in it is opened, and a list that cannot be gone by is said and not used.
+  not there, or has another size, refuses the import by name ("copy the set again, then import it again"), and so does a set
+  Patterns has not finished (`patterns-export.part`). No path in it is opened, and a list that cannot be gone by is said and not
+  used. Import, `MEDIA LIST` and preflight read it to its end, 256 MB at most, and keep what the folder's own pictures need, never the
+  list's length; a name written twice is told only where the folder has that file.
 
 **A show made before this.** Its sequences keep the rate they hold (25/1) and the order they play in, two runs in one folder
 included; its item then says what is wrong with the folder, and only a new import is refused. A folder that held `._` files,

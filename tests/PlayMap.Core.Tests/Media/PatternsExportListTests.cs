@@ -15,37 +15,67 @@ public sealed class PatternsExportListTests
     private static string List(string files = Two, string head = """ "kind": "patterns lower thirds", "version": 1, "as": "sequence", "rate": "50" """) =>
         "{" + head + """, "frames": 2, "firstHoldFrame": null, "sizes": ["1920x1080"], "people": ["p0001"], "notes": [], "files": {""" + files + "}}\n";
 
-    private static PatternsExportList Read(string json, string folder = Folder, bool ignoreCase = false)
+    private static readonly (string Name, long Size)[] Both = [("a_00000.png", 10), ("a_00001.png", 20)];
+
+    private static Dictionary<string, long> Here(params (string Name, long Size)[] files) => files.ToDictionary(f => f.Name, f => f.Size, StringComparer.Ordinal);
+
+    private static PatternsExportList Read(string json, string folder = Folder, Dictionary<string, long>? here = null)
     {
         using var stream = new MemoryStream(Encoding.UTF8.GetBytes(json));
-        return PatternsExportList.Read(stream, folder, ignoreCase);
+        return PatternsExportList.Read(stream, folder, here ?? Here(Both));
     }
 
     [Fact]
-    public void ItGivesTheRateAndTheFoldersOwnPictures()
+    public void ItGivesTheRateAndLooksAtTheFoldersOwnPictures()
     {
         var list = Read(List(""" "people.csv": 5, "p0001/960x540/a_00000.png": 1, "p0002/1920x1080/a_00000.png": 2, "p0001/1920x1080/deep/b_00000.png": 3,""" + Two));
-        Assert.Equal(("", (FrameRate?)FrameRate.Fps50), (list.Unused, list.Rate));
-        Assert.Equal(new[] { ("a_00000.png", 10L), ("a_00001.png", 20L) }, list.Files.ToArray());
-        Assert.Equal(new[] { ("a_00000.png", 1L) }, Read(List(""" "a_00000.png": 1, "p0001/a_00000.png": 2 """), "").Files.ToArray());
+        Assert.Equal(("", (FrameRate?)FrameRate.Fps50, 2L, ""), (list.Unused, list.Rate, list.Named, list.Lacks));
+        var own = Read(List(""" "a_00000.png": 1, "p0001/a_00000.png": 2 """), "", Here(("a_00000.png", 1)));
+        Assert.Equal((1L, ""), (own.Named, own.Lacks));
         Assert.Equal(new FrameRate(30000, 1001), Read(List().Replace("\"50\"", "\"30000/1001\"", StringComparison.Ordinal)).Rate);
         // One picture is no sequence's rate.
         var still = Read(List().Replace("\"sequence\"", "\"still\"", StringComparison.Ordinal));
-        Assert.Equal(("", (FrameRate?)null, 2), (still.Unused, still.Rate, still.Files.Length));
+        Assert.Equal(("", (FrameRate?)null, 2L), (still.Unused, still.Rate, still.Named));
         // The disk's own rule for names is the list's.
         Assert.Contains("does not name these pictures", Read(List(), "P0001/1920X1080").Unused, StringComparison.Ordinal);
-        Assert.Equal(2, Read(List(), "P0001/1920X1080", ignoreCase: true).Files.Length);
+        var windows = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase) { ["A_00000.PNG"] = 10, ["a_00001.png"] = 20 };
+        var alike = Read(List(), "P0001/1920X1080", windows);
+        Assert.Equal((2L, ""), (alike.Named, alike.Lacks));
+        Assert.Contains("it names A_00000.PNG twice", Read(List(Two + """, "p0001/1920x1080/a_00000.PNG": 10 """), Folder, windows).Unused, StringComparison.Ordinal);
     }
 
     [Fact]
     public void WhatTheFolderLacksIsNamed()
     {
-        var list = Read(List());
-        Dictionary<string, long> Here(params (string Name, long Size)[] files) => files.ToDictionary(f => f.Name, f => f.Size, StringComparer.Ordinal);
-        Assert.Equal("", list.Lacks(Here(("a_00000.png", 10), ("a_00001.png", 20), ("notes.txt", 3))));
-        Assert.Equal("a_00001.png is in Patterns' list and not in the folder — copy the set again", list.Lacks(Here(("a_00000.png", 10))));
-        Assert.Equal("a_00000.png is 9 bytes and Patterns' list says 10 — copy the set again", list.Lacks(Here(("a_00000.png", 9), ("a_00001.png", 20))));
-        Assert.Equal("a_00000.png is in Patterns' list and not in the folder, and 1 more — copy the set again", list.Lacks(Here()));
+        const string again = " — copy the set again, then import it again";
+        string Lacks(params (string Name, long Size)[] files) => Read(List(), Folder, Here(files)).Lacks;
+        Assert.Equal("", Lacks(("a_00000.png", 10), ("a_00001.png", 20), ("notes.txt", 3)));
+        Assert.Equal("a_00001.png is in Patterns' list and not in the folder" + again, Lacks(("a_00000.png", 10)));
+        Assert.Equal("a_00000.png is 9 bytes and Patterns' list says 10" + again, Lacks(("a_00000.png", 9), ("a_00001.png", 20)));
+        Assert.Equal("a_00000.png is in Patterns' list and not in the folder, and 1 more" + again, Lacks());
+    }
+
+    /// <summary>What reading costs grows with the folder and not with the list: a list of any length beside one picture is read in the memory
+    /// a short one takes, however many names it has that the folder has not.</summary>
+    [Fact]
+    public void NamesThatAreNotInTheFolderAreCountedAndNotKept()
+    {
+        static (long Bytes, PatternsExportList List) Cost(int absent)
+        {
+            var text = Encoding.UTF8.GetBytes(List(string.Join(",", Enumerable.Range(0, absent).Select(i => string.Create(CultureInfo.InvariantCulture, $"\"p0001/1920x1080/b_{i:D7}.png\": 1")))
+                + """, "p0001/1920x1080/a_00000.png": 10 """));
+            var here = Here(("a_00000.png", 10));
+            using var stream = new MemoryStream(text);
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            var list = PatternsExportList.Read(stream, Folder, here);
+            return (GC.GetAllocatedBytesForCurrentThread() - before, list);
+        }
+        Cost(10);
+        var few = Cost(10);
+        var many = Cost(200_000);
+        Assert.Equal("b_0000000.png is in Patterns' list and not in the folder, and 199999 more — copy the set again, then import it again", many.List.Lacks);
+        Assert.Equal((11L, 200_001L), (few.List.Named, many.List.Named));
+        Assert.InRange(many.Bytes, 0, few.Bytes + 100_000);
     }
 
     /// <summary>Version 2 says more: fields at every level, some named like the ones read here, the files in another order and before the
@@ -62,12 +92,9 @@ public sealed class PatternsExportListTests
               "rate": "50", "peopleCsv": null, "as": "sequence", "version": 2, "stamped": true, "kind": "patterns lower thirds"
             }
             """;
-        var list = Read(json, "id-1042/1920x1080");
-        var first = Read(List());
-        Assert.Equal(("", first.Rate), (list.Unused, list.Rate));
-        Assert.Equal(first.Files.Order().ToArray(), list.Files.Order().ToArray());
-        Dictionary<string, long> here = new(StringComparer.Ordinal) { ["a_00000.png"] = 9, ["a_00001.png"] = 20 };
-        Assert.Equal(("a_00000.png is 9 bytes and Patterns' list says 10 — copy the set again", first.Lacks(here)), (list.Lacks(here), list.Lacks(here)));
+        foreach (var here in new[] { Here(Both), Here(("a_00000.png", 9), ("a_00001.png", 20)), Here(("a_00001.png", 20)) })
+            Assert.Equal(Read(List(), Folder, here), Read(json, "id-1042/1920x1080", here));
+        Assert.Equal(("", (FrameRate?)FrameRate.Fps50, 2L), (Read(json, "id-1042/1920x1080").Unused, Read(json, "id-1042/1920x1080").Rate, Read(json, "id-1042/1920x1080").Named));
     }
 
     public static TheoryData<string, string> NoListToGoBy()
@@ -116,16 +143,16 @@ public sealed class PatternsExportListTests
     public void AnythingElseIsNotUsedAndSaysWhy(string json, string why)
     {
         var list = Read(json);
-        Assert.Equal((PatternsExportList.FileName + " is not used: " + why, (FrameRate?)null, 0), (list.Unused, list.Rate, list.Files.Length));
+        Assert.Equal((PatternsExportList.FileName + " is not used: " + why, (FrameRate?)null, 0L, ""), (list.Unused, list.Rate, list.Named, list.Lacks));
     }
 
     [Fact]
     public void ALongerFileThanPatternsWritesIsNotReadOn()
     {
         using (var most = new Padded(List(), PatternsExportList.MostBytes))
-            Assert.Equal("", PatternsExportList.Read(most, Folder).Unused);
+            Assert.Equal("", PatternsExportList.Read(most, Folder, Here(Both)).Unused);
         using var more = new Padded(List(), PatternsExportList.MostBytes + 1);
-        Assert.Contains("larger than 256 MB", PatternsExportList.Read(more, Folder).Unused, StringComparison.Ordinal);
+        Assert.Contains("larger than 256 MB", PatternsExportList.Read(more, Folder, Here(Both)).Unused, StringComparison.Ordinal);
     }
 
     /// <summary>The bytes come as the disk gives them, and a list is the same one however they are cut.</summary>
@@ -134,8 +161,10 @@ public sealed class PatternsExportListTests
     {
         var files = string.Join(",", Enumerable.Range(0, 3000).Select(i => string.Create(CultureInfo.InvariantCulture, $"\"p0001/1920x1080/å_{i:D5}.png\": {i}")));
         using var stream = new Dripping(Encoding.UTF8.GetBytes(List(files)));
-        var list = PatternsExportList.Read(stream, Folder);
-        Assert.Equal(("", 3000, ("å_02999.png", 2999L)), (list.Unused, list.Files.Length, list.Files[^1]));
+        var here = Enumerable.Range(0, 3000).ToDictionary(i => string.Create(CultureInfo.InvariantCulture, $"å_{i:D5}.png"), i => (long)i, StringComparer.Ordinal);
+        here["å_02999.png"] = 1;
+        var list = PatternsExportList.Read(stream, Folder, here);
+        Assert.Equal(("", 3000L, "å_02999.png is 1 bytes and Patterns' list says 2999 — copy the set again, then import it again"), (list.Unused, list.Named, list.Lacks));
     }
 
     /// <summary>A list, and then spaces to a length.</summary>

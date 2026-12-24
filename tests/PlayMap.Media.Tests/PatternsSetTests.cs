@@ -69,18 +69,18 @@ public sealed class PatternsSetTests : IDisposable
         var last = Picture(pictures, 11);
         var name = Path.GetFileName(last);
         File.Delete(last);
-        await Refused(pictures, name + " is in Patterns' list and not in the folder — copy the set again");
+        await Refused(pictures, name + " is in Patterns' list and not in the folder — copy the set again, then import it again");
 
         (_, pictures) = Copy("short");
         var third = Picture(pictures, 3);
         var whole = new FileInfo(third).Length;
         using (var cut = new FileStream(third, FileMode.Open, FileAccess.Write))
             cut.SetLength(whole - 1);
-        await Refused(pictures, string.Create(CultureInfo.InvariantCulture, $"{Path.GetFileName(third)} is {whole - 1} bytes and Patterns' list says {whole} — copy the set again"));
+        await Refused(pictures, string.Create(CultureInfo.InvariantCulture, $"{Path.GetFileName(third)} is {whole - 1} bytes and Patterns' list says {whole} — copy the set again, then import it again"));
 
         (var set, pictures) = Copy("writing");
         await File.WriteAllTextAsync(Path.Combine(set, PatternsExportList.UnfinishedName), "Patterns was writing lower thirds here.");
-        await Refused(pictures, "Patterns has not finished this set");
+        await Refused(pictures, "Patterns has not finished this set — import it again when it has");
     }
 
     /// <summary>The same set as the next version lists it: more fields, and its person's folder named by an id.</summary>
@@ -98,7 +98,7 @@ public sealed class PatternsSetTests : IDisposable
         Assert.Equal((true, hash, "50/1", ""), (import.Ok, import.ContentHash, import.Info.FrameRate, import.Note));
         var gone = Picture(pictures, 4);
         File.Delete(gone);
-        await Refused(pictures, Path.GetFileName(gone) + " is in Patterns' list and not in the folder — copy the set again");
+        await Refused(pictures, Path.GetFileName(gone) + " is in Patterns' list and not in the folder — copy the set again, then import it again");
     }
 
     [Theory]

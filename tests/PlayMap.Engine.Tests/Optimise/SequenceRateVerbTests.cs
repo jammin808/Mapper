@@ -187,6 +187,10 @@ public sealed class SequenceRateVerbTests
             async Task<PreflightRow> Row() => (await new OptimisePreflight().RunAsync(new PreflightContext(rig.Engine, PreflightDepth.Quick, false), CancellationToken.None)).Single(r => r.Id == "optimise.sequence-rate:md_seq");
             var row = await Row();
             Assert.Equal(("Titles is 120 pictures · rate not given: plays at 25 — Patterns' list beside its pictures says 30000/1001", "MEDIA RATE md_seq 30000/1001"), (row.Note, row.Fix));
+            // The same item, its location written from the folder its project is saved in.
+            await rig.Ok("PROJECT SAVE " + WireGrammar.Quote(Path.Combine(set.FullName, "show.playmap")));
+            rig.Engine.Store.Apply("relative", p => p with { Media = p.Media.Update("md_seq", m => m with { Location = "p0001/32x18" }) });
+            Assert.Equal(row, await Row());
             File.Delete(Path.Combine(pictures, "t_00001.png"));
             Assert.Null((await Row()).Fix);
             await rig.Ok(row.Fix!);
