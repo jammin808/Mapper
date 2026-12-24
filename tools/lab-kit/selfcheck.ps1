@@ -91,6 +91,16 @@ Check 'every line of the plan''s lab table is in lines.psd1 once, and no other L
     Assert-Same ($ours -join ' ') ($planned -join ' ') 'the L lines of the table'
 }
 
+Check 'the kit''s paper has a paragraph for each of its own lines, with the minutes the table gives a load, and for no other' {
+    $paper = Read-Text ([System.IO.Path]::Combine($checkout, 'docs', 'round3', 'lab', 'KIT.md'))
+    $told = @([regex]::Matches($paper, '(?m)^- \*\*(K\d+),') | ForEach-Object { $_.Groups[1].Value } | Sort-Object)
+    $ours = @($table | Where-Object { $_.Id -clike 'K*' })
+    Assert-Same ($told -join ' ') (@($ours | ForEach-Object { $_.Id } | Sort-Object) -join ' ') 'the K lines KIT.md explains'
+    foreach ($l in @($ours | Where-Object { $_.Group -eq 'load' })) {
+        Assert ($paper -cmatch "(?m)^- \*\*$($l.Id),[^\n]*\*\* About $($l.Minutes) minutes\.") "KIT.md does not give $($l.Id) its $($l.Minutes) minutes"
+    }
+}
+
 Check 'a line that can run has minutes, needs and a group, and one that cannot has its reason' {
     foreach ($l in $table) {
         if ($l.Why) { Assert ($l.Minutes -eq 0 -and -not $l.Group -and -not $l.Built) "$($l.Id) never runs and has a group, minutes or code" }

@@ -127,6 +127,7 @@ dotnet test tests/PlayMap.Core.Tests -c Debug --no-build
 # Generated files (STATE fixtures, the Companion module's fixtures): regenerate with PLAYMAP_WRITE_FIXTURES=1
 # The installer's tests sit outside PlayMap.sln (installer/tests/PlayMap.Installer.Tests): their life cycle runs elevated on the
 #   installer job only; LicenceTests read the folder PLAYMAP_SHIPPED_DIR names
+# The lab kit (PowerShell for Windows PowerShell 5.1 and 7, ASCII, C# 5), about a minute: pwsh -NoProfile -File tools/lab-kit/selfcheck.ps1
 ```
 
 CI runs three jobs on every push: Linux (with the ES 3.00 leg); Windows on `windows-2025`, where Direct3D 12 tests
@@ -166,6 +167,7 @@ The owner's rule (2026-12-22). A small fix does not wait for every suite; `main`
 | Mapping and scanning | `docs/MAPPING.md` |
 | Playback, sync, media distribution | `docs/SYNC.md`, `docs/DECODE.md`, `docs/VIDEO.md`, `docs/OPTIMISE.md`, `docs/FLEET.md` |
 | The desk | `docs/DESK.md`, `docs/UX.md` |
+| The lab kit: one command that measures a Windows laptop, its finished folders | `tools/lab-kit`, `docs/round3/lab/KIT.md`, `docs/round3/lab/records/` |
 | Research behind the choices | `docs/RESEARCH.md` |
 | What is built, what is next, the lab's list | `docs/ROADMAP.md` |
 | The owner's calls and their answers, open fixes in detail | `docs/round2/CARRYOVER.md`, `docs/round3/PLAN.md` §9 |

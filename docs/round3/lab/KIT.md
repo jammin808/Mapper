@@ -3,18 +3,69 @@
 `tools/lab-kit` measures on one Windows laptop what that laptop can answer, and gives every other line of `docs/round3/PLAN.md` §7 its
 reason. A person starts it with `lab-kit.cmd` when no show runs, answers its questions, reads the folder it writes and commits it.
 
-**So far:** it lists the computer, says for each line why it will or will not run, and has the code for K1 and K2, what PlayMap costs at
-process class HIGH and at NORMAL, alone and beside a full load (K2 with the desk in front), and for K3, L4 and K5, which PresentMon watches.
-K4 says that this version cannot run it yet. No figure from a graphics card has been taken, and PresentMon has not run on Windows: both
-need a Windows computer.
+**So far:** no figure from a graphics card has been taken. Everything that needs no graphics card is held by the kit's own checks
+("What is proven, and where", below).
+
+## Run it
+
+Use a computer that is on no show and no rehearsal, on mains power, with nothing else open. Allow about 25 minutes.
+
+1. **Get the kit.** Every Windows build of PlayMap on GitHub makes it. Sign in to GitHub with an account that can see `jammin808/Mapper`, and
+   open that repository. Choose Actions, then the `build` workflow, then the newest run on `main` that has a green tick. The file is at the
+   bottom of its page, under Artifacts: `PlayMap-lab-kit-<version>-win-x64-unsigned`. GitHub keeps it for 30 days. Unzip it into a folder of
+   its own. It takes about 750 MB. It needs no .NET and installs nothing.
+2. **Windows can warn, or refuse.** The kit is not signed. If your company or Smart App Control blocks it, stop there. The kit does not
+   work around a block, and you should not turn protection off on a show laptop for it. `SHA256SUMS` lists every file with its hash.
+3. **Double-click `lab-kit.cmd`.** It first says what it will do. Then it asks whether this computer is on a show or a rehearsal. Only a
+   typed `no` goes on. It also asks any PlayMap, Patterns or Stagewatch that is open, and stops if one is armed, live or does not answer.
+4. **Read the list.** It shows what this computer is, what it can measure here, how long each takes, and why every other line will not
+   run. Nothing is measured until you type `yes` to a group: the load (K1, K2), the pictures (K3, L4) and the watching (K5).
+5. **Say yes to Windows once** if you chose the pictures or the watching.
+6. **Leave the computer alone while it measures.** A show program that opens or arms ends the line. Closing the window ends the kit.
+7. **Read every file of the finished folder.** It is in `results`, beside `lab-kit.cmd`. If it holds nothing you want kept private, commit it.
+
+The kit never commits, uploads or sends anything, changes no setting, restarts nothing, and ends only programs it started.
+
+| Typed | What it does |
+|---|---|
+| `lab-kit.cmd` | asks, measures and writes the folder |
+| `lab-kit.cmd -List` | shows the computer and the list; measures and writes nothing |
+| `lab-kit.cmd -Out <folder>` | puts the results there |
+| `lab-kit.cmd -Answers <file>` | takes the answers from a `.psd1` file: `@{ show = 'no'; load = 'yes'; present = 'yes'; display = '1'; watch = 'yes' }`. One it does not hold is a no. The folder says that a file answered |
+
+K1 to K4 want every show program closed. K5 wants one PlayMap open and not armed. So for K5 open your project in PlayMap and run the kit a
+second time.
+
+It ends with 0 when it finished, 2 when it stopped before it measured, 3 on a fault of its own, and 1 when Windows did not start it.
 
 ## Two defaults, taken because nobody has said otherwise
 
 - A finished folder goes into `docs/round3/lab/records/`, under the name the kit gave it. Its sibling that ends in `-raw-DO-NOT-COMMIT`
   is never committed.
-- K5 will watch whichever PlayMap the person has open, not armed. It does not ask for a certain project.
+- K5 watches whichever PlayMap the person has open, not armed. It does not ask for a certain project.
 
 Which computers exist (O7) is not answered either. The kit's own hardware list says what the one it runs on is, and that decides its lines.
+
+## What each answer means
+
+- **PASS** and **FAIL** answer the line's question. For a line that asks for a figure, PASS says that the figure is whole, not that it is good.
+- **BLOCKED**: the line started and could not answer. It has its reason, and no figure.
+- **NOT RUN**: the line never started. It has its reason.
+
+Every line of the plan's lab table is in the folder too, each with its result and its reason. Most need equipment no laptop has.
+
+## The lines that load the processor
+
+They need a graphics card, mains power and every show program closed. Four 4K60 HAP Q films play into four small pictures of 64 x 36, with no
+window. For part of the time every processor is kept busy.
+
+- **K1, what PlayMap costs this computer.** About 9 minutes. The same work at Windows' process class HIGH and at NORMAL, alone and beside the
+  full load, each twice, the second time in mirrored order.
+- **K2, what it costs with the desk open in front.** About 8 minutes. As K1, with PlayMap's own window attached and in front for the whole of
+  each reading. It opens eight times. If another window comes in front, the line is BLOCKED.
+
+A reading counts only when PlayMap drew on a graphics card, Windows said that it kept the class it was given, and every film still played at
+the end. A picture drawn by the processor is never reported as a graphics card's.
 
 ## The lines PresentMon watches
 
@@ -29,6 +80,8 @@ and the kit says how long that still takes when a line stops early.
   picture in one of the two ways the bench asks (`SUMMARY.md` says which) and 95 percent of the frames after the first 10 seconds appear
   within half a refresh of the time asked for. **Half a refresh is this kit's own reading**: the plan names no tolerance, and Windows only
   promises "as close as possible".
+- **K4, the graphics card's time for a made load at the display's own size.** Not in this version of the kit: it is always NOT RUN, and says so.
+  It is worth building only if K5 leaves the question open.
 - **K5, is the time to draw one frame inside the target.** PresentMon watches the PlayMap you have open for 60 seconds. Its figure is the
   99th percentile of the GPU time of a whole frame: PresentMon gives each output a part of it, and the kit adds the parts of one frame. The
   target (12.5 ms above 55 frames a second, else 15 ms) is provisional, so the page gives it beside the figure and it decides nothing: PASS
@@ -77,3 +130,19 @@ In `outputs.csv` a numbered output's `gpu_ms` is only the part that fell to it, 
   or key, and for nothing else. That is why a person reads it.
 - **A window closed in the middle of a line.** Windows ends the kit's programs then, but a folder `lab-kit-` and eight letters or digits
   can stay in the temporary files. It holds the keys of a PlayMap that no longer runs. Delete it.
+
+## What is proven, and where
+
+- **On every push, on Linux and on Windows** (`tools/lab-kit/selfcheck.ps1`, on Windows in PowerShell 5.1 and in 7): the table of lines,
+  what may be in a finished folder, the questions to the show programs (against stand-ins), the reading of every figure, and the run itself,
+  against made-up readings and stand-in programs.
+- **On every push, on Windows, with the kit as you get it** (`tools/lab-kit/build.ps1`, `run-in-ci.ps1`): what is in its folder, and a whole
+  run on a computer with no graphics card, where every line has to be NOT RUN with its reason and nothing may start. The bench has to refuse
+  a display that is not there and to flash no faster than it is told, and PlayMap's windows have to be of the class the kit counts.
+  PresentMon is asked for its own columns, which have to be the ones the kit reads.
+- **Only on a real computer**: every figure, Windows' question about PresentMon, Windows' own warnings, and anything that needs a graphics card.
+
+If the build's computer does not let PresentMon record, the job says "not proved" about its columns and goes on. Then the first K3 on a real
+computer is what reads them: a column that is not there makes the line BLOCKED, never a figure of zero.
+
+From a checkout, `tools/lab-kit/selfcheck.ps1 -Folder <finished folder>` checks a finished folder again, before it is committed or after.
