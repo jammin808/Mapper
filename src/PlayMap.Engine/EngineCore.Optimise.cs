@@ -267,7 +267,7 @@ public sealed partial class EngineCore
         if (item.IsFile && item.ContentHash.Length == 0)
         {
             return CommandReply.Fail(item.Kind == MediaKind.ImageSequence
-                ? $"{item.Name} was not taken as a sequence, so it has no rate — MEDIA LIST says why"
+                ? $"{item.Name} was refused when it was imported, so it has no rate — MEDIA LIST says why; import it again once its pictures are whole"
                 : $"{item.Name} is not imported yet — MEDIA LIST says how it stands");
         }
         if (item.Kind != MediaKind.ImageSequence)

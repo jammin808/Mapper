@@ -76,6 +76,42 @@ public sealed class SequenceImportTests
         }
     }
 
+    /// <summary>A refused import has no hash, no count and no rate, so it never plays: not when its folder is put right, and not after the node
+    /// starts again on the project. Every word it then says leads to the import that mends it.</summary>
+    [FfmpegFact]
+    public async Task ARefusedImportStaysRefusedWhenItsFolderIsPutRightAndSaysToImportItAgain()
+    {
+        string json, id, folder;
+        var dir = Directory.CreateTempSubdirectory("playmap-refused-");
+        try
+        {
+            await using (var rig = Start())
+            {
+                folder = SequenceClips.Folder(dir.FullName, "two", "s_00000.png", "s_00001.png", "s_00002.png", "other_001.png");
+                id = await Import(rig, folder);
+                File.Delete(Path.Combine(folder, "other_001.png"));
+                File.Delete(Path.Combine(folder, "s_00001.png"));
+                Assert.Null(rig.Media.Open(rig.Engine.Store.Project.FindMedia(id)!));
+                json = ProjectJson.Serialize(rig.Engine.Store.Project);
+            }
+            await using var next = Start(ProjectJson.Read(json).Project);
+            Assert.Null(next.Media.Open(next.Engine.Store.Project.FindMedia(id)!));
+            var row = await Row(next, id);
+            Assert.Equal(("unplayable", "it was refused when it was imported; its pictures are whole now — import it again"),
+                (row.GetProperty("state").GetString(), row.GetProperty("words").GetString()));
+            var rate = await next.Run($"MEDIA RATE {id} 50");
+            Assert.EndsWith("import it again once its pictures are whole", rate.Payload, StringComparison.Ordinal);
+            var again = await Import(next, folder);
+            Assert.Equal("ready", (await Row(next, again)).GetProperty("state").GetString());
+            using var source = next.Media.Open(next.Engine.Store.Project.FindMedia(again)!);
+            Assert.NotNull(source);
+        }
+        finally
+        {
+            dir.Delete(recursive: true);
+        }
+    }
+
     [FfmpegFact]
     public async Task APatternPicksOneRunAndAFolderWithAGapPlaysAndSaysSo()
     {
@@ -98,6 +134,8 @@ public sealed class SequenceImportTests
 
         var refused = await rig.Run("MEDIA IMPORT " + WireGrammar.Quote(Path.Combine(rig.Dir.FullName, "nothing #1.mov")));
         Assert.False(refused.Ok);
+        Assert.StartsWith("no file ", refused.Payload, StringComparison.Ordinal);
+        refused = await rig.Run("MEDIA IMPORT " + WireGrammar.Quote(Path.Combine(folder, "s_%09999999999d.png")));
         Assert.StartsWith("no file ", refused.Payload, StringComparison.Ordinal);
     }
 

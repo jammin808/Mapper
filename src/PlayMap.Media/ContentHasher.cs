@@ -1,10 +1,12 @@
 using System.Buffers;
 using System.Buffers.Binary;
+using System.Collections.Immutable;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using PlayMap.Core.Storage;
+using PlayMap.Media.Ffmpeg;
 
 namespace PlayMap.Media;
 
@@ -31,7 +33,7 @@ public sealed class ContentHasher
     public async Task<string> HashAsync(string path, bool save, IProgress<double>? progress = null, CancellationToken cancellationToken = default)
     {
         var full = Path.GetFullPath(path);
-        var file = new FileInfo(full);
+        var file = Followed(full);
         if (!file.Exists)
             throw new FileNotFoundException("no such file", full);
         if (Cache is not null && Cache.TryGet(full, file.Length, file.LastWriteTimeUtc, out var cached))
@@ -42,7 +44,7 @@ public sealed class ContentHasher
         var hash = await ComputeAsync(full, progress, cancellationToken).ConfigureAwait(false);
         if (Cache is not null)
         {
-            file.Refresh();
+            file = Followed(full);
             Cache.Put(full, file.Length, file.LastWriteTimeUtc, hash);
             if (save)
                 await Cache.SaveAsync(cancellationToken).ConfigureAwait(false);
@@ -54,10 +56,18 @@ public sealed class ContentHasher
     /// holds one entry for the whole sequence, at its location: the total size and a stamp over every picture's name, size and last-write
     /// time. A sequence none of whose pictures changed is known from their listing alone, and its pictures never push a clip's entry
     /// out. Pictures that changed while they were read are hashed but not remembered.</summary>
-    public async Task<(string Hash, long Size)> HashSequenceAsync(string location, IReadOnlyList<string> files, IProgress<double>? progress = null,
+    public Task<(string Hash, long Size)> HashSequenceAsync(string location, IReadOnlyList<string> files, IProgress<double>? progress = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(files);
+        return HashSequenceAsync(location, [.. files.Select(SequencePicture.Of)], progress, cancellationToken);
+    }
+
+    /// <summary>The same for pictures a look at their folder found. One whose bytes cannot be had is a <see cref="MediaOpenException"/> that
+    /// names it.</summary>
+    internal async Task<(string Hash, long Size)> HashSequenceAsync(string location, ImmutableArray<SequencePicture> files, IProgress<double>? progress = null,
+        CancellationToken cancellationToken = default)
+    {
         var full = Path.GetFullPath(location);
         var (stamp, size) = StampOf(files);
         if (Cache is not null && Cache.TryGet(full, size, stamp, out var cached))
@@ -66,14 +76,22 @@ public sealed class ContentHasher
             return (cached, size);
         }
         using var manifest = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        for (var i = 0; i < files.Count; i++)
+        for (var i = 0; i < files.Length; i++)
         {
-            var hash = await ComputeAsync(files[i], null, cancellationToken).ConfigureAwait(false);
-            manifest.AppendData(Encoding.UTF8.GetBytes(Path.GetFileName(files[i]) + " " + hash + "\n"));
-            progress?.Report((i + 1) / (double)files.Count);
+            string hash;
+            try
+            {
+                hash = await ComputeAsync(files[i].Path, null, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                throw new MediaOpenException(files[i].Words, ex);
+            }
+            manifest.AppendData(Encoding.UTF8.GetBytes(files[i].Name + " " + hash + "\n"));
+            progress?.Report((i + 1) / (double)files.Length);
         }
         var whole = Prefix + Convert.ToHexStringLower(manifest.GetHashAndReset());
-        if (Cache is not null && StampOf(files) == (stamp, size))
+        if (Cache is not null && files.AsSpan().SequenceEqual(files.Select(f => SequencePicture.Of(f.Path)).ToArray()))
         {
             Cache.Put(full, size, stamp, whole);
             await Cache.SaveAsync(cancellationToken).ConfigureAwait(false);
@@ -85,25 +103,32 @@ public sealed class ContentHasher
     public static DateTime Stamp(ReadOnlySpan<byte> digest) =>
         new((long)(BinaryPrimitives.ReadUInt64BigEndian(digest) >> 3), DateTimeKind.Utc);
 
-    private static (DateTime Stamp, long Size) StampOf(IReadOnlyList<string> files)
+    private static (DateTime Stamp, long Size) StampOf(ImmutableArray<SequencePicture> files)
     {
         using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         Span<byte> numbers = stackalloc byte[16];
         long total = 0;
-        foreach (var path in files)
+        foreach (var file in files)
         {
-            var file = new FileInfo(path);
-            if (!file.Exists)
-                throw new FileNotFoundException("no such file", path);
+            if (file.Length == SequencePicture.Unreadable)
+                throw new MediaOpenException(file.Words);
             // A name holds no zero byte, so one name's end is never another's beginning.
             sha.AppendData(Encoding.UTF8.GetBytes(file.Name));
             sha.AppendData([0]);
             BinaryPrimitives.WriteInt64BigEndian(numbers, file.Length);
-            BinaryPrimitives.WriteInt64BigEndian(numbers[8..], file.LastWriteTimeUtc.Ticks);
+            BinaryPrimitives.WriteInt64BigEndian(numbers[8..], file.WrittenUtc.Ticks);
             sha.AppendData(numbers);
             total += file.Length;
         }
         return (Stamp(sha.GetHashAndReset()), total);
+    }
+
+    /// <summary>The file whose bytes a path gives: a link is followed to its end, for its own size and time say nothing of them. It does not
+    /// exist when the path, or what a link leads to, does not.</summary>
+    public static FileInfo Followed(string path)
+    {
+        var file = new FileInfo(path);
+        return file.Exists && file.Attributes.HasFlag(FileAttributes.ReparsePoint) && file.ResolveLinkTarget(returnFinalTarget: true) is FileInfo target ? target : file;
     }
 
     /// <summary>Reads and hashes the whole file (no cache).</summary>
@@ -165,8 +190,9 @@ public sealed class ContentHasher
 
 /// <summary>Remembered hashes keyed by (full path, size, last-write time), persisted to a small JSON file
 /// (written whole to a temp file beside it and moved over it, so a crash never leaves half a file). A change to
-/// any of the three is a different key: an edited file is hashed again. An image sequence has one entry, at its location
-/// (<see cref="ContentHasher.HashSequenceAsync"/>). Thread-safe.</summary>
+/// any of the three is a different key: an edited file is hashed again, and a link has the size and time of the file it leads
+/// to. An image sequence has one entry, at its location (<see cref="ContentHasher.HashSequenceAsync(string, IReadOnlyList{string},
+/// IProgress{double}?, CancellationToken)"/>). Thread-safe.</summary>
 public sealed class HashCache : IDisposable
 {
     private const int MaxEntries = 20_000;

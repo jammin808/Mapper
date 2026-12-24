@@ -48,6 +48,9 @@ public static class SequenceFrames
     /// <summary>The most digits, leading zeros aside, a picture's number has: past these it is no number.</summary>
     public const int MostDigits = 18;
 
+    /// <summary>The longest a file's name is on any disk a show is on: a pattern that asks for more digits picks nothing.</summary>
+    public const int LongestName = 255;
+
     /// <summary>The longest a name is shown.</summary>
     private const int ShownLength = 80;
 
@@ -99,6 +102,20 @@ public static class SequenceFrames
             return (pattern[..i], digits, pattern[(end + 1)..]);
         }
         return null;
+    }
+
+    /// <summary>Where a name's number stands when a pattern picks the name; null when it does not. A number is digits alone, at least as many
+    /// as the pattern asks for, with the pattern's text before and after it.</summary>
+    public static Range? NumberIn(string name, (string Before, int Digits, string After) pattern, bool ignoreCase)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        var (before, digits, after) = pattern;
+        var comparison = ignoreCase ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        var length = name.Length - before.Length - after.Length;
+        if (length < digits || IsHidden(name) || !name.StartsWith(before, comparison) || !name.EndsWith(after, comparison))
+            return null;
+        var number = before.Length..(before.Length + length);
+        return name.AsSpan(number).ContainsAnyExceptInRange('0', '9') ? null : number;
     }
 
     /// <summary>A name as it is shown to a person: a control character or a mark that turns a line round is replaced, and a long one is cut
@@ -171,18 +188,12 @@ public static class SequenceFrames
     {
         if (Placeholder(pattern) is not { } p)
             return Refuse($"{Shown(pattern)} has no number: write it s_%05d.png or s_#####.png", steps);
-        var (before, digits, after) = p;
-        var comparison = ignoreCase ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
         var run = new List<Numbered>();
         foreach (var name in names)
         {
             steps.Count++;
-            var length = name.Length - before.Length - after.Length;
-            if (length < digits || IsHidden(name) || !name.StartsWith(before, comparison) || !name.EndsWith(after, comparison))
-                continue;
-            var number = name.AsSpan(before.Length, length);
-            if (!number.ContainsAnyExceptInRange('0', '9'))
-                run.Add(new Numbered(name, number.ToString(), name[..before.Length], name[(before.Length + length)..]));
+            if (NumberIn(name, p, ignoreCase) is { } number)
+                run.Add(new Numbered(name, name[number], name[..number.Start.Value], name[number.End.Value..]));
         }
         return run.Count == 0 ? Refuse($"no pictures match {Shown(pattern)}", steps) with { None = true } : One(run, steps);
     }

@@ -8,8 +8,8 @@ using PlayMap.Media;
 
 namespace PlayMap.Engine.Tests.Optimise;
 
-/// <summary>The node's own index of the show's folder: every clip and still is hashed, no picture a sequence of the project names, and the
-/// cache is written once for the whole pass.</summary>
+/// <summary>The node's own index of the show's folder: every clip and still is hashed, no picture a sequence of the project names, whatever
+/// else the project's items hold, and the cache is written once for the whole pass.</summary>
 public sealed class SequenceIndexTests : IDisposable
 {
     private readonly DirectoryInfo _dir = Directory.CreateTempSubdirectory("playmap-seqindex-");
@@ -27,7 +27,11 @@ public sealed class SequenceIndexTests : IDisposable
         for (var i = 0; i < 500; i++)
             await File.WriteAllTextAsync(Path.Combine(pictures, "s_" + i.ToString("D5", CultureInfo.InvariantCulture) + ".png"), i.ToString(CultureInfo.InvariantCulture));
         var item = new MediaItem("md_seq", "Titles", MediaKind.ImageSequence, "titles/p0001", ContentHasher.Prefix + new string('a', 64), 1, MediaInfo.Unknown, []);
-        var project = Project.CreateDefault("Show") with { Media = [item] };
+        var project = Project.CreateDefault("Show") with
+        {
+            // An item whose location is no path, or a pattern no name fits, is that item's trouble alone.
+            Media = [item with { Id = "md_wide", Location = "titles/s_%09999999999d.png" }, item with { Id = "md_none", Location = "ti\0tles" }, item],
+        };
 
         await using var engine = new EngineCore(EngineServices.ForTests(new ManualClock(5_000_000_000)), project);
         Assert.True(WireGrammar.TryParse("PROJECT SAVE " + WireGrammar.Quote(Path.Combine(show, "show.playmap")), out var line, out _));

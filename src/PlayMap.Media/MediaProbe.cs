@@ -39,6 +39,11 @@ public static unsafe class MediaProbe
     public static Task<ProbeResult> ProbeSequenceAsync(string location, FrameRate rate, CancellationToken cancellationToken = default) =>
         Core.Threading.Compute.RunAsync(() => Probe(location, rate, cancellationToken), cancellationToken);
 
+    /// <summary>Probes the pictures a look at their folder found: what is said is of those, whatever has come beside them since.</summary>
+    internal static Task<ProbeResult> ProbePicturesAsync(IReadOnlyList<string> pictures, FrameRate? rate, CancellationToken cancellationToken = default) =>
+        Core.Threading.Compute.RunAsync(() => FfmpegLoader.TryLoad(out var why) ? OfPictures(pictures, rate)
+            : Failed(MediaKind.ImageSequence, MediaProblem.LibrariesMissing, why), cancellationToken);
+
     /// <summary>Probes synchronously. <paramref name="sequenceRate"/> is the rate an image sequence was given; without one the facts hold
     /// no rate, and the duration it has at the rate it plays at until then.</summary>
     public static ProbeResult Probe(string path, FrameRate? sequenceRate = null, CancellationToken cancellationToken = default)
@@ -47,7 +52,8 @@ public static unsafe class MediaProbe
             return Failed(GuessKind(path), MediaProblem.LibrariesMissing, why);
         cancellationToken.ThrowIfCancellationRequested();
         if (ImageSequence.IsSequenceLocation(path))
-            return ProbeSequence(path, sequenceRate);
+            return ImageSequence.Resolve(path) is { Count: > 0 } pictures ? OfPictures(pictures, sequenceRate)
+                : Failed(MediaKind.ImageSequence, MediaProblem.CannotOpen, "no images match " + path);
         if (!File.Exists(path))
             return Failed(GuessKind(path), MediaProblem.CannotOpen, "no such file: " + path);
 
@@ -94,11 +100,8 @@ public static unsafe class MediaProbe
         }
     }
 
-    private static ProbeResult ProbeSequence(string location, FrameRate? rate)
+    private static ProbeResult OfPictures(IReadOnlyList<string> files, FrameRate? rate)
     {
-        var files = ImageSequence.Resolve(location);
-        if (files.Count == 0)
-            return Failed(MediaKind.ImageSequence, MediaProblem.CannotOpen, "no images match " + location);
         var first = Probe(files[0]);
         var info = first.Info with
         {

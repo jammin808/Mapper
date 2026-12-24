@@ -72,7 +72,7 @@ public sealed class SequenceRateVerbTests
             ("MEDIA RATE md_none 50", "no media md_none"),
             ("MEDIA RATE md_clip 50", "Clip is not an image sequence: only pictures are given a rate"),
             ("MEDIA RATE md_new 50", "New is not imported yet — MEDIA LIST says how it stands"),
-            ("MEDIA RATE md_two 50", "Two was not taken as a sequence, so it has no rate — MEDIA LIST says why"),
+            ("MEDIA RATE md_two 50", "Two was refused when it was imported, so it has no rate — MEDIA LIST says why; import it again once its pictures are whole"),
             ("MEDIA RATE md_unread 50", "Unread was imported without its pictures being read — import it again"),
             ("MEDIA RATE md_seq 50/1", "Titles is at 50/1 already"),
             ("MEDIA RATE md_seq 47.952", "47.952 is not exact — write 48000/1001"),

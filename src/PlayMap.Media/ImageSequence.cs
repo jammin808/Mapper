@@ -1,6 +1,4 @@
 using System.Globalization;
-using System.Text;
-using System.Text.RegularExpressions;
 using PlayMap.Core.Media;
 
 namespace PlayMap.Media;
@@ -12,17 +10,15 @@ namespace PlayMap.Media;
 /// never a frame. Whether the pictures are one sequence, whole and countable, is <see cref="Read"/>'s to say.</summary>
 public static class ImageSequence
 {
-    private static readonly Regex PrintfNumber = new(@"%(0?\d*)d", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
-
     /// <summary>True for a folder or a pattern: an image's file name with a printf number or a run of hashes in it. A file of exactly that
-    /// name is that file, whatever is in its name.</summary>
+    /// name is that file, whatever is in its name, and a number wider than any name is long is no pattern.</summary>
     public static bool IsSequenceLocation(string location)
     {
         if (string.IsNullOrWhiteSpace(location))
             return false;
         if (Directory.Exists(location))
             return true;
-        return IsImageFile(location) && SequenceFrames.Placeholder(Path.GetFileName(location)) is not null && !File.Exists(location);
+        return IsImageFile(location) && SequenceFrames.Placeholder(Path.GetFileName(location)) is { Digits: <= SequenceFrames.LongestName } && !File.Exists(location);
     }
 
     public static bool IsImageFile(string path) => SequenceFrames.IsImageName(path);
@@ -31,7 +27,18 @@ public static class ImageSequence
     public static bool FolderExists(string location)
     {
         ArgumentNullException.ThrowIfNull(location);
-        return Directory.Exists(location) || (SequenceFrames.Placeholder(Path.GetFileName(location)) is not null && Directory.Exists(FolderOf(location)));
+        return FolderOf(location) is not null;
+    }
+
+    /// <summary>The folder a sequence's pictures are in; null when it is not there.</summary>
+    internal static string? FolderOf(string location)
+    {
+        if (Directory.Exists(location))
+            return location;
+        if (SequenceFrames.Placeholder(Path.GetFileName(location)) is null)
+            return null;
+        var folder = Path.GetDirectoryName(location) is { Length: > 0 } dir ? dir : ".";
+        return Directory.Exists(folder) ? folder : null;
     }
 
     /// <summary>What the pictures at a location are as one sequence: the same ones <see cref="Resolve"/> gives, in the same order, when they
@@ -41,34 +48,33 @@ public static class ImageSequence
         ArgumentNullException.ThrowIfNull(location);
         try
         {
-            if (!Directory.Exists(location))
-            {
-                var dir = FolderOf(location);
-                var pattern = Path.GetFileName(location);
-                if (SequenceFrames.Placeholder(pattern) is null)
-                    dir = location;
-                return Directory.Exists(dir)
-                    ? SequenceFrames.Read(NamesIn(dir), pattern, OperatingSystem.IsWindows())
-                    : new SequenceReading { Problem = "no folder " + SequenceFrames.Shown(dir), None = true };
-            }
-            var read = SequenceFrames.Read(NamesIn(location));
-            if (!read.None)
-                return read;
-            return read with
-            {
-                Problem = TakeFromSet(location) is { } take ? $"no pictures here — this is a Patterns set: import {take}"
-                    : "no pictures in " + SequenceFrames.Shown(Path.GetFileName(Path.TrimEndingDirectorySeparator(location))),
-            };
+            if (FolderOf(location) is { } folder)
+                return Read(location, Directory.EnumerateFiles(folder).Select(f => Path.GetFileName(f)));
+            var wanted = SequenceFrames.Placeholder(Path.GetFileName(location)) is null ? location : Path.GetDirectoryName(location) ?? location;
+            return new SequenceReading { Problem = "no folder " + SequenceFrames.Shown(wanted), None = true };
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            return new SequenceReading { Problem = "the folder cannot be read: " + ex.Message };
+            return Unlisted(ex);
         }
     }
 
-    private static IEnumerable<string> NamesIn(string folder) => Directory.EnumerateFiles(folder).Select(f => Path.GetFileName(f));
+    /// <summary>The same of a folder that was listed: <paramref name="names"/> is every file in it.</summary>
+    internal static SequenceReading Read(string location, IEnumerable<string> names)
+    {
+        if (!Directory.Exists(location))
+            return SequenceFrames.Read(names, Path.GetFileName(location), OperatingSystem.IsWindows());
+        var read = SequenceFrames.Read(names);
+        if (!read.None)
+            return read;
+        return read with
+        {
+            Problem = TakeFromSet(location) is { } take ? $"no pictures here — this is a Patterns set: import {take}"
+                : "no pictures in " + SequenceFrames.Shown(Path.GetFileName(Path.TrimEndingDirectorySeparator(location))),
+        };
+    }
 
-    private static string FolderOf(string location) => Path.GetDirectoryName(location) is { Length: > 0 } dir ? dir : ".";
+    internal static SequenceReading Unlisted(Exception why) => new() { Problem = "the folder cannot be read: " + why.Message };
 
     /// <summary>The first folder of pictures in a set Patterns wrote ("p0001/1920x1080"): a person's folder, and in it one for each size.
     /// Null when the folder is no such set.</summary>
@@ -91,65 +97,29 @@ public static class ImageSequence
     }
 
     /// <summary>The frames of a sequence in order (empty when none match).</summary>
-    public static IReadOnlyList<string> Resolve(string location)
+    public static IReadOnlyList<string> Resolve(string location) =>
+        FolderOf(location) is { } folder ? InOrder(location, Directory.EnumerateFiles(folder)) : [];
+
+    /// <summary>The frames of a sequence among the files of its folder, in order.</summary>
+    internal static List<string> InOrder(string location, IEnumerable<string> files)
     {
         if (Directory.Exists(location))
         {
-            var files = Directory.EnumerateFiles(location).Where(f => IsImageFile(f) && !SequenceFrames.IsHidden(Path.GetFileName(f))).ToList();
-            files.Sort(NaturalComparer.Instance);
-            return files;
+            var pictures = files.Where(f => IsImageFile(f) && !SequenceFrames.IsHidden(Path.GetFileName(f))).ToList();
+            pictures.Sort(NaturalComparer.Instance);
+            return pictures;
         }
-        var dir = Path.GetDirectoryName(location);
-        if (string.IsNullOrEmpty(dir))
-            dir = ".";
-        if (!Directory.Exists(dir))
+        if (SequenceFrames.Placeholder(Path.GetFileName(location)) is not { } pattern)
             return [];
-        var regex = PatternRegex(Path.GetFileName(location));
         var numbered = new List<(long Number, string Path)>();
-        foreach (var file in Directory.EnumerateFiles(dir))
+        foreach (var file in files)
         {
-            var name = Path.GetFileName(file);
-            var m = regex.Match(name);
-            if (m.Success && !SequenceFrames.IsHidden(name) && long.TryParse(m.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var n))
+            if (SequenceFrames.NumberIn(Path.GetFileName(file), pattern, OperatingSystem.IsWindows()) is { } digits
+                && long.TryParse(Path.GetFileName(file).AsSpan(digits), NumberStyles.None, CultureInfo.InvariantCulture, out var n))
                 numbered.Add((n, file));
         }
         numbered.Sort((a, b) => a.Number != b.Number ? a.Number.CompareTo(b.Number) : string.CompareOrdinal(a.Path, b.Path));
         return numbered.ConvertAll(x => x.Path);
-    }
-
-    // The file-name pattern as an anchored regex whose one group is the frame number.
-    private static Regex PatternRegex(string name)
-    {
-        var sb = new StringBuilder("^");
-        var i = 0;
-        var numbered = false;
-        while (i < name.Length)
-        {
-            var printf = numbered ? Match.Empty : PrintfNumber.Match(name, i);
-            if (printf.Success && printf.Index == i)
-            {
-                var width = printf.Groups[1].Value.TrimStart('0');
-                sb.Append(width.Length > 0 ? @"(\d{" + width + ",})" : @"(\d+)");
-                i += printf.Length;
-                numbered = true;
-                continue;
-            }
-            if (!numbered && name[i] == '#')
-            {
-                var run = 0;
-                while (i + run < name.Length && name[i + run] == '#')
-                    run++;
-                sb.Append(@"(\d{").Append(run.ToString(CultureInfo.InvariantCulture)).Append(",})");
-                i += run;
-                numbered = true;
-                continue;
-            }
-            sb.Append(Regex.Escape(name[i].ToString()));
-            i++;
-        }
-        sb.Append('$');
-        return new Regex(sb.ToString(), RegexOptions.CultureInvariant | (OperatingSystem.IsWindows() ? RegexOptions.IgnoreCase : RegexOptions.None),
-            TimeSpan.FromSeconds(1));
     }
 
     /// <summary>Orders names with their digit runs compared as numbers; names that differ only in their numbers' leading zeros by their

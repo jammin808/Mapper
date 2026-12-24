@@ -109,6 +109,34 @@ public sealed class SequenceHashTests : IDisposable
         Assert.Equal(1, cache.Hits);
     }
 
+    /// <summary>A link has a size and a time of its own, which stay when the file it leads to is another: what a link gives is told by that
+    /// file's, for a picture and for a clip.</summary>
+    [LinuxFact]
+    public async Task ALinkIsKnownByTheFileItLeadsTo()
+    {
+        var kept = Folder("kept", 2, i => "picture " + i.ToString(CultureInfo.InvariantCulture));
+        var folder = Directory.CreateDirectory(Path.Combine(_dir.FullName, "links")).FullName;
+        foreach (var file in ImageSequence.Resolve(kept))
+            File.CreateSymbolicLink(Path.Combine(folder, Path.GetFileName(file)), file);
+        using var cache = Cache();
+        var hasher = new ContentHasher(cache);
+        var clip = Path.Combine(folder, "s_00001.png");
+        var one = await hasher.HashAsync(clip);
+        var before = await hasher.HashSequenceAsync(folder, ImageSequence.Resolve(folder));
+        Assert.Equal(await new ContentHasher().HashSequenceAsync(kept, ImageSequence.Resolve(kept)), before);
+        Assert.Equal(18, before.Size);
+
+        await File.WriteAllTextAsync(Path.Combine(kept, "s_00001.png"), "another");
+        Assert.NotEqual(one, await hasher.HashAsync(clip));
+        var after = await hasher.HashSequenceAsync(folder, ImageSequence.Resolve(folder));
+        Assert.NotEqual(before.Hash, after.Hash);
+        Assert.Equal((0L, 16L), (cache.Hits, after.Size));
+
+        File.Delete(Path.Combine(kept, "s_00001.png"));
+        await Assert.ThrowsAnyAsync<FileNotFoundException>(() => hasher.HashAsync(clip));
+        await Assert.ThrowsAnyAsync<Exception>(() => hasher.HashSequenceAsync(folder, ImageSequence.Resolve(folder)));
+    }
+
     /// <summary>The cache file is anybody's to spoil: whatever is in it, the node starts, and keeps the rows that are whole.</summary>
     [Theory]
     [InlineData("", 0)]

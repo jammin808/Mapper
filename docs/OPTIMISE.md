@@ -51,12 +51,23 @@ its folder, `titles/s_%05d.png` or `titles/s_#####.png`, which picks one run of 
 that name is that file.
 
 **What is refused.** Names that are two runs ("import one by its pattern", with both patterns said), two pictures with one
-number, several pictures with no number, a number too long to be one, a folder with no picture. A refused import keeps its
-place in the library with no hash and no facts, `MEDIA LIST` says `unplayable` with the words, and it never opens. A gap is
-not refused: the pictures play on without the missing ones, and the words count them.
+number, several pictures with no number, a number too long to be one, a folder with no picture, and a picture that cannot be
+read ("s_3.png cannot be read"). A gap is not refused: the pictures play on without the missing ones, and the words count
+them.
+
+An import judges, counts and hashes one look at the folder, and looks again at its end: pictures that came, went or changed
+in between refuse it ("the folder changed while it was imported (2 pictures, now 5) — import it again"). A copy that stands
+still for the whole of an import looks like a finished one, and only Patterns' list beside the pictures can tell it from one.
+
+**A refused import** keeps its place in the library with no hash and no facts, `MEDIA LIST` says `unplayable` with the words,
+and it never opens, also once its folder is put right: the pictures were never hashed and their count is not known. Importing
+the folder again is the way back, and the item then says so ("it was refused when it was imported; its pictures are whole now —
+import it again"). A project's sequence with neither a hash nor one fact, whoever wrote it, is taken for a refused import; one
+with facts and no hash, from an older project, plays if its pictures are one sequence.
 
 **What a sequence's bytes are.** SHA-256 over each picture's name and hash, in order. The hash cache holds one entry for a
 sequence, stamped with the names, sizes and times of its pictures, so a check of one that has not changed reads no picture.
+A symbolic link counts as the file it leads to, in the stamp and the import's size.
 
 **The rate.** Pictures carry none. A sequence plays at 25 pictures a second until its rate is given, and says so in
 `MEDIA LIST`, on the desk's card and in preflight. It is given in one of two ways:

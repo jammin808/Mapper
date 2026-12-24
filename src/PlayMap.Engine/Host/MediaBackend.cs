@@ -170,7 +170,7 @@ public sealed class MediaBackend : IMediaBackend, IMediaStore, IAsyncDisposable
             return null;
         // Pictures that were refused as a sequence have no hash, and never reach the air; one with a hash was imported whole, by this node
         // or an older one, and is not asked again.
-        if (item.Kind == MediaKind.ImageSequence && !ContentHasher.IsValid(item.ContentHash) && !MediaLibrary.MayOpenUnhashed(path, out var refusal))
+        if (item.Kind == MediaKind.ImageSequence && !ContentHasher.IsValid(item.ContentHash) && !MediaLibrary.MayOpenUnhashed(item, path, out var refusal))
         {
             _log.LogWarning("{Item} is not opened: {Words}", item.Name, refusal);
             return null;
@@ -603,19 +603,19 @@ public sealed class MediaBackend : IMediaBackend, IMediaStore, IAsyncDisposable
         }
     }
 
-    /// <summary>Every picture the open project's sequences are made of.</summary>
+    /// <summary>Every picture the open project's sequences are made of. An item whose location is no path is that item's fault, and the rest of
+    /// the show's folder is indexed all the same.</summary>
     private HashSet<string> SequencePictures()
     {
         var pictures = new HashSet<string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
         foreach (var item in _engine?.Store.Project.Media ?? [])
         {
-            if (!item.IsFile || MediaLibrary.ResolvePath(item, ProjectFolder()) is not { Length: > 0 } path || !ImageSequence.IsSequenceLocation(path))
-                continue;
             try
             {
-                pictures.UnionWith(ImageSequence.Resolve(path));
+                if (item.IsFile && MediaLibrary.ResolvePath(item, ProjectFolder()) is { Length: > 0 } path && ImageSequence.IsSequenceLocation(path))
+                    pictures.UnionWith(ImageSequence.Resolve(path));
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
             {
                 _log.LogDebug(ex, "The pictures of {Item} could not be listed for the media index.", item.Name);
             }
@@ -715,7 +715,7 @@ public sealed class MediaBackend : IMediaBackend, IMediaStore, IAsyncDisposable
     {
         try
         {
-            var fi = new FileInfo(path);
+            var fi = ContentHasher.Followed(path);
             return fi.Exists ? new FileStat(fi.Length, fi.LastWriteTimeUtc) : null;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
