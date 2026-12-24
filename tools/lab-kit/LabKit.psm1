@@ -62,6 +62,27 @@ $script:Reasons = @{
     'not-built'         = @{ Text = 'This version of the kit cannot run this line yet.'; Slots = @{} }
     'not-agreed'        = @{ Text = 'You did not say yes to it.'; Slots = @{} }
     'value-not-allowed' = @{ Text = 'It ran, but the value of {column} in {file} is not one the kit may keep. The raw folder has it.'; Slots = @{ column = 'figure'; file = 'file' } }
+
+    # The gate's. None says who armed a show: that can be a person's name.
+    'gate-armed'        = @{ Text = '{app} is armed for a show.'; Slots = @{ app = 'app' } }
+    'gate-live'         = @{ Text = '{app} is live.'; Slots = @{ app = 'app' } }
+    'gate-timer'        = @{ Text = '{app} has a timer that is not idle.'; Slots = @{ app = 'app' } }
+    'gate-output'       = @{ Text = '{app} has its output window open.'; Slots = @{ app = 'app' } }
+    'gate-stuck'        = @{ Text = '{app} says it is stuck, so what it shows may be old.'; Slots = @{ app = 'app' } }
+    'gate-silent'       = @{ Text = '{app} is open and did not answer when the kit asked whether a show runs.'; Slots = @{ app = 'app' } }
+    'gate-code'         = @{ Text = '{app} is open and would not say whether a show runs (code {code}).'; Slots = @{ app = 'app'; code = 'integer' } }
+    'gate-refused'      = @{ Text = '{app} is open and would not say whether a show runs.'; Slots = @{ app = 'app' } }
+    'gate-unread'       = @{ Text = '{app} is open and the kit could not read its answer.'; Slots = @{ app = 'app' } }
+    'gate-missing'      = @{ Text = '{app} is open and its answer does not say whether a show runs (no {field}).'; Slots = @{ app = 'app'; field = 'word' } }
+    'gate-no-door'      = @{ Text = '{app} is open and the kit has no way to ask it whether a show runs.'; Slots = @{ app = 'app' } }
+    'gate-hidden'       = @{ Text = '{app} is open and Windows does not let the kit see how it runs.'; Slots = @{ app = 'app' } }
+    'gate-no-engine'    = @{ Text = '{app} is open here with no player of its own to ask. Its show may run on another computer.'; Slots = @{ app = 'app' } }
+    'kit-open'          = @{ Text = 'A PlayMap or a measuring program from the kit''s own folder is open, and this run of the kit did not start it. Close it first.'; Slots = @{} }
+    'gate-blind'        = @{ Text = 'The kit could not read which programs are open.'; Slots = @{} }
+    'close-first'       = @{ Text = '{app} is open. Close it first.'; Slots = @{ app = 'app' } }
+    'opened-during'     = @{ Text = '{app} was opened while this ran, so the kit stopped it.'; Slots = @{ app = 'app' } }
+    'armed-during'      = @{ Text = 'The kit could no longer be sure that no show runs ({app}), so it stopped this.'; Slots = @{ app = 'app' } }
+    'took-too-long'     = @{ Text = 'It took far longer than it should, so the kit stopped it.'; Slots = @{} }
 }
 
 $script:SummaryText = @{
