@@ -6,6 +6,7 @@ using PlayMap.Core.Media.Optimise;
 using PlayMap.Core.Model;
 using PlayMap.Core.Preflight;
 using PlayMap.Engine.Host;
+using PlayMap.Media;
 
 namespace PlayMap.Engine.Optimise;
 
@@ -14,7 +15,8 @@ namespace PlayMap.Engine.Optimise;
 /// section's (<see cref="Decode.DecodePathCheck.FourKClips"/>, <see cref="Decode.DecodePathCheck.CpuPath"/>): the version this node
 /// plays is not a HAP codec, it is of the 4K class, and its frames come through system memory (a clip the decoder serves zero-copy is
 /// on the GPU already), so the two sections always name the same clips. An image sequence the show plays whose rate nobody has said is
-/// amber in a row of its own (<c>optimise.sequence-rate</c>), with no fix: only a person knows the number.</summary>
+/// amber in a row of its own (<c>optimise.sequence-rate</c>), with no fix, for only a person knows the number: unless Patterns' list
+/// stands by the pictures and gives it, and then the fix is the whole line.</summary>
 public sealed class OptimisePreflight : IPreflightCheck
 {
     public string Section => "optimise";
@@ -45,8 +47,11 @@ public sealed class OptimisePreflight : IPreflightCheck
         var shown = ShowMedia.Of(project);
         foreach (var item in project.Media.Where(m => shown.Contains(m.Id) && SequenceRate.Missing(m)))
         {
+            var beside = MediaLibrary.RateBeside(item.Location) is { } made ? SequenceRate.Word(made) : null;
             rows.Add(new PreflightRow("optimise.sequence-rate:" + item.Id, node, Section, item.Name, Light.Amber, "no rate given",
-                $"{item.Name} is {SequenceRate.Words(item)} — MEDIA RATE {item.Id} <pictures a second> says the rate it was made at", null));
+                $"{item.Name} is {SequenceRate.Words(item)} — " + (beside is null
+                    ? $"MEDIA RATE {item.Id} <pictures a second> says the rate it was made at"
+                    : $"Patterns' list beside its pictures says {beside}"), beside is null ? null : $"MEDIA RATE {item.Id} {beside}"));
         }
         return Task.FromResult<IReadOnlyList<PreflightRow>>(rows);
     }

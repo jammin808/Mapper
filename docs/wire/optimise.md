@@ -80,7 +80,8 @@ that this node decodes on the CPU, with the fix `MEDIA OPTIMISE <media> TO hap-q
 their path are the decode section's (`decode.cpu-4k:<media>`): the version played here is not a HAP codec, it is of the 4K class
 (3840 × 2000 pixels or more: a DCI or cropped UHD frame counts), and its frames come through system memory (a clip the decoder
 serves zero-copy is not one), so both sections name the same clips. An image sequence the show plays that has no rate is amber in a
-row of its own, `optimise.sequence-rate:<media>`, with no fix: only a person knows the number.
+row of its own, `optimise.sequence-rate:<media>`, with no fix, for only a person knows the number, unless Patterns' list stands by
+the pictures: then the fix is the whole line, `MEDIA RATE <media> 50/1`.
 
 ## Not in the catalogue
 

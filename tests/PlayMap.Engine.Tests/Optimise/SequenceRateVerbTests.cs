@@ -167,6 +167,37 @@ public sealed class SequenceRateVerbTests
         Assert.Equal(["optimise.cpu"], (await Rows()).Select(r => r.Id));
     }
 
+    /// <summary>A set Patterns finished beside the show after its pictures were imported: its list knows the number a person would have to,
+    /// and one whose pictures are not all there says nothing.</summary>
+    [Fact]
+    public async Task PatternsListBesideThePicturesIsThePreflightsFix()
+    {
+        var set = Directory.CreateTempSubdirectory("playmap-beside-");
+        try
+        {
+            var pictures = set.CreateSubdirectory("p0001").CreateSubdirectory("32x18").FullName;
+            await File.WriteAllBytesAsync(Path.Combine(pictures, "t_00000.png"), new byte[7]);
+            await File.WriteAllBytesAsync(Path.Combine(pictures, "t_00001.png"), new byte[9]);
+            await File.WriteAllTextAsync(Path.Combine(set.FullName, "patterns-export.json"), """
+                { "kind": "patterns lower thirds", "version": 1, "as": "sequence", "rate": "30000/1001",
+                  "files": { "p0001/32x18/t_00000.png": 7, "p0001/32x18/t_00001.png": 9 } }
+                """);
+            var project = HostRig.WithOutputs(HostRig.Screen("op_1", SourceRef.Media("md_seq"), 32, 18)) with { Media = [Titles() with { Location = pictures }] };
+            await using var rig = new ShowRig(project);
+            async Task<PreflightRow> Row() => (await new OptimisePreflight().RunAsync(new PreflightContext(rig.Engine, PreflightDepth.Quick, false), CancellationToken.None)).Single(r => r.Id == "optimise.sequence-rate:md_seq");
+            var row = await Row();
+            Assert.Equal(("Titles is 120 pictures · rate not given: plays at 25 — Patterns' list beside its pictures says 30000/1001", "MEDIA RATE md_seq 30000/1001"), (row.Note, row.Fix));
+            File.Delete(Path.Combine(pictures, "t_00001.png"));
+            Assert.Null((await Row()).Fix);
+            await rig.Ok(row.Fix!);
+            Assert.Equal("30000/1001", rig.Engine.Store.Project.FindMedia("md_seq")!.Info.FrameRate);
+        }
+        finally
+        {
+            set.Delete(recursive: true);
+        }
+    }
+
     /// <summary>An import that lands writes the facts it found: a rate said before it would be written over, so none is taken until it has
     /// landed, and one said after stays.</summary>
     [Fact]

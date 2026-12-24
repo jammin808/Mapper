@@ -170,9 +170,9 @@ public sealed class MediaBackend : IMediaBackend, IMediaStore, IAsyncDisposable
             return null;
         // Pictures that were refused as a sequence have no hash, and never reach the air; one with a hash was imported whole, by this node
         // or an older one, and is not asked again.
-        if (item.Kind == MediaKind.ImageSequence && !ContentHasher.IsValid(item.ContentHash) && ImageSequence.Read(path) is { Refused: true } read)
+        if (item.Kind == MediaKind.ImageSequence && !ContentHasher.IsValid(item.ContentHash) && !MediaLibrary.MayOpenUnhashed(path, out var refusal))
         {
-            _log.LogWarning("{Item} is not opened: {Words}", item.Name, read.Problem);
+            _log.LogWarning("{Item} is not opened: {Words}", item.Name, refusal);
             return null;
         }
         try

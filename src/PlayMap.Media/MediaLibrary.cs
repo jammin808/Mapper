@@ -49,9 +49,25 @@ public sealed record MediaReadiness(string ItemId, bool Present, bool HashVerifi
 /// hash), so the same sequence in another folder is the same media.</summary>
 public static class MediaLibrary
 {
+    /// <summary>Whether a sequence with no hash may be opened: never one whose pictures are not one sequence, nor one with Patterns' list or
+    /// its unfinished mark beside it, whose import would have hashed it had the set been whole. The list is not read here; the words are the
+    /// check's to say.</summary>
+    public static bool MayOpenUnhashed(string path, out string why)
+    {
+        var read = ImageSequence.Read(path);
+        why = read.Refused ? read.Problem : PatternsSet.Beside(path) ? "it was not imported whole" : "";
+        return why.Length == 0;
+    }
+
+    /// <summary>The rate Patterns' list beside a sequence's pictures gives them; null without a list that is used, or for a set that is not
+    /// whole. Reads the disk.</summary>
+    public static FrameRate? RateBeside(string location) =>
+        ImageSequence.FolderExists(location) && PatternsSet.Read(location) is { Problem.Length: 0 } set ? set.Rate : null;
+
     /// <summary>Probes and hashes a path. A file that cannot be played still imports (its problem says why); a
-    /// path that is not there throws <see cref="FileNotFoundException"/>. A folder or a pattern whose pictures are not one sequence is
-    /// refused: it answers an image sequence with no hash and no facts, and the words why.</summary>
+    /// path that is not there throws <see cref="FileNotFoundException"/>. A folder or a pattern whose pictures are not one sequence, or
+    /// that Patterns' own list beside them says are not all there, is refused: it answers an image sequence with no hash and no facts, and
+    /// the words why. That list gives the pictures' rate; without one the facts hold none.</summary>
     public static async Task<MediaImport> ImportAsync(string path, ContentHasher hasher, IProgress<ImportProgress>? progress = null,
         CancellationToken cancellationToken = default)
     {
@@ -61,15 +77,20 @@ public static class MediaLibrary
         if (!sequence && !File.Exists(full))
             throw new FileNotFoundException("no such file", full);
         var note = "";
+        FrameRate? rate = null;
         if (sequence)
         {
             var read = ImageSequence.Read(full);
-            if (read.Refused)
-                return new MediaImport(full, NameOf(full, true), MediaKind.ImageSequence, MediaInfo.Unknown, "", 0, false, MediaProblem.CannotOpen, read.Problem);
-            note = read.Gap;
+            var set = read.Refused ? default : PatternsSet.Read(full);
+            var refusal = read.Refused ? read.Problem : set.Problem;
+            if (refusal.Length > 0)
+                return new MediaImport(full, NameOf(full, true), MediaKind.ImageSequence, MediaInfo.Unknown, "", 0, false, MediaProblem.CannotOpen, refusal);
+            note = read.Gap.Length > 0 && set.Note.Length > 0 ? read.Gap + "; " + set.Note : read.Gap + set.Note;
+            rate = set.Rate;
         }
         progress?.Report(new ImportProgress("probe", 0));
-        var probe = await MediaProbe.ProbeAsync(full, cancellationToken).ConfigureAwait(false);
+        var probe = await (rate is { } made ? MediaProbe.ProbeSequenceAsync(full, made, cancellationToken) : MediaProbe.ProbeAsync(full, cancellationToken))
+            .ConfigureAwait(false);
         progress?.Report(new ImportProgress("probe", 1));
         var hashProgress = progress is null ? null : new Relay(f => progress.Report(new ImportProgress("hash", f)));
         string hash;
@@ -114,8 +135,9 @@ public static class MediaLibrary
         var read = sequence ? ImageSequence.Read(path) : null;
         // Pictures that are no one sequence were refused at import, which left the item with no hash. One an older project hashed plays on
         // in the order it had, and says what is wrong.
-        if (read is { Refused: true } && !hashed && ImageSequence.FolderExists(path))
-            return new MediaReadiness(item.Id, true, false, false, false, read.Problem);
+        if (read is not null && !hashed && ImageSequence.FolderExists(path)
+            && (read.Refused ? read.Problem : PatternsSet.Read(path).Problem) is { Length: > 0 } refusal)
+            return new MediaReadiness(item.Id, true, false, false, false, refusal);
         var present = sequence ? ImageSequence.Resolve(path).Count > 0 : File.Exists(path);
         if (!present)
             return new MediaReadiness(item.Id, false, false, false, false, "missing: " + path);
