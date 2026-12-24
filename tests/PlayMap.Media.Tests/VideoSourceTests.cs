@@ -289,14 +289,19 @@ public class VideoSourceTests
         source.Prepare(options.InNs, playing: false, 1);
         Assert.True(source.WaitUntilReady(options.InNs, Wait));
         var clock = System.Diagnostics.Stopwatch.StartNew();
+        var last = TimeSpan.Zero;
         var misses = new List<string>();
         var samples = 0;
         long lastPts = -1;
-        // Two seconds of wall-clock playback: three loop points, a request every 5 ms like a fast render loop.
-        while (clock.Elapsed < TimeSpan.FromSeconds(2))
+        // Two seconds of playback: three loop points, a request every 5 ms like a fast render loop, and no wait for the source. The
+        // position follows the wall clock and moves half a frame a request at most: the source is never asked for more than real time
+        // gave it, and a machine that holds this loop up plays longer, not with fewer requests.
+        for (long played = 0; played < Durations.FromSeconds(2);)
         {
-            var continuous = options.InNs + (long)(clock.Elapsed.TotalMilliseconds * 1e6);
-            var wrapped = options.InNs + (continuous - options.InNs) % len;
+            var now = clock.Elapsed;
+            played += Math.Min((long)((now - last).TotalMilliseconds * 1e6), rate.FrameDurationNs / 2);
+            last = now;
+            var wrapped = options.InNs + played % len;
             source.Prepare(wrapped, playing: true, 1);
             using (var lease = source.Acquire(wrapped))
             {
@@ -311,7 +316,7 @@ public class VideoSourceTests
             }
             Thread.Sleep(5);
         }
-        Assert.True(samples > 100);
+        Assert.True(samples >= 100, $"{samples} requests");
         Assert.True(misses.Count == 0, string.Join("; ", misses));
         Assert.True(lastPts > len * 2, "the times did not continue across the loop points");
     }
