@@ -82,6 +82,17 @@ $script:Reasons = @{
     'close-first'       = @{ Text = '{app} is open. Close it first.'; Slots = @{ app = 'app' } }
     'opened-during'     = @{ Text = '{app} was opened while this ran, so the kit stopped it.'; Slots = @{ app = 'app' } }
     'armed-during'      = @{ Text = 'The kit could no longer be sure that no show runs ({app}), so it stopped this.'; Slots = @{ app = 'app' } }
+
+    # The plan's: what a line needs and this machine or this moment does not have. What was not read is never said as absent.
+    'no-program'        = @{ Text = 'This folder does not hold all it needs ({program} is missing).'; Slots = @{ program = 'word' } }
+    'no-gpu'            = @{ Text = 'This computer has no graphics card the kit can measure.'; Slots = @{} }
+    'gpu-not-read'      = @{ Text = 'The kit could not read which graphics card this computer has.'; Slots = @{} }
+    'no-rtx'            = @{ Text = 'It needs an NVIDIA RTX graphics card.'; Slots = @{} }
+    'on-battery'        = @{ Text = 'This computer runs on its battery. Plug it in first.'; Slots = @{} }
+    'power-not-read'    = @{ Text = 'The kit could not read whether this computer is plugged in.'; Slots = @{} }
+    'playmap-not-open'  = @{ Text = 'It watches your own project. Open it in PlayMap first, not armed.'; Slots = @{} }
+
+    # A line's that started.
     'took-too-long'     = @{ Text = 'It took far longer than it should, so the kit stopped it.'; Slots = @{} }
 }
 
@@ -429,7 +440,7 @@ function New-LabSummary($Manifest, $Hardware) {
     & $add ''
     & $add "## $($t.Machine)"
     & $add ''
-    & $add ('- Windows: ' + (Format-LabReading $Hardware['windows'] { param($r) "$($r['edition']) $($r['release']), build $($r['build'])" }))
+    & $add ('- Windows: ' + (Format-LabReading $Hardware['windows'] { param($r) "$($r['edition'])$(if ($r['home']) { ' (Home)' }) $($r['release']), build $($r['build'])" }))
     & $add ('- Machine: ' + (Format-LabReading $Hardware['chassis'] { param($r) $r['value'] }))
     & $add ('- Processor: ' + (Format-LabReading $Hardware['cpu'] { param($r) "$($r['name']), $($r['threads']) logical processors" }))
     & $add ('- Memory: ' + (Format-LabReading $Hardware['memory'] { param($r) "$(Format-LabCell $r['gigabytes']) GB" }))

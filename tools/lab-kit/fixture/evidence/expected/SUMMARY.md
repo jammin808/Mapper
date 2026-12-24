@@ -10,7 +10,7 @@ Kit 0.2.0.521, 2026-12-24 10:00:00Z to 2026-12-24 10:09:30Z.
 
 ## The machine
 
-- Windows: Core 25H2, build 26200.7462
+- Windows: Core (Home) 25H2, build 26200.7462
 - Machine: laptop
 - Processor: Intel(R) Core(TM) i7-13700H CPU @ 2.40GHz, 20 logical processors
 - Memory: 31.7 GB

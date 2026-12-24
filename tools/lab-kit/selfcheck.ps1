@@ -11,6 +11,7 @@ $here = $PSScriptRoot
 $checkout = [System.IO.Path]::GetFullPath([System.IO.Path]::Combine($here, '..', '..'))
 Import-Module (Join-Path $here 'LabKit.psm1') -Force
 Import-Module (Join-Path $here 'LabKit.Gate.psm1') -Force
+Import-Module (Join-Path $here 'LabKit.Hardware.psm1') -Force
 $table = Read-LabLines (Join-Path $here 'lines.psd1')
 
 if ($Folder) {
@@ -561,6 +562,194 @@ OnWindows 'Windows'' own list of programs: a PlayMap outside the kit''s folder i
     $listener.Start()
     try { Assert (@((Get-LabDoors (Read-LabDoors) $PID).Here) -contains $listener.LocalEndpoint.Port) 'a listening port was not read' }
     finally { $listener.Stop() }
+}
+
+# ---------------------------------------------------------------------------------------------------- the hardware list and the command
+
+$machines = @(Get-ChildItem -LiteralPath ([System.IO.Path]::Combine($here, 'fixture', 'hardware')) -Filter '*.psd1' | Sort-Object Name)
+function Read-Machine([string] $Name) { return Import-PowerShellDataFile -LiteralPath ([System.IO.Path]::Combine($here, 'fixture', 'hardware', "$Name.psd1")) }
+# A line of the table as it is once the kit has its code: the plan is held to its needs, not to what this version can run.
+function Get-AsBuilt([string] $Id) { $l = @($table | Where-Object { $_.Id -eq $Id })[0].Clone(); $l.Built = $true; return $l }
+$allParts = @{ playmap = 'x'; probe = 'x'; clips = 'x'; bench = 'x'; presentmon = 'x' }
+$clear = @{ Verdict = 'clear'; Reasons = @(); Apps = @(); Engines = @() }
+
+Check 'each made-up machine is read for what it is: its graphics cards, its power, its edition, and what K1 and L4 say of it' {
+    Assert-Same (($machines | ForEach-Object { $_.BaseName }) -join ' ') 'basic-render home no-gpu not-read on-battery one-display two-gpus' 'the machines'
+    foreach ($m in $machines) {
+        $machine = Read-Machine $m.BaseName
+        $h = ConvertTo-LabHardware $machine.Hardware
+        $gpus = if ($h['adapters']['read']) { @($h['adapters']['items'] | Where-Object { $_['kind'] -eq 'gpu' } | ForEach-Object { $_['name'] }) -join '; ' } else { 'not read' }
+        Assert-Same $gpus $machine.Says.Gpus "$($m.BaseName): the graphics cards"
+        Assert-Same $(if ($h['power']['read']) { $h['power']['source'] } else { 'not read' }) $machine.Says.Power "$($m.BaseName): the power"
+        Assert-Same $h['chassis']['value'] $machine.Says.Chassis "$($m.BaseName): the machine"
+        Assert-Same $h['windows']['home'] $machine.Says.Home "$($m.BaseName): Windows Home"
+        foreach ($id in 'K1', 'L4') {
+            $should = if ($machine.Says.$id) { New-LabReason $machine.Says.$id } else { '' }
+            Assert-Same (Test-LabNeeds (Get-AsBuilt $id) $h $clear $allParts) $should "$($m.BaseName): $id"
+        }
+    }
+}
+
+Check 'every other reading of a machine is written as it means' {
+    $h = ConvertTo-LabHardware (Read-Machine 'two-gpus').Hardware
+    Assert-Same "$($h['cpu']['name']), $($h['cpu']['threads'])" '13th Gen Intel(R) Core(TM) i7-13700H, 20' 'the processor'
+    Assert-Same (Format-LabCell $h['memory']['gigabytes']) '31.7' 'the memory'
+    Assert-Same $h['windows']['build'] '26200.7462' 'the build'
+    Assert-Same "$($h['hags']['value']) $($h['smart_app_control']['value']) $($h['power_plan']['value'])" 'on off balanced' 'the settings'
+    Assert-Same (@($h['pending_restart']['items']) -join ' ') 'Windows Update' 'the restart'
+    Assert-Same (@($h['displays']['items'] | ForEach-Object { "$($_['name']) $($_['x']) $($_['y']) $($_['width']) $($_['height']) $(Format-LabCell $_['hz']) $($_['connector']) $($_['primary']) $($_['mirrored'])" }) -join '; ') 'DISPLAY1 0 0 2560 1600 165.003 embedded True False; DISPLAY2 2560 -200 3840 2160 59.94 HDMI False False' 'the displays'
+    $other = ConvertTo-LabHardware (Read-Machine 'one-display').Hardware
+    Assert-Same "$($other['hags']['value']) $($other['smart_app_control']['value']) $($other['power_plan']['value']) $($other['power']['battery'])" 'off not set other False' 'the other settings'
+}
+
+Check 'a reading that failed is not read on every machine, and never none' {
+    $h = ConvertTo-LabHardware (Read-Machine 'not-read').Hardware
+    foreach ($name in 'adapters', 'displays', 'power', 'hags') { Assert (-not $h[$name]['read']) "$name was taken as read" }
+    $none = ConvertTo-LabHardware (Read-Machine 'no-gpu').Hardware
+    Assert ($none['adapters']['read'] -and @($none['adapters']['items']).Count -eq 0) 'a machine with no card was not read as one'
+    $nothing = ConvertTo-LabHardware @{}
+    foreach ($name in @($nothing.Keys)) { Assert (-not $nothing[$name]['read']) "$name was read out of nothing" }
+    $at = New-Place
+    $nothing['programs'] = @()
+    Assert-Same (@(Save-LabEvidence $at $table $made.Run $nothing @(Get-MadeResults) $made.Own) -join '; ') '' 'a folder with nothing read'
+    $page = Read-Text (Join-Path $at 'SUMMARY.md')
+    Assert-Same ([regex]::Matches($page, '(?m)^- .*: not read').Count) 10 'the readings said as not read'
+}
+
+Check 'a name a person could have given an adapter, and a card''s own number, are not kept' {
+    foreach ($m in $machines) {
+        $h = ConvertTo-LabHardware (Read-Machine $m.BaseName).Hardware
+        $h['programs'] = @()
+        Assert (-not ((ConvertTo-LabJson $h) -match '(?i)canary|SUBSYS')) "$($m.BaseName): the list keeps one"
+    }
+}
+
+Check 'the plan says what a line lacks: its programs, mains power, an RTX card, no show program open, a project to watch' {
+    $h = ConvertTo-LabHardware (Read-Machine 'two-gpus').Hardware
+    $open = @{ Verdict = 'open'; Reasons = @(); Apps = @('Stagewatch'); Engines = @() }
+    $playmap = @{ Verdict = 'open'; Reasons = @(); Apps = @('PlayMap'); Engines = @(@{ Id = 1 }) }
+    Assert-Same (Test-LabNeeds (Get-AsBuilt 'K1') $h $clear @{ playmap = 'x'; probe = 'x'; clips = $null }) 'This folder does not hold all it needs (clips is missing).' 'K1 with no clips'
+    Assert-Same (Test-LabNeeds (Get-AsBuilt 'K1') $h $open $allParts) 'Stagewatch is open. Close it first.' 'K1 beside Stagewatch'
+    Assert-Same (Test-LabNeeds (Get-AsBuilt 'K5') $h $clear $allParts) 'It watches your own project. Open it in PlayMap first, not armed.' 'K5 with nothing open'
+    Assert-Same (Test-LabNeeds (Get-AsBuilt 'K5') $h $playmap $allParts) '' 'K5 with PlayMap open'
+    Assert-Same (Test-LabNeeds (@($table | Where-Object { $_.Id -eq 'L9' })[0]) $h $clear $allParts) 'It breaks the graphics driver on purpose. It is never run on a show laptop.' 'L9'
+    foreach ($p in @(Get-LabPlan $table $h $clear $allParts)) { if (-not $p.Line.Built) { Assert $p.Reason "$($p.Line.Id) would run with no code" } }
+}
+
+# The one command as a person starts it, with made-up readings: its words, its exit and its folder.
+function Invoke-Command-Line([string[]] $Arguments) {
+    $log = Join-Path $temp ('kit-' + [Guid]::NewGuid().ToString('N'))
+    $all = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $here 'lab-kit.ps1')) + $Arguments
+    $p = Start-Process -FilePath $ownShell -ArgumentList @($all | ForEach-Object { Format-LabArgument $_ }) -PassThru -Wait -RedirectStandardOutput "$log.out" -RedirectStandardError "$log.err"
+    return @{ Code = $p.ExitCode; Said = (Read-Text "$log.out"); Fault = (Read-Text "$log.err") }
+}
+function Write-Seams([string] $Machine, [string] $Programs) {
+    $text = Read-Text ([System.IO.Path]::Combine($here, 'fixture', 'hardware', "$Machine.psd1"))
+    $at = Join-Path $temp ('seams-' + [Guid]::NewGuid().ToString('N') + '.psd1')
+    [System.IO.File]::WriteAllText($at, ($text -replace '(?s)    Says     = @\{.*', "    AnswerMs = 600`n    Programs = @($Programs)`n}`n"))
+    return $at
+}
+function Write-Answers([string] $Text) {
+    $at = Join-Path $temp ('answers-' + [Guid]::NewGuid().ToString('N') + '.psd1')
+    [System.IO.File]::WriteAllText($at, "@{ $Text }")
+    return $at
+}
+
+Check 'only a typed no goes on: yes, silence or nobody there stops before a program is asked, and nothing is written' {
+    $wire = New-Wire $disarmed
+    $seams = Write-Seams 'home' "@{ Name = 'PlayMap'; Id = 7; ParentId = 1; Path = '/x/PlayMap.exe'; CommandLine = '/x/PlayMap.exe engine'; Ports = @($($wire['Port'])) }"
+    foreach ($case in @((Write-Answers "show = 'yes'"), (Write-Answers ''), '')) {
+        $place = New-Place
+        $ran = Invoke-Command-Line (@('-Seams', $seams, '-Out', $place) + $(if ($case) { @('-Answers', $case) } else { @() }))
+        Assert-Same $ran.Code 2 "the exit ($($ran.Said) $($ran.Fault))"
+        Assert (-not (Test-Path -LiteralPath $place)) 'something was written'
+        Assert (-not $ran.Said.Contains('This computer')) 'the computer was read'
+    }
+    Assert-Same $wire['Asked'].Count 0 'the questions PlayMap was asked'
+}
+
+Check 'a second start while the kit runs stops with a plain sentence and writes nothing, and the end of the first, however it ends, lets the next one run' {
+    # The first asks a PlayMap that never answers, so it is still there when the second starts.
+    $mute = New-Fake @{ Wire = $true; Mute = $true }
+    $slow = Write-Seams 'home' "@{ Name = 'PlayMap'; Id = 7; ParentId = 1; Path = '/x/PlayMap.exe'; CommandLine = '/x/PlayMap.exe engine'; Ports = @($($mute['Port'])) }"
+    [System.IO.File]::WriteAllText($slow, (Read-Text $slow).Replace('AnswerMs = 600', 'AnswerMs = 60000'))
+    $no = Write-Answers "show = 'no'"
+    $log = Join-Path $temp 'first-kit'
+    $all = '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $here 'lab-kit.ps1'), '-List', '-Seams', $slow, '-Answers', $no
+    $first = Start-Process -FilePath $ownShell -ArgumentList @($all | ForEach-Object { Format-LabArgument $_ }) -PassThru -RedirectStandardOutput "$log.out" -RedirectStandardError "$log.err"
+    try {
+        for ($i = 0; $i -lt 600 -and $mute['Asked'].Count -eq 0; $i++) { Start-Sleep -Milliseconds 50 }
+        Assert ($mute['Asked'].Count -gt 0 -and -not $first.HasExited) 'the first run did not get to its question'
+        $place = New-Place
+        $ran = Invoke-Command-Line @('-Seams', (Write-Seams 'no-gpu' ''), '-Out', $place, '-Answers', $no)
+        Assert-Same $ran.Code 2 "the exit of the second ($($ran.Said) $($ran.Fault))"
+        Assert ($ran.Said.Contains('The lab kit is already running on this computer.')) 'it does not say why'
+        Assert (-not (Test-Path -LiteralPath $place)) 'something was written'
+    }
+    finally { if (-not $first.HasExited) { $first.Kill() }; [void] $first.WaitForExit(10000) }
+    $ran = Invoke-Command-Line @('-List', '-Seams', (Write-Seams 'no-gpu' ''), '-Answers', $no)
+    Assert-Same $ran.Code 0 "the exit of the one after ($($ran.Said) $($ran.Fault))"
+}
+
+Check 'a word the kit does not know, or an answers file that is not there, is said for what it is and starts nothing' {
+    foreach ($case in @(@('list'), 'The kit does not know ''list''.'), @(@('-Outt', 'x'), 'The kit does not know ''-Outt x''.'), @(@('-List', 'more', 'words'), 'The kit does not know ''more words''.'),
+        @(@('-Answers', (Join-Path $temp 'nofile.psd1')), 'The answers file could not be read:')) {
+        $ran = Invoke-Command-Line $case[0]
+        Assert-Same $ran.Code 2 "the exit of '$($case[0] -join ' ')' ($($ran.Said) $($ran.Fault))"
+        Assert ($ran.Said.Contains($case[1])) "it says: $($ran.Said)"
+        Assert (-not $ran.Said.Contains('PlayMap lab kit')) 'it went on'
+    }
+}
+
+Check 'a show that runs stops the kit before the hardware list, with the program and the fact and no name' {
+    $wire = New-Wire $armed
+    $seams = Write-Seams 'home' "@{ Name = 'PlayMap'; Id = 7; ParentId = 1; Path = '/x/PlayMap.exe'; CommandLine = '/x/PlayMap.exe engine'; Ports = @($($wire['Port'])) }"
+    $place = New-Place
+    $ran = Invoke-Command-Line @('-Seams', $seams, '-Out', $place, '-Answers', (Write-Answers "show = 'no'"))
+    Assert-Same $ran.Code 2 "the exit ($($ran.Said) $($ran.Fault))"
+    Assert ($ran.Said.Contains('PlayMap is armed for a show.')) 'the reason is not said'
+    Assert (-not $ran.Said.Contains('This computer')) 'the computer was read'
+    Assert (-not $ran.Said.Contains('canaryperson')) 'a name is said'
+    Assert (-not (Test-Path -LiteralPath $place)) 'something was written'
+}
+
+Check '-List says what this computer is and what would run, and writes nothing' {
+    $place = New-Place
+    $ran = Invoke-Command-Line @('-List', '-Seams', (Write-Seams 'not-read' ''), '-Out', $place, '-Answers', (Write-Answers "show = 'no'"))
+    Assert-Same $ran.Code 0 "the exit ($($ran.Said) $($ran.Fault))"
+    foreach ($words in 'Graphics:   not read', 'Displays:   not read', 'Power:      not read', 'NOT RUN. It breaks the graphics driver on purpose.') { Assert ($ran.Said.Contains($words)) "it does not say '$words'" }
+    foreach ($l in $table) { Assert ($ran.Said -match "(?m)^  $($l.Id) +(NOT RUN\.|will run)") "$($l.Id) is not in the list" }
+    Assert (-not (Test-Path -LiteralPath $place)) 'something was written'
+}
+
+Check 'a run where nothing can be measured still writes a folder that holds, with the computer in it and every line''s reason' {
+    $place = New-Place
+    $ran = Invoke-Command-Line @('-Seams', (Write-Seams 'no-gpu' ''), '-Out', $place, '-Answers', (Write-Answers "show = 'no'"))
+    Assert-Same $ran.Code 0 "the exit ($($ran.Said) $($ran.Fault))"
+    $folders = @(Get-ChildItem -LiteralPath $place)
+    Assert-Same $folders.Count 1 'the folders written'
+    Assert-Same (@(Test-LabEvidence $folders[0].FullName $table (Get-LabOwnNames)) -join '; ') '' 'its check'
+    $manifest = Read-Manifest $folders[0].FullName
+    Assert-Same "$($manifest.practice) $($manifest.answered_by)" 'True a file' 'how it was made'
+    foreach ($l in $manifest.lines) { Assert ($l.result -ceq 'NOT RUN' -and $l.reason) "$($l.id) is $($l.result)" }
+}
+
+OnWindows 'this Windows computer''s own readings: each one asked for is read as its type, or is said as not read' {
+    $h = ConvertTo-LabHardware (Read-LabHardware)
+    foreach ($name in @($h.Keys)) { Write-Host "       ${name}: $(if ($h[$name]['read']) { ConvertTo-LabJson $h[$name] } else { 'not read' })".Replace("`n", '') }
+    foreach ($name in 'windows', 'chassis', 'cpu', 'memory', 'power_plan', 'hags', 'smart_app_control', 'pending_restart', 'adapters') { Assert $h[$name]['read'] "$name was not read" }
+}
+
+OnWindows 'lab-kit.cmd starts the kit, hands on what it was given and gives its exit back' {
+    $answers = Write-Answers "show = 'no'"
+    $said = & cmd.exe /d /c (Join-Path $here 'lab-kit.cmd') -List -Answers $answers
+    Assert-Same $LASTEXITCODE 0 "the exit ($($said -join ' '))"
+    Assert ("$said".Contains('PlayMap lab kit')) 'it did not start'
+    $said = & cmd.exe /d /c (Join-Path $here 'lab-kit.cmd') -Answers (Write-Answers "show = 'yes'")
+    Assert-Same $LASTEXITCODE 2 "the exit of a stop ($($said -join ' '))"
+    $said = & cmd.exe /d /c (Join-Path $here 'lab-kit.cmd') list
+    Assert-Same $LASTEXITCODE 2 "the exit of a word it does not know ($($said -join ' '))"
+    Assert (-not "$said".Contains('The kit did not start.')) 'a word it does not know is laid on Windows'
 }
 
 }

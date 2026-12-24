@@ -1,6 +1,7 @@
 // What the lab kit asks Windows for that PowerShell cannot. Compiled by Add-Type at each start: C# 5 and nothing newer, for Windows
 // PowerShell 5.1's compiler.
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
@@ -127,6 +128,181 @@ namespace LabKit
             if (_handle != IntPtr.Zero)
                 CloseHandle(_handle);
             _handle = IntPtr.Zero;
+        }
+    }
+    /// <summary>One display Windows shows a picture on: its number, its rectangle on the desktop in real pixels, its rate and its plug. Nothing
+    /// that says which screen it is (a name, an EDID, a path) is read.</summary>
+    public sealed class Shown
+    {
+        public string Name;
+        public int X;
+        public int Y;
+        public int Width;
+        public int Height;
+        public double Hz;
+        public uint Plug;
+        public bool Mirrored;
+    }
+
+    /// <summary>The displays, the power source and the power plan, as Windows says them now.</summary>
+    public static class Machine
+    {
+        [StructLayout(LayoutKind.Sequential)]
+        private struct Luid
+        {
+            public uint Low;
+            public int High;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct Route
+        {
+            public Luid SourceAdapter;
+            public uint SourceId;
+            public uint SourceMode;
+            public uint SourceStatus;
+            public Luid TargetAdapter;
+            public uint TargetId;
+            public uint TargetMode;
+            public uint Plug;
+            public uint Rotation;
+            public uint Scaling;
+            public uint RateTop;
+            public uint RateBottom;
+            public uint ScanLines;
+            public int TargetThere;
+            public uint TargetStatus;
+            public uint Flags;
+        }
+
+        [StructLayout(LayoutKind.Explicit, Size = 64)]
+        private struct Mode
+        {
+            [FieldOffset(0)] public uint Kind;
+            [FieldOffset(16)] public uint Width;
+            [FieldOffset(20)] public uint Height;
+            [FieldOffset(28)] public int X;
+            [FieldOffset(32)] public int Y;
+        }
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        private struct SourceName
+        {
+            public uint Kind;
+            public uint Size;
+            public Luid Adapter;
+            public uint Id;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string Name;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct PowerStatus
+        {
+            public byte Line;
+            public byte Battery;
+            public byte Percent;
+            public byte Flag;
+            public uint Seconds;
+            public uint FullSeconds;
+        }
+
+        private const uint OnlyActive = 2;
+        private const uint SourceKind = 1;
+        private const int BufferTooSmall = 122;
+
+        [DllImport("user32.dll")]
+        private static extern int GetDisplayConfigBufferSizes(uint flags, out uint routes, out uint modes);
+
+        [DllImport("user32.dll")]
+        private static extern int QueryDisplayConfig(uint flags, ref uint routeCount, [Out] Route[] routes, ref uint modeCount, [Out] Mode[] modes, IntPtr topology);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern int DisplayConfigGetDeviceInfo(ref SourceName name);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool GetSystemPowerStatus(out PowerStatus status);
+
+        [DllImport("powrprof.dll")]
+        private static extern uint PowerGetActiveScheme(IntPtr root, out IntPtr scheme);
+
+        [DllImport("kernel32.dll")]
+        private static extern IntPtr LocalFree(IntPtr memory);
+
+        /// <summary>The displays in use. Two screens fed one picture are one source with two routes: each is marked mirrored.</summary>
+        public static Shown[] Displays()
+        {
+            Route[] routes = null;
+            Mode[] modes = null;
+            uint routeCount = 0;
+            uint modeCount = 0;
+            int error = BufferTooSmall;
+            // A display that comes or goes between the two calls asks for another size: a few tries, never more.
+            for (int i = 0; i < 5 && error == BufferTooSmall; i++)
+            {
+                error = GetDisplayConfigBufferSizes(OnlyActive, out routeCount, out modeCount);
+                if (error != 0)
+                    break;
+                routes = new Route[routeCount];
+                modes = new Mode[modeCount];
+                error = QueryDisplayConfig(OnlyActive, ref routeCount, routes, ref modeCount, modes, IntPtr.Zero);
+            }
+            if (error != 0)
+                throw new Win32Exception(error);
+            List<Shown> shown = new List<Shown>();
+            for (int i = 0; i < routeCount; i++)
+            {
+                Route route = routes[i];
+                if (route.SourceMode >= modeCount || modes[route.SourceMode].Kind != SourceKind)
+                    throw new InvalidOperationException("a display has no rectangle");
+                SourceName name = new SourceName();
+                name.Kind = SourceKind;
+                name.Size = (uint)Marshal.SizeOf(typeof(SourceName));
+                name.Adapter = route.SourceAdapter;
+                name.Id = route.SourceId;
+                error = DisplayConfigGetDeviceInfo(ref name);
+                if (error != 0)
+                    throw new Win32Exception(error);
+                Mode mode = modes[route.SourceMode];
+                Shown one = new Shown();
+                one.Name = name.Name.Replace("\\\\.\\", "");
+                one.X = mode.X;
+                one.Y = mode.Y;
+                one.Width = (int)mode.Width;
+                one.Height = (int)mode.Height;
+                one.Hz = route.RateBottom == 0 ? 0 : (double)route.RateTop / route.RateBottom;
+                one.Plug = route.Plug;
+                for (int k = 0; k < routeCount; k++)
+                    one.Mirrored |= k != i && routes[k].SourceId == route.SourceId
+                        && routes[k].SourceAdapter.Low == route.SourceAdapter.Low && routes[k].SourceAdapter.High == route.SourceAdapter.High;
+                shown.Add(one);
+            }
+            return shown.ToArray();
+        }
+
+        /// <summary>Windows' own numbers for the power: the line (0 battery, 1 mains, 255 unknown), then the battery's flags (128 none).</summary>
+        public static int[] Power()
+        {
+            PowerStatus status;
+            if (!GetSystemPowerStatus(out status))
+                throw new Win32Exception(Marshal.GetLastWin32Error());
+            return new int[] { status.Line, status.Battery };
+        }
+
+        /// <summary>The active power plan's id. Its name is not read: a person can have typed it.</summary>
+        public static string Plan()
+        {
+            IntPtr scheme;
+            uint error = PowerGetActiveScheme(IntPtr.Zero, out scheme);
+            if (error != 0)
+                throw new Win32Exception((int)error);
+            try
+            {
+                return ((Guid)Marshal.PtrToStructure(scheme, typeof(Guid))).ToString();
+            }
+            finally
+            {
+                LocalFree(scheme);
+            }
         }
     }
 }
