@@ -101,7 +101,7 @@ public sealed class FrameWalkTests
     /// frame the output never sent.</summary>
     [Theory]
     [InlineData("cover.png", "cover.png has no number at its end")]
-    [InlineData("shot_9.png", "shot_9.png and shot_000009.png have one number")]
+    [InlineData("shot_9.png", "shot_000009.png and shot_9.png have one number")]
     [InlineData("take2_000003.png", "take2_000003.png comes after shot_000029.png by its name and not by its number")]
     public void AStillWhoseNameIsNoneOfTheCountIsRefusedByName(string odd, string why)
     {

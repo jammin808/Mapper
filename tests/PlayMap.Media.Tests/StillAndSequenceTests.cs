@@ -166,6 +166,39 @@ public sealed class StillAndSequenceTests
         }
     }
 
+    /// <summary>A disk lists a folder in an order of its own: two machines with one folder must still play, hash and probe one sequence.</summary>
+    [Theory]
+    [InlineData("")]
+    [InlineData("shot_%d.png")]
+    public void FramesWithOneNumberAreInTheirNamesOrderWhateverTheDisks(string pattern)
+    {
+        // More than the 16 a sort leaves in the order it was given: a disk that lists by name would hide the fault from fewer.
+        string[] names = [.. Enumerable.Range(0, 20).Select(zeros => $"shot_{new string('0', 19 - zeros)}7.png"), "shot_8.png"];
+        foreach (var backwards in new[] { false, true })
+        {
+            TestMedia.Ensure();
+            var folder = Path.Combine(TestMedia.Dir, $"ties{pattern.Length}{backwards}");
+            Directory.CreateDirectory(folder);
+            foreach (var name in backwards ? names.Reverse() : names)
+                File.WriteAllBytes(Path.Combine(folder, name), []);
+            Assert.Equal(names, ImageSequence.Resolve(pattern.Length > 0 ? Path.Combine(folder, pattern) : folder).Select(f => Path.GetFileName(f)));
+        }
+    }
+
+    [Theory]
+    [InlineData("a_01b.png", "a_1b.png")]
+    [InlineData("a_1.png", "a_01_2.png")]
+    [InlineData("a_01_1.png", "a_1_2.png")]
+    [InlineData("a_1_1.png", "a_01_2.png")]
+    [InlineData("shot_9.png", "shot_00010.png")]
+    public void OnlyANameAndItselfAreEqualInTheSequencesOrder(string first, string second)
+    {
+        var order = ImageSequence.NaturalComparer.Instance;
+        Assert.True(order.Compare(first, second) < 0);
+        Assert.True(order.Compare(second, first) > 0);
+        Assert.Equal(0, order.Compare(first, string.Concat(first)));
+    }
+
     [Fact]
     public async Task ASequenceAtAnotherRateKeepsItsFramesOnThatGrid()
     {
