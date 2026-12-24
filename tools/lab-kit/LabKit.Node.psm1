@@ -364,11 +364,7 @@ function Invoke-LabNodeLine([string] $Id, $Run) {
     }
     catch {
         Write-LabRawFault $Run.Raw $_
-        $code = 0
-        for ($e = $_.Exception; $null -ne $e; $e = $e.InnerException) { if ($e -is [System.ComponentModel.Win32Exception]) { $code = $e.NativeErrorCode } }
-        # Windows' own words for a program it will not start: an application control policy (4551), a rule set for the computer (1260), a
-        # file its virus check refuses (225), and a start a person declined (1223).
-        if (-not $why) { $why = if (4551, 1260, 225, 1223 -contains $code) { New-LabReason 'blocked' } else { New-LabReason 'own-fault' } }
+        if (-not $why) { $why = Get-LabFaultReason $_ }
     }
     finally {
         Invoke-LabStep $Run.Raw { Stop-LabDesk }

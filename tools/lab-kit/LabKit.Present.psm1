@@ -421,13 +421,6 @@ function Start-LabCapture([string] $Exe, [string[]] $Arguments, [string] $Sha256
     finally { $held.Dispose() }
 }
 
-# Windows' own number for a fault, or 0: what a program that would not start is told apart by.
-function Get-LabWindowsCode($Fault) {
-    $code = 0
-    for ($e = $Fault.Exception; $null -ne $e; $e = $e.InnerException) { if ($e -is [System.ComponentModel.Win32Exception]) { $code = $e.NativeErrorCode } }
-    return $code
-}
-
 # Waits until PresentMon has ended and its file can be read, <LimitMs> at most: Windows may not say of a program that is administrator whether
 # it has ended, and the file is its alone until then. <Look> is asked every 2 seconds and stops the wait with its reason.
 function Wait-LabCapture($Process, [string] $File, [int] $LimitMs, [scriptblock] $Look) {
@@ -548,7 +541,7 @@ function Invoke-LabPresentLines([string[]] $Ids, $Run) {
     }
     catch {
         Write-LabRawFault $Run.Raw $_
-        $fault = New-LabReason $(if (4551, 1260, 225, 1223 -contains (Get-LabWindowsCode $_)) { 'blocked' } else { 'own-fault' })
+        $fault = Get-LabFaultReason $_
         foreach ($id in $Ids) { if (-not $done.ContainsKey($id) -and -not $why[$id]) { $why[$id] = $fault }; if (-not $done.ContainsKey($id) -and -not $rows.ContainsKey($id)) { $rows[$id] = @{ Started = [DateTime]::UtcNow; Argv = @(); Id = 0 } } }
     }
     finally {

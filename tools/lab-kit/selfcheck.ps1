@@ -534,6 +534,21 @@ Check 'what else a line needs is asked at every look, and stops it with that rea
     Assert $slow.HasExited 'its program still runs'
 }
 
+Check 'the kit''s own programs are started so that Windows'' number for a refusal is kept and no path is read as a pattern' {
+    foreach ($f in @(Get-LabScripts | Where-Object { $_ -match '\.psm?1$' })) {
+        $tree = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $here $f), [ref] $null, [ref] $null)
+        foreach ($c in $tree.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] }, $true)) {
+            Assert ($c.GetCommandName() -ne 'Start-Process') "$f line $($c.Extent.StartLineNumber): Start-Process keeps neither"
+            Assert ($c.GetCommandName() -ne 'Add-Type' -or $c.Extent.Text -match '-LiteralPath') "$f line $($c.Extent.StartLineNumber): Add-Type without -LiteralPath reads its path as a pattern"
+        }
+    }
+    $text = Join-Path $temp 'no-program.exe'
+    [System.IO.File]::WriteAllText($text, 'no program')
+    $code = 0
+    try { [void] (Start-LabProgram $text @() $temp 'no-program') } catch { $code = Get-LabWindowsCode $_ }
+    Assert ($code -ne 0) 'a program that cannot start says no number'
+}
+
 Check 'the gate looks again every 2 seconds' {
     $p = @((Get-Command Wait-LabProgram).ScriptBlock.Ast.Parameters | Where-Object { $_.Name.VariablePath.UserPath -eq 'EveryMs' })
     Assert-Same $p[0].DefaultValue.Extent.Text '2000' 'the time between two looks'
@@ -650,9 +665,9 @@ Check 'the plan says what a line lacks: its programs, mains power, an RTX card, 
 }
 
 # The one command as a person starts it, with made-up readings: its words, its exit and its folder.
-function Invoke-Command-Line([string[]] $Arguments) {
+function Invoke-Command-Line([string[]] $Arguments, [string] $Kit = $here) {
     $log = Join-Path $temp ('kit-' + [Guid]::NewGuid().ToString('N'))
-    $all = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $here 'lab-kit.ps1')) + $Arguments
+    $all = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $Kit 'lab-kit.ps1')) + $Arguments
     $p = Start-Process -FilePath $ownShell -ArgumentList @($all | ForEach-Object { Format-LabArgument $_ }) -PassThru -Wait -RedirectStandardOutput "$log.out" -RedirectStandardError "$log.err"
     return @{ Code = $p.ExitCode; Said = (Read-Text "$log.out"); Fault = (Read-Text "$log.err") }
 }
@@ -966,12 +981,23 @@ Check 'what a program wrote is whole in its file once the kit has waited for it'
     }
 }
 
-Check 'the command runs K1 and K2 to a folder that holds, with K1''s answer, its command and what each program would have left deleted' {
+# A copy of the kit's scripts in a folder with a space, square brackets and a letter that is not ASCII in its name.
+function New-OddKit {
+    $at = Join-Path (New-Place) "kit copy [1] $([char] 0xFC)"
+    [void] [System.IO.Directory]::CreateDirectory($at)
+    foreach ($n in Get-LabScripts) { [System.IO.File]::Copy((Join-Path $here $n), (Join-Path $at $n)) }
+    return $at
+}
+
+Check 'the command runs K1 and K2 to a folder that holds, with K1''s answer, its command and what each program would have left deleted, whatever its own folder is called' {
+    $odd = New-OddKit
+    $process = Start-Process -FilePath $ownShell -ArgumentList '-NoProfile', '-NonInteractive', '-Command', (Format-LabArgument "Import-Module ([Management.Automation.WildcardPattern]::Escape('$odd/LabKit.Gate.psm1')); Import-LabNative; if ('LabKit.Job' -as [type]) { exit 7 }") -PassThru -Wait
+    Assert-Same $process.ExitCode 7 'the helper compiled from that folder'
     $probe = New-Probe $legsFixture
     $seams = Write-Seams 'two-gpus' ''
     [System.IO.File]::WriteAllText($seams, (Read-Text $seams).Replace('    AnswerMs = 600', "    AnswerMs = 600`n    Parts = @{ playmap = '$($probe.Path)'; probe = '$($probe.Path)'; clips = '$legsFixture' }"))
-    $place = New-Place
-    $ran = Invoke-Command-Line @('-Seams', $seams, '-Out', $place, '-Answers', (Write-Answers "show = 'no'; load = 'yes'"))
+    $place = Join-Path $odd 'results'
+    $ran = Invoke-Command-Line @('-Seams', $seams, '-Answers', (Write-Answers "show = 'no'; load = 'yes'")) $odd
     Assert-Same $ran.Code 0 "the exit ($($ran.Said) $($ran.Fault))"
     $folder = @(Get-ChildItem -LiteralPath $place | Where-Object { $_.Name -notlike '*-raw-DO-NOT-COMMIT' })
     Assert-Same $folder.Count 1 'the evidence folders'
@@ -1395,7 +1421,7 @@ Check 'the command runs K3 and L4 behind one start of PresentMon, on the display
     $parts = New-PresentParts 2 '$c[''MsUntilDisplayed''] = ''20.0000'''
     $seams = Write-Seams 'two-gpus' ''
     [System.IO.File]::WriteAllText($seams, (Read-Text $seams).Replace('    AnswerMs = 600', "    AnswerMs = 600`n    Sha256 = '$(Get-LabHash $parts['presentmon'])'`n    Parts = @{ bench = '$($parts['bench'])'; presentmon = '$($parts['presentmon'])' }"))
-    $place = New-Place
+    $place = Join-Path (New-Place) 'out [2]'
     $ran = Invoke-Command-Line @('-Seams', $seams, '-Out', $place, '-Answers', (Write-Answers "show = 'no'; present = 'yes'; display = '1'"))
     Assert-Same $ran.Code 0 "the exit ($($ran.Said) $($ran.Fault))"
     $folder = @(Get-ChildItem -LiteralPath $place | Where-Object { $_.Name -notlike '*-raw-DO-NOT-COMMIT' })
@@ -1411,9 +1437,9 @@ Check 'the command runs K3 and L4 behind one start of PresentMon, on the display
     foreach ($l in @($lines | Where-Object { $_.id -eq 'L2' })) { Assert-Same $l.result 'NOT RUN' 'L2 beside K3' }
 }
 
-# <Begin> answers for Windows when a program is started as administrator, while <Body> runs.
-function With-Begin([scriptblock] $Begin, [scriptblock] $Body) {
-    $module = Get-Module LabKit.Present
+# <Begin> answers for Windows while <Body> runs: when a program is started as administrator, or, in LabKit.Gate, any other of the kit's.
+function With-Begin([scriptblock] $Begin, [scriptblock] $Body, [string] $In = 'LabKit.Present') {
+    $module = Get-Module $In
     $kept = & $module { param($b) $script:Begin; $script:Begin = $b } $Begin
     try { & $Body } finally { & $module { param($b) $script:Begin = $b } $kept }
 }
@@ -1435,6 +1461,18 @@ Check 'a person who does not let PresentMon run gets NOT RUN and no picture; one
         foreach ($id in 'K3', 'L4') { Assert-Answer $results[$id] $case[1] $case[2] "$id at $($case[0])"; Assert-Same ($null -ne $results[$id]['started_utc']) ($case[1] -eq 'BLOCKED') "whether $id began" }
     }
     Assert-Same @(Read-Given $parts 'bench').Count 0 'the pictures shown'
+}
+
+Check 'a probe or a present bench that Windows will not start is BLOCKED with that reason, never a fault of the kit''s' {
+    $probe = New-Probe $legsFixture
+    foreach ($code in 4551, 1260, 225) {
+        $refuse = { param($how) throw (New-Object System.ComponentModel.Win32Exception $code) }.GetNewClosure()
+        $answers = With-Begin $refuse {
+            Invoke-LabNodeLine 'K1' @{ Kit = $kitFolder; Parts = @{ playmap = $probe.Path; probe = $probe.Path; clips = $legsFixture }; Raw = (New-Raw); AnswerMs = 600; Say = { }; Read = { }; Power = $mains }
+            (Invoke-LabPresentLines @('K3') (New-PresentRun (New-PresentParts 0)))['K3']
+        } 'LabKit.Gate'
+        foreach ($i in 0, 1) { Assert-Same "$($answers[$i]['result']): $($answers[$i]['reason'])" 'BLOCKED: Windows did not let the kit start one of its programs. The kit does not work around that.' "$(@('K1', 'K3')[$i]) at $code" }
+    }
 }
 
 Check 'a PresentMon that is not the kit''s own, or that has a file beside it, is never started' {

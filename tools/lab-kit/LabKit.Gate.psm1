@@ -19,6 +19,7 @@ $script:MaxAnswer = 4 * 1024 * 1024
 $script:OnWindows = [Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT
 $script:Job = $null
 $script:Started = New-Object System.Collections.ArrayList
+$script:Copies = New-Object System.Collections.ArrayList
 $script:OnlyRun = $null
 [void] [System.Reflection.Assembly]::LoadWithPartialName('System.Net.Http')
 
@@ -362,26 +363,66 @@ function Format-LabArgument([string] $Text) {
     return $Text
 }
 
-# Starts one of the kit's programs, hidden, its two outputs written to files in the raw folder. It and whatever it starts are held in one
-# Windows job, so that they end with the kit however the kit ends.
+# The act itself, by itself so that a test can answer for Windows.
+$script:Begin = { param($How) [System.Diagnostics.Process]::Start($How) }
+
+# Starts one of the kit's programs, in the kit's own window, its two outputs written to files in the raw folder. It and whatever it starts
+# are held in one Windows job, so that they end with the kit however the kit ends. A start that Windows refuses keeps Windows' own number,
+# and a path is a path: Start-Process hands on neither, for it says the refusal in words alone and reads a folder's square brackets as a pattern.
 function Start-LabProgram([string] $Exe, [string[]] $Arguments, [string] $Out, [string] $Name) {
-    $how = @{ FilePath = $Exe; PassThru = $true; RedirectStandardOutput = (Join-Path $Out "$Name.out.txt"); RedirectStandardError = (Join-Path $Out "$Name.err.txt") }
-    if (@($Arguments).Count -gt 0) { $how['ArgumentList'] = @($Arguments | ForEach-Object { Format-LabArgument $_ }) }
-    if ($script:OnWindows) { $how['NoNewWindow'] = $true }
     if ($script:OnWindows -and $null -eq $script:Job) { Import-LabNative; $script:Job = New-Object LabKit.Job }
-    $process = Start-Process @how
-    # Reading the handle now is what lets ExitCode be read later.
-    $handle = $process.Handle
+    $how = New-Object System.Diagnostics.ProcessStartInfo
+    $how.FileName = $Exe
+    $how.Arguments = @($Arguments | ForEach-Object { Format-LabArgument $_ }) -join ' '
+    $how.UseShellExecute = $false
+    $how.RedirectStandardOutput = $true
+    $how.RedirectStandardError = $true
+    $files = @()
+    try {
+        # Unbuffered, so that what a program said is in its file when the kit's window is closed.
+        foreach ($end in 'out', 'err') { $files += New-Object System.IO.FileStream (Join-Path $Out "$Name.$end.txt"), 'Create', 'Write', 'Read', 1 }
+        $process = & $script:Begin $how
+    }
+    catch { foreach ($f in $files) { $f.Dispose() }; throw }
     [void] $script:Started.Add($process)
+    [void] $script:Copies.Add(@{ Of = $process; File = $files[0]; Task = $process.StandardOutput.BaseStream.CopyToAsync($files[0]) })
+    [void] $script:Copies.Add(@{ Of = $process; File = $files[1]; Task = $process.StandardError.BaseStream.CopyToAsync($files[1]) })
     if ($script:OnWindows -and -not $process.HasExited) {
-        try { $script:Job.Add($handle) }
+        try { $script:Job.Add($process.Handle) }
         catch { if (-not $process.HasExited) { $process.Kill(); throw } }
     }
     return $process
 }
 
+# Waits until all that the ended <Process> wrote, or every program of the kit's where it is $null, is in its files, and closes them. Ten seconds
+# at most: a program it started and left behind can hold its output open. Output that could not be written is a fault.
+function Close-LabOutput($Process) {
+    $clock = [System.Diagnostics.Stopwatch]::StartNew()
+    $fault = $null
+    foreach ($copy in @($script:Copies | Where-Object { $null -eq $Process -or $_.Of -eq $Process })) {
+        while (-not $copy.Task.IsCompleted -and $clock.ElapsedMilliseconds -lt 10000) { Start-Sleep -Milliseconds 5 }
+        if ($copy.Task.IsFaulted) { $fault = $copy.Task.Exception.InnerException }
+        $copy.File.Dispose()
+        $script:Copies.Remove($copy)
+    }
+    if ($null -ne $fault) { throw $fault }
+}
+
+# Windows' own number for a fault, or 0: what a program that would not start is told apart by.
+function Get-LabWindowsCode($Fault) {
+    $code = 0
+    for ($e = $Fault.Exception; $null -ne $e; $e = $e.InnerException) { if ($e -is [System.ComponentModel.Win32Exception]) { $code = $e.NativeErrorCode } }
+    return $code
+}
+
+# The reason of a line that <Fault> ended. Windows' own numbers for a program it will not start: an application control policy (4551), a rule
+# set for the computer (1260), a file its virus check refuses (225), and a start a person declined (1223).
+function Get-LabFaultReason($Fault) {
+    return New-LabReason $(if (4551, 1260, 225, 1223 -contains (Get-LabWindowsCode $Fault)) { 'blocked' } else { 'own-fault' })
+}
+
 function Import-LabNative {
-    if (-not ('LabKit.Job' -as [type])) { Add-Type -Path (Join-Path $PSScriptRoot 'LabKit.Native.cs') }
+    if (-not ('LabKit.Job' -as [type])) { Add-Type -LiteralPath (Join-Path $PSScriptRoot 'LabKit.Native.cs') }
 }
 
 # Ends the programs the kit started that still run, with whatever they started, and waits until they are gone. No other process is ended, by
@@ -396,6 +437,7 @@ function Stop-LabPrograms {
     else { foreach ($p in $script:Started) { if (-not $p.HasExited) { $p.Kill($true) } } }
     foreach ($p in $script:Started) { [void] $p.WaitForExit(10000) }
     $script:Started.Clear()
+    Close-LabOutput $null
 }
 
 # Waits for a program the kit started, the gate asked again every <EveryMs> until it ends. A show program that starts, or arms, ends the
@@ -419,8 +461,7 @@ function Wait-LabProgram($Process, [scriptblock] $Read, [string] $Kit, [string] 
         }
         if ($null -ne $OnLook) { & $OnLook }
         if ($Process.WaitForExit([Math]::Min($LookMs, $EveryMs))) {
-            # Off Windows the program's output is still being copied to its file when it ends; this waits for the last of it.
-            $Process.WaitForExit()
+            Close-LabOutput $Process
             return @{ Ended = $true; Reason = '' }
         }
         if ($clock.ElapsedMilliseconds -ge $LimitMs) {
