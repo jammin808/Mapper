@@ -215,6 +215,23 @@ Check 'a user called by one of the kit''s own words does not take every folder a
     Assert-Same (Find-LabLeak 'the boat' @{ Names = @('bo'); Addresses = @() } $words) '' 'a short name inside a word'
 }
 
+Check 'a user or a computer called by a word of the hardware''s own name does not take the folder away, and any other name still does' {
+    $card = 'NVIDIA RTX 4000 Ada Generation Laptop GPU'
+    $hardware = @{} + $made.Hardware
+    $hardware['adapters'] = @{ read = $true; items = @(@{ kind = 'gpu'; vendor = 'NVIDIA'; name = $card; vendor_id = '10de'; device_id = '27ba'; driver = '32.0.15.6094' }) }
+    foreach ($name in 'Ada', 'Core', 'LAPTOP', 'NVIDIA', 'Generation') {
+        $own = @{ Names = @($name); Addresses = @() }
+        $at = New-Place
+        $faults = @(Save-LabEvidence $at $table $made.Run $hardware @(Get-MadeResults (Copy-Leg 1 'renderer' "$card/PCIe/SSE2 4.6.0 NVIDIA 560.94")) $own)
+        Assert-Same ($faults -join '; ') '' "a folder of someone called $name"
+        Assert (Find-LabLeak "C:\Users\$name\x" $own (Get-LabMakersWords (Join-Path $at 'hardware.json'))) "a path with $name in it was let through"
+    }
+    foreach ($leak in 'GPU of canaryperson', 'Adam GPU') {
+        $faults = @(Save-LabEvidence (New-Place) $table $made.Run $hardware @(Get-MadeResults (Copy-Leg 1 'renderer' $leak)) @{ Names = @('Ada', 'canaryperson', 'Adam'); Addresses = @() })
+        Assert ("$faults" -match 'lines/K1/legs.csv holds a name') "'$leak' was let through: $($faults -join '; ')"
+    }
+}
+
 Check 'what no folder may hold is found anywhere in it, and a hash, a commit and a version are not taken for it' {
     $none = @{ Names = @(); Addresses = @() }
     foreach ($text in 'token K7QM-3XWD-P9RA', 'key 0123456789abcdef0123456789ABCDEF', '/home/someone/x', 'http://x', 'at 192.168.1.4', 'at fe80::1ff:fe23:4567:890a', 'at 2001:DB8::', '::ffff:10.0.0.1', '2001:db8:0:0:1:2:3:4', 'ff:ee:dd:cc:bb:aa', '"token": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"') {

@@ -677,8 +677,19 @@ function Get-LabOwnWords($Table) {
     return ($words -join "`n").ToLowerInvariant()
 }
 
+# What the makers call this computer's parts, in lower case, as its hardware.json at <Path> has it: words that say nothing of a person, though a
+# person or a computer can be called by one ("Ada", "Core"). None where the file cannot be read, which is a fault of its own.
+function Get-LabMakersWords([string] $Path) {
+    try {
+        $h = ConvertFrom-LabJson $Path
+        $words = @($h.windows.edition, $h.cpu.name) + @($h.adapters.items | Where-Object { $_.kind -ceq 'gpu' } | ForEach-Object { $_.name })
+        return ($words -join "`n").ToLowerInvariant()
+    }
+    catch { return '' }
+}
+
 # What of this machine is in <Text>: '' or the words of what was found, never the thing itself. A name is looked for whole, and one of
-# five letters or more inside a longer word too. A name that is one of the kit's own words cannot be told from them and says nothing of
+# five letters or more inside a longer word too. A name that is one of <OwnWords> cannot be told from them and says nothing of
 # anyone alone, so it is found only where it could: in a path, which no text may hold.
 function Find-LabLeak([string] $Text, $Own, [string] $OwnWords) {
     # A hash is a long key by its shape and a version can be an address by its: each is taken out only where the kit writes one.
@@ -710,7 +721,7 @@ function Test-LabEvidence([string] $Folder, $Table, $Own) {
     $add = { param($x) [void] $faults.Add($x) }
     $root = (Get-Item -LiteralPath $Folder).FullName.TrimEnd('\', '/')
     if ($null -eq $Own) { $Own = @{ Names = @(); Addresses = @() } }
-    $words = Get-LabOwnWords $Table
+    $words = "$(Get-LabOwnWords $Table)`n$(Get-LabMakersWords (Join-Path $root 'hardware.json'))"
     $found = @{}
     foreach ($file in @(Get-ChildItem -LiteralPath $root -Recurse -Force -File)) {
         $name = $file.FullName.Substring($root.Length + 1).Replace('\', '/')

@@ -135,7 +135,9 @@ In `outputs.csv` a numbered output's `gpu_ms` is only the part that fell to it, 
 - **The power of each line.** `hardware.json` has the power as it was before the last line. A line that says PASS was on mains power at
   every look, whatever that says.
 - **A name it does not know.** The finished folder is searched for this computer's own names and addresses, for any address, path, link
-  or key, and for nothing else. That is why a person reads it.
+  or key, and for nothing else. That is why a person reads it. A user or computer name that is also a word of the kit's, or of what the
+  makers call the processor, the graphics card or the Windows edition (`Ada`, `Core`), is found only in a path: elsewhere it is the
+  hardware's.
 - **A window closed in the middle of a line.** Windows ends the kit's programs then, but a folder `lab-kit-` and eight letters or digits
   can stay in the temporary files. It holds the keys of a PlayMap that no longer runs. Delete it.
 
