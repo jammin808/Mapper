@@ -54,6 +54,12 @@ function Read-LabHardware([string[]] $Only = @()) {
 # The power as the hardware list has it, read now.
 function Read-LabPower { return (ConvertTo-LabHardware (Read-LabHardware @('power')))['power'] }
 
+# The displays as the hardware list has them, read now.
+function Read-LabDisplays { return (ConvertTo-LabHardware (Read-LabHardware @('displays')))['displays'] }
+
+# How many windows a PlayMap's outputs have open, or $null where Windows does not say.
+function Read-LabPictures([int] $Id) { try { return [LabKit.Machine]::Pictures($Id) } catch [System.ComponentModel.Win32Exception] { return $null } }
+
 # --------------------------------------------------------------------------------------------------------- what the readings mean
 
 # A maker's text as the list keeps it: its two marks spelled out, its spaces single.

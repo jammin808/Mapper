@@ -1,7 +1,7 @@
 # The lab kit: one command that measures what PlayMap costs this Windows computer and writes one folder a person reads and commits.
 #   lab-kit.cmd                       asks, measures, writes the folder (double-click it, or type it)
 #   lab-kit.cmd -List                 shows this computer and what the kit can measure on it, and writes nothing
-#   lab-kit.cmd -Answers <file>       takes its answers from a .psd1 file (show, load, present, watch); one it does not hold is a no
+#   lab-kit.cmd -Answers <file>       takes its answers from a .psd1 file (show, load, present, display, watch); one it does not hold is a no
 #   lab-kit.cmd -Out <folder>         puts the results there, not in the results folder beside this file
 # Exits 0 when it finished, 2 when it stopped before it measured (a show, no answer, a second kit, a word or a file it cannot read) and
 # 3 on a fault of its own.
@@ -43,10 +43,13 @@ $groups = [ordered]@{
         'Leave the show network first if you can. If Windows Firewall asks, Cancel is fine.'
         'In K2 PlayMap''s own window opens in front eight times. The kit asks you then to leave the mouse and the keyboard alone.'
         'Closing this window stops everything the kit started.')
-    present = @('The display you choose goes black and flashes white for a minute. Anyone sensitive to flashing should look away.'
-        'Windows asks once whether PresentMon may run as administrator. It only watches.')
+    present = @('A whole display goes black and flashes white once a second, for a minute each time. You choose which display.'
+        'Anyone sensitive to flashing should look away. Tell anyone else who can see that display.'
+        'PresentMon, a measuring program made by Intel, records how the picture gets to the display. It is in this folder.'
+        'Windows asks once whether it may run as administrator. Say no there and nothing flashes.')
     watch   = @('This only watches the PlayMap you have open. It sends it nothing but the question whether a show runs.'
-        'Windows asks once whether PresentMon may run as administrator.')
+        'PresentMon, a measuring program made by Intel, records how its picture gets to the displays. It is in this folder.'
+        'Windows asks once whether it may run as administrator. Say no there and nothing is recorded.')
 }
 
 function Show-Hardware($H) {
@@ -122,7 +125,8 @@ function Invoke-Kit {
     if ($minutes) { Say "In all about $minutes minutes." }
     if ($List) { Say 'That is the list. Nothing was started and nothing was written.'; return 0 }
 
-    # One question for each group that has a line to run.
+    # One question for each group that has a line to run, and for the pictures which display they go on.
+    $shown = $null
     foreach ($group in $groups.Keys) {
         $lines = @($plan | Where-Object { -not $_.Reason -and $_.Line.Group -eq $group })
         if ($lines.Count -eq 0) { continue }
@@ -133,6 +137,20 @@ function Invoke-Kit {
         if ((Read-Answer $group "Run $(@($lines | ForEach-Object { $_.Line.Id }) -join ' and ') now, about $about minutes? Type yes or no:") -cne 'yes') {
             foreach ($p in $lines) { $p.Reason = New-LabReason 'not-agreed' }
         }
+        elseif ($group -eq 'present') {
+            $choices = @(Get-LabChoices $hardware['displays'])
+            if ($choices.Count) {
+                Say 'On which display?'
+                for ($i = 0; $i -lt $choices.Count; $i++) { Say "  $($i + 1)  $(Format-LabDisplay $choices[$i] $hardware['displays']['items'])" }
+                Say 'These numbers are this list''s own, not the ones Windows shows with Identify. The first on a side is the one nearest the main display'
+                Say 'in Windows'' display settings.'
+                $shown = Select-LabDisplay $choices (Read-Answer 'display' "Type its number (1$(if ($choices.Count -gt 1) { " to $($choices.Count)" })). Anything else leaves this out:")
+            }
+            if ($null -eq $shown) {
+                $code = if ($choices.Count) { 'no-display-chosen' } elseif ($hardware['displays']['read']) { 'no-display' } else { 'displays-not-read' }
+                foreach ($p in $lines) { $p.Reason = New-LabReason $code }
+            }
+        }
     }
 
     $place = if ($Out) { [System.IO.Path]::GetFullPath([System.IO.Path]::Combine((Get-Location).ProviderPath, $Out)) } else { Join-Path $kit 'results' }
@@ -141,8 +159,10 @@ function Invoke-Kit {
     $rawFolder = "$folder-raw-DO-NOT-COMMIT"
     [void] (New-Item -ItemType Directory -Path $rawFolder -Force)
 
+    $together = @{}
     $results = foreach ($p in $plan) {
         $line = $p.Line
+        if ($together.ContainsKey($line.Id)) { , $together[$line.Id]; continue }
         $why = $p.Reason
         if (-not $why) {
             # What was so when the plan was made can have changed since: the gate and the power are read again before each line.
@@ -151,16 +171,33 @@ function Invoke-Kit {
             $why = if ($gate.Verdict -eq 'refused') { $gate.Reasons[0] } else { Test-LabNeeds $line $hardware $gate $parts }
         }
         if ($why) { , (New-LabResult $line.Id 'NOT RUN' $why); continue }
-        $own = Join-Path $rawFolder $line.Id
         $began = [DateTime]::UtcNow
+        $context = @{ Kit = $kit; Parts = $parts; Raw = $rawFolder; Read = $readPrograms; AnswerMs = $answerMs; Say = { param($text) Say $text }
+            Power = $(if ($seam) { { $hardware['power'] } } else { { Read-LabPower } }) }
         Say
         Say "$($line.Id) $($line.Question)"
+        if ('present', 'watch' -contains $line.Group) {
+            # The lines PresentMon records go together, so that Windows asks for it once.
+            $ids = @($plan | Where-Object { -not $_.Reason -and $_.Line.Group -eq $line.Group } | ForEach-Object { $_.Line.Id })
+            foreach ($other in @($plan | Where-Object { $ids -contains $_.Line.Id -and $_.Line.Id -ne $line.Id })) { Say "$($other.Line.Id) $($other.Line.Question)" }
+            $context['Name'] = $run
+            $context['Hags'] = $hardware['hags']
+            $context['Display'] = $shown
+            $context['Displays'] = if ($seam) { { $hardware['displays'] } } else { { Read-LabDisplays } }
+            $context['Pictures'] = if ($seam) { { param($id) 1 } } else { { param($id) Read-LabPictures $id } }
+            $context['Plain'] = ($null -ne $seam)
+            $context['Sha256'] = if ($seam -and $seam.ContainsKey('Sha256')) { $seam.Sha256 } else { (Get-LabPresentMon).Sha256 }
+            $together = Invoke-LabPresentLines $ids $context
+            foreach ($id in $ids) { Say "$id $($together[$id]['result'])$(if ($together[$id]['reason']) { ". $($together[$id]['reason'])" })" }
+            , $together[$line.Id]
+            continue
+        }
+        $own = Join-Path $rawFolder $line.Id
+        $context['Raw'] = $own
         if ($line.Id -eq 'K2') {
             Say '  PlayMap''s window opens in front for each reading and closes after it. Leave the mouse and the keyboard alone until K2 is finished.'
             Say '  If its window opens behind another one, click on it once.'
         }
-        $context = @{ Kit = $kit; Parts = $parts; Raw = $own; Read = $readPrograms; AnswerMs = $answerMs; Say = { param($text) Say $text }
-            Power = $(if ($seam) { { $hardware['power'] } } else { { Read-LabPower } }) }
         # A line that breaks, however it breaks, is this line's own row, and the lines before it keep theirs.
         try {
             [void] (New-Item -ItemType Directory -Path $own)
@@ -213,7 +250,7 @@ if ($Answers) {
 
 try {
     $kit = (Get-Item -LiteralPath $PSScriptRoot).FullName
-    foreach ($module in 'LabKit', 'LabKit.Gate', 'LabKit.Hardware', 'LabKit.Node') { Import-Module (Join-Path $kit "$module.psm1") -Force }
+    foreach ($module in 'LabKit', 'LabKit.Gate', 'LabKit.Hardware', 'LabKit.Node', 'LabKit.Present') { Import-Module (Join-Path $kit "$module.psm1") -Force }
 
     # What a test hands in for this computer's own readings: the hardware as Windows would give it and the open programs. A run with them is
     # marked practice in every file it writes, and is evidence of nothing.

@@ -34,6 +34,7 @@ $script:Patterns = @{
     'commit'         = '[0-9a-f]{40}|not said'
     'figure'         = '[a-z0-9_]{1,40}(\.[a-z0-9_]{1,40}){0,4}'
     'word'           = '[a-z0-9_-]{1,40}'
+    'heading'        = '[A-Za-z]{1,40}'
     'app'            = 'PlayMap|Patterns|Stagewatch|AGMessage|A show program'
     # A folder of the machine is written <kit>, <raw> or <temp>; any other path fails.
     'argument'       = '(<kit>|<raw>|<temp>)?[A-Za-z0-9_./:=,+-]{0,160}'
@@ -110,7 +111,39 @@ $script:Reasons = @{
     'mains-not-read'    = @{ Text = 'The kit could no longer read whether this computer is plugged in, so it stopped this.'; Slots = @{} }
     'took-too-long'     = @{ Text = 'It took far longer than it should, so the kit stopped it.'; Slots = @{} }
 
+    # The picture lines' and the watch line's.
+    'displays-not-read'   = @{ Text = 'The kit could not read which displays this computer has.'; Slots = @{} }
+    'no-display'          = @{ Text = 'This computer has no display the kit can tell apart from the others.'; Slots = @{} }
+    'no-display-chosen'   = @{ Text = 'You did not choose a display.'; Slots = @{} }
+    'display-gone'        = @{ Text = 'The display you chose was no longer there, or another one has taken its place.'; Slots = @{} }
+    'presentmon-declined' = @{ Text = 'PresentMon was not allowed to run, so this was not measured.'; Slots = @{} }
+    'other-presentmon'    = @{ Text = 'The PresentMon in this folder is not the one this kit was made with, so the kit did not start it.'; Slots = @{} }
+    'no-frames'           = @{ Text = 'PresentMon recorded no frame of it.'; Slots = @{} }
+    'no-column'           = @{ Text = 'PresentMon did not say {column}.'; Slots = @{ column = 'heading' } }
+    'capture-unread'      = @{ Text = 'The kit could not read what PresentMon wrote.'; Slots = @{} }
+    'frames-missing'      = @{ Text = 'PresentMon recorded {read} of {expected} frames, too few to answer from.'; Slots = @{ read = 'integer'; expected = 'integer' } }
+    'no-record'           = @{ Text = 'The test picture left no record of its frames.'; Slots = @{} }
+    'window-closed'       = @{ Text = 'The test picture was closed before its time was up.'; Slots = @{} }
+    'watched-short'       = @{ Text = 'PlayMap, or one of its outputs, was not open for the whole of it.'; Slots = @{} }
+    'software-picture'    = @{ Text = 'The processor drew the picture, not a graphics card, so nothing here says what a graphics card gets.'; Slots = @{} }
+    'not-on-rtx'          = @{ Text = 'Another graphics card than the RTX one drives the display you chose.'; Slots = @{} }
+    'outputs-not-told'    = @{ Text = 'Neither PresentMon nor Windows said how many outputs PlayMap has open, so the time for one frame is not known. How the frames went to the display is in this line''s files.'; Slots = @{} }
+    'did-not-wait'        = @{ Text = 'The test picture ran at {fps} frames a second on a display of {hz}: it did not wait for the display, as PlayMap does in a show. A setting of the graphics driver can do that.'; Slots = @{ fps = 'integer'; hz = 'integer' } }
+    'gpu-time-not-read'   = @{ Text = 'PresentMon did not say how long the graphics card worked, so that is not known. How the frames went to the display is in this line''s files.'; Slots = @{} }
+    'not-independent'     = @{ Text = 'Only {percent} percent of the frames went straight to the display (Independent Flip).'; Slots = @{ percent = 'number' } }
+    'legacy-flip'         = @{ Text = 'Windows gave {percent} percent of the frames Hardware: Legacy Flip. Those skip the desktop too, but they are not the Independent Flip this line asks for.'; Slots = @{ percent = 'number' } }
+    'not-shown'           = @{ Text = 'Only {percent} percent of the frames reached a display at all.'; Slots = @{ percent = 'number' } }
+    'buffers-refused'     = @{ Text = 'Windows refused to show Direct3D 12 buffers this way.'; Slots = @{} }
+    'not-at-target'       = @{ Text = 'Only {percent} percent of the frames were shown at the time they were meant for.'; Slots = @{ percent = 'number' } }
+
     # Notes beside the figures.
+    'gpu-target'          = @{ Text = 'Of every 100 frames, 99 took {value} ms or less on the graphics card. That is {word} the provisional target of {ms} ms for {fps} frames a second.'
+        Slots = @{ value = 'number'; word = 'set:within|over'; ms = 'number'; fps = 'integer' } }
+    'outputs-together'    = @{ Text = 'PresentMon did not say which of the {outputs} outputs each frame was for, so the shares are of all of them together.'; Slots = @{ outputs = 'integer' } }
+    'taken-by-device'     = @{ Text = 'Windows took the first of the two ways the test picture asks: the Direct3D 12 device itself.'; Slots = @{} }
+    'taken-by-queue'      = @{ Text = 'Windows refused the first of the two ways the test picture asks, the Direct3D 12 device itself, and took the second, its command queue.'; Slots = @{} }
+    'hags-on'             = @{ Text = 'Hardware-accelerated GPU scheduling is on. With it, times on the graphics card read higher than they are.'; Slots = @{} }
+    'hags-not-read'       = @{ Text = 'The kit could not read whether hardware-accelerated GPU scheduling is on. With it, times on the graphics card read higher than they are.'; Slots = @{} }
     'gap-not-shown'     = @{ Text = 'No difference between HIGH and NORMAL is shown in {figure}: two readings of one kind differ by more than the two kinds do.'; Slots = @{ figure = 'figure' } }
 }
 
@@ -179,9 +212,17 @@ $script:LegColumns = [ordered]@{
 $script:DeskLegColumns = [ordered]@{}
 foreach ($name in $script:LegColumns.Keys) { $script:DeskLegColumns[$name] = $script:LegColumns[$name] }
 $script:DeskLegColumns['desk_in_front'] = 'truth'
+# How many of each output's frames that were shown went to the display each way, and the part of the graphics card's time that PresentMon gave
+# to its presents. Output 0 is all the outputs together, where PresentMon tells none from another.
+$script:ModeColumns = [ordered]@{ output = 'integer'; frames = 'integer'; percent = 'number'
+    mode = 'set:Hardware: Legacy Flip|Hardware: Legacy Copy to front buffer|Hardware: Independent Flip|Composed: Flip|Composed: Copy with GPU GDI|Composed: Copy with CPU GDI|Hardware Composed: Independent Flip|Other' }
+$script:OutputColumns = [ordered]@{ output = 'integer'; frames = 'integer'; fps = 'number'; gpu_ms_p50 = 'number?'; gpu_ms_p99 = 'number?' }
 $script:LineFiles = @{
     K1 = @{ 'legs.csv' = $script:LegColumns }
     K2 = @{ 'legs.csv' = $script:DeskLegColumns }
+    K3 = @{ 'modes.csv' = $script:ModeColumns }
+    K5 = @{ 'modes.csv' = $script:ModeColumns; 'outputs.csv' = $script:OutputColumns }
+    L4 = @{ 'modes.csv' = $script:ModeColumns }
 }
 
 function Get-LabReadingSchema { $script:ReadingSchemas }

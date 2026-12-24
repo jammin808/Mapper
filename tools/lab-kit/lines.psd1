@@ -12,13 +12,13 @@
         @{ Id = 'K2'; Group = 'load'; Built = $true; Minutes = 8; Needs = @('programs', 'gpu', 'mains', 'no-show-app'); Why = ''
            Question = 'What does it cost with the desk open in front?'
            Environment = 'As K1, with PlayMap''s desk attached and in front for the whole of each reading' }
-        @{ Id = 'K3'; Group = 'present'; Built = $false; Minutes = 2; Needs = @('programs', 'mains', 'no-show-app'); Why = ''
+        @{ Id = 'K3'; Group = 'present'; Built = $true; Minutes = 2; Needs = @('programs', 'gpu', 'mains', 'no-show-app'); Why = ''
            Question = 'Which present mode does Windows give an OpenGL window over a whole display?'
            Environment = 'The present bench''s flashing square on the display a person chose' }
         @{ Id = 'K4'; Group = 'present'; Built = $false; Minutes = 2; Needs = @('programs', 'gpu', 'mains', 'no-show-app'); Why = ''
            Question = 'What is the 99th percentile GPU time of a made load at the display''s own size?'
            Environment = 'One output over a whole display playing one 4K60 HAP Q clip' }
-        @{ Id = 'K5'; Group = 'watch'; Built = $false; Minutes = 2; Needs = @('programs', 'playmap-open'); Why = ''
+        @{ Id = 'K5'; Group = 'watch'; Built = $true; Minutes = 2; Needs = @('programs', 'playmap-open'); Why = ''
            Question = 'Which present mode and what GPU time does the open project get, as it is?'
            Environment = 'Watched only: PlayMap as the person has it open, not armed' }
 
@@ -31,7 +31,7 @@
         @{ Id = 'L3'; Group = ''; Built = $false; Minutes = 0; Needs = @(); Question = 'The desk importing a Direct3D 12 texture and fence'
            Environment = 'The desk on each make of GPU'
            Why = 'The bench for it is not in the tree.' }
-        @{ Id = 'L4'; Group = 'present'; Built = $false; Minutes = 2; Needs = @('programs', 'rtx', 'mains', 'no-show-app'); Why = ''
+        @{ Id = 'L4'; Group = 'present'; Built = $true; Minutes = 2; Needs = @('programs', 'rtx', 'mains', 'no-show-app'); Why = ''
            Question = 'The composition swapchain with Direct3D 12 buffers and a target time'
            Environment = 'An NVIDIA RTX GPU on Windows 11, the present bench on the display a person chose' }
         @{ Id = 'L5'; Group = ''; Built = $false; Minutes = 0; Needs = @(); Question = 'Two machines locked by RTX PRO Sync'

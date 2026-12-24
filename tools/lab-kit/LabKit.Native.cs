@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Threading;
 
 namespace LabKit
@@ -277,6 +278,36 @@ namespace LabKit
                 shown.Add(one);
             }
             return shown.ToArray();
+        }
+
+        private delegate bool Look(IntPtr window, IntPtr given);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern bool EnumWindows(Look look, IntPtr given);
+
+        [DllImport("user32.dll")]
+        private static extern bool IsWindowVisible(IntPtr window);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern int GetClassName(IntPtr window, StringBuilder name, int size);
+
+        /// <summary>How many windows of a process show an OpenGL output: the visible ones of the class GLFW gives each it makes. PlayMap
+        /// shows an output in a window of its own and hides every other it opens there.</summary>
+        public static int Pictures(int process)
+        {
+            int shown = 0;
+            Look look = delegate(IntPtr window, IntPtr given)
+            {
+                uint owner;
+                StringBuilder name = new StringBuilder(64);
+                if (GetWindowThreadProcessId(window, out owner) != 0 && owner == (uint)process && IsWindowVisible(window)
+                    && GetClassName(window, name, name.Capacity) != 0 && name.ToString() == "GLFW30")
+                    shown++;
+                return true;
+            };
+            if (!EnumWindows(look, IntPtr.Zero))
+                throw new Win32Exception(Marshal.GetLastWin32Error());
+            return shown;
         }
 
         /// <summary>Windows' own numbers for the power: the line (0 battery, 1 mains, 255 unknown), then the battery's flags (128 none).</summary>

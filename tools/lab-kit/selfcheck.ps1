@@ -13,6 +13,7 @@ Import-Module (Join-Path $here 'LabKit.psm1') -Force
 Import-Module (Join-Path $here 'LabKit.Gate.psm1') -Force
 Import-Module (Join-Path $here 'LabKit.Hardware.psm1') -Force
 Import-Module (Join-Path $here 'LabKit.Node.psm1') -Force
+Import-Module (Join-Path $here 'LabKit.Present.psm1') -Force
 $table = Read-LabLines (Join-Path $here 'lines.psd1')
 
 if ($Folder) {
@@ -1065,9 +1066,453 @@ Check 'no yes to the load means NOT RUN; a show program that opens between two r
     foreach ($id in 'K1', 'K2') { Assert-Same @($lines | Where-Object { $_.id -eq $id })[0].reason 'You did not say yes to it.' $id }
 }
 
+# ------------------------------------------------------------------------------------------------ the picture lines and the watch line
+
+# PresentMon's header as its version 2.6.1 writes it for the arguments the kit gives (CsvOutput.cpp, WriteCsvHeader); the Windows job holds
+# the real program to it.
+$header = [System.IO.Path]::Combine($here, 'fixture', 'present', 'header.csv')
+$headings = @((Read-Text $header).Trim() -split ',')
+$tenth = 1000000
+$frequency = 10 * $tenth
+
+# A made-up record of PresentMon's: sixty seconds of a program's frames, ten a second, each shown 20 ms after its present. <Each> is handed a frame's
+# number and its cells by their headings, and gives the cells back changed, or nothing for a frame that was lost. <Leave> is a column left out.
+# Each output has a swap chain of its own, as a DXGI window has.
+function New-Capture([scriptblock] $Each = $null, [int] $Id = 77, [string] $Leave = '', [int] $Outputs = 1, [long] $Ticks = $tenth, [string[]] $More = @(), [string] $At = '') {
+    if (-not $At) { $At = (New-Place) + '.csv' }
+    $kept = @($headings | Where-Object { $_ -ne $Leave })
+    $lines = New-Object System.Collections.ArrayList
+    [void] $lines.Add($kept -join ',')
+    for ($i = 0; $i -lt 600; $i++) {
+        for ($o = 0; $o -lt $Outputs; $o++) {
+            $cells = @{}
+            foreach ($h in $headings) { $cells[$h] = '0.0000' }
+            $cells['Application'] = 'PlayMap.Bench.Present.exe'; $cells['ProcessID'] = "$Id"; $cells['SwapChainAddress'] = "0x1F0A2B3C${o}40"; $cells['PresentRuntime'] = 'Other'; $cells['VidPnSourceId'] = '0'
+            $cells['PresentMode'] = 'Hardware: Independent Flip'; $cells['TimeInQPC'] = "$(5000 + $i * $Ticks + 40 + $o)"; $cells['MsBetweenPresents'] = '100.0000'; $cells['MsUntilDisplayed'] = '20.0000'; $cells['MsGPUTime'] = '4.0000'
+            if ($null -ne $Each) { $cells = & $Each $i $cells $o }
+            if ($null -ne $cells) { [void] $lines.Add((@($kept | ForEach-Object { $cells[$_] }) -join ',')) }
+        }
+    }
+    foreach ($m in $More) { [void] $lines.Add($m) }
+    # With the mark PresentMon begins its file with.
+    [System.IO.File]::WriteAllLines($At, [string[]] $lines, (New-Object System.Text.UTF8Encoding $true))
+    return $At
+}
+# The bench's own record of the same frames. Of the composition path each is meant for two refreshes after the clock is read, 10 ticks before its present.
+function New-Bench([string] $Way = 'gl', [int] $Frames = 600, [string] $Adapter = 'NVIDIA GeForce RTX 4070 Laptop GPU', [string[]] $Notes = @(), [int] $Hz = 10, [string] $At = '') {
+    if (-not $At) { $At = (New-Place) + '.csv' }
+    $lines = New-Object System.Collections.ArrayList
+    [void] $lines.Add("# PlayMap bench r3-present; QPC frequency $frequency Hz; display \\.\DISPLAY1 (1920x1080 at 0,0) on ${Adapter}; flash 1 in 60; 60 s per path")
+    [void] $lines.Add('path,frame,white,before_qpc,after_qpc,present_count,present_refresh,sync_refresh,sync_qpc,answer')
+    foreach ($n in $Notes) { [void] $lines.Add("# $n") }
+    for ($i = 0; $i -lt $Frames; $i++) {
+        $before = 5000 + $i * $tenth
+        $target = 7000000000000 + $before - 10 + [int] (2 * $frequency / $Hz)
+        $answer = if ($Way -eq 'gl') { 'queued' } else { "present 0x00000000 target $target (interrupt time; 100 ns)" }
+        [void] $lines.Add("$Way,$i,0,$before,$($before + 100),$i,0,0,0,$answer")
+    }
+    [System.IO.File]::WriteAllLines($At, [string[]] $lines)
+    return $At
+}
+function Get-Gl([scriptblock] $Each = $null, [hashtable] $How = @{}, [string] $Bench = (New-Bench), $Hz = 10) { return Get-LabGlAnswer (Read-LabBench $Bench) (Read-LabFrames (New-Capture $Each @How) 77) $Hz }
+function Get-Watched([scriptblock] $Each = $null, [hashtable] $How = @{}, $Hags = @{ read = $true; value = 'off' }, $Pictures = $null) { return Get-LabWatchAnswer (Read-LabFrames (New-Capture $Each @How) 77) $frequency $Hags $Pictures }
+function Get-Timed([scriptblock] $Each = $null, [string] $Bench = (New-Bench 'composition'), [hashtable] $How = @{}) { return Get-LabTimedAnswer (Read-LabBench $Bench) (Read-LabFrames (New-Capture $Each @How) 77) 10 }
+function Assert-Answer($Answer, [string] $Result, [string] $Reason, [string] $What) {
+    Assert-Same "$($Answer['result']): $($Answer['reason'])" "${Result}: $Reason" $What
+    if ($Reason) { Assert (Test-LabReason $Reason $table) "$What gives '$Reason', which is not one of the kit's reasons" }
+    if ($Result -ne 'PASS' -and $Result -ne 'FAIL') { Assert-Same @($Answer['figures']).Count 0 "the figures of $What" }
+    foreach ($n in @($Answer['notes'])) { Assert (Test-LabReason $n $table) "$What notes '$n', which is not one of the kit's" }
+}
+function Get-Figure($Answer, [string] $Name) { return @($Answer['figures'] | Where-Object { $_['name'] -eq $Name } | ForEach-Object { Format-LabCell $_['value'] }) -join ' ' }
+
+Check 'the columns the kit reads are in PresentMon''s header, and every way to a display it names is one the kit may keep' {
+    foreach ($c in Get-LabCaptureColumns) { Assert ($headings -ccontains $c) "PresentMon has no column $c" }
+    $may = (Get-LabColumns 'K3' 'modes.csv')['mode'].Substring(4) -split '\|'
+    Assert-Same ((Get-LabModes | Sort-Object) -join '|') (($may | Sort-Object) -join '|') 'the ways'
+}
+
+Check 'K3 passes only when every frame after 10 seconds went straight to the display, and says the share of each way when it did not' {
+    $all = Get-Gl
+    Assert-Answer $all 'PASS' '' 'a picture all Independent Flip'
+    Assert-Same "$(Get-Figure $all 'share.independent_flip') $(Get-Figure $all 'share.not_shown')" '100 0' 'its shares'
+    Assert-Answer (Get-Gl { param($i, $c) if ($i % 2) { $c['PresentMode'] = 'Hardware Composed: Independent Flip' }; $c }) 'PASS' '' 'both ways of Independent Flip'
+    Assert-Answer (Get-Gl { param($i, $c) if ($i -lt 99) { $c['PresentMode'] = 'Composed: Flip' }; $c }) 'PASS' '' 'a picture the desktop drew for its first 9.9 seconds'
+    $one = Get-Gl { param($i, $c) if ($i -eq 300) { $c['PresentMode'] = 'Composed: Flip' }; $c }
+    Assert-Answer $one 'FAIL' 'Only 99.8 percent of the frames went straight to the display (Independent Flip).' 'one frame the desktop drew'
+    Assert-Same "$(Get-Figure $one 'share.composed_flip') $(Get-Figure $one 'share.independent_flip')" '0.2 99.8' 'its shares'
+    Assert-Answer (Get-Gl { param($i, $c) $c['PresentMode'] = 'Composed: Flip'; $c }) 'FAIL' 'Only 0 percent of the frames went straight to the display (Independent Flip).' 'a picture the desktop drew'
+    Assert-Answer (Get-Gl { param($i, $c) $c['PresentMode'] = 'Hardware: Legacy Flip'; $c }) 'FAIL' 'Windows gave 100 percent of the frames Hardware: Legacy Flip. Those skip the desktop too, but they are not the Independent Flip this line asks for.' 'a legacy flip'
+}
+
+Check 'a frame that never reached a display went no way: it has its own share, more than 5 in 100 of them is no pass, and none shown at all is not known' {
+    $few = Get-Gl { param($i, $c) if ($i % 25 -eq 0) { $c['MsUntilDisplayed'] = 'NA'; $c['PresentMode'] = 'Composed: Flip' }; $c }
+    Assert-Answer $few 'PASS' '' '4 in 100 not shown'
+    Assert-Same "$(Get-Figure $few 'share.independent_flip') $(Get-Figure $few 'share.not_shown') $($few['rows']['modes.csv'][0]['frames'])" '100 4 480' 'its shares'
+    $many = { param($i, $c) if ($i % 10 -eq 0) { $c['MsUntilDisplayed'] = 'NA' }; $c }
+    $unseen = { param($i, $c) $c['MsUntilDisplayed'] = 'NA'; $c }
+    foreach ($id in 'K3', 'K5') {
+        $ask = if ($id -eq 'K3') { { param($each) Get-Gl $each } } else { { param($each) Get-Watched $each } }
+        $answer = & $ask $many
+        Assert-Answer $answer 'FAIL' 'Only 90 percent of the frames reached a display at all.' "$id with 10 in 100 not shown"
+        Assert-Same (Get-Figure $answer 'share.not_shown') '10' "their share in $id"
+        Assert-Answer (& $ask $unseen) 'BLOCKED' 'PresentMon did not say MsUntilDisplayed.' "$id with no frame shown"
+    }
+}
+
+Check 'a test picture that did not wait for the display answers nothing, and a display whose rate was not read is not held to one' {
+    Assert-Answer (Get-Gl $null @{} (New-Bench) 5) 'BLOCKED' 'The test picture ran at 10 frames a second on a display of 5: it did not wait for the display, as PlayMap does in a show. A setting of the graphics driver can do that.' 'twice the rate'
+    Assert-Answer (Get-Gl $null @{} (New-Bench) $null) 'PASS' '' 'a rate that was not read'
+}
+
+Check 'frames that were lost, that are another program''s, or that say nothing are never an answer' {
+    $half = 'PresentMon recorded 250 of 500 frames, too few to answer from.'
+    Assert-Answer (Get-Gl { param($i, $c) if ($i % 2) { $c } }) 'BLOCKED' $half 'half the frames'
+    Assert-Answer (Get-Gl { param($i, $c) if ($i % 2) { $c['ProcessID'] = '78' }; $c }) 'BLOCKED' $half 'half the frames, the rest another program''s'
+    Assert-Answer (Get-Gl { param($i, $c) if ($i % 25) { $c } }) 'PASS' '' '96 of 100 frames'
+    Assert-Answer (Get-Gl $null @{ Id = 78 }) 'BLOCKED' 'PresentMon recorded no frame of it.' 'only another program''s frames'
+    Assert-Answer (Get-LabGlAnswer (Read-LabBench (New-Bench)) (Read-LabFrames (Join-Path $temp 'no-such.csv') 77)) 'BLOCKED' 'PresentMon recorded no frame of it.' 'no file'
+    foreach ($c in Get-LabCaptureColumns) { Assert-Answer (Get-Gl $null @{ Leave = $c }) 'BLOCKED' "PresentMon did not say $c." "a record with no column $c" }
+    foreach ($c in 'SwapChainAddress', 'PresentMode', 'TimeInQPC') { Assert-Answer (Get-Gl { param($i, $cells) $cells[$c] = 'NA'; $cells }) 'BLOCKED' "PresentMon did not say $c." "a record whose $c says nothing" }
+    Assert-Answer (Get-Gl { param($i, $c) $c['PresentMode'] = 'Hardware: A New Flip'; $c }) 'BLOCKED' 'PresentMon did not say PresentMode.' 'a way the kit does not know'
+    Assert-Answer (Get-Gl $null @{ More = 'PlayMap.Bench.Present.exe,77,0x0' }) 'BLOCKED' 'The kit could not read what PresentMon wrote.' 'a row cut short'
+}
+
+Check 'a picture that was closed early, that left no record, or that the processor drew is never an answer' {
+    Assert-Answer (Get-Gl $null @{} (New-Bench 'gl' 400)) 'BLOCKED' 'The test picture was closed before its time was up.' 'a picture closed after 40 seconds'
+    Assert-Answer (Get-Gl $null @{} (Join-Path $temp 'no-such.csv')) 'BLOCKED' 'The test picture left no record of its frames.' 'no record'
+    Assert-Answer (Get-Gl $null @{} (New-Bench 'gl' 0)) 'BLOCKED' 'The test picture left no record of its frames.' 'a record with no frame'
+    foreach ($soft in 'GDI Generic', 'llvmpipe (LLVM 20.1, 256 bits)') {
+        Assert-Answer (Get-Gl $null @{} (New-Bench -Notes "gl: WGL on Gl45 $([char] 0xB7) $soft, 1920x1080 on \\.\DISPLAY1, swap interval 1")) 'BLOCKED' 'The processor drew the picture, not a graphics card, so nothing here says what a graphics card gets.' $soft
+    }
+    Assert-Answer (Get-Gl $null @{} (New-Bench -Notes "gl: WGL on Gl45 $([char] 0xB7) NVIDIA GeForce RTX 4070/PCIe/SSE2, 1920x1080 on \\.\DISPLAY1, swap interval 1")) 'PASS' '' 'a graphics card''s'
+}
+
+Check 'K5 gives the 99th percentile of a whole frame''s time, every output''s part added up, beside the target of its own rate and apart from its answer' {
+    $within = 'Of every 100 frames, 99 took 14 ms or less on the graphics card. That is within the provisional target of 15 ms for 50 frames a second.'
+    # The frame's drawing falls to the first present of a frame and the second output's own to the second: PresentMon begins again at each.
+    $parts = { param($i, $c, $o) $c['MsGPUTime'] = if ($o) { '3.0000' } elseif ($i % 200 -eq 50) { '99.0000' } else { '11.0000' }; $c }
+    $two = Get-Watched $parts @{ Outputs = 2 }
+    Assert-Answer $two 'PASS' '' 'two outputs'
+    Assert-Same "$($two['target']) $(Get-Figure $two 'gpu_time_p99') of $(Get-Figure $two 'gpu_time_target'); $($two['notes'] -join ' ')" "within 14 of 15; $within" 'the GPU time'
+    Assert-Same (@($two['rows']['outputs.csv'] | ForEach-Object { "$($_['output']) $($_['frames']) $($_['gpu_ms_p50'])" }) -join '; ') '1 500 11; 2 500 3' 'the outputs'
+    $over = Get-Watched { param($i, $c, $o) $c['MsGPUTime'] = if ($o) { '4.0000' } else { '12.0000' }; $c } @{ Outputs = 2 }
+    Assert-Same "$($over['result']) $($over['target']) $(Get-Figure $over 'gpu_time_p99')" 'PASS over 16' 'two parts that are each within and together over'
+    # The same 14 ms at 60 frames a second is over its target.
+    $fast = Get-Watched { param($i, $c) $c['MsGPUTime'] = '14.0000'; $c['MsBetweenPresents'] = '100.0000'; $c }
+    Assert-Same $fast['target'] 'within' 'at ten frames a second'
+    $quick = New-Capture { param($i, $c) $c['MsGPUTime'] = '14.0000'; $c }
+    $module = Get-Module LabKit.Present
+    # Ten seconds of a made-up record are taken for one, so that its frames come a hundred a second.
+    $frames = Read-LabFrames $quick 77
+    foreach ($f in $frames.Frames) { $f.Between = 10.0 }
+    & $module { $script:Seconds = 6; $script:Settle = 1 }
+    try { $sixty = Get-LabWatchAnswer $frames ($frequency * 10) @{ read = $true; value = 'on' } $null } finally { & $module { $script:Seconds = 60; $script:Settle = 10 } }
+    Assert-Answer $sixty 'PASS' '' 'a hundred frames a second'
+    Assert-Same "$($sixty['target']) $(Get-Figure $sixty 'gpu_time_target')" 'over 12.5' 'its target'
+    Assert-Same $sixty['notes'][1] 'Hardware-accelerated GPU scheduling is on. With it, times on the graphics card read higher than they are.' 'what is said of the scheduling'
+    $drawn = Get-Watched { param($i, $c) $c['PresentMode'] = 'Composed: Flip'; $c } @{} @{ read = $false }
+    Assert-Answer $drawn 'FAIL' 'Only 0 percent of the frames went straight to the display (Independent Flip).' 'a project the desktop drew'
+    Assert-Same "$($drawn['target']) $($drawn['notes'].Count)" 'within 2' 'its GPU time'
+}
+
+Check 'a GPU time PresentMon did not measure is never zero: the column missing, empty, NA or 0.0000 in every row leaves K5 with no figure' {
+    $why = 'PresentMon did not say how long the graphics card worked, so that is not known. How the frames went to the display is in this line''s files.'
+    foreach ($empty in '', 'NA', '0.0000', '0') {
+        $answer = Get-Watched { param($i, $c) $c['MsGPUTime'] = $empty; $c }
+        Assert-Answer $answer 'BLOCKED' $why "a GPU time of '$empty'"
+        Assert-Same "$($answer['target'])$($answer['rows']['outputs.csv'][0]['gpu_ms_p99'])" '' 'what is said of it'
+        Assert-Same $answer['rows']['modes.csv'][0]['percent'] 100 'the ways it kept'
+    }
+    Assert-Answer (Get-Watched { param($i, $c) if ($i % 2) { $c['MsGPUTime'] = '0.0000' }; $c }) 'BLOCKED' $why 'a GPU time in half the rows'
+    Assert-Answer (Get-Watched $null @{ Leave = 'MsGPUTime' }) 'BLOCKED' 'PresentMon did not say MsGPUTime.' 'no such column'
+}
+
+Check 'an output with no swap chain of its own is never told from another by the place its frames went: the shares are of all, and one frame is as many presents as PlayMap has windows' {
+    # An OpenGL window's frames: address 0 while Windows composes them, the display source and layer (1, 0) while they go straight there.
+    $native = { param($c, $composed) if ($composed) { $c['SwapChainAddress'] = '0x0'; $c['PresentMode'] = 'Composed: Copy with GPU GDI' } else { $c['SwapChainAddress'] = '0x100000000' }; $c }
+    $moment = Get-Watched { param($i, $c) & $native $c (($i -ge 300 -and $i -lt 305) -or ($i -ge 450 -and $i -lt 455)) } @{} @{ read = $true; value = 'off' } 1
+    Assert-Answer $moment 'FAIL' 'Only 98 percent of the frames went straight to the display (Independent Flip).' 'one output composed for two half seconds'
+    Assert-Same (@($moment['rows']['modes.csv'] | ForEach-Object { "$($_['output']) $($_['frames'])" }) -join '; ') '0 490; 0 10' 'its rows'
+    Assert-Answer (Get-Watched { param($i, $c) & $native $c ($i -lt 10) } @{} @{ read = $true; value = 'off' } 1) 'PASS' '' 'one output composed in its first second, which is not judged'
+    Assert-Answer (Get-Gl { param($i, $c) & $native $c ($i -ge 300 -and $i -lt 305) }) 'FAIL' 'Only 99 percent of the frames went straight to the display (Independent Flip).' 'the test picture composed for half a second'
+
+    # Two outputs that share address 0, one right after the other and half a frame apart. PresentMon's time since the present before is then
+    # the other output's.
+    foreach ($after in 3000, 500000) {
+        $shared = { param($i, $c, $o) $c['SwapChainAddress'] = '0x0'; $ms = $after / 10000.0; $c['TimeInQPC'] = "$(5000 + $i * $tenth + $o * $after)"
+            $c['MsBetweenPresents'] = $(if ($o) { $ms } else { 100 - $ms }).ToString('0.0000', [cultureinfo]::InvariantCulture); $c['MsGPUTime'] = if ($o) { '2.0000' } else { '11.0000' }; $c }.GetNewClosure()
+        $two = Get-Watched $shared @{ Outputs = 2 } @{ read = $true; value = 'off' } 2
+        Assert-Answer $two 'PASS' '' "two outputs $after ticks apart"
+        Assert-Same (@($two['rows']['outputs.csv'] | ForEach-Object { "$($_['output']) $($_['frames']) $($_['fps']) $($_['gpu_ms_p99'])" }) -join '; ') '0 1000 10 11' 'their row'
+        Assert-Same "$($two['target']) $(Get-Figure $two 'gpu_time_p99')" 'within 13' 'their time'
+        Assert-Same $two['notes'][1] 'PresentMon did not say which of the 2 outputs each frame was for, so the shares are of all of them together.' 'what is said of them'
+        $lost = Get-Watched { param($i, $c, $o) if ($i % 10) { & $shared $i $c $o } } @{ Outputs = 2 } @{ read = $true; value = 'off' } 2
+        Assert-Answer $lost 'BLOCKED' 'PresentMon recorded 900 of 996 frames, too few to answer from.' 'a tenth of their frames lost'
+        foreach ($none in $null, 0) {
+            $answer = Get-Watched $shared @{ Outputs = 2 } @{ read = $true; value = 'off' } $none
+            Assert-Answer $answer 'BLOCKED' 'Neither PresentMon nor Windows said how many outputs PlayMap has open, so the time for one frame is not known. How the frames went to the display is in this line''s files.' 'as many outputs as nobody said'
+            Assert-Same $answer['rows']['modes.csv'][0]['percent'] 100 'the ways it kept'
+        }
+    }
+}
+
+Check 'K5 is whole only when every output was there and read for the whole of it' {
+    Assert-Answer (Get-Watched { param($i, $c) if ($i % 2 -or $i -eq 0) { $c } }) 'BLOCKED' 'PresentMon recorded 250 of 499 frames, too few to answer from.' 'half the frames'
+    $late = Get-Watched { param($i, $c, $o) if (-not $o -or $i -gt 300) { $c } } @{ Outputs = 2 }
+    Assert-Answer $late 'BLOCKED' 'PresentMon recorded 299 of 499 frames, too few to answer from.' 'an output opened half-way'
+    Assert-Answer (Get-Watched { param($i, $c, $o) if (-not $o -or $i -lt 50) { $c } } @{ Outputs = 2 }) 'BLOCKED' 'PlayMap, or one of its outputs, was not open for the whole of it.' 'an output closed after 5 seconds'
+    Assert-Answer (Get-Watched { param($i, $c) if ($i -lt 400) { $c } }) 'BLOCKED' 'PlayMap, or one of its outputs, was not open for the whole of it.' 'PlayMap closed after 40 seconds'
+}
+
+Check 'L4 passes only when the frames were shown at the time they were given, and a refusal of Windows'' is its answer' {
+    # Shown 200 ms after the clock was read: the made-up display has ten refreshes a second and each frame is meant for the second one.
+    $timely = { param($i, $c) $c['MsUntilDisplayed'] = '199.9950'; $c }
+    $good = Get-Timed $timely
+    Assert-Answer $good 'PASS' '' 'frames at their time'
+    Assert-Same "$(Get-Figure $good 'shown_at_target') $([double] (Get-Figure $good 'from_target_p99') -lt 0.01)" '100 True' 'how near'
+    Assert-Answer (Get-Timed { param($i, $c) $c['MsUntilDisplayed'] = '240.0000'; $c }) 'PASS' '' 'frames less than half a refresh late'
+    foreach ($ms in '260.0000', '100.0000') { Assert-Answer (Get-Timed { param($i, $c) $c['MsUntilDisplayed'] = $ms; $c }) 'FAIL' 'Only 0 percent of the frames were shown at the time they were meant for.' "frames shown after $ms ms" }
+    Assert-Answer (Get-Timed { param($i, $c) $c['MsUntilDisplayed'] = if ($i % 2) { 'NA' } else { '199.9950' }; $c }) 'FAIL' 'Only 50 percent of the frames were shown at the time they were meant for.' 'half the frames never shown'
+    Assert-Answer (Get-Timed { param($i, $c) $c['MsUntilDisplayed'] = 'NA'; $c }) 'BLOCKED' 'PresentMon did not say MsUntilDisplayed.' 'no frame said to be shown'
+    Assert-Answer (Get-Timed { param($i, $c) $c['TimeInQPC'] = "$([long] $c['TimeInQPC'] + 500)"; $c['MsUntilDisplayed'] = '200.0000'; $c }) 'BLOCKED' 'PresentMon recorded 0 of 500 frames, too few to answer from.' 'frames that are none of the picture''s presents'
+    $refused = New-Bench 'composition' 0 -Notes 'composition: CreatePresentationFactory(the Direct3D 12 device) refused it (0x80070057)', 'composition: AddBufferFromResource(Direct3D 12 texture 0) refused it (0x80070057)'
+    Assert-Answer (Get-Timed $timely $refused) 'FAIL' 'Windows refused to show Direct3D 12 buffers this way.' 'buffers Windows refused'
+    foreach ($way in @(@(@('composition: CreatePresentationFactory(the Direct3D 12 device) refused it (0x80004002)', 'composition: CreatePresentationFactory(its direct queue) took it (0x00000000)'),
+                'Windows refused the first of the two ways the test picture asks, the Direct3D 12 device itself, and took the second, its command queue.'),
+            @(@('composition: CreatePresentationFactory(the Direct3D 12 device) took it (0x00000000)'), 'Windows took the first of the two ways the test picture asks: the Direct3D 12 device itself.'))) {
+        $taken = Get-Timed $timely (New-Bench 'composition' -Notes $way[0])
+        Assert-Answer $taken 'PASS' '' 'a way that Windows took'
+        Assert-Same ($taken['notes'] -join ' ') $way[1] 'which way it was'
+    }
+    Assert-Answer (Get-Timed $timely (New-Bench 'composition' -Adapter 'Intel(R) Iris(R) Xe Graphics')) 'BLOCKED' 'Another graphics card than the RTX one drives the display you chose.' 'a display the other card drives'
+    Assert-Answer (Get-Timed $timely (New-Bench 'composition' 0)) 'BLOCKED' 'The test picture left no record of its frames.' 'no frame and no refusal'
+}
+
+Check 'a display is chosen by its place on the desktop: one that mirrors another, or two at one place, are not offered, and the bench takes neither' {
+    $show = { param([int] $x, [int] $y, [int] $w, $mirrored = $false, $primary = $false) @{ name = 'DISPLAY1'; x = $x; y = $y; width = $w; height = 1080; hz = 59.94; connector = 'HDMI'; primary = $primary; mirrored = $mirrored } }
+    $main = & $show 0 0 1920 $false $true
+    $left = & $show -1920 0 1920
+    $right = & $show 1920 0 1280
+    $offered = @(Get-LabChoices @{ items = @($main, $right, $left) })
+    Assert-Same (@($offered | ForEach-Object { Format-LabDisplay $_ $offered }) -join '; ') '1920 x 1080, 59.94 Hz, HDMI, the main display; 1280 x 1080, 59.94 Hz, HDMI, on the right; 1920 x 1080, 59.94 Hz, HDMI, on the left' 'the displays offered'
+    # Projectors alike on one side: each is said by its place among all that are there, one that is not offered too, and none like another.
+    $wall = @($main, (& $show 5760 0 1920), (& $show 1920 0 1920), (& $show 3840 0 1920 $true), (& $show 3840 0 1920 $true), (& $show -3840 0 1920), $left, (& $show 0 -1080 1920), (& $show 0 1080 1920), (& $show 0 2160 1920))
+    $words = @(Get-LabChoices @{ items = $wall } | ForEach-Object { (Format-LabDisplay $_ $wall) -replace '^.*HDMI, ', '' })
+    Assert-Same ($words -join '; ') 'the main display; third on the right; first on the right; second on the left; first on the left; above; first below; second below' 'displays alike'
+    # A display that is unplugged, mirrored or moved is no longer the one that was chosen.
+    $was = @{ read = $true; items = @($main, $right, $left) }
+    Assert-Same (Test-LabDisplay $was $right) '' 'a display still there'
+    foreach ($now in @($main, $left), @($main, $left, (& $show 1920 0 1280 $true)), @($main, $left, (& $show 1920 100 1280)), @($main, $left, $right, (& $show 1920 0 1280))) {
+        Assert-Same (Test-LabDisplay @{ read = $true; items = $now } $right) 'The display you chose was no longer there, or another one has taken its place.' 'one that is not'
+    }
+    Assert-Same (Test-LabDisplay @{ read = $false; items = @() } $right) 'The kit could not read which displays this computer has.' 'displays that were not read'
+    Assert-Same @(Get-LabChoices @{ items = @($main, $right, (& $show 1920 0 1280)) }).Count 1 'the displays offered when two have one place'
+    Assert-Same @(Get-LabChoices @{ items = @($main, (& $show 1920 0 1280 $true)) }).Count 1 'the displays offered when one is mirrored'
+    Assert-Same (Select-LabDisplay $offered '3')['x'] -1920 'the third'
+    foreach ($no in '', '0', '4', 'yes', '1.5', '-1', '1 2') { Assert ($null -eq (Select-LabDisplay $offered $no)) "'$no' chose a display" }
+
+    $source = (Read-Text ([System.IO.Path]::Combine($checkout, 'bench', 'r3-present', 'DisplayMatch.cs'))) -replace 'int\[\]\?', 'int[]' -replace 'string\?', 'string' -replace 'internal static class', 'public static class'
+    $five = @{}
+    if ($PSVersionTable.PSVersion.Major -ge 6) { $five['CompilerOptions'] = '/langversion:5' }
+    Add-Type -TypeDefinition $source @five
+    $match = [PlayMap.Bench.Present.DisplayMatch]
+    $all = [int[][]] @([int[]] (0, 0, 1920, 1080), [int[]] (1920, 0, 1920, 1080), [int[]] (1920, 0, 1920, 1080), [int[]] (-1280, 0, 1280, 1024))
+    foreach ($case in @(@('0,0,1920,1080', 0), @('-1280,0,1280,1024', 3), @('1920,0,1920,1080', -2), @('0,0,1920,1200', -1), @('1,0,1920,1080', -1))) { Assert-Same $match::Find($all, $match::Read($case[0])) $case[1] "the bench's display at $($case[0])" }
+    foreach ($no in '', '0,0,1920', '0,0,0,1080', '0,0,1920,1080,1', '0,0,1920,x', '0 0 1920 1080') { Assert ($null -eq $match::Read($no)) "'$no' was read as a place" }
+}
+
+Check 'the test picture flashes by the clock: never twice in a second however fast its frames come, and once a second at the display''s own rate' {
+    $five = @{}
+    if ($PSVersionTable.PSVersion.Major -ge 6) { $five['CompilerOptions'] = '/langversion:5' }
+    Add-Type -TypeDefinition ((Read-Text ([System.IO.Path]::Combine($checkout, 'bench', 'r3-present', 'FlashPace.cs'))) -replace 'internal sealed class', 'public sealed class') @five
+    # The frames a second that come, and what the bench is told of the display: its rate, 60 where it was not read.
+    foreach ($case in @(@(60, 60, 59, 60), @(600, 60, 59, 60), @(240, 60, 59, 60), @(59.94, 60, 59, 60), @(165, 165, 59, 60), @(30, 60, 30, 30), @(24, 24, 47, 49))) {
+        $told = Get-LabFlash $case[1]
+        $pace = New-Object PlayMap.Bench.Present.FlashPace $told, $case[1]
+        $whites = @(for ($n = 0; $n / $case[0] -lt 60; $n++) { if ($pace.White($n, $n / $case[0])) { $n / $case[0] } })
+        Assert ($whites.Count -ge $case[2] -and $whites.Count -le $case[3]) "$($whites.Count) flashes in 60 seconds at $($case[0]) frames a second"
+        for ($n = 1; $n -lt $whites.Count; $n++) { Assert ($whites[$n] - $whites[$n - 1] -ge 1) "two flashes $($whites[$n] - $whites[$n - 1]) seconds apart at $($case[0]) frames a second" }
+    }
+}
+
+# Made-up programs of the kit's: a bench that writes a whole record and its own number, and a PresentMon that waits for the benches it is told of
+# and writes their frames, or, told of a program by its number, that program's. Each writes down what it was given.
+function New-PresentParts([int] $Benches = 1, [string] $Each = '', [int] $Exit = 0, [long] $Ticks = $tenth) {
+    $at = New-Place
+    foreach ($name in 'bench', 'presentmon') { [void] (New-Item -ItemType Directory -Path (Join-Path $at $name) -Force) }
+    [void] (New-Bench 'gl' -At (Join-Path $at 'gl.csv'))
+    [void] (New-Bench 'composition' -At (Join-Path $at 'composition.csv'))
+    [void] (New-Capture ([scriptblock]::Create("param(`$i, `$c) $Each; `$c")) -Ticks $Ticks -At (Join-Path $at 'frames.csv'))
+    [System.IO.File]::WriteAllText((Join-Path $at 'bench.ps1'), @"
+`$given = @(`$args); [System.IO.File]::AppendAllText('$at/bench.txt', (`$given -join ' ') + [char] 10)
+`$way = `$given[[array]::IndexOf(`$given, '--path') + 1]; `$out = `$given[[array]::IndexOf(`$given, '--out') + 1]
+if ($Exit) { exit $Exit }
+[System.IO.File]::Copy("$at/`$way.csv", `$out)
+`$id = if ([Environment]::OSVersion.Platform -eq 'Win32NT') { (Get-CimInstance Win32_Process -Filter "ProcessId = `$PID").ParentProcessId } else { `$PID }
+[System.IO.File]::WriteAllText("$at/id-`$way.part", "`$id"); [System.IO.File]::Move("$at/id-`$way.part", "$at/id-`$way.txt")
+"@)
+    [System.IO.File]::WriteAllText((Join-Path $at 'presentmon.ps1'), @"
+`$given = @(`$args); [System.IO.File]::AppendAllText('$at/presentmon.txt', (`$given -join ' ') + [char] 10)
+`$out = `$given[[array]::IndexOf(`$given, '--output_file') + 1]; `$of = [array]::IndexOf(`$given, '--process_id')
+for (`$i = 0; `$of -lt 0 -and `$i -lt 400 -and @(Get-ChildItem -LiteralPath '$at' -Filter 'id-*.txt').Count -lt $Benches; `$i++) { Start-Sleep -Milliseconds 50 }
+`$ids = if (`$of -ge 0) { @(`$given[`$of + 1]) } else { @(Get-ChildItem -LiteralPath '$at' -Filter 'id-*.txt' | ForEach-Object { [System.IO.File]::ReadAllText(`$_.FullName) }) }
+`$text = [System.IO.File]::ReadAllLines('$at/frames.csv')
+if (`$ids.Count) { [System.IO.File]::WriteAllLines(`$out, [string[]] (@(`$text[0]) + @(foreach (`$id in `$ids) { `$text[1..(`$text.Count - 1)] -replace ',77,0x', ",`$id,0x" }))) }
+"@)
+    $parts = @{ Folder = $at }
+    foreach ($name in 'bench', 'presentmon') {
+        $parts[$name] = [System.IO.Path]::Combine($at, $name, $(if ($windows) { "$name.cmd" } else { $name }))
+        if ($windows) { [System.IO.File]::WriteAllText($parts[$name], "@`"$ownShell`" -NoProfile -ExecutionPolicy Bypass -File `"$at\$name.ps1`" %*`r`n@exit /b %ERRORLEVEL%`r`n") }
+        else {
+            [System.IO.File]::WriteAllText($parts[$name], "#!/bin/sh`nexec '$ownShell' -NoProfile -File '$at/$name.ps1' `"`$@`"`n")
+            [System.IO.File]::SetUnixFileMode($parts[$name], [System.IO.UnixFileMode] 'UserRead,UserWrite,UserExecute')
+        }
+    }
+    return $parts
+}
+function New-PresentRun($Parts, [hashtable] $Change = @{}) {
+    $said = New-Object System.Collections.ArrayList
+    $shown = [ordered]@{ x = -1920; y = 0; width = 1920; height = 1080; hz = 59.94; mirrored = $false }
+    $run = @{ Kit = $kitFolder; Parts = $Parts; Raw = (New-Raw); Name = 'lab-20270101-abc234'; Read = { }; Power = $mains; Hags = @{ read = $true; value = 'off' }; AnswerMs = 600; Plain = $true; Said = $said
+        Sha256 = (Get-LabHash $Parts['presentmon']); Display = $shown; Displays = { @{ read = $true; items = @($shown) } }.GetNewClosure(); Pictures = { param($id) 1 }; Say = { param($text) [void] $said.Add($text) }.GetNewClosure() }
+    foreach ($k in $Change.Keys) { $run[$k] = $Change[$k] }
+    return $run
+}
+function Read-Given($Parts, [string] $Name) { $at = Join-Path $Parts['Folder'] "$Name.txt"; if (Test-Path -LiteralPath $at) { return @((Read-Text $at).Trim() -split "`n") }; return @() }
+
+Check 'the command runs K3 and L4 behind one start of PresentMon, on the display that was chosen, to a folder that holds' {
+    $parts = New-PresentParts 2 '$c[''MsUntilDisplayed''] = ''20.0000'''
+    $seams = Write-Seams 'two-gpus' ''
+    [System.IO.File]::WriteAllText($seams, (Read-Text $seams).Replace('    AnswerMs = 600', "    AnswerMs = 600`n    Sha256 = '$(Get-LabHash $parts['presentmon'])'`n    Parts = @{ bench = '$($parts['bench'])'; presentmon = '$($parts['presentmon'])' }"))
+    $place = New-Place
+    $ran = Invoke-Command-Line @('-Seams', $seams, '-Out', $place, '-Answers', (Write-Answers "show = 'no'; present = 'yes'; display = '1'"))
+    Assert-Same $ran.Code 0 "the exit ($($ran.Said) $($ran.Fault))"
+    $folder = @(Get-ChildItem -LiteralPath $place | Where-Object { $_.Name -notlike '*-raw-DO-NOT-COMMIT' })
+    Assert-Same $folder.Count 1 "the evidence folders ($($ran.Said))"
+    Assert-Same (@(Test-LabEvidence $folder[0].FullName $table (Get-LabOwnNames)) -join '; ') '' 'its check'
+    $lines = (Read-Manifest $folder[0].FullName).lines
+    $k3 = @($lines | Where-Object { $_.id -eq 'K3' })[0]
+    Assert-Same "$($k3.result) $($k3.reason)" 'PASS ' "K3 ($($ran.Said))"
+    $l4 = @($lines | Where-Object { $_.id -eq 'L4' })[0]
+    Assert ('PASS', 'FAIL' -contains $l4.result) "L4 is $($l4.result): $($l4.reason)"
+    Assert-Same @(Read-Given $parts 'presentmon').Count 1 'the starts of PresentMon'
+    Assert-Same @(Read-Given $parts 'bench').Count 2 'the pictures'
+    foreach ($l in @($lines | Where-Object { $_.id -eq 'L2' })) { Assert-Same $l.result 'NOT RUN' 'L2 beside K3' }
+}
+
+# <Begin> answers for Windows when a program is started as administrator, while <Body> runs.
+function With-Begin([scriptblock] $Begin, [scriptblock] $Body) {
+    $module = Get-Module LabKit.Present
+    $kept = & $module { param($b) $script:Begin; $script:Begin = $b } $Begin
+    try { & $Body } finally { & $module { param($b) $script:Begin = $b } $kept }
+}
+
+Check 'PresentMon is told one run''s session, a time to end and the kit''s own picture or one PlayMap by its number, and never to record everything' {
+    foreach ($of in @(@('--process_name', 'PlayMap.Bench.Present.exe'), @('--process_id', '4242'))) {
+        $told = Get-LabCaptureArguments 'lab-20270101-abc234' 'x.csv' 155 $of
+        Assert-Same ($told -join ' ') "$($of -join ' ') --session_name PlayMapLab-abc234 --output_file x.csv --timed 155 --terminate_after_timed --no_console_stats --no_track_input --qpc_time --write_display_metadata" 'what it is told'
+    }
+    Assert (-not ((Read-Text (Join-Path $here 'LabKit.Present.psm1')) -match 'stop_existing_session|restart_as_admin|captureall')) 'the kit names a word of PresentMon''s it never uses'
+}
+
+Check 'a person who does not let PresentMon run gets NOT RUN and no picture; one Windows will not start is BLOCKED; it alone is started as administrator' {
+    $parts = New-PresentParts
+    foreach ($case in @(@(1223, 'NOT RUN', 'PresentMon was not allowed to run, so this was not measured.'), @(4551, 'BLOCKED', 'Windows did not let the kit start one of its programs. The kit does not work around that.'))) {
+        $asked = New-Object System.Collections.ArrayList
+        $results = With-Begin { param($how) [void] $asked.Add($how); throw (New-Object System.ComponentModel.Win32Exception $case[0]) }.GetNewClosure() { Invoke-LabPresentLines @('K3', 'L4') (New-PresentRun $parts @{ Plain = $false }) }
+        Assert-Same "$($asked.Count) $($asked[0].Verb) $($asked[0].UseShellExecute)" '1 runas True' 'how it was started'
+        foreach ($id in 'K3', 'L4') { Assert-Answer $results[$id] $case[1] $case[2] "$id at $($case[0])"; Assert-Same ($null -ne $results[$id]['started_utc']) ($case[1] -eq 'BLOCKED') "whether $id began" }
+    }
+    Assert-Same @(Read-Given $parts 'bench').Count 0 'the pictures shown'
+}
+
+Check 'a PresentMon that is not the kit''s own, or that has a file beside it, is never started' {
+    $parts = New-PresentParts
+    $why = 'The PresentMon in this folder is not the one this kit was made with, so the kit did not start it.'
+    $results = Invoke-LabPresentLines @('K3') (New-PresentRun $parts @{ Sha256 = (Get-LabPresentMon).Sha256 })
+    Assert-Answer $results['K3'] 'NOT RUN' $why 'another program'
+    [System.IO.File]::WriteAllText((Join-Path (Split-Path -Parent $parts['presentmon']) 'version.dll'), 'x')
+    Assert-Answer (Invoke-LabPresentLines @('K3') (New-PresentRun $parts))['K3'] 'NOT RUN' $why 'a file beside it'
+    Assert-Same (@(Read-Given $parts 'presentmon') + @(Read-Given $parts 'bench')).Count 0 'the programs started'
+}
+
+Check 'the picture is told the display''s place and a flash a second, and one whose display has gone, or that a battery or a show stops, is no answer' {
+    $parts = New-PresentParts
+    $results = Invoke-LabPresentLines @('K3') (New-PresentRun $parts)
+    Assert-Answer $results['K3'] 'PASS' '' 'K3'
+    Assert (@(Read-Given $parts 'bench')[0].StartsWith('--path gl --at -1920,0,1920,1080 --seconds 60 --flash 60 --hz 60 --out ')) "the picture was told $(@(Read-Given $parts 'bench')[0])"
+    Assert-Same ($results['K3']['argv'][1..4] -join ' ') '--path gl --at -1920,0,1920,1080' 'the command that is kept'
+    Assert-Same $results['K3']['argv'][-1] '<raw>/K3/bench.csv' 'its last word'
+    Assert-Answer (Invoke-LabPresentLines @('K3') (New-PresentRun (New-PresentParts 0 -Exit 2)))['K3'] 'BLOCKED' 'The display you chose was no longer there, or another one has taken its place.' 'a display that has gone'
+    Assert-Answer (Invoke-LabPresentLines @('K3') (New-PresentRun (New-PresentParts 0 -Exit 1)))['K3'] 'BLOCKED' 'One of the kit''s programs did not start or did not come to its end. The raw folder has what it said.' 'a picture that could not start'
+    $parts = New-PresentParts 0
+    $asks = @{ Count = 0 }
+    $results = Invoke-LabPresentLines @('K3', 'L4') (New-PresentRun $parts @{ Power = { $asks.Count++; @{ read = $true; source = $(if ($asks.Count -gt 2) { 'battery' } else { 'mains' }) } } })
+    $gone = 'This computer went onto its battery while this ran, so the kit stopped it.'
+    Assert-Answer $results['K3'] 'BLOCKED' $gone 'K3 on the battery'
+    Assert-Answer $results['L4'] 'NOT RUN' $gone 'L4 after it'
+    $asks.Count = 0
+    $there = @{ x = -1920; y = 0; width = 1920; height = 1080; hz = 59.94; mirrored = $false }
+    $results = Invoke-LabPresentLines @('K3', 'L4') (New-PresentRun (New-PresentParts 0) @{ Displays = { $asks.Count++; @{ read = $true; items = @(if ($asks.Count -le 2) { $there }) } } })
+    $gone = 'The display you chose was no longer there, or another one has taken its place.'
+    Assert-Answer $results['K3'] 'BLOCKED' $gone 'K3 when its display is unplugged'
+    Assert-Answer $results['L4'] 'NOT RUN' $gone 'L4 after it'
+    $looks = @{ Count = 0 }
+    $shown = New-Engine $disarmed
+    $results = Invoke-LabPresentLines @('K3', 'L4') (New-PresentRun (New-PresentParts 0) @{ Read = { $looks.Count++; if ($looks.Count -gt 2) { $shown } } })
+    Assert-Answer $results['K3'] 'BLOCKED' 'PlayMap was opened while this ran, so the kit stopped it.' 'K3 when PlayMap is opened'
+    Assert-Answer $results['L4'] 'NOT RUN' 'PlayMap is open. Close it first.' 'L4 after it'
+}
+
+Check 'K5 watches the one open PlayMap by its number, starts no picture and asks it only whether a show runs; arming it ends the line and leaves PresentMon to end by itself' {
+    $parts = New-PresentParts 0 -Ticks ([System.Diagnostics.Stopwatch]::Frequency / 10)
+    $wire = New-Wire $disarmed
+    $engine = New-Program 'PlayMap' $wire['Port'] 'engine'
+    $run = New-PresentRun $parts @{ Read = { $engine }; Power = { throw 'K5 needs no mains power' } }
+    $results = Invoke-LabPresentLines @('K5') $run
+    Assert-Answer $results['K5'] 'PASS' '' 'K5'
+    Assert (@(Read-Given $parts 'presentmon')[0].StartsWith("--process_id $($engine.Id) --session_name PlayMapLab-abc234 --output_file ")) 'it watches another program'
+    Assert-Same @(Read-Given $parts 'bench').Count 0 'the pictures shown'
+    foreach ($q in $wire['Asked']) { Assert-Same $q.Trim() '@labkit SHOW STATUS' 'what PlayMap was asked' }
+
+    $looks = @{ Count = 0 }
+    $other = New-Program 'PlayMap' $wire['Port'] 'engine'
+    $shows = @{ Count = 0 }
+    $stopped = @(@((New-Engine $armed), 'The kit could no longer be sure that no show runs (PlayMap), so it stopped this.'), @($other, 'PlayMap, or one of its outputs, was not open for the whole of it.'), @($null, 'PlayMap, or one of its outputs, was not open for the whole of it.'),
+        @($engine, 'PlayMap, or one of its outputs, was not open for the whole of it.', 'a second output opens'))
+    foreach ($case in $stopped) {
+        $looks.Count = 0
+        $shows.Count = 0
+        $still = New-Object System.Collections.ArrayList
+        $run = New-PresentRun $parts @{ Read = { $looks.Count++; if ($looks.Count -le 2) { $engine } else { $case[0] } }; Pictures = { param($id) $shows.Count++; if ($case.Count -gt 2 -and $shows.Count -gt 1) { 2 } else { 1 } } }
+        try {
+            $results = With-Begin { param($how) $p = Start-Process -FilePath $ownShell -ArgumentList '-NoProfile', '-Command', 'Start-Sleep -Seconds 60' -PassThru; [void] $still.Add($p); $p } { Invoke-LabPresentLines @('K5') $run }
+            Assert-Answer $results['K5'] 'BLOCKED' $case[1] 'K5 when PlayMap changes'
+            Assert (-not $still[0].HasExited) 'the kit ended PresentMon'
+            Assert ("$($run.Said)" -match 'PresentMon still records\. The kit cannot stop it, because it runs as administrator\. It ends by itself in about \d+ seconds\.') "it was not said that it still records: $($run.Said)"
+        }
+        finally { foreach ($p in $still) { if (-not $p.HasExited) { $p.Kill(); [void] $p.WaitForExit(5000) } } }
+    }
+}
+
+Check 'no yes, no display or a display that is not listed is NOT RUN and starts nothing' {
+    $parts = New-PresentParts
+    foreach ($case in @(@("present = 'no'; display = '1'", 'You did not say yes to it.'), @("present = 'yes'", 'You did not choose a display.'), @("present = 'yes'; display = '9'", 'You did not choose a display.'))) {
+        $seams = Write-Seams 'two-gpus' ''
+        [System.IO.File]::WriteAllText($seams, (Read-Text $seams).Replace('    AnswerMs = 600', "    AnswerMs = 600`n    Sha256 = '$(Get-LabHash $parts['presentmon'])'`n    Parts = @{ bench = '$($parts['bench'])'; presentmon = '$($parts['presentmon'])' }"))
+        $place = New-Place
+        $ran = Invoke-Command-Line @('-Seams', $seams, '-Out', $place, '-Answers', (Write-Answers "show = 'no'; $($case[0])"))
+        Assert-Same $ran.Code 0 "the exit ($($ran.Said) $($ran.Fault))"
+        $lines = (Read-Manifest @(Get-ChildItem -LiteralPath $place)[0].FullName).lines
+        foreach ($id in 'K3', 'L4') { $l = @($lines | Where-Object { $_.id -eq $id })[0]; Assert-Same "$($l.result): $($l.reason)" "NOT RUN: $($case[1])" "$id with $($case[0])" }
+    }
+    Assert-Same (@(Read-Given $parts 'presentmon') + @(Read-Given $parts 'bench')).Count 0 'the programs started'
+}
+
 OnWindows 'this Windows computer''s own readings: each one asked for is read as its type, or is said as not read' {
     $h = ConvertTo-LabHardware (Read-LabHardware)
     foreach ($name in @($h.Keys)) { Write-Host "       ${name}: $(if ($h[$name]['read']) { ConvertTo-LabJson $h[$name] } else { 'not read' })".Replace("`n", '') }
+    Assert-Same (Read-LabPictures $PID) 0 'the windows of an output that this program has'
     foreach ($name in 'windows', 'chassis', 'cpu', 'memory', 'power_plan', 'hags', 'smart_app_control', 'pending_restart', 'adapters') { Assert $h[$name]['read'] "$name was not read" }
 }
 
