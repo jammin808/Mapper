@@ -185,6 +185,68 @@ public sealed class StillAndSequenceTests
         }
     }
 
+    /// <summary>What plays, what is hashed and what an import judges are one list: where the reading takes a folder for one sequence, its
+    /// pictures are the ones the player opens, in the same order.</summary>
+    [Fact]
+    public void TheReadingOfAFolderGivesThePicturesThatPlay()
+    {
+        TestMedia.Ensure();
+        string[][] folders =
+        [
+            ["shot_00012_1920x1080.png", "shot_00002_1920x1080.png", "._shot_00012_1920x1080.png", "shot_00007_1920x1080.png"],
+            ["f9.png", "f10.png", "f8.png", ".f1.png", "notes.txt"],
+            ["title_0001_v2.png", "title_0002_v2.png"],
+        ];
+        for (var i = 0; i < folders.Length; i++)
+        {
+            var folder = Path.Combine(TestMedia.Dir, $"read{i}");
+            Directory.CreateDirectory(folder);
+            foreach (var name in folders[i])
+                File.WriteAllBytes(Path.Combine(folder, name), []);
+            var read = ImageSequence.Read(folder);
+            Assert.False(read.Refused, read.Problem);
+            Assert.Equal(read.Frames.ToArray(), ImageSequence.Resolve(folder).Select(f => Path.GetFileName(f)));
+            Assert.DoesNotContain(read.Frames, f => f.StartsWith('.'));
+            var pattern = Path.Combine(folder, i switch { 0 => "shot_%05d_1920x1080.png", 1 => "f#.png", _ => "title_%04d_v2.png" });
+            Assert.True(ImageSequence.IsSequenceLocation(pattern));
+            Assert.Equal(read.Frames.ToArray(), ImageSequence.Read(pattern).Frames.ToArray());
+            Assert.Equal(read.Frames.ToArray(), ImageSequence.Resolve(pattern).Select(f => Path.GetFileName(f)));
+        }
+    }
+
+    [Fact]
+    public void AFileOfExactlyThatNameIsThatFileAndAPatternIsAnImages()
+    {
+        TestMedia.Ensure();
+        var folder = Path.Combine(TestMedia.Dir, "exact");
+        Directory.CreateDirectory(folder);
+        string At(string name) => Path.Combine(folder, name);
+        foreach (var name in new[] { "VT #2.mov", "still #1.png", "s_1.png" })
+            File.WriteAllBytes(At(name), []);
+        Assert.False(ImageSequence.IsSequenceLocation(At("VT #2.mov")));
+        Assert.False(ImageSequence.IsSequenceLocation(At("still #1.png")));
+        Assert.False(ImageSequence.IsSequenceLocation(At("VT #3.mov")));
+        Assert.False(ImageSequence.IsSequenceLocation(At("s_1.png")));
+        Assert.True(ImageSequence.IsSequenceLocation(At("s_%05d.png")));
+        Assert.True(ImageSequence.IsSequenceLocation(folder));
+    }
+
+    [Fact]
+    public void AFolderOfNothingToPlaySaysWhatToTakeInstead()
+    {
+        TestMedia.Ensure();
+        var set = Path.Combine(TestMedia.Dir, "Titles");
+        Directory.CreateDirectory(Path.Combine(set, "p0002", "1280x720"));
+        Directory.CreateDirectory(Path.Combine(set, "p0001", "1920x1080"));
+        File.WriteAllText(Path.Combine(set, "people.csv"), "");
+        Assert.Equal("no pictures here — this is a Patterns set: import p0001/1920x1080", ImageSequence.Read(set).Problem);
+        Assert.Equal("no pictures here — this is a Patterns set: import 1280x720", ImageSequence.Read(Path.Combine(set, "p0002")).Problem);
+        Assert.Equal("no pictures in 1280x720", ImageSequence.Read(Path.Combine(set, "p0002", "1280x720")).Problem);
+        Assert.Equal("no pictures match s_%05d.png", ImageSequence.Read(Path.Combine(set, "s_%05d.png")).Problem);
+        Assert.StartsWith("no folder ", ImageSequence.Read(Path.Combine(set, "gone")).Problem, StringComparison.Ordinal);
+        Assert.StartsWith("no folder ", ImageSequence.Read(Path.Combine(set, "gone", "s_%d.png")).Problem, StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData("a_01b.png", "a_1b.png")]
     [InlineData("a_1.png", "a_01_2.png")]

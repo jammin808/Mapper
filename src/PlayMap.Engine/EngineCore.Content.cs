@@ -7,6 +7,7 @@ using PlayMap.Core.Model;
 using PlayMap.Core.Numerics;
 using PlayMap.Core.Wire;
 
+using ImageSequence = PlayMap.Media.ImageSequence;
 using MediaCheck = PlayMap.Engine.Show.MediaCheck;
 using PrivateAddress = PlayMap.Core.Media.PrivateAddress;
 using ProjectFile = PlayMap.Core.Model.ProjectJson;
@@ -397,7 +398,7 @@ public sealed partial class EngineCore
         if (refused is not null)
             return CommandReply.Fail(refused);
         var isUrl = kind == MediaKind.Stream;
-        if (!isUrl && !File.Exists(location) && !Directory.Exists(location))
+        if (!isUrl && !File.Exists(location) && !ImageSequence.IsSequenceLocation(location))
             return CommandReply.Fail($"no file {location}");
         var name = args.Count > 1 ? string.Join(' ', args.Skip(1)) : (isUrl ? location : Path.GetFileNameWithoutExtension(location));
         string id = "";
@@ -695,8 +696,9 @@ public sealed partial class EngineCore
 
     /// <summary>Where an item stands on this node, in the desk's words: fetching (with how far); missing (no file here, or
     /// a file whose bytes are not the ones the project names — a fetch brings the right one); unplayable (the right bytes,
-    /// but nothing here decodes them; every page and embed, which nothing here draws; a stream with no address); ready — or unknown while it is not
-    /// hashed yet, its first check runs, or the node has no media engine.</summary>
+    /// but nothing here decodes them; pictures that were refused as a sequence, which have no hash; every page and embed, which nothing
+    /// here draws; a stream with no address); ready — or unknown while it is not hashed yet, its first check runs, or the node has no
+    /// media engine.</summary>
     private static (string State, double Progress) Availability(MediaItem m, MediaReadiness? ready, IReadOnlyList<MediaTransferView> transfers)
     {
         if (transfers.FirstOrDefault(t => t.MediaId == m.Id && t.Moving) is { } pulling)
@@ -710,6 +712,7 @@ public sealed partial class EngineCore
             null => ("unknown", 0),
             { Present: false } => ("missing", 0),
             { Words: Host.MediaBackend.Checking } => ("unknown", 0),
+            { Verified: false, Decodable: false } when m.ContentHash.Length == 0 && m.Kind == MediaKind.ImageSequence => ("unplayable", 0),
             { Verified: false } when m.ContentHash.Length == 0 => ("unknown", 0),
             { Verified: false } => ("missing", 0),
             { Decodable: true } => ("ready", 1),

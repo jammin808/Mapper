@@ -128,6 +128,8 @@ public sealed class MediaBackend : IMediaBackend, IMediaStore, IAsyncDisposable
             SayFfmpeg(found.Message);
         else if (!found.Ok)
             Said?.Invoke($"{found.Name} imported, but it will not play here: {found.Message}");
+        else if (found.Note.Length > 0)
+            Said?.Invoke($"{found.Name} imported: {found.Note}");
         if (ContentHasher.IsValid(found.ContentHash) && File.Exists(found.Location))
             AddVerified(found.ContentHash, found.Location, Path.GetFileName(found.Location));
         Changed?.Invoke();
@@ -160,6 +162,13 @@ public sealed class MediaBackend : IMediaBackend, IMediaStore, IAsyncDisposable
         var path = Resolve(item);
         if (path is null)
             return null;
+        // Pictures that were refused as a sequence have no hash, and never reach the air; one with a hash was imported whole, by this node
+        // or an older one, and is not asked again.
+        if (item.Kind == MediaKind.ImageSequence && !ContentHasher.IsValid(item.ContentHash) && ImageSequence.Read(path) is { Refused: true } read)
+        {
+            _log.LogWarning("{Item} is not opened: {Words}", item.Name, read.Problem);
+            return null;
+        }
         try
         {
             var located = item with { Location = path };
@@ -452,7 +461,8 @@ public sealed class MediaBackend : IMediaBackend, IMediaStore, IAsyncDisposable
         try
         {
             if (item.Kind == MediaKind.ImageSequence)
-                return ImageSequence.Resolve(full).Count > 0 ? full : null;
+                return ImageSequence.Resolve(full).Count > 0
+                    || (!ContentHasher.IsValid(item.ContentHash) && ImageSequence.FolderExists(full)) ? full : null;
             return File.Exists(full) ? Path.GetFullPath(full) : null;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
@@ -477,8 +487,9 @@ public sealed class MediaBackend : IMediaBackend, IMediaStore, IAsyncDisposable
         {
             stat = Stat(path);
             var found = await MediaLibrary.CheckAsync(item with { Location = path }, null, _hasher, null, 0, ct);
-            var words = found.Problem;
-            if (!found.Decodable && !FfmpegReady(out var ffmpeg))
+            var words = found.Problem.Length > 0 && found.Note.Length > 0 ? found.Problem + "; " + found.Note : found.Problem + found.Note;
+            var refused = item.Kind == MediaKind.ImageSequence && !found.Decodable && !ContentHasher.IsValid(item.ContentHash);
+            if (!found.Decodable && !refused && !FfmpegReady(out var ffmpeg))
             {
                 words = ffmpeg;
                 SayFfmpeg(ffmpeg);

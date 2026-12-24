@@ -13,7 +13,7 @@ namespace PlayMap.Media;
 public readonly record struct ImportProgress(string Stage, double Fraction);
 
 /// <summary>What importing a path found: enough to make the library item, and the problem in words when the
-/// file cannot be played here.</summary>
+/// file cannot be played here. <see cref="Note"/> is what is worth saying of an import that plays (the pictures a sequence lacks).</summary>
 public sealed record MediaImport(
     string Location,
     string Name,
@@ -25,6 +25,8 @@ public sealed record MediaImport(
     MediaProblem Problem,
     string Message)
 {
+    public string Note { get; init; } = "";
+
     public bool Ok => Problem == MediaProblem.None;
 
     /// <summary>The library item for this import.</summary>
@@ -35,9 +37,12 @@ public sealed record MediaImport(
 /// <summary>A node's readiness for one item (Show Bus §7): the file is here, its bytes are the hash the
 /// project names, a decoder made a picture of it, and the first frame is ready (a loaded source has the cue
 /// frame decoded; without one, the probe decoded the first frame). <see cref="Problem"/> names the first thing
-/// missing.</summary>
+/// missing; <see cref="Note"/> what is wrong with a sequence that plays all the same (numbers left out; two runs in a folder an older
+/// project names).</summary>
 public sealed record MediaReadiness(string ItemId, bool Present, bool HashVerified, bool Decodable, bool FirstFrameReady, string Problem)
 {
+    public string Note { get; init; } = "";
+
     public bool Ready => Present && HashVerified && Decodable && FirstFrameReady;
 }
 
@@ -47,7 +52,8 @@ public sealed record MediaReadiness(string ItemId, bool Present, bool HashVerifi
 public static class MediaLibrary
 {
     /// <summary>Probes and hashes a path. A file that cannot be played still imports (its problem says why); a
-    /// path that is not there throws <see cref="FileNotFoundException"/>.</summary>
+    /// path that is not there throws <see cref="FileNotFoundException"/>. A folder or a pattern whose pictures are not one sequence is
+    /// refused: it answers an image sequence with no hash and no facts, and the words why.</summary>
     public static async Task<MediaImport> ImportAsync(string path, ContentHasher hasher, IProgress<ImportProgress>? progress = null,
         CancellationToken cancellationToken = default)
     {
@@ -56,6 +62,14 @@ public static class MediaLibrary
         var sequence = ImageSequence.IsSequenceLocation(full);
         if (!sequence && !File.Exists(full))
             throw new FileNotFoundException("no such file", full);
+        var note = "";
+        if (sequence)
+        {
+            var read = ImageSequence.Read(full);
+            if (read.Refused)
+                return new MediaImport(full, NameOf(full, true), MediaKind.ImageSequence, MediaInfo.Unknown, "", 0, false, MediaProblem.CannotOpen, read.Problem);
+            note = read.Gap;
+        }
         progress?.Report(new ImportProgress("probe", 0));
         var probe = await MediaProbe.ProbeAsync(full, cancellationToken).ConfigureAwait(false);
         progress?.Report(new ImportProgress("probe", 1));
@@ -70,7 +84,7 @@ public static class MediaLibrary
             size = new FileInfo(full).Length;
         }
         progress?.Report(new ImportProgress("done", 1));
-        return new MediaImport(full, NameOf(full, sequence), probe.Kind, probe.Info, hash, size, probe.Decodable, probe.Problem, probe.Message);
+        return new MediaImport(full, NameOf(full, sequence), probe.Kind, probe.Info, hash, size, probe.Decodable, probe.Problem, probe.Message) { Note = note };
     }
 
     /// <summary>An item's path on this machine: absolute as given, or relative to the project folder.</summary>
@@ -98,13 +112,20 @@ public static class MediaLibrary
         }
         var path = ResolvePath(item, projectFolder);
         var sequence = item.Kind == MediaKind.ImageSequence;
+        var hashed = ContentHasher.IsValid(item.ContentHash);
+        var read = sequence ? ImageSequence.Read(path) : null;
+        // Pictures that are no one sequence were refused at import, which left the item with no hash. One an older project hashed plays on
+        // in the order it had, and says what is wrong.
+        if (read is { Refused: true } && !hashed && ImageSequence.FolderExists(path))
+            return new MediaReadiness(item.Id, true, false, false, false, read.Problem);
         var present = sequence ? ImageSequence.Resolve(path).Count > 0 : File.Exists(path);
         if (!present)
             return new MediaReadiness(item.Id, false, false, false, false, "missing: " + path);
+        var note = read is null ? "" : read.Refused ? read.Problem : read.Gap;
 
         bool verified;
         string problem = "";
-        if (!ContentHasher.IsValid(item.ContentHash))
+        if (!hashed)
         {
             verified = false;
             problem = "not hashed";
@@ -127,7 +148,7 @@ public static class MediaLibrary
             firstFrame = probe.Decodable;
         if (!firstFrame && problem.Length == 0)
             problem = "first frame not decoded yet";
-        return new MediaReadiness(item.Id, true, verified, probe.Decodable, firstFrame, problem);
+        return new MediaReadiness(item.Id, true, verified, probe.Decodable, firstFrame, problem) { Note = note };
     }
 
     private static string NameOf(string full, bool sequence)

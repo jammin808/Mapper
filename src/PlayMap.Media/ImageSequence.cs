@@ -1,40 +1,101 @@
 using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
+using PlayMap.Core.Media;
 
 namespace PlayMap.Media;
 
 /// <summary>An image sequence's location: a folder of numbered images, or a pattern naming them with a printf
 /// number ("shot_%04d.exr", "shot_%d.png") or a run of hashes ("shot_####.dpx"). Frames are ordered by their
 /// number (a folder: by name, numbers compared as numbers, so frame_9 comes before frame_10), and two that this
-/// finds equal by their names' own characters, so one folder has one order on every disk.</summary>
+/// finds equal by their names' own characters, so one folder has one order on every disk. A hidden file (its name begins with a dot) is
+/// never a frame. Whether the pictures are one sequence, whole and countable, is <see cref="Read"/>'s to say.</summary>
 public static class ImageSequence
 {
-    private static readonly string[] ImageExtensions =
-        [".png", ".jpg", ".jpeg", ".tif", ".tiff", ".exr", ".dpx", ".webp", ".bmp", ".tga", ".jxl", ".j2k", ".jp2", ".hdr"];
-
     private static readonly Regex PrintfNumber = new(@"%(0?\d*)d", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
 
-    /// <summary>True for a folder or a pattern (a printf number or a run of hashes in the file name).</summary>
+    /// <summary>True for a folder or a pattern: an image's file name with a printf number or a run of hashes in it. A file of exactly that
+    /// name is that file, whatever is in its name.</summary>
     public static bool IsSequenceLocation(string location)
     {
         if (string.IsNullOrWhiteSpace(location))
             return false;
         if (Directory.Exists(location))
             return true;
-        var name = Path.GetFileName(location);
-        return PrintfNumber.IsMatch(name) || name.Contains('#', StringComparison.Ordinal);
+        return IsImageFile(location) && SequenceFrames.Placeholder(Path.GetFileName(location)) is not null && !File.Exists(location);
     }
 
-    public static bool IsImageFile(string path) =>
-        ImageExtensions.Contains(Path.GetExtension(path).ToLowerInvariant(), StringComparer.Ordinal);
+    public static bool IsImageFile(string path) => SequenceFrames.IsImageName(path);
+
+    /// <summary>Whether the folder a sequence's pictures are in is there: the location itself, or the one its pattern is in.</summary>
+    public static bool FolderExists(string location)
+    {
+        ArgumentNullException.ThrowIfNull(location);
+        return Directory.Exists(location) || (SequenceFrames.Placeholder(Path.GetFileName(location)) is not null && Directory.Exists(FolderOf(location)));
+    }
+
+    /// <summary>What the pictures at a location are as one sequence: the same ones <see cref="Resolve"/> gives, in the same order, when they
+    /// are one; the words why not when they are not.</summary>
+    public static SequenceReading Read(string location)
+    {
+        ArgumentNullException.ThrowIfNull(location);
+        try
+        {
+            if (!Directory.Exists(location))
+            {
+                var dir = FolderOf(location);
+                var pattern = Path.GetFileName(location);
+                if (SequenceFrames.Placeholder(pattern) is null)
+                    dir = location;
+                return Directory.Exists(dir)
+                    ? SequenceFrames.Read(NamesIn(dir), pattern, OperatingSystem.IsWindows())
+                    : new SequenceReading { Problem = "no folder " + SequenceFrames.Shown(dir), None = true };
+            }
+            var read = SequenceFrames.Read(NamesIn(location));
+            if (!read.None)
+                return read;
+            return read with
+            {
+                Problem = TakeFromSet(location) is { } take ? $"no pictures here — this is a Patterns set: import {take}"
+                    : "no pictures in " + SequenceFrames.Shown(Path.GetFileName(Path.TrimEndingDirectorySeparator(location))),
+            };
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return new SequenceReading { Problem = "the folder cannot be read: " + ex.Message };
+        }
+    }
+
+    private static IEnumerable<string> NamesIn(string folder) => Directory.EnumerateFiles(folder).Select(f => Path.GetFileName(f));
+
+    private static string FolderOf(string location) => Path.GetDirectoryName(location) is { Length: > 0 } dir ? dir : ".";
+
+    /// <summary>The first folder of pictures in a set Patterns wrote ("p0001/1920x1080"): a person's folder, and in it one for each size.
+    /// Null when the folder is no such set.</summary>
+    private static string? TakeFromSet(string folder)
+    {
+        static IEnumerable<string> In(string folder, Func<string, bool> named) =>
+            Directory.EnumerateDirectories(folder).Select(d => Path.GetFileName(d)).Where(named).Order(StringComparer.Ordinal);
+        return IsPerson(Path.GetFileName(Path.TrimEndingDirectorySeparator(folder)))
+            ? In(folder, IsSize).FirstOrDefault()
+            : In(folder, IsPerson).SelectMany(person => In(Path.Combine(folder, person), IsSize).Select(size => person + "/" + size)).FirstOrDefault();
+    }
+
+    private static bool IsPerson(string name) => name.Length == 5 && name[0] == 'p' && !name.AsSpan(1).ContainsAnyExceptInRange('0', '9');
+
+    private static bool IsSize(string name)
+    {
+        var x = name.IndexOf('x', StringComparison.Ordinal);
+        return x is > 0 and < 6 && name.Length - x is > 1 and < 7
+            && !name.AsSpan(0, x).ContainsAnyExceptInRange('0', '9') && !name.AsSpan(x + 1).ContainsAnyExceptInRange('0', '9');
+    }
 
     /// <summary>The frames of a sequence in order (empty when none match).</summary>
     public static IReadOnlyList<string> Resolve(string location)
     {
         if (Directory.Exists(location))
         {
-            var files = Directory.EnumerateFiles(location).Where(IsImageFile).ToList();
+            var files = Directory.EnumerateFiles(location).Where(f => IsImageFile(f) && !SequenceFrames.IsHidden(Path.GetFileName(f))).ToList();
             files.Sort(NaturalComparer.Instance);
             return files;
         }
@@ -47,8 +108,9 @@ public static class ImageSequence
         var numbered = new List<(long Number, string Path)>();
         foreach (var file in Directory.EnumerateFiles(dir))
         {
-            var m = regex.Match(Path.GetFileName(file));
-            if (m.Success && long.TryParse(m.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var n))
+            var name = Path.GetFileName(file);
+            var m = regex.Match(name);
+            if (m.Success && !SequenceFrames.IsHidden(name) && long.TryParse(m.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var n))
                 numbered.Add((n, file));
         }
         numbered.Sort((a, b) => a.Number != b.Number ? a.Number.CompareTo(b.Number) : string.CompareOrdinal(a.Path, b.Path));
