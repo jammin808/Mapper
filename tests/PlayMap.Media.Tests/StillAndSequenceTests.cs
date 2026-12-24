@@ -1,6 +1,11 @@
+using System.Buffers.Binary;
+using System.IO.Compression;
+using PlayMap.Core.Mapping;
 using PlayMap.Core.Media;
 using PlayMap.Core.Time;
+using PlayMap.Media.Ffmpeg;
 using PlayMap.Media.Sources;
+using PlayMap.Media.Stills;
 
 namespace PlayMap.Media.Tests;
 
@@ -28,6 +33,68 @@ public sealed class StillAndSequenceTests
         Assert.True(still.Health.Ready);
         Assert.Equal(1, still.Health.FramesDecoded);
         Assert.True(still.Info.HasAlpha);
+    }
+
+    [Fact]
+    public async Task APngIsOneWhateverItsBytesLookLike()
+    {
+        // Every row is 188 bytes and holds a transport stream's marks where a packet has them.
+        const int w = 187, h = 40;
+        TestMedia.Ensure();
+        var rows = new byte[h * (w + 1)];
+        for (var y = 0; y < h; y++)
+            (rows[y * (w + 1) + 1], rows[y * (w + 1) + 4]) = (0x47, 0x10);
+        var path = Path.Combine(TestMedia.Dir, "looks-like-ts.png");
+        File.WriteAllBytes(path, Png(w, h, rows));
+
+        var grey = StillImageReader.Read(path);
+        Assert.Equal((w, h, (byte)0x47, (byte)0), (grey.Width, grey.Height, grey.Gray8[0], grey.Gray8[1]));
+        using var still = new ImageSource(path);
+        Assert.True(await still.Opened, still.Health.Status);
+        using var lease = still.Acquire(0)!;
+        Assert.Equal((w, h), (lease.Width, lease.Height));
+        Assert.Equal((0x47, 0x47, 0x47, 255), Pixel(lease, 0, 0));
+    }
+
+    [Fact]
+    public void AnAnimatedPngIsStillReadAsAnAnimation()
+    {
+        TestMedia.Ensure();
+        var path = Path.Combine(TestMedia.Dir, "moving.png");
+        TestMedia.Run("-f", "lavfi", "-i", "testsrc=s=64x48:r=10:d=1", "-f", "apng", path);
+        using var input = MediaInput.Open(path);
+        Assert.Equal("apng", input.ContainerName);
+        using var still = MediaInput.Open(TestMedia.Clip("still.png"));
+        Assert.Equal("png_pipe", still.ContainerName);
+    }
+
+    /// <summary>An 8-bit grey PNG whose rows, each behind its filter byte, lie in the file as they are.</summary>
+    private static byte[] Png(int width, int height, byte[] rows)
+    {
+        using var file = new MemoryStream();
+        file.Write([0x89, (byte)'P', (byte)'N', (byte)'G', 0x0D, 0x0A, 0x1A, 0x0A]);
+        var header = new byte[13];
+        BinaryPrimitives.WriteInt32BigEndian(header, width);
+        BinaryPrimitives.WriteInt32BigEndian(header.AsSpan(4), height);
+        header[8] = 8;
+        Chunk("IHDR"u8, header);
+        using var packed = new MemoryStream();
+        using (var z = new ZLibStream(packed, CompressionLevel.NoCompression, true))
+            z.Write(rows);
+        Chunk("IDAT"u8, packed.ToArray());
+        Chunk("IEND"u8, []);
+        return file.ToArray();
+
+        void Chunk(ReadOnlySpan<byte> type, byte[] data)
+        {
+            Span<byte> number = stackalloc byte[4];
+            BinaryPrimitives.WriteInt32BigEndian(number, data.Length);
+            file.Write(number);
+            file.Write(type);
+            file.Write(data);
+            BinaryPrimitives.WriteUInt32BigEndian(number, PngWriter.Crc32(PngWriter.Crc32(0xFFFFFFFFu, type), data) ^ 0xFFFFFFFFu);
+            file.Write(number);
+        }
     }
 
     [Fact]
@@ -97,6 +164,39 @@ public sealed class StillAndSequenceTests
             }
             Assert.True(seq.Health.Ready);
         }
+    }
+
+    /// <summary>A disk lists a folder in an order of its own: two machines with one folder must still play, hash and probe one sequence.</summary>
+    [Theory]
+    [InlineData("")]
+    [InlineData("shot_%d.png")]
+    public void FramesWithOneNumberAreInTheirNamesOrderWhateverTheDisks(string pattern)
+    {
+        // More than the 16 a sort leaves in the order it was given: a disk that lists by name would hide the fault from fewer.
+        string[] names = [.. Enumerable.Range(0, 20).Select(zeros => $"shot_{new string('0', 19 - zeros)}7.png"), "shot_8.png"];
+        foreach (var backwards in new[] { false, true })
+        {
+            TestMedia.Ensure();
+            var folder = Path.Combine(TestMedia.Dir, $"ties{pattern.Length}{backwards}");
+            Directory.CreateDirectory(folder);
+            foreach (var name in backwards ? names.Reverse() : names)
+                File.WriteAllBytes(Path.Combine(folder, name), []);
+            Assert.Equal(names, ImageSequence.Resolve(pattern.Length > 0 ? Path.Combine(folder, pattern) : folder).Select(f => Path.GetFileName(f)));
+        }
+    }
+
+    [Theory]
+    [InlineData("a_01b.png", "a_1b.png")]
+    [InlineData("a_1.png", "a_01_2.png")]
+    [InlineData("a_01_1.png", "a_1_2.png")]
+    [InlineData("a_1_1.png", "a_01_2.png")]
+    [InlineData("shot_9.png", "shot_00010.png")]
+    public void OnlyANameAndItselfAreEqualInTheSequencesOrder(string first, string second)
+    {
+        var order = ImageSequence.NaturalComparer.Instance;
+        Assert.True(order.Compare(first, second) < 0);
+        Assert.True(order.Compare(second, first) > 0);
+        Assert.Equal(0, order.Compare(first, string.Concat(first)));
     }
 
     [Fact]

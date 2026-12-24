@@ -61,6 +61,9 @@ public readonly record struct GeneratorFrame(double Seconds, long ShowFrame, dou
 public readonly record struct GeneratorContext(string Name, int Number, string Color, bool NativeRaster)
 {
     public static readonly GeneratorContext None = new("", 0, "#3EC1F3", true);
+
+    /// <summary>The node's frame code tag (<see cref="FrameCode.NodeTag"/>); 0 for a picture no output shows as its own.</summary>
+    public int Node { get; init; }
 }
 
 /// <summary>What every generator shares: the device, the pool, the Skia kit, a white and a black texel, the quad program, and the

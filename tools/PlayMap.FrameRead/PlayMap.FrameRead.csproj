@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The frame code's tool: reads a recording of pattern.framecode and says what each output showed, and makes the pattern as a numbered
+       picture sequence. It needs no node running: Core judges, Media opens the file through the FFmpeg the user installed. Not shipped. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>$(PlayMapTfm)</TargetFramework>
+    <RootNamespace>PlayMap.FrameRead</RootNamespace>
+    <AssemblyName>PlayMap.FrameRead</AssemblyName>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\PlayMap.Core\PlayMap.Core.csproj" />
+    <ProjectReference Include="..\..\src\PlayMap.Media\PlayMap.Media.csproj" />
+  </ItemGroup>
+
+</Project>

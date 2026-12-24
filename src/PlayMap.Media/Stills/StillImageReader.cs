@@ -18,23 +18,31 @@ public static unsafe class StillImageReader
 {
     private static readonly string[] RawExtensions = [".cr2", ".cr3", ".nef", ".arw", ".raf", ".rw2", ".orf", ".dng", ".pef", ".srw"];
 
-    public static StillImage Read(string path)
+    public static StillImage Read(string path) => Read(path, 0, false);
+
+    /// <summary>The same for a picture that is evidence: one larger than <paramref name="maxPixels"/> (0: FFmpeg's own limit) is refused
+    /// before it is decoded, and with <paramref name="whole"/> one whose bytes are broken is refused too, where a decoder would patch it.</summary>
+    internal static StillImage Read(string path, long maxPixels, bool whole)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         if (RawExtensions.Contains(Path.GetExtension(path).ToLowerInvariant(), StringComparer.Ordinal))
             throw new MediaOpenException(MediaProblem.DecoderNotAvailable, $"{Path.GetFileName(path)} is a camera RAW file: shoot JPEG or TIFF, or let the tethering tool convert");
-        using var input = MediaInput.Open(path);
+        using var input = MediaInput.Open(path, maxPixels: maxPixels);
         var stream = input.BestStream(AVMediaType.AVMEDIA_TYPE_VIDEO);
         if (stream < 0)
             throw new MediaOpenException(MediaProblem.NoStream, "no picture in " + Path.GetFileName(path));
+        if (maxPixels > 0 && input.Stream(stream)->codecpar->width < 1)
+            throw new MediaOpenException(MediaProblem.CannotOpen, $"{Path.GetFileName(path)} gives no size: it is damaged, or too large to read");
         input.KeepOnly(stream);
-        using var decoder = StreamDecoder.Open(input.Stream(stream), new DecoderOptions { AllowHardware = false });
+        using var decoder = StreamDecoder.Open(input.Stream(stream), new DecoderOptions { AllowHardware = false, MaxPixels = maxPixels, TellDamage = whole });
         var frame = ffmpeg.av_frame_alloc();
         SwsContext* sws = null;
         try
         {
             if (!FirstFrame.Decode(input, stream, decoder, frame))
                 throw new MediaOpenException(MediaProblem.DecodeFailed, decoder.Name + " produced no picture from " + Path.GetFileName(path));
+            if (whole && (frame->decode_error_flags != 0 || (frame->flags & ffmpeg.AV_FRAME_FLAG_CORRUPT) != 0))
+                throw new MediaOpenException(MediaProblem.DecodeFailed, Path.GetFileName(path) + " is damaged");
             var format = (AVPixelFormat)frame->format;
             var desc = ffmpeg.av_pix_fmt_desc_get(format);
             var deep = desc is not null && desc->comp[0].depth > 8;

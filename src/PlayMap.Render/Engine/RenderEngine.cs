@@ -173,6 +173,9 @@ public sealed class RenderEngine : IDisposable
     /// <summary>Frames rendered.</summary>
     public long Frame { get; private set; }
 
+    /// <summary>The node's frame code tag, on every output's context and preview; 0 until the host says it. Render thread.</summary>
+    public int NodeTag { get; set; }
+
     /// <summary>Video uploads done (all sources; a repeated generation is not one).</summary>
     public int VideoUploads => _sources.VideoUploads;
 
@@ -531,7 +534,7 @@ public sealed class RenderEngine : IDisposable
     {
         var project = inputs.Project;
         var projector = output.ProjectorId is { } pid ? project.FindProjector(pid) : null;
-        var context = new GeneratorContext(output.Name, index + 1, projector?.Color ?? "#3EC1F3", true);
+        var context = new GeneratorContext(output.Name, index + 1, projector?.Color ?? "#3EC1F3", true) { Node = NodeTag };
         GpuTexture picture;
         var src = new Vector4(0, 0, 1, 1);
         try
@@ -625,7 +628,7 @@ public sealed class RenderEngine : IDisposable
         GpuTexture picture;
         try
         {
-            picture = _sources.ResolvePlain(raw, output.Width, output.Height, new GeneratorContext(output.Name, 0, "#FFFFFF", true));
+            picture = _sources.ResolvePlain(raw, output.Width, output.Height, new GeneratorContext(output.Name, 0, "#FFFFFF", true) { Node = NodeTag });
         }
         catch (Exception ex) when (ex is GpuException or InvalidOperationException or ArgumentException or NotSupportedException)
         {
@@ -723,7 +726,7 @@ public sealed class RenderEngine : IDisposable
             if (o.Enabled && o.Mode == OutputMode.Projector && string.Equals(o.ProjectorId, projector.Id, StringComparison.Ordinal))
                 (output, index) = (o, i);
         }
-        var context = new GeneratorContext(output?.Name ?? projector.Name, index + 1, projector.Color, true);
+        var context = new GeneratorContext(output?.Name ?? projector.Name, index + 1, projector.Color, true) { Node = NodeTag };
         _stage.RenderProjector(pv.Picture, project, projector, _resources, _sources, in _generatorFrame, context with { NativeRaster = false });
         var lens = output is not null && _resources.LensPredistortion(output.Id) is { } l ? _caches.Lens(l) : null;
         _outputStage.Draw(list, pv.Target, new OutputStageInputs(pv.Picture.Color, new Vector4(0, 0, 1, 1), _caches.Warp(null), null, null, lens,

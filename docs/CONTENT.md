@@ -24,6 +24,30 @@ playlists route one generator, the first in the show's order sets its time.
 The **sync marks** (`pattern.syncmarks`) keep the leader's own grid whatever their origin: a flash on every node at the same leader
 second is what they are for.
 
+The **frame code** (`pattern.framecode`) keeps the leader's clock too. Three bars, at the top, the middle and the bottom, say in
+black and white modules the show's frame (and the quarter of it), the output's number and the node's tag, with a check that
+catches up to five wrong bits; the same numbers stand between the bars in digits. A recording or a camera's picture of them
+tells a repeated, a missed and a torn frame from a good one. A raster under 292 × 54 pixels, or an output past number 63, says
+so in words and draws no bars. The fine detail changes every frame and the flash guard would break it, so it is not applied
+(`GENERATOR KINDS` says the kind may flash). The node's tag (the last four hexadecimal digits of its id) makes this one kind's
+picture differ between a primary and its hot backup by design; every other picture of a backup stays the primary's to the byte.
+That the tag may stand in digits on a wall is assumed, for the owner to say.
+
+`FrameCodeReader` (Core) reads the code out of one grey picture: it finds the bars by itself, read either way up or mirrored,
+follows a keystone, a perspective of half and a slope of twelve degrees, and either says what three neighbouring lines agree on
+or refuses with the reason (no strip, too small, too faint, cut off, check bits wrong, lines disagree, interlaced). It never
+guesses a bit. It needs 1.6 pixels a module, and three for a camera (a sharp, level strip from about one pixel a module up to
+that is said to be too small; under it, or small and tilted, nothing is found); a blur under half a module; a curve whose bow
+along a bar is no more than the bar is high (5.6 % of the raster: 40 rows of 720 read, 44 did not). A mask or a blend to black
+that cuts a bar costs that bar. A picture costs what is in it: on one shared machine, a release build, the pattern itself took
+about 0.1 s at 1920 × 1080 and at 3840 × 2160, but a picture full of fine detail and no code, where every slope is tried, about
+2 s and 7 s. A long recording with no code in it is slow to say so. These are measured on pictures made in software. A real
+capture card, a real camera and a real projector are not run, and Direct3D 12 does not draw the pattern yet.
+
+`PlayMap.FrameRead` reads a whole recording and says what each output showed; its commands, the layout, how to film a wall and what no
+recording can say are in `docs/FRAMECODE.md`. That a command-line tool is enough, with no verb or desk pane, is assumed for the owner
+to say.
+
 **On a stage surface.** A surface-aware effect (`effect.sweep`, `effect.outline`, `effect.relight`) shown on a surface is drawn by
 the projector pass from the surface's own geometry, on the same own time it draws at anywhere else: `RETIME` moves it there too,
 the shader is handed only the seconds since its origin, and STATE counts the surface's draw (`ok`, on the air, its `timeS`). An

@@ -249,6 +249,7 @@ public static class GeneratorCatalog
             ParamSpec.Num("period", 2, 0.5, 10, "Seconds between flashes"),
             ParamSpec.Int("flashMs", 50, 17, 500, "Flash length in milliseconds"),
         ]),
+        new(FrameCode.KindId, "pattern", "Frame code", "Three bars that say the show frame, the output and the node: record or film them to find repeated, missed and torn frames", true, []),
 
         // ---- Mapping patterns (PlayMap's own) ----
         new("pattern.identify", "pattern", "Identify", "The projector's number, name and colour, big — which lamp is which", false,

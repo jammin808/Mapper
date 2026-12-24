@@ -51,4 +51,9 @@
     <Compile Include="..\Shared\SchedulingProbe.cs" Link="Shared\SchedulingProbe.cs" />
   </ItemGroup>
 
+  <!-- The frame code's tool, run by its own command lines. -->
+  <ItemGroup Label="E6">
+    <ProjectReference Include="..\..\tools\PlayMap.FrameRead\PlayMap.FrameRead.csproj" />
+  </ItemGroup>
+
 </Project>

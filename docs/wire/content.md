@@ -94,8 +94,8 @@ What shipped (for the integration docs pass):
 
 - **Content time.** `Generator.OriginNs` is stamped by `GENERATOR NEW` and moved by `GENERATOR RETIME`; every generator draws on its
   own time (leader − origin, in double), or — while a playlist routes it — its item's clip time (`PlaylistCursor.ItemTimeNs`: held
-  while cued or paused, wrapped by a loop, moved by a seek; the incoming side of a fade or a dip too). The sync marks keep the
-  leader's grid. Files from before round 2 (origin 0) draw as they did.
+  while cued or paused, wrapped by a loop, moved by a seek; the incoming side of a fade or a dip too). The sync marks and
+  the frame code keep the leader's grid. Files from before round 2 (origin 0) draw as they did.
 - **Stings on the wire.** `STING`, `STING CLEAR`, `STING LIST`; the render host composes the engine's channel into every frame's
   impulse (the options' channel is used when the engine has none running).
 - **`particles.flow`**: the GPU particle field (state in RGBA32F, a fragment step on a 1/120 s grid, births on an integer
