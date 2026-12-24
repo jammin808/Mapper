@@ -322,9 +322,9 @@ function New-Program([string] $Name, $Ports, [string] $Words = '', [string] $In 
     return @{ Name = $Name; Id = $script:nextId; ParentId = 1; Path = $path; CommandLine = "`"$path`" $Words".TrimEnd(); Ports = @($Ports) }
 }
 function New-Engine([string] $Lines, [string] $In = $otherFolder) { return New-Program 'PlayMap' (New-Wire $Lines)['Port'] 'engine --headless' $In }
-function Get-Verdict($Programs) { return Get-LabVerdict @($Programs) $kitFolder 600 }
-function Assert-Gate($Programs, [string] $Verdict, [string] $Words, [string] $What) {
-    $gate = Get-Verdict $Programs
+function Get-Verdict($Programs, [int] $Ms = 600) { return Get-LabVerdict @($Programs) $kitFolder $Ms }
+function Assert-Gate($Programs, [string] $Verdict, [string] $Words, [string] $What, [int] $Ms = 600) {
+    $gate = Get-Verdict $Programs $Ms
     Assert-Same $gate.Verdict $Verdict "$What ($($gate.Reasons -join ' '))"
     if ($Words) { Assert-Same ($gate.Reasons -join ' ') $Words $What }
     foreach ($r in $gate.Reasons) { Assert (Test-LabReason $r $table) "'$r' is not one of the kit's reasons" }
@@ -350,8 +350,9 @@ Check 'PlayMap is refused when it is armed, silent, refusing, unreadable, or has
     foreach ($body in '{"by":"x"}', '{"armed":"false"}', '{"armed":null}', '{"Armed":false}', '{"show":{"armed":false}}') {
         Assert-Gate @(New-Engine "OK @labkit $body`n") 'refused' 'PlayMap is open and its answer does not say whether a show runs (no armed).' $body
     }
-    # Bound to the venue's network alone: its port is known and 127.0.0.1 has nothing there.
-    Assert-Gate @(New-Program 'PlayMap' 1 'engine') 'refused' 'PlayMap is open and the kit has no way to ask it whether a show runs.' 'not on loopback'
+    # Bound to the venue's network alone: its port is known and 127.0.0.1 has nothing there. Windows tries such a port again for about two
+    # seconds before it says that nothing listens, so this question gets the wait the kit itself gives.
+    Assert-Gate @(New-Program 'PlayMap' 1 'engine') 'refused' 'PlayMap is open and the kit has no way to ask it whether a show runs.' 'not on loopback' 5000
     Assert-Gate @(New-Program 'PlayMap' @() 'engine') 'refused' 'PlayMap is open and the kit has no way to ask it whether a show runs.' 'no port'
     Assert-Gate @(New-Program 'PlayMap' @()) 'refused' 'PlayMap is open here with no player of its own to ask. Its show may run on another computer.' 'a desk alone'
     $hidden = New-Engine $disarmed; $hidden.CommandLine = $null
