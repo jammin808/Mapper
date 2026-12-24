@@ -1,6 +1,6 @@
 # Lab kit run lab-20261224-canary
 
-Read every file in this folder before you commit it. The kit has sent nothing anywhere.
+Read every file in this folder before you commit it: the repository is public. The kit has sent nothing anywhere.
 
 PRACTICE: some readings here were made up by a test. It is evidence of nothing.
 

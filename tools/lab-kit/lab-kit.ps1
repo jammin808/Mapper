@@ -229,7 +229,7 @@ function Invoke-Kit {
     }
     foreach ($r in $results) { if ($r['started_utc']) { Say "  $($r['id'].PadRight(4)) $($r['result'])$(if ($r['reason']) { ". $($r['reason'])" })" } }
     Say "Finished. The results are in $folder"
-    Say 'Read every file in it before you commit it. The kit has sent nothing anywhere.'
+    Say 'Read every file in it before you commit it: the repository is public. The kit has sent nothing anywhere.'
     if (@(Get-ChildItem -LiteralPath $rawFolder).Count -eq 0) { Remove-Item -LiteralPath $rawFolder }
     else { Say "The programs' own files are in $rawFolder. Never commit that folder. You can delete it." }
     return 0

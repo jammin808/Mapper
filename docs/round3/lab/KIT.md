@@ -10,10 +10,10 @@ reason. A person starts it with `lab-kit.cmd` when no show runs, answers its que
 
 Use a computer that is on no show and no rehearsal, on mains power, with nothing else open. Allow about 25 minutes.
 
-1. **Get the kit.** Every Windows build of PlayMap on GitHub makes it. Sign in to GitHub with an account that can see `jammin808/Mapper`, and
-   open that repository. Choose Actions, then the `build` workflow, then the newest run on `main` that has a green tick. The file is at the
-   bottom of its page, under Artifacts: `PlayMap-lab-kit-<version>-win-x64-unsigned`. GitHub keeps it for 30 days. Unzip it into a folder of
-   its own. It takes about 750 MB. It needs no .NET and installs nothing.
+1. **Get the kit.** Every Windows build of PlayMap on GitHub makes it. Open the repository `jammin808/Mapper`, which is public, and sign in:
+   GitHub gives the file only to somebody who is signed in, with any account. Choose Actions, then the `build` workflow, then the newest
+   run on `main` that has a green tick. The file is at the bottom of its page, under Artifacts: `PlayMap-lab-kit-<version>-win-x64-unsigned`.
+   GitHub keeps it for 30 days. Unzip it into a folder of its own. It takes about 750 MB. It needs no .NET and installs nothing.
 2. **Windows can warn, or refuse.** The kit is not signed. If your company or Smart App Control blocks it, stop there. The kit does not
    work around a block, and you should not turn protection off on a show laptop for it. `SHA256SUMS` lists every file with its hash.
 3. **Double-click `lab-kit.cmd`.** It first says what it will do. Then it asks whether this computer is on a show or a rehearsal. Only a
@@ -22,7 +22,9 @@ Use a computer that is on no show and no rehearsal, on mains power, with nothing
    run. Nothing is measured until you type `yes` to a group: the load (K1, K2), the pictures (K3, L4) and the watching (K5).
 5. **Say yes to Windows once** if you chose the pictures or the watching.
 6. **Leave the computer alone while it measures.** A show program that opens or arms ends the line. Closing the window ends the kit.
-7. **Read every file of the finished folder.** It is in `results`, beside `lab-kit.cmd`. If it holds nothing you want kept private, commit it.
+7. **Read every file of the finished folder.** It is in `results`, beside `lab-kit.cmd`. **The repository is public**: anyone can read a
+   folder that is pushed to it, and it stays in the repository's history even if it is deleted later. If you would not show it to everyone, do
+   not commit it.
 
 The kit never commits, uploads or sends anything, changes no setting, restarts nothing, and ends only programs it started.
 
@@ -49,7 +51,8 @@ Which computers exist (O7) is not answered either. The kit's own hardware list s
 ## What each answer means
 
 - **PASS** and **FAIL** answer the line's question. For a line that asks for a figure, PASS says that the figure is whole, not that it is good.
-- **BLOCKED**: the line started and could not answer. It has its reason, and no figure.
+- **BLOCKED**: the line started and could not answer. It has its reason, and no figure in `SUMMARY.md`. Where K5 could not tell the time for one
+  frame, its reason says that `modes.csv` and `outputs.csv` still have how the frames went to the display. They answer nothing by themselves.
 - **NOT RUN**: the line never started. It has its reason.
 
 Every line of the plan's lab table is in the folder too, each with its result and its reason. Most need equipment no laptop has.

@@ -101,6 +101,12 @@ Check 'the kit''s paper has a paragraph for each of its own lines, with the minu
     }
 }
 
+Check 'a person who is told to commit the finished folder is told there, in the paper and in the folder, that the repository is public' {
+    $paper = Read-Text ([System.IO.Path]::Combine($checkout, 'docs', 'round3', 'lab', 'KIT.md'))
+    Assert ($paper -cmatch '(?m)^7\. \*\*Read every file (?:(?!^The kit never)[\s\S])*\*\*The repository is public\*\*') 'step 7 of KIT.md does not say it'
+    Assert ((Read-Text ([System.IO.Path]::Combine($here, 'fixture', 'evidence', 'expected', 'SUMMARY.md'))) -cmatch 'before you commit it: the repository is public\.') 'SUMMARY.md does not say it'
+}
+
 Check 'a line that can run has minutes, needs and a group, and one that cannot has its reason' {
     foreach ($l in $table) {
         if ($l.Why) { Assert ($l.Minutes -eq 0 -and -not $l.Group -and -not $l.Built) "$($l.Id) never runs and has a group, minutes or code" }

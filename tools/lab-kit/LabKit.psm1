@@ -152,7 +152,7 @@ $script:Reasons = @{
 
 $script:SummaryText = @{
     Head      = 'Lab kit run'
-    Read      = 'Read every file in this folder before you commit it. The kit has sent nothing anywhere.'
+    Read      = 'Read every file in this folder before you commit it: the repository is public. The kit has sent nothing anywhere.'
     Practice  = 'PRACTICE: some readings here were made up by a test. It is evidence of nothing.'
     ByFile    = 'The questions were answered by a file, not by a person.'
     NotRead   = 'not read'
