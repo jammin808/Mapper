@@ -6,7 +6,8 @@ namespace PlayMap.Media;
 
 /// <summary>An image sequence's location: a folder of numbered images, or a pattern naming them with a printf
 /// number ("shot_%04d.exr", "shot_%d.png") or a run of hashes ("shot_####.dpx"). Frames are ordered by their
-/// number (a folder: by name, numbers compared as numbers, so frame_9 comes before frame_10).</summary>
+/// number (a folder: by name, numbers compared as numbers, so frame_9 comes before frame_10), and two that this
+/// finds equal by their names' own characters, so one folder has one order on every disk.</summary>
 public static class ImageSequence
 {
     private static readonly string[] ImageExtensions =
@@ -50,7 +51,7 @@ public static class ImageSequence
             if (m.Success && long.TryParse(m.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var n))
                 numbered.Add((n, file));
         }
-        numbered.Sort((a, b) => a.Number.CompareTo(b.Number));
+        numbered.Sort((a, b) => a.Number != b.Number ? a.Number.CompareTo(b.Number) : string.CompareOrdinal(a.Path, b.Path));
         return numbered.ConvertAll(x => x.Path);
     }
 
@@ -89,7 +90,8 @@ public static class ImageSequence
             TimeSpan.FromSeconds(1));
     }
 
-    /// <summary>Orders names with their digit runs compared as numbers.</summary>
+    /// <summary>Orders names with their digit runs compared as numbers; names that differ only in their numbers' leading zeros by their
+    /// characters. Only a name and itself are equal.</summary>
     public sealed class NaturalComparer : IComparer<string>
     {
         public static readonly NaturalComparer Instance = new();
@@ -128,7 +130,8 @@ public static class ImageSequence
                 i++;
                 j++;
             }
-            return (x.Length - i).CompareTo(y.Length - j);
+            var left = (x.Length - i).CompareTo(y.Length - j);
+            return left != 0 ? left : string.CompareOrdinal(x, y);
         }
     }
 }
