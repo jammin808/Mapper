@@ -71,7 +71,7 @@ jobs:
       # The Windows jobs' PowerShell scripts, read with PowerShell's own parser before anything is built (the runner's pwsh): a script
       # that does not parse fails every Windows step that calls it, so it fails here first, with its line.
       - name: Every PowerShell script parses (a fence)
-        run: pwsh -NoProfile -NonInteractive -File tools/ps-parse.ps1 $(git ls-files '*.ps1')
+        run: pwsh -NoProfile -NonInteractive -File tools/ps-parse.ps1 $(git ls-files '*.ps1' '*.psm1' '*.psd1')
       - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: "10.0.x"
@@ -216,6 +216,11 @@ jobs:
       - name: The priority probe built from its copy, and its reader over the fixture (a fence)
         if: ${{ !cancelled() }}
         run: bash tools/priority-probe/selfcheck.sh "$RUNNER_TEMP/priority-probe" -p:PlayMapRun=${{ github.run_number }} -p:PlayMapCommit=${{ github.sha }}
+      # E4: the lab kit (tools/lab-kit), held to made-up readings and hand-made files. The Windows job runs the same checks in the two
+      # PowerShells a Windows machine can have.
+      - name: The lab kit's self-check (a fence)
+        if: ${{ !cancelled() }}
+        run: pwsh -NoProfile -NonInteractive -File tools/lab-kit/selfcheck.ps1
       - name: Upload test results
         if: always()
         uses: actions/upload-artifact@v5
@@ -541,6 +546,16 @@ jobs:
         # against this tree, to stay buildable while it waits.
         if: ${{ !cancelled() && !inputs.d3d12 }}
         run: dotnet build bench/r3-present/PlayMap.Bench.Present.csproj -c Release -p:PlayMapRun=${{ github.run_number }} -p:PlayMapCommit=${{ github.sha }}
+      # E4: the lab kit's self-check in Windows PowerShell 5.1, which is what a clean Windows runs the kit with, and in PowerShell 7. From
+      # cmd, and with PSModulePath unset, as lab-kit.cmd starts it: a 5.1 started under 7 is handed 7's modules.
+      - name: The lab kit's self-check (Windows PowerShell 5.1, then PowerShell 7)
+        if: ${{ !cancelled() && !inputs.d3d12 }}
+        shell: cmd
+        run: |
+          setlocal
+          set "PSModulePath="
+          powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File tools\lab-kit\selfcheck.ps1 || exit /b 1
+          pwsh.exe -NoProfile -NonInteractive -File tools\lab-kit\selfcheck.ps1 || exit /b 1
       - name: Publish the portable exe
         if: ${{ !inputs.d3d12 }}
         # Publishing compiles again for win-x64, so it is given the same build number and commit as the build.
