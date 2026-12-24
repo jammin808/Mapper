@@ -14,6 +14,7 @@ Import-Module (Join-Path $here 'LabKit.Gate.psm1') -Force
 Import-Module (Join-Path $here 'LabKit.Hardware.psm1') -Force
 Import-Module (Join-Path $here 'LabKit.Node.psm1') -Force
 Import-Module (Join-Path $here 'LabKit.Present.psm1') -Force
+Import-Module (Join-Path $here 'LabKit.Folder.psm1') -Force
 $table = Read-LabLines (Join-Path $here 'lines.psd1')
 
 if ($Folder) {
@@ -1507,6 +1508,86 @@ Check 'no yes, no display or a display that is not listed is NOT RUN and starts 
         foreach ($id in 'K3', 'L4') { $l = @($lines | Where-Object { $_.id -eq $id })[0]; Assert-Same "$($l.result): $($l.reason)" "NOT RUN: $($case[1])" "$id with $($case[0])" }
     }
     Assert-Same (@(Read-Given $parts 'presentmon') + @(Read-Given $parts 'bench')).Count 0 'the programs started'
+}
+
+# A made-up built kit, whole: every file by its name, a program's settings as a publish with its own .NET writes them, and a PresentMon
+# whose hash is <Sha256>. <Break> spoils it.
+function New-Built([scriptblock] $Break) {
+    $kit = Join-Path $temp ('kit-' + [Guid]::NewGuid().ToString('N'))
+    $put = { param($place, $text) $at = [System.IO.Path]::Combine([string[]] (@($kit) + $place.Split('/'))); [void] [System.IO.Directory]::CreateDirectory((Split-Path -Parent $at)); [System.IO.File]::WriteAllText($at, $text) }
+    foreach ($n in @(Get-LabScripts) + 'KIT.md', 'kit.psd1', 'THIRD-PARTY-NOTICES.md', 'SHA256SUMS', 'app/PlayMap/THIRD-PARTY-NOTICES.md', 'app/PlayMap/ffmpeg/LICENSE.txt', 'app/PlayMap/ffmpeg/GPL-3.0.txt',
+        'app/PlayMap/ffmpeg/avcodec-63.dll', 'app/PlayMap/ffmpeg/avformat-63.dll', 'app/PlayMap/ffmpeg/swresample-7.dll', 'app/presentmon/PresentMon.exe', 'app/presentmon/LICENSE.txt') { & $put $n 'x' }
+    & $put 'app/PlayMap/ffmpeg/avutil-61.dll' 'MZ --enable-version3 --disable-static'
+    foreach ($k in 0..3) { & $put "app/clips/clip$k.mov" "$k" }
+    foreach ($of in @(@('app/PlayMap', 'PlayMap'), @('app/probe', 'PlayMap.PriorityProbe'), @('app/bench', 'PlayMap.Bench.Present'))) {
+        foreach ($n in "$($of[1]).exe", "$($of[1]).dll", 'hostfxr.dll', 'hostpolicy.dll', 'coreclr.dll', 'createdump.exe') { & $put "$($of[0])/$n" 'x' }
+        & $put "$($of[0])/$($of[1]).runtimeconfig.json" '{ "runtimeOptions": { "tfm": "net10.0", "includedFrameworks": [ { "name": "Microsoft.NETCore.App", "version": "10.0.1" } ] } }'
+    }
+    if ($Break) { & $Break $put $kit }
+    return @(Test-LabBuilt $kit '2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881') -join '; '
+}
+
+Check 'a built kit has its files and no others: no Mesa, no GPL FFmpeg under any name, the pinned PresentMon alone in its folder, and no program that needs an installed .NET' {
+    Assert-Same (New-Built $null) '' 'a whole kit'
+    $needs = '{ "runtimeOptions": { "tfm": "net10.0", "framework": { "name": "Microsoft.NETCore.App", "version": "10.0.0" } } }'
+    foreach ($case in @(
+            @({ param($put) & $put 'app/PlayMap/opengl32.dll' 'x' }, 'app/PlayMap/opengl32.dll must not be in the kit'),
+            @({ param($put) & $put 'app/bench/libgallium_wgl.dll' 'x' }, 'app/bench/libgallium_wgl.dll must not be in the kit'),
+            @({ param($put) & $put 'app/PlayMap/ffmpeg/ffmpeg.exe' 'x' }, 'app/PlayMap/ffmpeg/ffmpeg.exe is not one of the kit''s programs'),
+            @({ param($put) & $put 'app/clips/make.exe' 'x' }, 'app/clips/make.exe is not one of the kit''s programs; app/clips has ''clip0.mov clip1.mov clip2.mov clip3.mov make.exe'', not the four clips'),
+            @({ param($put) & $put 'app/PlayMap/ffmpeg/avutil-61.dll' 'MZ --enable-gpl --enable-version3' }, 'app/PlayMap/ffmpeg is not an LGPL build'),
+            @({ param($put) & $put 'app/presentmon/PresentMon.exe' 'y' }, 'app/presentmon/PresentMon.exe is not the pinned PresentMon'),
+            @({ param($put) & $put 'app/presentmon/version.dll' 'x' }, 'app/presentmon has ''LICENSE.txt PresentMon.exe version.dll'', not PresentMon.exe and its LICENSE.txt alone'),
+            @({ param($put) & $put 'app/probe/PlayMap.PriorityProbe.runtimeconfig.json' $needs }.GetNewClosure(), 'PlayMap.PriorityProbe needs an installed .NET'),
+            @({ param($put, $kit) Remove-Item -LiteralPath ([System.IO.Path]::Combine($kit, 'app', 'bench', 'coreclr.dll')) }, 'app/bench/coreclr.dll is not there'),
+            @({ param($put, $kit) Remove-Item -LiteralPath (Join-Path $kit 'LabKit.Native.cs') }, 'LabKit.Native.cs is not there'),
+            @({ param($put) & $put 'results/lab-20270101-abc234/manifest.json' 'x' }, 'results is not one of the kit''s files'))) {
+        Assert-Same (New-Built $case[0]) $case[1] 'what is wrong with it'
+    }
+    # Each module that the command loads, and the C# the modules read, is in the folder.
+    $command = Read-Text (Join-Path $here 'lab-kit.ps1')
+    $loads = [regex]::Match($command, "foreach \(\`$module in ([^)]+)\) \{ Import-Module").Groups[1].Value -split ', ' | ForEach-Object { "$($_.Trim("'")).psm1" }
+    Assert ($loads.Count -ge 5) 'the modules the command loads were not found'
+    foreach ($n in $loads) { Assert (@(Get-LabScripts) -ccontains $n) "$n is loaded and not carried" }
+    foreach ($n in Get-LabScripts) { Assert (Test-Path -LiteralPath (Join-Path $here $n)) "$n is carried and not here" }
+}
+
+Check 'the build keeps the PresentMon it fetched by its hash, and asks again for one that did not come' {
+    $pin = Get-LabPresentMon
+    Assert ((Read-Text ([System.IO.Path]::Combine($checkout, '.github', 'workflows', 'build.yml'))).Contains("key: presentmon-$($pin.Sha256)")) 'the job''s cache of PresentMon has not its hash'
+    $asked = @{ Count = 0 }
+    Invoke-LabTries { $asked.Count++; if ($asked.Count -lt 3) { throw 'reset' } } 3 0
+    Assert-Same $asked.Count 3 'the asks until it came'
+    $asked.Count = 0
+    Assert-Same (Get-Refusal { Invoke-LabTries { $asked.Count++; throw 'reset' } 3 0 }) 'reset' 'one that never comes'
+    Assert-Same $asked.Count 3 'the asks for it'
+}
+
+Check 'the Windows job''s script ends with 0 of its own when everything held, not with the 2 the bench gives a display that is not there' {
+    # The job's shell hands on the last program's exit, whichever program that was.
+    $errors = $null; $tokens = $null
+    $tree = [System.Management.Automation.Language.Parser]::ParseInput((Read-Text (Join-Path $here 'run-in-ci.ps1')), [ref] $tokens, [ref] $errors)
+    Assert-Same "$(@($tree.EndBlock.Statements)[-1])" 'exit 0' 'its last statement'
+}
+
+Check 'where there is no graphics card a whole run answers nothing: a line that says it passed, or that something started, is found' {
+    $seams = Write-Seams 'no-gpu' ''
+    $place = New-Place
+    $ran = Invoke-Command-Line @('-Seams', $seams, '-Out', $place, '-Answers', (Write-Answers "show = 'no'; load = 'yes'; present = 'yes'; display = '1'; watch = 'yes'"))
+    Assert-Same $ran.Code 0 "the exit ($($ran.Said) $($ran.Fault))"
+    $folder = @(Get-ChildItem -LiteralPath $place)[0].FullName
+    Assert-Same (@(Test-LabNoCard $folder $table) -join '; ') '' 'an honest run'
+    $file = Join-Path $folder 'manifest.json'
+    $whole = [System.IO.File]::ReadAllText($file)
+    foreach ($case in @(@('NOT RUN', 'PASS', 'K1 says PASS on a computer with no graphics card'), @('NOT RUN', 'BLOCKED', 'K1 says BLOCKED on a computer with no graphics card'),
+            @('This computer has no graphics card the kit can measure.', 'It needs mains power.', 'K1 says ''It needs mains power.'', not that there is no graphics card'))) {
+        $at = $whole.IndexOf($case[0], $whole.IndexOf('"id": "K1"', [StringComparison]::Ordinal), [StringComparison]::Ordinal)
+        [System.IO.File]::WriteAllText($file, $whole.Remove($at, $case[0].Length).Insert($at, $case[1]))
+        Assert-Same (@(Test-LabNoCard $folder $table) -join '; ') $case[2] "K1 as $($case[1])"
+    }
+    [System.IO.File]::WriteAllText($file, $whole)
+    [void] (New-Item -ItemType Directory -Path "$folder-raw-DO-NOT-COMMIT")
+    Assert-Same (@(Test-LabNoCard $folder $table) -join '; ') 'a program was started: there is a raw folder' 'a program that ran'
 }
 
 OnWindows 'this Windows computer''s own readings: each one asked for is read as its type, or is said as not read' {

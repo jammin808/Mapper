@@ -247,7 +247,7 @@ jobs:
   # floor the node's installer asks), and Direct3D 12 runs on WARP from NuGet beside the Agility SDK (tools/ci-d3d12.ps1): the
   # Backend=D3D12 tests are a leg of their own, listed apart in the summary. Dispatched with the d3d12 input, the job runs that
   # leg alone, narrowed by the input, and uploads what a reader on Linux needs to see a failure. The job ends at 60 minutes (its whole
-  # run is under 25), and each dotnet test in it runs under a deadline of its own (tools/ci-tests.ps1).
+  # run was under 25 before the lab kit's steps), and each dotnet test in it runs under a deadline of its own (tools/ci-tests.ps1).
   windows:
     if: ${{ !inputs.hangproof && !inputs.nodehostab && !inputs.prioritycost }}
     runs-on: windows-2025
@@ -627,6 +627,43 @@ jobs:
         with:
           name: ${{ steps.version.outputs.artifact }}
           path: publish/PlayMap
+      # E4: the lab kit's folder (docs/round3/lab/KIT.md), built from the exe just published with the probe, the present bench, FFmpeg's
+      # LGPL libraries, four clips the GPL encoder makes and stays out of, and PresentMon from its own release at its pin; then run whole
+      # here as a person runs it. The runner has no graphics card, so every line must be NOT RUN with its reason and no program start. No
+      # Mesa goes into the kit. Last in the job, so that a fault of the kit keeps nobody from the exe.
+      - name: PresentMon for the lab kit (cached by its pin)
+        if: ${{ !inputs.d3d12 }}
+        uses: actions/cache@v4
+        with:
+          path: .natives/presentmon
+          key: presentmon-809c339627136cb618b1c702a330045614d90bed42a9a4c74f0d817d8142845a
+      - name: The lab kit, built (unsigned)
+        if: ${{ !inputs.d3d12 }}
+        timeout-minutes: 20
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $lgpl = (Get-ChildItem 'win64-lgpl-shared-9.0' -Directory | Select-Object -First 1).FullName
+          ./tools/lab-kit/build.ps1 -PlayMap publish/PlayMap -Ffmpeg $lgpl -Encoder .ffmpeg/bin/ffmpeg.exe -Out publish/lab-kit -PresentMon .natives/presentmon/PresentMon.exe -Run ${{ github.run_number }} -Commit ${{ github.sha }}
+      - name: The lab kit, run whole where there is no graphics card
+        if: ${{ !inputs.d3d12 }}
+        timeout-minutes: 10
+        shell: pwsh
+        run: ./tools/lab-kit/run-in-ci.ps1 -Kit publish/lab-kit -Into lab-kit-run
+      - name: Upload the lab kit
+        if: ${{ !inputs.d3d12 }}
+        uses: actions/upload-artifact@v5
+        with:
+          name: PlayMap-lab-kit-${{ steps.version.outputs.file }}-win-x64-unsigned
+          path: publish/lab-kit
+          retention-days: 30
+      - name: Upload what the lab kit's run wrote
+        if: ${{ always() && !inputs.d3d12 }}
+        uses: actions/upload-artifact@v5
+        with:
+          name: lab-kit-run
+          path: lab-kit-run
+          if-no-files-found: ignore
 
   # wp3-installer: the installer's block (docs/round3/PLAN.md §3.5). installer builds PlayMap's installer with Inno Setup (the owner's
   # choice for this round; an MSI is revisited next round), its licence page showing installer/licence.txt, proves its life cycle

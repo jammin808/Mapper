@@ -350,7 +350,7 @@ and notice files of the packages PlayMap's publish and the supervisor's exe come
 `soft_oal-LICENSE.txt` and `licenses\` beside it (`installer/notices.ps1` lays them down for both, and stops the build when the
 publish or the supervisor carries a package this file does not name, or a native library no package carries that this file does not
 name by its file name in backticks; a file this file names only to say it is not shipped is written without them); FFmpeg, the
-Agility SDK's runtime, libvmx, the supervisor and `licence.txt` are the installer's alone. The notices of the libraries linked into
+Agility SDK's runtime, libvmx, the supervisor and `licence.txt` are the installer's and not the portable folder's. The notices of the libraries linked into
 FFmpeg's DLLs (below) and of glslang inside shaderc's library (wp3-shaders, above) are named here by their licences; their own
 copyright lines and licence texts are not laid down yet, and round 3's integration pass lays them down (`docs/round3/PLAN.md` §5.6
 items 3 and 4).
@@ -492,3 +492,20 @@ items 3 and 4).
 ### wp3-workflows
 
 ### wp3-capture
+
+### E4, the lab kit
+
+The lab kit's folder (`tools/lab-kit/build.ps1`, `docs/round3/lab/KIT.md`) is an artifact of its own, beside the portable folder and the
+installer. It carries this file, PlayMap's publish with the notices above, the priority probe and the present bench, each with its own
+.NET and with packages of PlayMap's publish, and:
+
+- **PresentMon** 2.6.1 (https://github.com/GameTechDev/PresentMon; MIT, Copyright (C) 2017-2024 Intel Corporation), the console program
+  `PresentMon-2.6.1-x64.exe` of its release `v2.6.1`, unchanged, pinned by its SHA-256
+  `809c339627136cb618b1c702a330045614d90bed42a9a4c74f0d817d8142845a`, as `app\presentmon\PresentMon.exe` with its licence beside it as
+  `LICENSE.txt` (`tools/lab-kit/PresentMon-LICENSE.txt`). It is in the lab kit alone: neither the installer nor the portable folder has it.
+- **FFmpeg**, the installer's own LGPL build (wp3-installer, above), as replaceable files in `app\PlayMap\ffmpeg\` with the same two
+  licence texts beside them.
+- **TerraFX.Interop.Windows** 10.0.26100.6 (`TerraFX.Interop.Windows`; MIT, Copyright © Tanner Gooding and Contributors), the bindings
+  the present bench reaches Windows' own Direct3D through.
+
+Its four clips are FFmpeg's own test picture, made as the kit is built by an `ffmpeg` program that stays out of it: nobody's film is in them.
