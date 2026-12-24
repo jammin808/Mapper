@@ -148,7 +148,7 @@ In `outputs.csv` a numbered output's `gpu_ms` is only the part that fell to it, 
   against made-up readings and stand-in programs.
 - **On every push, on Windows, with the kit as you get it** (`tools/lab-kit/build.ps1`, `run-in-ci.ps1`): what is in its folder, and a whole
   run on a computer with no graphics card, where every line has to be NOT RUN with its reason and nothing may start. The bench has to refuse
-  a display that is not there and to flash no faster than it is told, and PlayMap's windows have to be of the class the kit counts.
+  a display that is not there, and to draw its picture and flash no faster than it is told, and PlayMap's windows have to be of the class the kit counts.
   PresentMon is asked for its own columns, which have to be the ones the kit reads.
 - **Only on a real computer**: every figure, Windows' question about PresentMon, Windows' own warnings, and anything that needs a graphics card.
 

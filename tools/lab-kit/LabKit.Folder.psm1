@@ -103,4 +103,20 @@ function Test-LabNoCard([string] $Folder, $Table) {
     return $faults.ToArray()
 }
 
+# What the bench's flash was, by its own record <Path> of six seconds of a picture that is white once a second, and by its exit <Code>:
+# @{ Why; Whites; Frames }, Why '' where it flashed no faster than it was told. A bench that failed, drew nothing or never flashed twice
+# shows nothing of its pace, so it does not hold. The first frame can be slow to reach the present, so what is held is half a second.
+function Read-LabFlash([string] $Path, [int] $Code) {
+    $lines = @(if (Test-Path -LiteralPath $Path) { [System.IO.File]::ReadAllLines($Path) })
+    $rows = @($lines | Where-Object { $_ -match '^(d3d12|gl|d3d11|composition),\d' } | ForEach-Object { , $_.Split(',') })
+    $clock = [regex]::Match($lines -join "`n", '; QPC frequency ([1-9]\d*) Hz; ')
+    $whites = @(if ($clock.Success) { $rows | Where-Object { $_[2] -eq '1' } | ForEach-Object { [long] $_[3] / [double] $clock.Groups[1].Value } })
+    $gaps = @(for ($n = 1; $n -lt $whites.Count; $n++) { $whites[$n] - $whites[$n - 1] })
+    $why = if ($Code -ne 0) { "the present bench ended with $Code, not 0" }
+    elseif ($whites.Count -lt 2) { "the present bench flashed $($whites.Count) times in $($rows.Count) frames, so its pace was not seen" }
+    elseif (($gaps | Measure-Object -Minimum).Minimum -lt 0.5) { 'the present bench flashed twice in half a second' }
+    else { '' }
+    return @{ Why = $why; Whites = $whites.Count; Frames = $rows.Count }
+}
+
 Export-ModuleMember -Function '*-Lab*'

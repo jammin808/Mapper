@@ -1725,6 +1725,18 @@ Check 'where there is no graphics card a whole run answers nothing: a line that 
     Assert-Same (@(Test-LabNoCard $folder $table) -join '; ') 'a program was started: there is a raw folder' 'a program that ran'
 }
 
+Check 'the bench''s flash holds only where its pace was seen: a bench that failed, drew nothing or flashed once does not pass for one that is slow enough' {
+    $file = Join-Path $temp 'flash.csv'
+    foreach ($case in @(@(0, 60, 360, ''), @(1, 60, 360, 'the present bench ended with 1, not 0'), @(0, 60, 0, 'the present bench flashed 0 times in 0 frames, so its pace was not seen'),
+            @(0, 60, 50, 'the present bench flashed 1 times in 50 frames, so its pace was not seen'), @(0, 20, 360, 'the present bench flashed twice in half a second'))) {
+        $lines = @("# PlayMap bench r3-present; QPC frequency $frequency Hz; display 1; flash 1 in 60; 6 s per path; WARP", 'path,frame,white,before_qpc,after_qpc,present_count,present_refresh,sync_refresh,sync_qpc,answer')
+        $lines += @(for ($i = 0; $i -lt $case[2]; $i++) { "d3d12,$i,$(if ($i % $case[1]) { 0 } else { 1 }),$([long] ($i * $frequency / 60)),0,0,0,0,0,queued" })
+        [System.IO.File]::WriteAllLines($file, [string[]] $lines)
+        Assert-Same (Read-LabFlash $file $case[0]).Why $case[3] "exit $($case[0]), $($case[2]) frames, one white in $($case[1])"
+    }
+    Assert-Same (Read-LabFlash (Join-Path $temp 'no-such.csv') 0).Why 'the present bench flashed 0 times in 0 frames, so its pace was not seen' 'no record'
+}
+
 Check 'a fault of the kit keeps nobody from the exe: every step of the Windows job that runs the kit''s scripts stands after its upload, and has a time' {
     $job = [regex]::Match((Read-Text ([System.IO.Path]::Combine($checkout, '.github', 'workflows', 'build.yml'))), '(?ms)^  windows:\n.*?(?=^  [a-z0-9-]+:\n)').Value
     $steps = @($job -split '(?m)^      - (?=name: |uses: )')

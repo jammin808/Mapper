@@ -3,8 +3,8 @@
 # the present bench refuses a display that is not there and flashes no faster than it is told, PlayMap's windows have the class the kit counts
 # them by, and PresentMon's own columns are the ones the kit reads, where it can record.
 #   tools/lab-kit/run-in-ci.ps1 -Kit publish/lab-kit -Into lab-kit-run
-# It throws at what does not hold. A recording that Windows does not allow, or a runner with nothing to record, is said in the summary and is no
-# failure: then PresentMon's columns are not proved.
+# It throws at what does not hold, and at a bench that draws nothing: this runner shows a window, as the presenter's own tests on it need. A
+# recording that Windows does not allow is said in the summary and is no failure: then PresentMon's columns are not proved.
 param([Parameter(Mandatory = $true)] [string] $Kit, [Parameter(Mandatory = $true)] [string] $Into)
 Set-StrictMode -Version 2.0
 $ErrorActionPreference = 'Stop'
@@ -80,15 +80,12 @@ try {
 }
 finally { if (-not $capture.Process.HasExited) { $capture.Process.Kill() } }
 
-# The picture is white once a second, however fast this runner's frames come. Its first frame can be slow to reach the present, so what is
-# held here is half a second.
-$rows = @(if (Test-Path -LiteralPath (Join-Path $Into 'picture.csv')) { [System.IO.File]::ReadAllLines((Join-Path $Into 'picture.csv')) | Where-Object { $_ -like 'd3d12,*' } | ForEach-Object { , $_.Split(',') } })
-$whites = @($rows | Where-Object { $_[2] -eq '1' } | ForEach-Object { [long] $_[3] / [System.Diagnostics.Stopwatch]::Frequency })
-for ($n = 1; $n -lt $whites.Count; $n++) { if ($whites[$n] - $whites[$n - 1] -lt 0.5) { throw "the present bench flashed twice in $($whites[$n] - $whites[$n - 1]) seconds" } }
-if ($rows.Count -gt 120 -and $whites.Count -lt 2) { throw "the present bench flashed $($whites.Count) times in $($rows.Count) frames" }
-Say "the present bench flashed $($whites.Count) times in $($rows.Count) frames, never twice in half a second"
+# The picture is white once a second, however fast this runner's frames come.
+$flash = Read-LabFlash (Join-Path $Into 'picture.csv') $picture.ExitCode
+if ($flash.Why) { throw "$($flash.Why) ($([System.IO.File]::ReadAllText((Join-Path $Into 'picture.txt')).Trim()) $([System.IO.File]::ReadAllText((Join-Path $Into 'picture-errors.txt')).Trim()))" }
+Say "the present bench flashed $($flash.Whites) times in $($flash.Frames) frames, never twice in half a second"
 
-$drew = "the present bench ended with $($picture.ExitCode), PresentMon with $($capture.Process.ExitCode)"
+$drew = "PresentMon ended with $($capture.Process.ExitCode)"
 if (-not (Test-Path -LiteralPath $file)) {
     Write-Host "::warning::PresentMon recorded nothing on this runner ($drew): its columns are not proved"
     Say "**not proved**: PresentMon $($pin.Version) recorded nothing on this runner ($drew), so its columns were not compared. The show laptop's first K3 reads them, and says a column that is not there"
