@@ -546,16 +546,6 @@ jobs:
         # against this tree, to stay buildable while it waits.
         if: ${{ !cancelled() && !inputs.d3d12 }}
         run: dotnet build bench/r3-present/PlayMap.Bench.Present.csproj -c Release -p:PlayMapRun=${{ github.run_number }} -p:PlayMapCommit=${{ github.sha }}
-      # E4: the lab kit's self-check in Windows PowerShell 5.1, which is what a clean Windows runs the kit with, and in PowerShell 7. From
-      # cmd, and with PSModulePath unset, as lab-kit.cmd starts it: a 5.1 started under 7 is handed 7's modules.
-      - name: The lab kit's self-check (Windows PowerShell 5.1, then PowerShell 7)
-        if: ${{ !cancelled() && !inputs.d3d12 }}
-        shell: cmd
-        run: |
-          setlocal
-          set "PSModulePath="
-          powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File tools\lab-kit\selfcheck.ps1 || exit /b 1
-          pwsh.exe -NoProfile -NonInteractive -File tools\lab-kit\selfcheck.ps1 || exit /b 1
       - name: Publish the portable exe
         if: ${{ !inputs.d3d12 }}
         # Publishing compiles again for win-x64, so it is given the same build number and commit as the build.
@@ -627,10 +617,22 @@ jobs:
         with:
           name: ${{ steps.version.outputs.artifact }}
           path: publish/PlayMap
-      # E4: the lab kit's folder (docs/round3/lab/KIT.md), built from the exe just published with the probe, the present bench, FFmpeg's
+      # E4: the lab kit's steps are the last in the job, so that a fault of the kit keeps nobody from the exe.
+      # Its self-check, in Windows PowerShell 5.1, which is what a clean Windows runs the kit with, and in PowerShell 7. From
+      # cmd, and with PSModulePath unset, as lab-kit.cmd starts it: a 5.1 started under 7 is handed 7's modules.
+      - name: The lab kit's self-check (Windows PowerShell 5.1, then PowerShell 7)
+        if: ${{ !cancelled() && !inputs.d3d12 }}
+        timeout-minutes: 20
+        shell: cmd
+        run: |
+          setlocal
+          set "PSModulePath="
+          powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File tools\lab-kit\selfcheck.ps1 || exit /b 1
+          pwsh.exe -NoProfile -NonInteractive -File tools\lab-kit\selfcheck.ps1 || exit /b 1
+      # The lab kit's folder (docs/round3/lab/KIT.md), built from the exe just published with the probe, the present bench, FFmpeg's
       # LGPL libraries, four clips the GPL encoder makes and stays out of, and PresentMon from its own release at its pin; then run whole
       # here as a person runs it. The runner has no graphics card, so every line must be NOT RUN with its reason and no program start. No
-      # Mesa goes into the kit. Last in the job, so that a fault of the kit keeps nobody from the exe.
+      # Mesa goes into the kit.
       - name: PresentMon for the lab kit (cached by its pin)
         if: ${{ !inputs.d3d12 }}
         uses: actions/cache@v4

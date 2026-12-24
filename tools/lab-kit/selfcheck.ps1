@@ -1725,6 +1725,19 @@ Check 'where there is no graphics card a whole run answers nothing: a line that 
     Assert-Same (@(Test-LabNoCard $folder $table) -join '; ') 'a program was started: there is a raw folder' 'a program that ran'
 }
 
+Check 'a fault of the kit keeps nobody from the exe: every step of the Windows job that runs the kit''s scripts stands after its upload, and has a time' {
+    $job = [regex]::Match((Read-Text ([System.IO.Path]::Combine($checkout, '.github', 'workflows', 'build.yml'))), '(?ms)^  windows:\n.*?(?=^  [a-z0-9-]+:\n)').Value
+    $steps = @($job -split '(?m)^      - (?=name: |uses: )')
+    $ours = @(for ($i = 0; $i -lt $steps.Count; $i++) { if ($steps[$i] -match '(?m)^[^#\n]*tools[\\/]lab-kit[\\/]') { $i } })
+    $exe = @(for ($i = 0; $i -lt $steps.Count; $i++) { if ($steps[$i].StartsWith("name: Upload the exe`n")) { $i } })
+    Assert-Same "$($exe.Count) $($ours.Count)" '1 3' 'the steps'
+    foreach ($i in $ours) {
+        $name = ($steps[$i] -split "`n")[0]
+        Assert ($i -gt $exe[0]) "'$name' stands before the exe is uploaded"
+        Assert ($steps[$i] -match '(?m)^        timeout-minutes: \d+$') "'$name' has no time"
+    }
+}
+
 OnWindows 'this Windows computer''s own readings: each one asked for is read as its type, or is said as not read' {
     $h = ConvertTo-LabHardware (Read-LabHardware)
     foreach ($name in @($h.Keys)) { Write-Host "       ${name}: $(if ($h[$name]['read']) { ConvertTo-LabJson $h[$name] } else { 'not read' })".Replace("`n", '') }
