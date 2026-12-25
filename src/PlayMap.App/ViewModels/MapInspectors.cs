@@ -1416,6 +1416,7 @@ public sealed class StageItemInspector : InspectorViewModel
     private readonly string _kind;
     private string _name = "";
     private string _facts = "";
+    private bool _guessed;
 
     public StageItemInspector(DeskSession session, string id, string kind) : base(session, id)
     {
@@ -1423,6 +1424,11 @@ public sealed class StageItemInspector : InspectorViewModel
         var list = new List<DeskAction>();
         if (kind == "scan")
             list.Add(DeskAction.Send(session, "apply", "Apply scan", () => "SCAN APPLY " + Id).Look("scan"));
+        if (kind == "camera")
+        {
+            list.Add(DeskAction.Send(session, "measured", "Zoom measured", () => VerbText.SetBool(Id, "opticsGuessed", false), isEnabled: () => _guessed,
+                whyNot: () => "no scan left a guess of this camera's zoom").Look("solve"));
+        }
         list.Add(DeskAction.Send(session, "remove", "Remove", () => "REMOVE " + Id).Look("trash", danger: true));
         Actions = list;
     }
@@ -1452,8 +1458,9 @@ public sealed class StageItemInspector : InspectorViewModel
             case "camera" when p.Stage.Cameras.Find(Id) is { } c:
                 Title = c.Name;
                 Subtitle = "Camera";
+                _guessed = c.OpticsGuessed;
                 Facts = string.Create(CultureInfo.InvariantCulture,
-                    $"{c.SourceKind} · {c.Source}\n{c.Intrinsics.Width}×{c.Intrinsics.Height} · {c.Intrinsics.HorizontalFovDegrees:0}° wide · {(c.Calibrated ? "calibrated" : "optics estimated")}");
+                    $"{c.SourceKind} · {c.Source}\n{c.Intrinsics.Width}×{c.Intrinsics.Height} · {c.Intrinsics.HorizontalFovDegrees:0}° wide · {(c.Calibrated ? c.OpticsGuessed ? "calibrated, zoom guessed" : "calibrated" : "optics estimated")}");
                 if (Settled("name"))
                     Name = c.Name;
                 return true;

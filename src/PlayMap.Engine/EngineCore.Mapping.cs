@@ -233,8 +233,19 @@ public sealed partial class EngineCore
                     });
                 }
                 var c = solution.Camera;
+                // Calibrated says placed: a scan into the model and the camera's re-solve go through this camera. That its zoom was only
+                // guessed is kept beside it, so that the next scan through it is in doubt too. The scan's own camera says it, which a scan
+                // kept from before scans were judged has as well. A scan of many views measures the zoom.
+                var guessed = outcome.Multi is null && (!c.Calibrated || c.OpticsGuessed);
                 var cameras = rig is not null
-                    ? st.Cameras.Update(rig.Id, cam => cam with { Intrinsics = c.Intrinsics, Lens = c.Lens, Pose = c.Pose, Calibrated = true })
+                    ? st.Cameras.Update(rig.Id, cam => cam with
+                    {
+                        Intrinsics = c.Intrinsics,
+                        Lens = c.Lens,
+                        Pose = c.Pose,
+                        Calibrated = true,
+                        OpticsGuessed = cam.OpticsGuessed || guessed,
+                    })
                     : st.Cameras.Add(new CameraRig(cameraId, "Simulated camera", CameraSourceKind.Simulated, outcome.Scene, c.Intrinsics, c.Lens, c.Pose, true));
                 var surfaces = st.Surfaces.Add(new Surface(surfaceId, scan.Name, meshId, Transform3.Identity, [], SurfaceContent.Empty, 1, [], true, false, "#3AA0FF", ["scan"]));
                 foreach (var (id, plane) in suggestions)
@@ -259,7 +270,8 @@ public sealed partial class EngineCore
         var words = string.Create(CultureInfo.InvariantCulture,
             $"applied {scan.Name}: mesh {meshId} ({mesh.TriangleCount:N0} triangles), {applyTo.Count} projector{(applyTo.Count == 1 ? "" : "s")} placed ({string.Join(", ", applyTo.Select(x => $"{x.Name} {x.RmsPx:0.00} px"))}), surface {surfaceId}")
             + (suggestions.Count > 0 ? $"; {suggestions.Count} plane{(suggestions.Count == 1 ? "" : "s")} offered as hidden surfaces ({string.Join(", ", suggestions.Select(x => $"{x.Plane.Name} {x.Id}"))}) — SURFACE SHOW makes one real" : "")
-            + (locked.Count > 0 ? $"; locked, left as they were: {string.Join(", ", locked)}" : "");
+            + (locked.Count > 0 ? $"; locked, left as they were: {string.Join(", ", locked)}" : "")
+            + (ScanDoubt.WordsOfEach(applyTo.Select(x => (x.Name, x.Doubt))) is { Length: > 0 } doubted ? "; " + doubted : "");
         return CommandReply.Success(JsonOut(w =>
         {
             w.WriteStartObject();
@@ -293,6 +305,18 @@ public sealed partial class EngineCore
                     w.WriteEndObject();
                 }
                 w.WriteString("words", x.Words);
+                if (x.Doubt is { } doubt)
+                {
+                    w.WriteStartArray("doubt");
+                    foreach (var d in doubt)
+                    {
+                        w.WriteStartObject();
+                        w.WriteString("reason", d.Reason);
+                        w.WriteString("words", d.Words);
+                        w.WriteEndObject();
+                    }
+                    w.WriteEndArray();
+                }
                 w.WriteEndObject();
             }
             w.WriteEndArray();

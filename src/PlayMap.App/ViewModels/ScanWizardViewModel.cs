@@ -3,6 +3,7 @@ using System.Globalization;
 using PlayMap.App.Infrastructure;
 using PlayMap.App.Link;
 using PlayMap.App.State;
+using PlayMap.Core.Calibration;
 using PlayMap.Core.Model;
 
 namespace PlayMap.App.ViewModels;
@@ -419,7 +420,7 @@ public sealed class ScanWizardViewModel : ObservableObject
             ProgressText = scan.State switch
             {
                 "running" or "starting" => string.Create(CultureInfo.InvariantCulture, $"{Capital(scan.Stage)} · pattern {scan.Pattern} of {scan.Patterns} · {scan.Progress * 100:0} %"),
-                "done" => "Done.",
+                "done" => Doubt.Length > 0 ? "Done, in doubt." : "Done.",
                 "cancelled" => scan.Message.Length > 0 ? scan.Message : "Cancelled.",
                 "failed" => scan.Message.Length > 0 ? "Failed — " + scan.Message : "Failed.",
                 _ => scan.State,
@@ -460,16 +461,28 @@ public sealed class ScanWizardViewModel : ObservableObject
         Steps[2].Sentence = _scan switch
         {
             { IsRunning: true } => "Scanning — the outputs show patterns until it is done; Cancel gives them back at once.",
-            { IsDone: true } => "The scan is done — review what it found.",
+            { IsDone: true } => "The scan is done — review what it found." + Doubt,
             _ => $"Pressing Scan takes the picked outputs off the show for {ScanSeconds} while the patterns run.",
         };
         Steps[3].Sentence = _scan is { IsDone: true }
             ? "This is what the camera saw, from the projector's point of view. Click an object to make it a surface."
             : "The review appears when a scan is done.";
         Steps[4].Sentence = _scan is { IsDone: true }
-            ? "Apply turns the scan into the mesh, the projectors' poses and the surfaces you made."
+            ? "Apply turns the scan into the mesh, the projectors' poses and the surfaces you made." + Doubt + Given
             : "Apply is ready after a scan.";
     }
+
+    /// <summary>What a finished scan could not be sure of, as a sentence to follow another ("" with no doubt): read on the scan's own step and
+    /// again above Apply.</summary>
+    private string Doubt => Said(ScanDoubt.In) is { Length: > 0 } doubt ? " It is " + doubt + "." : "";
+
+    /// <summary>What the scan took as it was told, for a person to check before Apply.</summary>
+    private string Given => Said(ScanDoubt.GivenIn) is { Length: > 0 } given ? " It has " + given + "." : "";
+
+    /// <summary>A finished scan's own words end its message, until its surfaces are suggested or it is shown again: then the message says
+    /// that and the quality words carry the scan's.</summary>
+    private string Said(Func<string, string> read) =>
+        _scan is not { IsDone: true } s ? "" : read(s.Message) is { Length: > 0 } said ? said : read(s.QualityWords);
 
     private string ModeWords => _mode switch
     {

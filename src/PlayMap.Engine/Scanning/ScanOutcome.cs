@@ -60,6 +60,7 @@ public sealed record ScanOutcome(
             {
                 CameraId = CameraId,
                 ScanId = Id,
+                Doubt = x.Doubt ?? [],
                 // Only the projectors the disagreeing view saw are owed its drop.
                 DropView = Multi?.Disagreeing is { } bad && Captured.Any(v => v.Id == bad && v.ProjectorIds.Contains(projectorId, StringComparer.Ordinal)) ? bad : "",
             }

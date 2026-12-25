@@ -189,6 +189,26 @@ public class ScoreTests
         Assert.Equal("C 2.8 — 55 % of the projector's picture decoded; 1 view: depth from one camera position", poor.Words);
     }
 
+    /// <summary>A perfect fit of one view that names a doubt is C and never better, says the doubt in the score's own words, and offers no
+    /// line that solves pins: a scan has none, and one would be solved over the scan's answer.</summary>
+    [Fact]
+    public void ADoubtedScanIsNeverGoodAndOffersNoPinSolve()
+    {
+        var asked = new ScanScoreInputs("pj_s", 0.02, 48_000, 0.99, 1) { CameraId = "cm_s", ScanId = "sc_s" };
+        Assert.Equal("A", CalibrationScoring.ForScan(asked).Grade);
+
+        var doubted = CalibrationScoring.ForScan(asked with { Doubt = [new ScanDoubtReason(ScanDoubt.Camera, "one thing"), new ScanDoubtReason(ScanDoubt.Zoom, "another")] });
+        Assert.Equal("C", doubted.Grade);
+        Assert.Equal(1.6, doubted.Value, 6);
+        var term = TermOf(doubted, ScoreTermCodes.Conditioning);
+        Assert.Equal(("one thing; another", "reasons", 2.0, 1.0, ""), (term.Words, term.Unit, term.Value, term.Penalty, term.Fix));
+        Assert.DoesNotContain("pin", term.Hint, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("one thing; another", doubted.Words, StringComparison.Ordinal);
+        Assert.DoesNotContain(doubted.Terms, t => t.Fix.StartsWith("PROJECTOR SOLVE", StringComparison.Ordinal));
+        // The next line that would help is still offered: a view from another side.
+        Assert.StartsWith("SCAN START cm_s", TermOf(doubted, ScoreTermCodes.Views).Fix, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void AnAlignSourcedScoreGradesAndWordsInPoints()
     {

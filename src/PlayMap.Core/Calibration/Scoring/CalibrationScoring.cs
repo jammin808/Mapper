@@ -18,6 +18,9 @@ public sealed record ScanScoreInputs(string TargetId, double DenseRmsPx, int Poi
     public string ScanId { get; init; } = "";
 
     public string DropView { get; init; } = "";
+
+    /// <summary>Why the scan's answer is in doubt (empty when it was judged and is not, or was not judged).</summary>
+    public IReadOnlyList<ScanDoubtReason> Doubt { get; init; } = [];
 }
 
 /// <summary>What a camera alignment measured, for its score: the share of the canvas its outputs cover, the seam
@@ -179,6 +182,17 @@ public static class CalibrationScoring
             Term(ScoreTermCodes.Views, ScoreVocabulary.Of(ScoreTermCodes.Views).Words(s.Views, s.Views == 1 ? "" : "s"), s.Views,
                 0.5 * Math.Max(0, 2 - s.Views), "", holes),
         };
+        if (s.Doubt.Count > 0)
+        {
+            // One point: whatever the fit says, a doubted scan of one view is C at best. The pins' fixes would solve pins the scan has
+            // none of, or put a pin solve over the scan's answer, so there is no line to run and the next term's is offered.
+            terms.Add(Term(ScoreTermCodes.Conditioning, string.Join("; ", s.Doubt.Select(d => d.Words)), s.Doubt.Count, 1, "", holes) with
+            {
+                Unit = "reasons",
+                Fix = "",
+                Hint = "calibrate the camera, keep it and the projector still, and scan something that stands out from the wall",
+            });
+        }
         if (s.Views >= 2)
             terms[2] = terms[2] with { Words = string.Create(CultureInfo.InvariantCulture, $"{s.Views} views") };
         if (s.DropView.Length > 0 && s.ScanId.Length > 0)

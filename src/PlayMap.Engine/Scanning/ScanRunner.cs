@@ -761,7 +761,7 @@ public sealed partial class ScanRunner : IScanBackend, IAsyncDisposable
         ScanCameraView camera;
         if (rig is not null)
         {
-            camera = new ScanCameraView(rig.Id, rig.Name, rig.Intrinsics, rig.Lens, rig.Pose, rig.Calibrated);
+            camera = new ScanCameraView(rig.Id, rig.Name, rig.Intrinsics, rig.Lens, rig.Pose, rig.Calibrated) { OpticsGuessed = rig.OpticsGuessed };
         }
         else
         {

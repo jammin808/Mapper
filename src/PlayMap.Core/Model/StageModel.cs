@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Text.Json.Serialization;
 using PlayMap.Core.Numerics;
 
 namespace PlayMap.Core.Model;
@@ -256,6 +257,11 @@ public sealed record CameraRig(
 
     /// <summary>How a Folder rig takes its pictures (null for other kinds) (wp2-phonescan).</summary>
     public FolderCapture? Folder { get; init; }
+
+    /// <summary>Calibrated says the camera is placed; this, that its zoom was a guess when the scan that placed it was solved, and stays so
+    /// until a person clears it. The file and the wire carry it only while it is so.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool OpticsGuessed { get; init; }
 }
 
 /// <summary>A viewpoint content can be projected from (<see cref="SurfaceMapping.Projection"/>).</summary>
