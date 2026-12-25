@@ -1,4 +1,5 @@
 using FFmpeg.AutoGen;
+using PlayMap.Core.Media;
 using PlayMap.Core.Media.Optimise;
 using PlayMap.Core.Model;
 using PlayMap.Media.Ffmpeg;
@@ -7,7 +8,7 @@ namespace PlayMap.Media.Optimise;
 
 /// <summary>The planner's facts about a file beyond the library's: the bit depth of its pixel format, its transfer (the stream's
 /// colour tags: PQ, HLG, linear, else SDR), whether its primaries are BT.2020, and whether its codec is intra-only (its
-/// descriptor's own property).</summary>
+/// descriptor's own property). An image sequence's are its first picture's.</summary>
 public static unsafe class OptimiseProbe
 {
     public static ProbeFacts Read(string path, MediaItem item)
@@ -15,6 +16,11 @@ public static unsafe class OptimiseProbe
         ArgumentNullException.ThrowIfNull(item);
         var facts = ProbeFacts.From(item);
         FfmpegLoader.EnsureLoaded();
+        if (item.Kind == MediaKind.ImageSequence)
+        {
+            path = ImageSequence.Resolve(path) is { Count: > 0 } pictures ? pictures[0]
+                : throw new MediaOpenException(MediaProblem.CannotOpen, "no pictures in " + path);
+        }
         using var input = MediaInput.Open(path);
         var video = input.BestStream(AVMediaType.AVMEDIA_TYPE_VIDEO);
         if (video < 0)

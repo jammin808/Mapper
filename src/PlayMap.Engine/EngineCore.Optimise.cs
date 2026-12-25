@@ -70,7 +70,7 @@ public sealed partial class EngineCore
         List<MediaItem> items;
         if (args.Count == 1 && args[0].Equals("ALL", StringComparison.OrdinalIgnoreCase))
         {
-            items = [.. project.Media.Where(m => m.Kind == MediaKind.Video)];
+            items = [.. project.Media.Where(m => m.Kind is MediaKind.Video or MediaKind.ImageSequence)];
         }
         else
         {
@@ -83,7 +83,7 @@ public sealed partial class EngineCore
             }
         }
         if (items.Count == 0)
-            return CommandReply.Fail("the library holds no video clip to optimise");
+            return CommandReply.Fail("the library holds no video clip or image sequence to optimise");
         // The jobs are queued now and handed to the worker once this line's row is in: a job journals how it ends, at its first step
         // when it cannot run at all.
         var outcomes = await Task.Run(() => service.Request(items, to, quality, waitForRow: true), call.Ct);
@@ -106,6 +106,8 @@ public sealed partial class EngineCore
                 w.WriteString("media", o.Media);
                 w.WriteString("to", o.Job.To);
                 w.WriteString("key", o.Job.Key);
+                if (o.Words.Length > 0)
+                    w.WriteString("words", o.Words);
                 w.WriteEndObject();
             }
             w.WriteEndArray();
@@ -119,7 +121,21 @@ public sealed partial class EngineCore
             }
             w.WriteEndArray();
             w.WriteEndObject();
-        }), string.Create(CultureInfo.InvariantCulture, $"optimising {jobs.Count} clip{(jobs.Count == 1 ? "" : "s")} in the background")) with { Applied = false };
+        }), $"optimising {Counted(project, jobs.Select(o => o.Media))} in the background") with { Applied = false };
+    }
+
+    /// <summary>"1 clip", "1 sequence", "2 clips and 1 sequence": the jobs' items by what they are (one gone from the project counts as a clip).</summary>
+    private static string Counted(Project project, IEnumerable<string> items)
+    {
+        var (clips, sequences) = (0, 0);
+        foreach (var id in items)
+            (clips, sequences) = project.FindMedia(id) is { Kind: MediaKind.ImageSequence } ? (clips, sequences + 1) : (clips + 1, sequences);
+        var words = new List<string>();
+        if (clips > 0)
+            words.Add(string.Create(CultureInfo.InvariantCulture, $"{clips} clip{(clips == 1 ? "" : "s")}"));
+        if (sequences > 0)
+            words.Add(string.Create(CultureInfo.InvariantCulture, $"{sequences} sequence{(sequences == 1 ? "" : "s")}"));
+        return string.Join(" and ", words);
     }
 
     private CommandReply OptimiseSteer(OptimiseService service, List<string> args)
@@ -426,8 +442,7 @@ public sealed partial class EngineCore
         }
         if (v.Running + v.Queued == 0)
             return;
-        var c = CultureInfo.InvariantCulture;
-        var words = string.Create(c, $"optimising {v.Running + v.Queued} clip{(v.Running + v.Queued == 1 ? "" : "s")}");
+        var words = "optimising " + Counted(Store.Project, v.Jobs.Where(j => !JobStates.IsOver(j.State)).Select(j => j.Media));
         if (v.Governor.Words.Length > 0)
             words += " — " + v.Governor.Words;
         items.Add(new ContextItem("optimise", "optimise", "Optimise", Light.Green, words));

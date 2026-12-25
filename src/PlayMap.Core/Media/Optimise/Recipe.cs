@@ -25,6 +25,11 @@ public sealed record Recipe(string To, EncodeQuality Quality, int Chunks, Second
     /// <summary>The encoder algorithm's version: part of every key, never the device it ran on.</summary>
     public const string EncoderVersion = "hapenc/1";
 
+    /// <summary>The version of what is done to a sequence's pictures round the encoder (the colour filled in under clear texels, the pictures
+    /// compared): beside the encoder's in a sequence's keys alone, so a change of it makes new versions of sequences and leaves every clip's
+    /// as they are.</summary>
+    public const string SequenceVersion = "seq/1";
+
     public static Recipe For(string to, EncodeQuality quality) => new(to, quality, 0, SecondStagePolicy.Auto, 0.10, "copy");
 
     /// <summary>The HAP codec the recipe writes.</summary>
@@ -53,6 +58,23 @@ public sealed record Recipe(string To, EncodeQuality Quality, int Chunks, Second
         var text = "playmap-optimise/1\n" + sourceHash + "\n" + Canonical() + "\n" + encoderVersion;
         var hash = SHA256.HashData(Encoding.UTF8.GetBytes(text));
         return "ok:" + Convert.ToHexStringLower(hash)[..32];
+    }
+
+    /// <summary>The key of the version of an item this recipe makes. A sequence's rate is in its file's times and nowhere in its pictures, so
+    /// it is part of its key: another rate is another version. A clip's rate is in its own bytes, and its key is of them.</summary>
+    public string KeyFor(MediaItem item)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+        return item.Kind == MediaKind.ImageSequence
+            ? Key(item.ContentHash, EncoderFor(item) + "@" + SequenceRate.Word(SequenceRate.Of(item.Info)))
+            : Key(item.ContentHash);
+    }
+
+    /// <summary>What makes an item's versions, with its version: the encoder, and for a sequence what is done round it.</summary>
+    public static string EncoderFor(MediaItem item)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+        return item.Kind == MediaKind.ImageSequence ? EncoderVersion + "+" + SequenceVersion : EncoderVersion;
     }
 
     /// <summary>A recipe from its canonical text (a job record's, a version's); null when the text is not one.</summary>

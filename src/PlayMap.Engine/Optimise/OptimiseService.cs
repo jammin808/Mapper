@@ -53,7 +53,12 @@ public sealed record OptimiseView(GovernorKnobs Governor, int Running, int Queue
     IReadOnlyList<OptimiseJob> Jobs);
 
 /// <summary>One item's answer to a request: the job queued for it, or why none was.</summary>
-public sealed record OptimiseOutcome(string Media, OptimiseJob? Job, string Why);
+public sealed record OptimiseOutcome(string Media, OptimiseJob? Job, string Why)
+{
+    /// <summary>What is made of an image sequence, said before the work: its pictures, their rate and length, and the most it can take on the
+    /// disk; "" for a clip.</summary>
+    public string Words { get; init; } = "";
+}
 
 /// <summary>What a cancel or a hold changed: the jobs, or none and why when it could change none it was asked to (the node is
 /// stopping). An empty why with no jobs is a target that names no job the change applies to.</summary>
@@ -182,7 +187,7 @@ public sealed class OptimiseService : IAsyncDisposable
         {
             foreach (var m in engine.Store.Project.Media)
                 if (m.ContentHash.Length > 0)
-                    _seen.Add(m.Id + "|" + m.ContentHash);
+                    _seen.Add(Seen(m));
         }
         engine.Store.Changed += OnProjectChanged;
         _loop = Task.Run(() => LoopAsync(_stop.Token), CancellationToken.None);
@@ -205,6 +210,9 @@ public sealed class OptimiseService : IAsyncDisposable
             foreach (var item in items)
             {
                 var (plan, why) = Plan(engine, item, to, quality, settings with { Mode = OptimiseMode.Auto });
+                // A sequence's version is the whole of its pictures over again: a disk that cannot hold it is said while somebody is asking.
+                if (plan is not null && item.Kind == MediaKind.ImageSequence && DiskShort(item, plan) is { } room)
+                    (plan, why) = (null, room);
                 outcomes.Add(plan is null ? new OptimiseOutcome(item.Id, null, why) : Queue(item, plan, waitForRow));
             }
             Kick();
@@ -342,12 +350,15 @@ public sealed class OptimiseService : IAsyncDisposable
 
     private (Recipe? Recipe, string Why) Plan(EngineCore engine, MediaItem item, string? to, EncodeQuality quality, OptimiseSettings settings)
     {
-        if (item.Kind != MediaKind.Video)
-            return (null, "only video clips are optimised this round");
+        if (item.Kind is not (MediaKind.Video or MediaKind.ImageSequence))
+            return (null, OptimisePlanner.NotOptimised);
         if (!ContentHasher.IsValid(item.ContentHash))
-            return (null, $"{item.Name} is not imported yet (no content hash)");
+            return (null, item.Kind == MediaKind.ImageSequence ? $"{item.Name} has no content hash: it is still being imported, or was refused — MEDIA LIST says which"
+                : $"{item.Name} is not imported yet (no content hash)");
         if (SourcePath(engine, item) is not { } path)
             return (null, $"{item.Name} is not on this node");
+        if (item.Kind == MediaKind.ImageSequence && Unready(item, path) is { Length: > 0 } unready)
+            return (null, unready);
         ProbeFacts probe;
         try
         {
@@ -361,7 +372,11 @@ public sealed class OptimiseService : IAsyncDisposable
         if (plan.Decision != Decision.Encode || plan.Recipe is null)
             return (null, plan.Words);
         var recipe = to is null ? plan.Recipe : plan.Recipe with { Quality = quality };
-        var key = recipe.Key(item.ContentHash);
+        // The first picture tells at once what the worker would find: a codec without alpha takes opaque pictures only.
+        if (item.Kind == MediaKind.ImageSequence && probe.Info.HasAlpha && recipe.Codec is not (HapCodec.HapAlpha or HapCodec.HapQAlpha)
+            && SequenceTranscode.FirstRefused(path) is { Length: > 0 } refused)
+            return (null, refused);
+        var key = recipe.KeyFor(item);
         if (item.Versions.FirstOrDefault(v => v.Key == key) is { } have)
             return (null, $"already has {VersionChoice.Words(have)} ({have.Id})");
         lock (_gate)
@@ -371,6 +386,33 @@ public sealed class OptimiseService : IAsyncDisposable
         }
         return (recipe, plan.Words);
     }
+
+    /// <summary>What an image sequence lacks before a version can be made of it: its rate, which nobody has said or which Patterns' list beside
+    /// it gives otherwise; its pictures, when they are not the ones that were imported. "" when nothing is lacking. Reads the disk.</summary>
+    private static string Unready(MediaItem item, string path)
+    {
+        var beside = MediaLibrary.RateBeside(path) is { } listed ? SequenceRate.Word(listed) : "";
+        if (SequenceRate.Missing(item))
+            return $"{item.Name} has no rate — MEDIA RATE {item.Id} {(beside.Length > 0 ? beside : "50")} (it plays at 25 until then)";
+        var rate = SequenceRate.Word(SequenceRate.Of(item.Info));
+        if (beside.Length > 0 && beside != rate)
+            return $"Patterns' list says {beside}, {item.Name} has {rate} — MEDIA RATE {item.Id} {beside}";
+        return SequenceTranscode.Unlike(path, SequenceRate.Count(item.Info), item.SizeBytes);
+    }
+
+    /// <summary>Why a job no longer makes what its item asks for: the version would be of another rate, or of other pictures; null when it does.
+    /// A clip's job is of its bytes, whatever its item says by now.</summary>
+    private static string? Moved(OptimiseJob job, MediaItem item, Recipe recipe, string when)
+    {
+        if (item.Kind != MediaKind.ImageSequence || recipe.KeyFor(item) == job.Key)
+            return null;
+        var rate = SequenceRate.Word(SequenceRate.Of(item.Info));
+        return rate != job.Rate ? $"the rate changed from {job.Rate} to {rate} {when}" : $"{item.Name} names other pictures than it did {when}";
+    }
+
+    /// <summary>What the import hook has planned already: an item with its bytes, and a sequence with its rate, which can come last.</summary>
+    private static string Seen(MediaItem item) =>
+        item.Id + "|" + item.ContentHash + (item.Kind == MediaKind.ImageSequence ? "|" + item.Info.FrameRate : "");
 
     /// <summary>This node as the planner's only target: the block families its renderer samples, no hardware decoder proven
     /// (the decode-path ladder that proves them is wp2-zerocopy's), its cores.</summary>
@@ -386,13 +428,19 @@ public sealed class OptimiseService : IAsyncDisposable
             return indexed;
         var folder = engine.Services.ProjectFolder ?? (engine.ProjectPath is { } p ? Path.GetDirectoryName(Path.GetFullPath(p)) : null);
         var full = MediaLibrary.ResolvePath(item, folder);
+        if (item.Kind == MediaKind.ImageSequence)
+            return ImageSequence.Resolve(full).Count > 0 ? full : null;
         return File.Exists(full) ? full : null;
     }
 
     private OptimiseOutcome Queue(MediaItem item, Recipe recipe, bool waitForRow = false)
     {
         var id = "oj" + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(4));
-        var job = new OptimiseJob(id, item.Id, item.Name, item.ContentHash, recipe.Key(item.ContentHash), recipe.Canonical(), recipe.To, JobStates.Queued, Now());
+        var sequence = item.Kind == MediaKind.ImageSequence;
+        var job = new OptimiseJob(id, item.Id, item.Name, item.ContentHash, recipe.KeyFor(item), recipe.Canonical(), recipe.To, JobStates.Queued, Now())
+        {
+            Rate = sequence ? SequenceRate.Word(SequenceRate.Of(item.Info)) : "",
+        };
         lock (_gate)
         {
             if (_jobs.FirstOrDefault(j => j.Key == job.Key && !JobStates.IsOver(j.State)) is { } queued)
@@ -403,11 +451,11 @@ public sealed class OptimiseService : IAsyncDisposable
             _store.Save(_jobs);
         }
         Changed();
-        return new OptimiseOutcome(item.Id, job, "");
+        return new OptimiseOutcome(item.Id, job, "") { Words = sequence ? InWords(item, recipe) : "" };
     }
 
-    /// <summary>The import hook: an item whose probe has just landed (a content hash it did not have) is planned under the
-    /// project's mode — auto queues what the rules ask, ask and never queue nothing.</summary>
+    /// <summary>The import hook: an item whose probe has just landed (a content hash it did not have), or a sequence whose rate has
+    /// just been said, is planned under the project's mode — auto queues what the rules ask, ask and never queue nothing.</summary>
     private void OnProjectChanged(ProjectSnapshot snapshot)
     {
         if (_engine is not { } engine || _settings.Role == "never")
@@ -417,7 +465,7 @@ public sealed class OptimiseService : IAsyncDisposable
         {
             foreach (var m in snapshot.Project.Media)
             {
-                if (m.ContentHash.Length > 0 && _seen.Add(m.Id + "|" + m.ContentHash))
+                if (m.ContentHash.Length > 0 && _seen.Add(Seen(m)))
                     fresh.Add(m);
             }
         }
@@ -570,15 +618,19 @@ public sealed class OptimiseService : IAsyncDisposable
         var item = engine.Store.Project.FindMedia(job.Media);
         var recipe = Recipe.Parse(job.Recipe);
         var source = item is null ? null : SourcePath(engine, item);
-        if (item?.Versions.FirstOrDefault(v => v.Key == job.Key) is { } have)
+        var moved = item is null || recipe is null ? null : Moved(job, item, recipe, "while it waited");
+        if (moved is null && item?.Versions.FirstOrDefault(v => v.Key == job.Key) is { } have)
         {
             Finish(job.Id, JobStates.Done, $"already has {VersionChoice.Words(have)} ({have.Id})");
             return;
         }
+        var sequence = item is { Kind: MediaKind.ImageSequence }
+            ? new WorkerSequence(job.Rate, SequenceRate.Count(item.Info), item.SizeBytes, item.ContentHash) : null;
         string? refuse = item is null ? "the item was removed from the project"
             : recipe is null ? "the job's recipe is not one this node reads"
-            : source is null ? $"{item.Name} is not on this node"
-            : DiskShort(item, recipe);
+            : moved ?? (source is null ? $"{item.Name} is not on this node"
+            : sequence is { } s && SequenceTranscode.Unlike(source, s.Count, s.Bytes) is { Length: > 0 } unlike ? unlike
+            : DiskShort(item, recipe));
         if (refuse is not null)
         {
             Finish(job.Id, JobStates.Failed, refuse);
@@ -615,7 +667,7 @@ public sealed class OptimiseService : IAsyncDisposable
         }
         var sent = _worker.Send(WorkerProtocol.Knobs(knobs));
         sent = sent && _worker.Send(WorkerProtocol.Run(new WorkerJob(job.Id, source!, _store.PartialFor(job.Id), recipe!.To, Recipe.QualityWord(recipe.Quality),
-            recipe.Chunks, recipe.SecondStage.ToString().ToLowerInvariant(), recipe.RawBelowGain, recipe.Audio == "copy")));
+            recipe.Chunks, recipe.SecondStage.ToString().ToLowerInvariant(), recipe.RawBelowGain, recipe.Audio == "copy") { Sequence = sequence }));
         if (!sent)
         {
             // The worker went as it was handed the job: the job waits for the next step and a fresh worker.
@@ -639,9 +691,7 @@ public sealed class OptimiseService : IAsyncDisposable
         {
             Directory.CreateDirectory(_store.Work);
             var free = new DriveInfo(Path.GetPathRoot(Path.GetFullPath(_store.Work))!).AvailableFreeSpace;
-            var fps = Core.Time.FrameRate.TryParse(item.Info.FrameRate, out var rate) && rate.IsValid ? rate.Numerator / (double)rate.Denominator : 60;
-            var frames = item.Info.DurationNs / 1e9 * fps;
-            var estimate = (long)(HapCodecs.FrameBytes(recipe.Codec, Math.Max(1, item.Info.Width), Math.Max(1, item.Info.Height)) * frames);
+            var estimate = Uncompressed(item, recipe);
             var margin = _settings.MinFreeGb * 1_000_000_000L;
             if (free >= estimate + margin)
                 return null;
@@ -652,6 +702,22 @@ public sealed class OptimiseService : IAsyncDisposable
         {
             return "the work folder's free space could not be read: " + ex.Message;
         }
+    }
+
+    /// <summary>The most a version can take: every frame's blocks before the second stage, in bytes.</summary>
+    private static long Uncompressed(MediaItem item, Recipe recipe)
+    {
+        var fps = Core.Time.FrameRate.TryParse(item.Info.FrameRate, out var rate) && rate.IsValid ? rate.Numerator / (double)rate.Denominator : 60;
+        var frames = item.Info.DurationNs / 1e9 * fps;
+        return (long)(HapCodecs.FrameBytes(recipe.Codec, Math.Max(1, item.Info.Width), Math.Max(1, item.Info.Height)) * frames);
+    }
+
+    /// <summary>A sequence's job in words, as it is queued: "120 pictures at 50/1, 2.40 s, at most 0.4 GB".</summary>
+    private static string InWords(MediaItem item, Recipe recipe)
+    {
+        var most = Uncompressed(item, recipe) / 1e9;
+        return string.Create(CultureInfo.InvariantCulture, $"{SequenceRate.Pictures(SequenceRate.Count(item.Info))} at {SequenceRate.Word(SequenceRate.Of(item.Info))}, {item.Info.DurationNs / 1e9:0.00} s, at most ")
+            + (most >= 0.1 ? string.Create(CultureInfo.InvariantCulture, $"{most:0.0} GB") : string.Create(CultureInfo.InvariantCulture, $"{Math.Max(1, Math.Ceiling(most * 1000)):0} MB"));
     }
 
     // ---- the worker's lines ---------------------------------------------------------------------------------------------------
@@ -791,7 +857,7 @@ public sealed class OptimiseService : IAsyncDisposable
                     {
                         Attempts = attempts,
                         State = JobStates.Failed,
-                        Words = string.Create(CultureInfo.InvariantCulture, $"{words} {(attempts == 1 ? "once" : $"{attempts} times")} on this clip — it is not optimised"),
+                        Words = string.Create(CultureInfo.InvariantCulture, $"{words} {(attempts == 1 ? "once" : $"{attempts} times")} on this {(j.Rate.Length > 0 ? "sequence" : "clip")} — it is not optimised"),
                         FinishedUnixMs = Now(),
                     });
                 }
@@ -854,6 +920,11 @@ public sealed class OptimiseService : IAsyncDisposable
                     $"lowest {q.PsnrMin:0.0} dB at {q.WorstAtMs / 1000.0:0.0} s is below this node's floor of {_settings.MinPsnr:0} dB — the version is not kept"));
                 return;
             }
+            if (Recipe.Parse(job.Recipe) is { } made && engine.Store.Project.FindMedia(job.Media) is { } asked && Moved(job, asked, made, WhileMade) is { } moved)
+            {
+                Finish(job.Id, JobStates.Failed, moved);
+                return;
+            }
             string hash;
             await using (var file = File.OpenRead(partial))
                 hash = "sha256:" + Convert.ToHexStringLower(await SHA256.HashDataAsync(file, _stop.Token));
@@ -871,7 +942,7 @@ public sealed class OptimiseService : IAsyncDisposable
                 return;   // cancelled while it was hashed: nothing is recorded
             DurableFile.MoveIntoPlace(partial, dest);
             media?.AddVerified(hash, dest, job.Name + " (" + job.To + ").mov");
-            await RecordStepAsync(new Ready(job, hash, size, probe.Info, q, e.Audio, _encoder));
+            await RecordStepAsync(new Ready(job, hash, size, probe.Info, q, e.Audio, _encoder, e.Note));
         }
         catch (OperationCanceledException ex) when (_stop.IsCancellationRequested)
         {
@@ -885,8 +956,10 @@ public sealed class OptimiseService : IAsyncDisposable
         }
     }
 
+    private const string WhileMade = "while it was made";
+
     /// <summary>A finished job's file, in the store and indexed, waiting to be named by a version on its item.</summary>
-    private sealed record Ready(OptimiseJob Job, string Hash, long Size, MediaInfo Info, VersionQuality Quality, string Audio, string Encoder);
+    private sealed record Ready(OptimiseJob Job, string Hash, long Size, MediaInfo Info, VersionQuality Quality, string Audio, string Encoder, string Note);
 
     /// <summary>The one edit that names the version on its item. Refused because a blind commit lands the item, it waits (the job
     /// stays verifying, with the words why) and is tried again once no commit waits; any other refusal fails the job with its words.</summary>
@@ -897,6 +970,7 @@ public sealed class OptimiseService : IAsyncDisposable
         var q = ready.Quality;
         var versionId = "";
         var outcome = "";
+        var moved = "";
         try
         {
             var r = await engine.EditAsync(EngineCore.SystemSession, $"optimised {job.Name} → {job.To}", p =>
@@ -904,6 +978,12 @@ public sealed class OptimiseService : IAsyncDisposable
                 if (p.FindMedia(job.Media) is not { } item)
                 {
                     outcome = "gone";
+                    return p;
+                }
+                // The project may have moved between the look before the file went into the store and this edit, which is what counts.
+                if (Recipe.Parse(job.Recipe) is { } made && Moved(job, item, made, WhileMade) is { } other)
+                {
+                    (outcome, moved) = ("moved", other);
                     return p;
                 }
                 if (item.Versions.FirstOrDefault(v => v.Key == job.Key) is { } have)
@@ -915,7 +995,7 @@ public sealed class OptimiseService : IAsyncDisposable
                     return p;
                 versionId = p.NewId(Ids.MediaVersion);
                 var v = new MediaVersion(versionId, job.To, job.Recipe, job.Key, ready.Hash, ready.Size, ready.Info, q,
-                    Recipe.EncoderVersion + " · " + ready.Encoder, engine.Services.Settings.NodeId, engine.Services.Wall.UnixMs);
+                    Recipe.EncoderFor(item) + " · " + ready.Encoder + (ready.Note.Length > 0 ? " · " + ready.Note : ""), engine.Services.Settings.NodeId, engine.Services.Wall.UnixMs);
                 return p with { Media = p.Media.Update(job.Media, m => m with { Versions = m.Versions.Add(v) }) };
             });
             if (!Verifying(job.Id))
@@ -923,6 +1003,11 @@ public sealed class OptimiseService : IAsyncDisposable
             if (!r.Changed && outcome == "gone")
             {
                 Finish(job.Id, JobStates.Failed, "the version was not recorded: the item was removed from the project");
+                return;
+            }
+            if (outcome == "moved")
+            {
+                Finish(job.Id, JobStates.Failed, moved);
                 return;
             }
             if (!r.Changed && outcome != "has" && engine.Snapshot.Pending is not null)
@@ -944,7 +1029,7 @@ public sealed class OptimiseService : IAsyncDisposable
             lock (_gate)
             {
                 _awaiting.Remove(job.Id);
-                Replace(job.Id, j => JobStates.IsOver(j.State) ? j : j with { State = JobStates.Done, Version = versionId, PsnrAvg = q.PsnrAvg, Words = string.Create(CultureInfo.InvariantCulture, $"{ready.Audio}; {q.PsnrAvg:0.0} dB average, {q.PsnrMin:0.0} dB lowest"), FinishedUnixMs = Now() });
+                Replace(job.Id, j => JobStates.IsOver(j.State) ? j : j with { State = JobStates.Done, Version = versionId, PsnrAvg = q.PsnrAvg, Words = string.Create(CultureInfo.InvariantCulture, $"{ready.Audio}; {(ready.Note.Length > 0 ? ready.Note + "; " : "")}{q.PsnrAvg:0.0} dB average, {q.PsnrMin:0.0} dB lowest"), FinishedUnixMs = Now() });
                 _recording.Remove(job.Id);
                 _crashStreak = 0;
                 _store.Save(_jobs);

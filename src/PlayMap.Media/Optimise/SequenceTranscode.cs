@@ -89,7 +89,7 @@ public static unsafe class SequenceTranscode
                     using var held = new FileStream(picture.Path, FileMode.Open, FileAccess.Read, FileShare.Read, bufferSize: 1, FileOptions.SequentialScan);
                     var hash = ContentHasher.Prefix + Convert.ToHexStringLower(SHA256.HashData(held));
                     manifest.AppendData(Encoding.UTF8.GetBytes(picture.Name + " " + hash + "\n"));
-                    track = Decode(picture.Path, name, request, i == 0 ? null : (width, height, SequenceFrames.Shown(pictures[0].Name)), frame);
+                    track = Decode(picture.Path, name, request.Rate, i == 0 ? null : (width, height, SequenceFrames.Shown(pictures[0].Name)), frame);
                 }
                 catch (Exception ex) when (ex is MediaOpenException or FfmpegException or InvalidDataException or IOException or UnauthorizedAccessException)
                 {
@@ -143,12 +143,36 @@ public static unsafe class SequenceTranscode
         };
     }
 
+    /// <summary>Why a codec without alpha does not take a location's first picture: it is not opaque, or it does not decode; "" when it takes
+    /// it. The rest are judged as the version is made.</summary>
+    public static string FirstRefused(string location)
+    {
+        FfmpegLoader.EnsureLoaded();
+        if (SequenceFolder.Look(location).Pictures is not [var first, ..])
+            return Another("none is there");
+        var frame = ffmpeg.av_frame_alloc();
+        using var scaler = new RgbaScaler();
+        try
+        {
+            Decode(first.Path, SequenceFrames.Shown(first.Name), SequenceRate.Default, null, frame);
+            return AlphaEdge.Look(scaler.Convert(frame)).Opaque ? "" : NotOpaque(first.Name);
+        }
+        catch (Exception ex) when (ex is MediaOpenException or FfmpegException or IOException or UnauthorizedAccessException)
+        {
+            return ex.Message;
+        }
+        finally
+        {
+            ffmpeg.av_frame_free(&frame);
+        }
+    }
+
     /// <summary>What is said of a picture a codec without alpha does not take.</summary>
     public static string NotOpaque(string name) => SequenceFrames.Shown(name) + " is not opaque — optimise it TO hap-q-alpha";
 
     /// <summary>Decodes a picture whole into <paramref name="frame"/>: one a decoder would patch is refused. Answers its size, its shape and
     /// its colour tags. One that says it is not <paramref name="first"/>'s size is refused before it is decoded.</summary>
-    private static HapTrack Decode(string path, string name, SequenceTranscodeRequest request, (int Width, int Height, string Name)? first, AVFrame* frame)
+    private static HapTrack Decode(string path, string name, FrameRate rate, (int Width, int Height, string Name)? first, AVFrame* frame)
     {
         using var input = MediaInput.Open(path);
         var stream = input.BestStream(AVMediaType.AVMEDIA_TYPE_VIDEO);
@@ -163,8 +187,8 @@ public static unsafe class SequenceTranscode
         if (frame->decode_error_flags != 0 || (frame->flags & ffmpeg.AV_FRAME_FLAG_CORRUPT) != 0)
             throw new MediaOpenException(MediaProblem.DecodeFailed, name + " is damaged");
         SameSize(frame->width, frame->height);
-        return new HapTrack(frame->width, frame->height, new AVRational { num = request.Rate.Denominator, den = request.Rate.Numerator },
-            new AVRational { num = request.Rate.Numerator, den = request.Rate.Denominator }, par->sample_aspect_ratio, par->color_primaries, par->color_trc, par->color_space);
+        return new HapTrack(frame->width, frame->height, new AVRational { num = rate.Denominator, den = rate.Numerator },
+            new AVRational { num = rate.Numerator, den = rate.Denominator }, par->sample_aspect_ratio, par->color_primaries, par->color_trc, par->color_space);
 
         void SameSize(int width, int height)
         {

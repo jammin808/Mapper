@@ -71,13 +71,17 @@ public static class VersionChoice
         return null;
     }
 
-    /// <summary>Why a version no longer shows its item's source (it was made from other bytes), or null.</summary>
+    /// <summary>Why a version no longer shows its item's source (it was made from other bytes, or of a sequence at another rate), or null.</summary>
     public static string? Stale(MediaItem item, MediaVersion v)
     {
         ArgumentNullException.ThrowIfNull(item);
         ArgumentNullException.ThrowIfNull(v);
         var recipe = Recipe.Parse(v.Recipe);
-        return recipe is null || recipe.Key(item.ContentHash) != v.Key ? $"{v.Id} was made from an earlier source of {item.Name}" : null;
+        if (recipe is not null && recipe.KeyFor(item) == v.Key)
+            return null;
+        if (item.Kind == MediaKind.ImageSequence && SequenceRate.Of(item.Info) is var rate && SequenceRate.Of(v.Info) != rate)
+            return $"{v.Id} was made at {v.Info.FrameRate}, {item.Name} is at {SequenceRate.Word(rate)}";
+        return $"{v.Id} was made from an earlier source of {item.Name}";
     }
 
     public static string Words(MediaVersion v) => OptimiseTargets.TryCodec(v.To, out var c) ? HapCodecs.Words(c) : v.To;
