@@ -111,6 +111,13 @@ public sealed class OptimiseJobTests(ITestOutputHelper log)
         Assert.Equal("mpeg4", rig.Media.OpenDecoders().Single(d => d.ItemId == id).Codec);
         Assert.False((await rig.Run($"MEDIA OPTIMISE {id} TO hap-q")).Ok);
 
+        // With the clip on an output the optimiser keeps to its trickle, and has the whole machine again once nothing has moved for a while.
+        await rig.Until(() => Governor() == "trickle", "the optimiser holding back");
+        await rig.Ok("OUTPUT SOURCE op_1 none");
+        rig.Clock.Advance(11_000_000_000);
+        await rig.Until(() => Governor() == "run", "the optimiser at full speed");
+        string? Governor() => rig.State().GetProperty("media").GetProperty("optimise").GetProperty("governor").GetString();
+
         // The fixture: STATE.media.optimise with what moves between runs fixed.
         var optimise = rig.State().GetProperty("media").GetProperty("optimise");
         Assert.Equal(("auto", "run", 0, 0), (optimise.GetProperty("mode").GetString(), optimise.GetProperty("governor").GetString(),

@@ -26,6 +26,10 @@ public readonly record struct FxTraits(bool HistoryDependent, bool ReadsAudio, b
 public sealed record FxKind(string Id, FxFormat Format, string Name, string Family, ImmutableArray<string> Categories, IsfRole Role,
     ImmutableArray<ParamSpec> Params, ImmutableArray<string> ImageInputs, FxTraits Traits, string Words, IsfDocument Document)
 {
+    /// <summary>Whether its picture is another from one frame to the next over a picture that stands still: it reads the show's time, the
+    /// frame's number or the time of day, live sound, or what it drew before.</summary>
+    public bool Moves { get; init; }
+
     public ParamSpec? Param(string name) => Params.FirstOrDefault(p => p.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>A parameter's value with the default filled in.</summary>
@@ -104,7 +108,11 @@ public static class FxKinds
         }
         var traits = new FxTraits(doc.HistoryDependent, doc.ReadsAudio, false, format == FxFormat.Ffgl, false,
             IsfEsFixups.Names(doc.Body, "DATE") || IsfEsFixups.Names(vertex ?? "", "DATE"));
-        return new FxKind(id, format, name, family, doc.Categories, doc.Role, ps.ToImmutable(), images.ToImmutable(), traits, words, doc);
+        return new FxKind(id, format, name, family, doc.Categories, doc.Role, ps.ToImmutable(), images.ToImmutable(), traits, words, doc)
+        {
+            Moves = traits.NotFrameExact.Length > 0
+                || new[] { "TIME", "TIMEDELTA", "FRAMEINDEX" }.Any(n => IsfEsFixups.Names(doc.Body, n) || IsfEsFixups.Names(vertex ?? "", n)),
+        };
     }
 
     /// <summary>The choices a "long" input shows: its labels when they are distinct and match its values, else the values.</summary>
