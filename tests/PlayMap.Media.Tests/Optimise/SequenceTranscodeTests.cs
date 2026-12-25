@@ -2,6 +2,7 @@ using FFmpeg.AutoGen;
 using PlayMap.Core.Media;
 using PlayMap.Core.Media.Hap;
 using PlayMap.Core.Media.Optimise;
+using PlayMap.Core.Model;
 using PlayMap.Core.Time;
 using PlayMap.Media.Ffmpeg;
 using PlayMap.Media.Hap;
@@ -232,7 +233,24 @@ public sealed class SequenceTranscodeTests : IDisposable
         var why = Refused(await _pictures.Ask(folder, HapCodec.HapQAlpha));
         Assert.Contains($"titles_00004.{ending}", why, StringComparison.Ordinal);
         Assert.DoesNotContain("import the folder again", why, StringComparison.Ordinal);
+        Assert.DoesNotContain(folder, why, StringComparison.Ordinal);
     }
+
+    /// <summary>What is said of a sequence reaches STATE and the journal: a picture is named there, and never the folder it is in.</summary>
+    [Fact]
+    public async Task APictureThatDoesNotOpenIsNamedWithoutItsFolder()
+    {
+        const string words = "titles_00000.png: Invalid data found when processing input";
+        var folder = _pictures.Folder(3, i => i == 0 ? [] : Pictures.Png(64, 48, 4, Pictures.Title(64, 48, i)));
+        Assert.EndsWith(words, Refused(await _pictures.Ask(folder, HapCodec.HapQAlpha)), StringComparison.Ordinal);
+        Assert.Equal("cannot open " + words, SequenceTranscode.FirstRefused(folder));
+        Assert.Equal("cannot open " + words, Assert.Throws<MediaOpenException>(() => OptimiseProbe.Read(folder, Item(folder))).Message);
+        Directory.Delete(folder, true);
+        Assert.Equal("no folder " + Path.GetFileName(folder), SequenceTranscode.Unlike(folder, 3, 0));
+        Assert.Equal("no folder " + Path.GetFileName(folder), SequenceTranscode.Unlike(Path.Combine(folder, "titles_%05d.png"), 3, 0));
+    }
+
+    private static MediaItem Item(string folder) => new("m", "Titles", MediaKind.ImageSequence, folder, "", 0, MediaInfo.Unknown, []);
 
     [Fact]
     public async Task PicturesOfOtherKindsAndOddSizesAreMade()

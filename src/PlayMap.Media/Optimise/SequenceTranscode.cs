@@ -30,10 +30,12 @@ public static unsafe class SequenceTranscode
 {
     /// <summary>What is said when the pictures at a location are not the ones an item names; "" when their number and their bytes in all are
     /// its own. Lists the folder.</summary>
-    public static string Unlike(string location, long count, long bytes) => Unlike(SequenceFolder.Look(location), count, bytes);
+    public static string Unlike(string location, long count, long bytes) => Unlike(location, SequenceFolder.Look(location), count, bytes);
 
-    private static string Unlike(SequenceFolder folder, long count, long bytes)
+    private static string Unlike(string location, SequenceFolder folder, long count, long bytes)
     {
+        if (!ImageSequence.FolderExists(location))
+            return "no folder " + SequenceFrames.Shown(ImageSequence.FolderName(location));
         if (folder.Pictures.IsEmpty && folder.Reading.Refused)
             return folder.Reading.Problem;
         if (folder.Pictures.Length != count)
@@ -58,7 +60,7 @@ public static unsafe class SequenceTranscode
             throw new ArgumentException("a sequence is made of its pictures, at a rate", nameof(request));
         FfmpegLoader.EnsureLoaded();
         var folder = SequenceFolder.Look(request.Source);
-        if (Unlike(folder, request.Count, request.Bytes) is { Length: > 0 } unlike)
+        if (Unlike(request.Source, folder, request.Count, request.Bytes) is { Length: > 0 } unlike)
             throw new InvalidDataException(unlike);
         var pictures = folder.Pictures;
         var alpha = request.Codec is HapCodec.HapAlpha or HapCodec.HapQAlpha;
@@ -95,7 +97,8 @@ public static unsafe class SequenceTranscode
                 {
                     if (SequencePicture.Of(picture.Path) is var now && now != picture)
                         throw new InvalidDataException(Another(now.Length == SequencePicture.Unreadable ? now.Words : name + " is another now"), ex);
-                    throw new InvalidDataException(ex.Message.Contains(name, StringComparison.Ordinal) ? ex.Message : $"{name}: {ex.Message}", ex);
+                    var words = picture.Named(ex.Message);
+                    throw new InvalidDataException(words.Contains(name, StringComparison.Ordinal) ? words : $"{name}: {words}", ex);
                 }
                 if (SequencePicture.Of(picture.Path) != picture)
                     throw new InvalidDataException(Another(name + " is another now"));
@@ -159,7 +162,7 @@ public static unsafe class SequenceTranscode
         }
         catch (Exception ex) when (ex is MediaOpenException or FfmpegException or IOException or UnauthorizedAccessException)
         {
-            return ex.Message;
+            return first.Named(ex.Message);
         }
         finally
         {

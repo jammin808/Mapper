@@ -46,16 +46,17 @@ public static class ImageSequence
     public static SequenceReading Read(string location)
     {
         ArgumentNullException.ThrowIfNull(location);
+        if (FolderOf(location) is not { } folder)
+        {
+            return new SequenceReading { Problem = "no folder " + SequenceFrames.Shown(Wanted(location)), None = true };
+        }
         try
         {
-            if (FolderOf(location) is { } folder)
-                return Read(location, Directory.EnumerateFiles(folder).Select(f => Path.GetFileName(f)));
-            var wanted = SequenceFrames.Placeholder(Path.GetFileName(location)) is null ? location : Path.GetDirectoryName(location) ?? location;
-            return new SequenceReading { Problem = "no folder " + SequenceFrames.Shown(wanted), None = true };
+            return Read(location, Directory.EnumerateFiles(folder).Select(f => Path.GetFileName(f)));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            return Unlisted(ex);
+            return Unlisted(folder, ex);
         }
     }
 
@@ -74,7 +75,20 @@ public static class ImageSequence
         };
     }
 
-    internal static SequenceReading Unlisted(Exception why) => new() { Problem = "the folder cannot be read: " + why.Message };
+    /// <summary>The folder a location names, there or not: itself, or the one its pattern is in.</summary>
+    private static string Wanted(string location) =>
+        SequenceFrames.Placeholder(Path.GetFileName(location)) is null ? location : Path.GetDirectoryName(location) ?? location;
+
+    /// <summary>The name of the folder a location names, without the path to it.</summary>
+    internal static string FolderName(string location) => Path.GetFileName(Path.TrimEndingDirectorySeparator(Wanted(location)));
+
+    /// <summary>A folder that is there and cannot be listed, by its name: the machine's words hold the path to it.</summary>
+    internal static SequenceReading Unlisted(string folder, Exception why)
+    {
+        var whole = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
+        var words = Path.GetFileName(whole) is { Length: > 0 } name ? why.Message.Replace(whole, SequenceFrames.Shown(name), StringComparison.Ordinal) : why.Message;
+        return new SequenceReading { Problem = "the folder cannot be read: " + words };
+    }
 
     /// <summary>The first folder of pictures in a set Patterns wrote ("p0001/1920x1080"): a person's folder, and in it one for each size.
     /// Where the set's list stands a person's folder has whatever name it was given; without one only Patterns' own numbered name is known

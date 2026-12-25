@@ -28,6 +28,10 @@ internal readonly record struct SequencePicture(string Path, long Length, DateTi
 
     /// <summary>What is said of a picture whose bytes cannot be had.</summary>
     public string Words => SequenceFrames.Shown(Name) + " cannot be read";
+
+    /// <summary>What a reader said of this picture, with its name where its path stood: what is said of a sequence goes to STATE and the
+    /// journal, and names no folder of the machine.</summary>
+    public string Named(string words) => words.Replace(Path, SequenceFrames.Shown(Name), StringComparison.Ordinal);
 }
 
 /// <summary>One look at the folder a sequence's pictures are in: every file's name, size and time, listed once. What the pictures are as one
@@ -70,7 +74,7 @@ internal sealed class SequenceFolder
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            return new SequenceFolder { Reading = ImageSequence.Unlisted(ex) };
+            return new SequenceFolder { Reading = ImageSequence.Unlisted(folder, ex) };
         }
     }
 

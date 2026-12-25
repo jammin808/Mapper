@@ -16,11 +16,23 @@ public static unsafe class OptimiseProbe
         ArgumentNullException.ThrowIfNull(item);
         var facts = ProbeFacts.From(item);
         FfmpegLoader.EnsureLoaded();
-        if (item.Kind == MediaKind.ImageSequence)
+        if (item.Kind != MediaKind.ImageSequence)
+            return Read(path, facts);
+        var folder = SequenceFolder.Look(path);
+        if (folder.Pictures is not [var first, ..])
+            throw new MediaOpenException(MediaProblem.CannotOpen, folder.Reading.Problem);
+        try
         {
-            path = ImageSequence.Resolve(path) is { Count: > 0 } pictures ? pictures[0]
-                : throw new MediaOpenException(MediaProblem.CannotOpen, "no pictures in " + path);
+            return Read(first.Path, facts);
         }
+        catch (MediaOpenException ex)
+        {
+            throw new MediaOpenException(first.Named(ex.Message), ex);
+        }
+    }
+
+    private static ProbeFacts Read(string path, ProbeFacts facts)
+    {
         using var input = MediaInput.Open(path);
         var video = input.BestStream(AVMediaType.AVMEDIA_TYPE_VIDEO);
         if (video < 0)
