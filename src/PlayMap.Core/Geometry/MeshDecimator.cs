@@ -228,8 +228,9 @@ public static class MeshDecimator
             }
             var keep = e.Keep;
             var remove = e.Remove;
-            // A vertex that may go has a whole fan, so as many neighbours as faces, and the one kept has three or more: past these the cap
-            // on what is left refuses the pair, and is asked here before either fan is walked.
+            // A vertex that may go starts with a whole fan, so as many neighbours as faces, and the one kept has three or more: past these the
+            // cap on what is left refuses the pair, and is asked here before either fan is walked. Where a collapse joined two of its ring's
+            // points along a triangle that lies there twice, it has a face more than neighbours, and may stay though the cap would let it go.
             if (degree[remove] > MaxValence + 1 || degree[keep] > MaxFaces)
                 continue;
             Prune(adj[remove], degree[remove], dead);
