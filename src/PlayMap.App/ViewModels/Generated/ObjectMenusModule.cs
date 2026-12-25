@@ -8,9 +8,9 @@ using PlayMap.Core.Model;
 namespace PlayMap.App.ViewModels.Generated;
 
 /// <summary>The entries every object's menu gains from the round-2 packages, generated from what the node says it can do:
-/// Add effect ▸ (FX KINDS) on outputs, surfaces, layers and canvases; Modulate ▸ (a generator's numbers × MOD SOURCES);
-/// Bind ▸ (BIND LEARN for each of the object's own actions); Optimise ▸ on media, for an image sequence by the show's rules first,
-/// which keep its alpha; Rate ▸ on an image sequence, whose pictures carry none; Use input ▸ (STATE.videoio.inputs) on surfaces.
+/// Add effect ▸ (FX KINDS) on outputs, surfaces, layers and canvases; Modulate ▸ (a generator's continuous numbers ×
+/// MOD SOURCES); Bind ▸ (BIND LEARN for each of the object's own actions); Optimise ▸ on a clip and an image sequence, the latter by the
+/// show's rules first, which keep its alpha; Rate ▸ on an image sequence, whose pictures carry none; Use input ▸ (STATE.videoio.inputs) on surfaces.
 /// Each is a catalogue verb line; an entry whose verb the node does not run hides. The same instances sit on the object's inspector
 /// toolbar, so the menu and the toolbar never disagree. The lists are asked quietly once the node's verbs are known, and the entries
 /// follow them.</summary>
@@ -30,7 +30,7 @@ public sealed class ObjectMenusModule : DeskModule
             ("24000/1001", "23.976 (24000/1001)"), ("30000/1001", "29.97 (30000/1001)"), ("60000/1001", "59.94 (60000/1001)")];
 
     /// <summary>An object's entries and what they were made from beyond the node's lists and its kind's own actions: a generator's
-    /// kind (its numbers follow from it), and whether a library item is an image sequence that can be given a rate.</summary>
+    /// kind (its numbers follow from it), and a library item's kind, an image sequence that can be given a rate told apart.</summary>
     private sealed record Entries(string? MadeFor, List<DeskAction> List);
 
     /// <summary>Objects whose entries are kept at most; past it they are made again as they are asked for.</summary>
@@ -88,13 +88,10 @@ public sealed class ObjectMenusModule : DeskModule
         }
     }
 
-    /// <summary>What an object is: a library item by the project holding it, whatever its id looks like; any other as it says itself.</summary>
-    private string KindOf(IMenuTarget target) => _project?.FindMedia(target.Id) is null ? target.Kind : "media";
-
     private static string? MadeFor(Project? project, string id, string kind) => kind switch
     {
         "generator" => project?.FindGenerator(id)?.Kind,
-        "media" => project?.FindMedia(id) is { } m ? (IsRated(m) ? "sequence" : "file") : null,
+        "media" => project?.FindMedia(id) is { } m ? (IsRated(m) ? "sequence" : m.Kind.ToString()) : null,
         _ => null,
     };
 
@@ -178,9 +175,8 @@ public sealed class ObjectMenusModule : DeskModule
     public override IEnumerable<DeskAction> MenuExtras(IMenuTarget target)
     {
         ArgumentNullException.ThrowIfNull(target);
-        var kind = KindOf(target);
-        var key = target.Id + "|" + kind;
-        var made = MadeFor(_project, target.Id, kind);
+        var key = target.Id + "|" + target.Kind;
+        var made = MadeFor(_project, target.Id, target.Kind);
         if (_entries.TryGetValue(key, out var kept) && kept.MadeFor == made)
             return kept.List;
         if (_entries.Count >= MaxKept)
@@ -201,11 +197,12 @@ public sealed class ObjectMenusModule : DeskModule
                 fx.Children.Add(Entry("gen.fx." + fxKind, name.Length > 0 ? name : fxKind, () => $"FX ADD {id} {fxKind}"));
             list.Add(fx);
         }
+        // A generator's continuous numbers are the ones that take modulation (ModTargets.TryParam): a count or a seed does not.
         if (target.Kind == "generator" && _project?.FindGenerator(id) is { } gen && GeneratorCatalog.Find(gen.Kind) is { } kind
-            && kind.Params.Any(p => p.Type is ParamType.Number or ParamType.Integer))
+            && kind.Params.Any(p => p.Type == ParamType.Number))
         {
             var mod = Menu("gen.mod", "Modulate", "modulation");
-            foreach (var p in kind.Params.Where(p => p.Type is ParamType.Number or ParamType.Integer))
+            foreach (var p in kind.Params.Where(p => p.Type == ParamType.Number))
             {
                 var param = Menu("gen.mod." + p.Name, Words(p.Name), "modulation");
                 foreach (var (source, words) in _sources)
@@ -217,9 +214,10 @@ public sealed class ObjectMenusModule : DeskModule
             mod.Children.Add(Entry("gen.mod.none", "Unbind every number", () => $"MOD UNBIND {id} ALL"));
             list.Add(mod);
         }
-        if (KindOf(target) == "media")
+        // What the optimiser makes a version of: a clip or an image sequence, never a still, a sound or a live input.
+        if (target.Kind == "media" && _project?.FindMedia(id) is { Kind: MediaKind.Video or MediaKind.ImageSequence } item)
         {
-            if (_project?.FindMedia(id) is { } item && IsRated(item))
+            if (IsRated(item))
             {
                 var rate = Menu("gen.rate", "Rate", "tempo");
                 foreach (var (to, words) in Rates)
@@ -227,7 +225,7 @@ public sealed class ObjectMenusModule : DeskModule
                 list.Add(rate);
             }
             var opt = Menu("gen.optimise", "Optimise", "optimise");
-            if (_project?.FindMedia(id) is { } sequence && IsRated(sequence))
+            if (IsRated(item))
                 opt.Children.Add(Entry("gen.optimise.rules", "As the rules say", () => $"MEDIA OPTIMISE {id}"));
             foreach (var (to, words) in OptimiseTargets)
                 opt.Children.Add(Entry("gen.optimise." + to, words, () => $"MEDIA OPTIMISE {id} TO {to}"));

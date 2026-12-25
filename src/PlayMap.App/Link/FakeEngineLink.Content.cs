@@ -76,9 +76,11 @@ public sealed partial class FakeEngineLink
             return Err("MOD BIND <entity> <param> <source> [AMOUNT …]");
         var entity = line.Word(2);
         var param = line.Word(3);
-        if (_store.Project.FindGenerator(entity) is not { } gen || GeneratorCatalog.Find(gen.Kind)?.Param(param) is null)
-            return Err($"'{entity}' has no number '{param}' to bind");
-        if (!ModSource.TryParse(line.Word(4), out var source, out var why))
+        if (ModTargets.Find(_store.Project, entity) is not { Kind: ModEntityKind.Generator } generator)
+            return Err($"no generator {entity}");
+        if (!ModTargets.TryParam(_store.Project, generator, param, null, out _, out _, out var why))
+            return Err(why);
+        if (!ModSource.TryParse(line.Word(4), out var source, out why))
             return Err(why);
         if (!_bound.TryGetValue(entity, out var set))
         {

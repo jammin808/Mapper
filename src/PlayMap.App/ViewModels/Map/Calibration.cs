@@ -221,6 +221,8 @@ public sealed class ScoreCardViewModel : ObservableObject, IMenuTarget, IInspect
 
     IReadOnlyList<DeskAction> IMenuTarget.MenuActions => Actions;
 
+    string IMenuTarget.Kind => TargetKind;
+
     /// <summary>CALIBRATION ACCEPT &lt;the staged result&gt;, on the card and in its menu while one is staged.</summary>
     public DeskAction AcceptStaged { get; }
 

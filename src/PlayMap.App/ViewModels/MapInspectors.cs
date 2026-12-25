@@ -43,6 +43,8 @@ public sealed class SurfaceInspector : InspectorViewModel
         ];
     }
 
+    public override string Kind => "surface";
+
     public override string Icon => "surface";
 
     public DeskAction AddMask { get; }
@@ -583,6 +585,8 @@ public sealed class ProjectorInspector : InspectorViewModel
         ];
     }
 
+    public override string Kind => "projector";
+
     public override string Icon => "projector";
 
     public DeskAction Solve { get; }
@@ -1007,6 +1011,8 @@ public sealed class OutputInspector : InspectorViewModel
         ];
     }
 
+    public override string Kind => "output";
+
     public override string Icon => "outputs";
 
     public IReadOnlyList<OutputMode> Modes { get; } = Enum.GetValues<OutputMode>();
@@ -1331,6 +1337,8 @@ public sealed class MeshInspector : InspectorViewModel
         Actions = [DeskAction.Send(session, "remove", "Remove mesh", () => "REMOVE " + Id).Look("trash", danger: true)];
     }
 
+    public override string Kind => "mesh";
+
     public override string Icon => "mesh";
 
     public ObservableCollection<MeshParamRow> Params { get; } = [];
@@ -1426,6 +1434,8 @@ public sealed class StageItemInspector : InspectorViewModel
         list.Add(DeskAction.Send(session, "remove", "Remove", () => "REMOVE " + Id).Look("trash", danger: true));
         Actions = list;
     }
+
+    public override string Kind => _kind;
 
     public override string Icon => _kind;
 

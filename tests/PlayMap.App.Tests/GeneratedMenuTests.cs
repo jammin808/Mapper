@@ -116,7 +116,7 @@ public class GeneratedMenuTests
 
         // Modulate ▸ a generator's number ▸ the beat: bound, and STATE.modulation counts it.
         var gen = project.Generators.First(g => PlayMap.Core.Content.GeneratorCatalog.Find(g.Kind)?.Params
-            .Any(p => p.Type is PlayMap.Core.Content.ParamType.Number or PlayMap.Core.Content.ParamType.Integer) == true);
+            .Any(p => p.Type == PlayMap.Core.Content.ParamType.Number) == true);
         IMenuTarget gn = desk.Main.Play.Generators.First(g => g.Id == gen.Id);
         var modulate = desk.Main.ExtrasFor(gn).Single(e => e.Id == "gen.mod");
         var param = modulate.Children.First(p => p.HasChildren);

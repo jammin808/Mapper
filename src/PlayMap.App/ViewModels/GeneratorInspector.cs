@@ -28,6 +28,8 @@ public sealed class GeneratorInspector : InspectorViewModel
         ];
     }
 
+    public override string Kind => "generator";
+
     public override string Icon => "generator";
 
     public string Name
