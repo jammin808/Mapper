@@ -6,7 +6,14 @@ namespace PlayMap.Engine.Optimise;
 
 /// <summary>One job as the engine hands it to the worker: the source file, the partial output it writes, the recipe's target,
 /// quality, chunks, second stage and raw threshold, whether audio is copied.</summary>
-public sealed record WorkerJob(string Job, string Source, string Output, string To, string Quality, int Chunks, string SecondStage, double RawBelow, bool CopyAudio);
+public sealed record WorkerJob(string Job, string Source, string Output, string To, string Quality, int Chunks, string SecondStage, double RawBelow, bool CopyAudio)
+{
+    /// <summary>What the project names of an image sequence, whose <see cref="Source"/> is a folder or a pattern; null for a clip.</summary>
+    public WorkerSequence? Sequence { get; init; }
+}
+
+/// <summary>The sequence a job is of: its rate ("50/1"), how many pictures, their bytes in all, and the hash over them.</summary>
+public sealed record WorkerSequence(string Rate, long Count, long Bytes, string Hash);
 
 /// <summary>The worker's pace: the governor's state word ("run", "trickle", "paused", "waiting"), its GPU duty, decoder threads
 /// and whether hardware decode is allowed. Paused and waiting hold the job between frames.</summary>
@@ -15,7 +22,7 @@ public sealed record WorkerKnobs(string Mode, double GpuDuty, int CpuThreads, bo
     public bool Holds => Mode is "paused" or "waiting";
 }
 
-/// <summary>A line from the worker: hello (pid, GL, encoder id), progress, held (on or off, at a frame), done (frames, quality, audio words), failed (words) or
+/// <summary>A line from the worker: hello (pid, GL, encoder id), progress, held (on or off, at a frame), done (frames, quality, audio words, a note), failed (words) or
 /// cancelled. Unknown kinds are kept as such and ignored by the supervisor (fail closed: they change nothing).</summary>
 public sealed record WorkerEvent(string Kind, string Job)
 {
@@ -27,6 +34,9 @@ public sealed record WorkerEvent(string Kind, string Job)
     public double Fps { get; init; }
     public VersionQuality Quality { get; init; } = VersionQuality.None;
     public string Audio { get; init; } = "";
+
+    /// <summary>What a done version does not keep of its source; "" when nothing is said.</summary>
+    public string Note { get; init; } = "";
     public string Words { get; init; } = "";
 
     /// <summary>A held line: true when the worker holds the job between frames, false when it goes on.</summary>
@@ -49,6 +59,15 @@ public static class WorkerProtocol
         w.WriteString("secondStage", job.SecondStage);
         w.WriteNumber("rawBelow", job.RawBelow);
         w.WriteBoolean("audio", job.CopyAudio);
+        if (job.Sequence is { } s)
+        {
+            w.WriteStartObject("sequence");
+            w.WriteString("rate", s.Rate);
+            w.WriteNumber("count", s.Count);
+            w.WriteNumber("bytes", s.Bytes);
+            w.WriteString("hash", s.Hash);
+            w.WriteEndObject();
+        }
     });
 
     public static string Knobs(WorkerKnobs k) => Line(w =>
@@ -86,7 +105,7 @@ public static class WorkerProtocol
         w.WriteNumber("frames", frames);
     });
 
-    public static string Done(string job, long frames, VersionQuality q, string audio) => Line(w =>
+    public static string Done(string job, long frames, VersionQuality q, string audio, string note = "") => Line(w =>
     {
         w.WriteString("t", "done");
         w.WriteString("job", job);
@@ -98,6 +117,8 @@ public static class WorkerProtocol
         w.WriteNumber("worstAtMs", q.WorstAtMs);
         w.WriteEndObject();
         w.WriteString("audio", audio);
+        if (note.Length > 0)
+            w.WriteString("note", note);
     });
 
     public static string Failed(string job, string words) => Line(w =>
@@ -125,6 +146,7 @@ public static class WorkerProtocol
                 Of = r.TryGetProperty("of", out var of) ? of.GetInt64() : 0,
                 Fps = r.TryGetProperty("fps", out var fps) ? fps.GetDouble() : 0,
                 Audio = Str(r, "audio"),
+                Note = Str(r, "note"),
                 Words = Str(r, "words"),
                 On = r.TryGetProperty("on", out var on) && on.ValueKind == JsonValueKind.True,
             };
@@ -150,7 +172,11 @@ public static class WorkerProtocol
         try
         {
             return new WorkerJob(Str(r, "job"), Str(r, "source"), Str(r, "output"), Str(r, "to"), Str(r, "quality"),
-                r.GetProperty("chunks").GetInt32(), Str(r, "secondStage"), r.GetProperty("rawBelow").GetDouble(), r.GetProperty("audio").GetBoolean());
+                r.GetProperty("chunks").GetInt32(), Str(r, "secondStage"), r.GetProperty("rawBelow").GetDouble(), r.GetProperty("audio").GetBoolean())
+            {
+                Sequence = r.TryGetProperty("sequence", out var s)
+                    ? new WorkerSequence(Str(s, "rate"), s.GetProperty("count").GetInt64(), s.GetProperty("bytes").GetInt64(), Str(s, "hash")) : null,
+            };
         }
         catch (Exception ex) when (ex is InvalidOperationException or KeyNotFoundException or FormatException)
         {

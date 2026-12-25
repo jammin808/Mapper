@@ -24,6 +24,8 @@ public static class JobStates
 /// recipe and its key, its state, progress, attempts, the words that say why it is where it is, and the version it made.</summary>
 public sealed record OptimiseJob(string Id, string Media, string Name, string Source, string Key, string Recipe, string To, string State, long CreatedUnixMs)
 {
+    /// <summary>The rate an image sequence's job makes its version at ("50/1"), which its key holds too; "" for a clip.</summary>
+    public string Rate { get; init; } = "";
     public long Frames { get; init; }
     public long FramesDone { get; init; }
     public double Fps { get; init; }

@@ -31,6 +31,7 @@ public sealed class CatalogueTests
     private static readonly string[] AddedRows =
     [
         "SYNC RECEIPT", // wp2-sync: a member's answer to its leader's air line
+        "MEDIA RATE", // wp2-optimise: how many pictures a second an image sequence has
     ];
 
     /// <summary>The connection's own verbs: the gate refuses them by design.</summary>

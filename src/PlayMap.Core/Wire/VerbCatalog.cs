@@ -356,6 +356,7 @@ public static class VerbCatalog
         V2("MEDIA USE", "MEDIA USE <media> AUTO|SOURCE|<version>", "Which file a clip plays (from its next open, never mid-air)", VerbCategory.Media, VerbRisk.Review, true),
         V2("MEDIA RULES", "MEDIA RULES", "The optimise mode and quality, this show's rules, then the built-in table's rule names", VerbCategory.Media, VerbRisk.Low, false),
         V2("MEDIA RULE", "MEDIA RULE MODE AUTO|NEVER", "Changes the optimise mode: AUTO optimises clips imported from now on as the rules say, NEVER optimises nothing unless a person asks", VerbCategory.Media, VerbRisk.Review, true),
+        V2("MEDIA RATE", "MEDIA RATE <media> <rate>", "Says how many pictures a second an image sequence has: 50, 29.97 or 30000/1001, from 1 to 240 (it plays at 25 until it is said)", VerbCategory.Media, VerbRisk.Review, true),
 
         // Network video and texture sharing: NDI, OMT, Spout (wp2-videoio). INPUT DISCOVER CAPTURE and INPUT ADD's capture:, MODE and
         // FORMAT: capture cards (wp3-capture).
