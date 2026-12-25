@@ -327,8 +327,11 @@ public sealed partial record CrsInfo(string Code, string Name, CrsKind Kind, str
     [GeneratedRegex(@"(?:PROJCS|PROJCRS|PROJECTEDCRS)\[\s*""([^""]*)""", RegexOptions.IgnoreCase)]
     private static partial Regex WktProjectedName();
 
-    [GeneratedRegex(@"(WGS[\s_]*(?:19)?84|ETRS[\s_]*(?:19)?89|NAD[\s_]*(?:19)?83)(?![0-9]).{0,80}?UTM[\s_]*zone[\s_]*(\d{1,2})\s*([NS])\b", RegexOptions.IgnoreCase)]
-    private static partial Regex UtmName();
+    [GeneratedRegex(@"(WGS[\s_]*(?:19)?84|ETRS[\s_]*(?:19)?89|NAD[\s_]*(?:19)?83)(?![0-9])", RegexOptions.IgnoreCase)]
+    private static partial Regex DatumName();
+
+    [GeneratedRegex(@"UTM[\s_]*zone[\s_]*(\d{1,2})\s*([NS])\b", RegexOptions.IgnoreCase)]
+    private static partial Regex UtmZone();
 
     /// <summary>The EPSG code a WKT text names: the authority of its root element itself (WKT1 and WKT2 put it last, at the root's own
     /// level — an authority nested in a unit, a datum or the base geographic system names that, not the system); for a compound system
@@ -363,16 +366,21 @@ public sealed partial record CrsInfo(string Code, string Name, CrsKind Kind, str
             if (depth == want && within > m.Index)
                 return "EPSG:" + m.Groups[1].Value;
         }
-        if (WktProjectedName().Match(text) is not { Success: true } named || UtmName().Match(named.Groups[1].Value) is not { Success: true } utm)
+        if (WktProjectedName().Match(text) is not { Success: true } named)
             return "";
-        var datum = utm.Groups[1].Value.ToUpperInvariant().Replace(" ", "", StringComparison.Ordinal).Replace("_", "", StringComparison.Ordinal) switch
+        // The name's first datum, and the first zone after it, however far: each is looked for once, so a long name costs its length.
+        // Were there no zone after the first datum, there would be none after a later one.
+        var name = named.Groups[1].Value;
+        if (DatumName().Match(name) is not { Success: true } first || UtmZone().Match(name, first.Index + first.Length) is not { Success: true } utm)
+            return "";
+        var datum = first.Value.ToUpperInvariant().Replace(" ", "", StringComparison.Ordinal).Replace("_", "", StringComparison.Ordinal) switch
         {
             "WGS84" or "WGS1984" => "WGS 84",
             "ETRS89" or "ETRS1989" => "ETRS89",
             _ => "NAD83",
         };
-        var zone = int.Parse(utm.Groups[2].Value, CultureInfo.InvariantCulture);
-        return UtmCode(datum, zone, utm.Groups[3].Value.Equals("N", StringComparison.OrdinalIgnoreCase));
+        var zone = int.Parse(utm.Groups[1].Value, CultureInfo.InvariantCulture);
+        return UtmCode(datum, zone, utm.Groups[2].Value.Equals("N", StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>Where the root's first child element (after the root's name) ends, or −1.</summary>

@@ -147,6 +147,21 @@ public sealed class GeodesyTests(ITestOutputHelper log)
     }
 
     [Theory]
+    [InlineData("WGS 84 (G2139) epoch 2024.50 transformed from ITRF2020 with RTKLIB via SAPOS HEPS Bayern, scale 0.99964 / UTM zone 32N", "EPSG:32632")]
+    [InlineData("ETRS89 realisation of the national survey as adjusted in the campaign for the opera house / UTM zone 32N", "EPSG:25832")]
+    [InlineData("WGS 84, not ETRS89 / UTM zone 32N", "EPSG:32632")]
+    [InlineData("UTM zone 31N of old, now ETRS89 / UTM zone 32N", "EPSG:25832")]
+    [InlineData("UTM zone 32N on WGS 84", "")]
+    public void AProjectedNamesDatumIsFoundHoweverFarFromItsZone(string name, string code) =>
+        Assert.Equal(code, CrsInfo.SniffWkt($"PROJCS[\"{name}\",GEOGCS[\"x\"]]"));
+
+    [Fact]
+    public void AProjectedNamesDatumIsFoundAMegabyteFromItsZone() =>
+        Assert.Equal("EPSG:25832", CrsInfo.SniffWkt("PROJCS[\"ETRS89 " + new string('x', 1_000_000) + " UTM zone 32N\"]"));
+
+    [Theory]
+    [InlineData("PROJCS[\"", "UTM zone ", "\"]")]
+    [InlineData("PROJCS[\"WGS 84 ", "UTM zone 1", "\"]")]
     [InlineData("X[Y[", "ID[\"EPSG\",1]", "")]
     [InlineData("COMPD_CS[\"x\",Y[\"h\"],", "AUTHORITY[\"EPSG\",\"1\"]", "")]
     [InlineData("PROJCS[\"", "WGS84 ", "UTM\"]")]
