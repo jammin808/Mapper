@@ -234,20 +234,38 @@ The lab checks still to do:
   row's Fix (47 px down), and the next press lands on the tip. On the desktop a tip is a window of its own, and whether it takes a
   press there is not measured. Placing the desk's tips clear of the controls around them, with a test that rests on one Fix and
   presses the next, closes it; the headless tests open no tooltip on hover.
-- A scan from one place is confident and wrong in the cases below, each graded A today with no word of doubt. Measured on the pictures of
-  `tests/fixtures/calibration-truth`, which PlayMap did not make (projector pixels, 95 % of the picture; half a pixel is the mark):
-  - *A flat wall with no model of the stage.* The picture fits the wall, but zoom and distance are not known: 0.33 px on the wall, 4.19 px on
-    anything half a metre nearer, the zoom 22 % off beside a "±2.84 %". With a camera nobody calibrated, 10.2 px and 24.5 px.
-  - *A flat wall the projector meets squarely, into the stage's model.* The answer is the guessed zoom, 7 % off as it was typed: 0.02 px on
-    the wall and 1.32 px half a metre nearer.
-  - *A camera nobody calibrated.* A box is 1.29 px off, 2.04 px half a metre nearer.
-  - *A camera beside the projector, knocked 40 mm between the column and the row pictures.* 1.99 px, 2.90 px half a metre nearer.
-  - *A lens shift nobody typed, with no model.* A box 1.53 px, a wall of 3.5 m radius 1.24 px; half a metre nearer 2.61 and 2.78 px.
-  - *A camera above the projector lifted 40 mm, at the same moment.* 2.99 px, 3.59 px half a metre nearer, and the fit is perfect (0.05 px
-    RMS), so nothing in the scan's own pictures shows it. Made with the same script, and not kept beside the others.
-
-  Saying the doubt beside the answer, before it is applied and in the score after, closes all but the last. White shown once more at the
-  end of every camera's scan and compared with the first would show the last.
+- A scan from one place cannot see everything it cannot know (docs/MAPPING.md, "What a scan from one place can and cannot know"). Measured on
+  the pictures of `tests/fixtures/calibration-truth`, which PlayMap did not make, and, for the shifts, the knocked projector, the camera not as
+  told and the 30 m wall, on pairs worked out over the same surfaces with 0.1 px of noise (`ComputedScan`); projector pixels, 95 % of the
+  picture; half a pixel is the mark:
+  - *A camera or a projector knocked between the column and the row pictures* mostly leaves a perfect fit, so nothing in the scan's own
+    pictures shows it. A camera lifted 40 mm was 5.0 px off on the box and 3.5 px on the curved wall into the stage's model, wherever it
+    stood (photographed, above the projector: 3.39 px), and 1.3 and 0.9 px lifted 10 mm. Solved alone the answer is often right as seen
+    from one of the camera's two places, and not always: a camera beside the projector at its height, lifted 40 mm, 5.0 px on the box from
+    either. *A projector knocked sideways* is the same from every camera place: 40 mm was 3.5 px off on the curved wall and 5.1 px on the
+    box. The next piece closes both, if it compares places and not only brightness: one coarse picture with edges both ways, shown before
+    the column pictures and again after the row pictures, and the two read against each other (a column picture alone shows no lift). White
+    shown once more sees a camera that moved, and a projector only by its edges.
+  - *A lens shift nobody typed along the line from the camera to the projector* fits as another depth. On the box, 5 % up with the camera
+    above was 5.1 px off and 10 % sideways with the camera beside 7.5 px, no doubt in either; 5 % up with the camera beside was 0.56 px
+    off, just past the mark, and not said. The scan says which projectors have no shift typed. Finding the shift needs a second camera
+    place or a model with depth, which the scan uses already when it has them.
+  - *A camera that is not as told.* A calibrated camera's zoom 2 % off: 0.78 px, 5 % off: 2.08 px, on the box alone. Its place 40 mm off,
+    into the model: 4.5 px on the box, 3.2 px on a flat wall. No doubt in any. The scan says it took these as given. The project keeps no
+    error of a camera's calibration and no mark for a place nobody measured; both, and a camera re-solved from the scan's own pairs where
+    the model has depth, would close it.
+  - *Part of a lens typed wrong*, alone: p2 with its sign turned 0.82 px, p1 or p2 left out 0.4 px (0.61 px half a metre nearer), no doubt.
+    A bend of a tenth (k1) nobody typed was said everywhere but on the curved wall into its model: 1.43 px, no doubt.
+  - *Several projectors with no model whose pictures barely overlap* are in doubt of their distance (one of four stood 44 px off) and are not
+    mended: each could be scaled by where its own project place and the camera's are typed, as the first is.
+  - *The ± in a scan's words* counts the noise of the pairs and nothing else, so it is far too small where an answer is in doubt: "±2.84 %"
+    beside a zoom 22 % off on a flat wall. The doubt now stands beside it. A ± worked out from the error the pairs share would close it.
+  - *A scan of many views* is not judged: `doubt` is absent.
+  - *A flat or gently curved wall met at an angle, into the model*, can be called in doubt while it is right: a wall of 30 m radius was, right to
+    0.02 px, with no light in the room but the projector's.
+  - *The doubt's readers*: the assistant's `EXPLAIN` of a scan (`StateExplainer`), the outliner's camera row and its right-click menu
+    (`MapViewModel`) say nothing of a doubt or of a guessed zoom, and `SCAN SUGGEST` puts its own message in the place of the scan's, whose
+    doubt then stands only in `qualityWords`. `SET <camera> opticsGuessed` is refused as no field while the camera has no guess to clear.
 
 **Next:** round 3's packages (below). On the spine they build the Windows-native node of docs/round3/PLAN.md, the desk's
 guided workflows and capture-card pass-through. Every decision the plan put to the owner is answered (its §9), and the round
