@@ -56,7 +56,8 @@ public sealed record GeometryReadOptions(double UnitScale, bool ZUp, SiteFrame? 
     }
 
     /// <summary>The frame a reader rebases into after seeing the file's points: the given site, a new one centred on the points
-    /// (<see cref="AutoSite"/>), or none (as stored). Throws <see cref="FormatException"/> when the points span more than
+    /// (<see cref="AutoSite"/>), or none (as stored). A point whose place no float holds is none of them: a frame centred on it would put
+    /// every other out of a float's reach. Throws <see cref="FormatException"/> when the points span more than
     /// <see cref="MaxExtentM"/> horizontally, or their centre is farther than that from the given site's origin (a file in another
     /// system, or local coordinates, would land kilometres off with float's precision there).</summary>
     public SiteFrame? Resolve(IEnumerable<Vec3d> filePoints)
@@ -69,9 +70,9 @@ public sealed record GeometryReadOptions(double UnitScale, bool ZUp, SiteFrame? 
         var max = new Vec3d(double.MinValue, double.MinValue, double.MinValue);
         foreach (var p in filePoints)
         {
-            if (!double.IsFinite(p.X) || !double.IsFinite(p.Y) || !double.IsFinite(p.Z))
-                continue;
             var g = ToGrid(p);
+            if (!float.IsFinite((float)g.X) || !float.IsFinite((float)g.Y) || !float.IsFinite((float)g.Z))
+                continue;
             min = Vec3d.Min(min, g);
             max = Vec3d.Max(max, g);
             any = true;

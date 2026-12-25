@@ -378,6 +378,20 @@ public sealed class SurveyImportTests(ITestOutputHelper log)
     }
 
     [Fact]
+    public async Task AnE57sPointNoFloatHoldsTakesNoOtherWithIt()
+    {
+        await using var rig = new SiteRig();
+        var pts = Enumerable.Range(0, 100).Select(i => new Vec3d(300 + i % 10 * 0.1, 200, 100 + i / 10 * 0.1)).ToArray();
+        pts[99] = new Vec3d(300, 200, 1e39);
+        var path = rig.File("site.e57");
+        await File.WriteAllBytesAsync(path, E57TestWriter.Write([new E57TestScan("Station 1", pts) { Cells = [.. Enumerable.Range(0, 100).Select(i => (i / 10, i % 10))], Storage = "double" }]));
+        AssertReady(await rig.Import(path, "VOXEL 0.05"));
+        Assert.Equal(new Vec3d(300, 200, 100), rig.Engine.Store.Project.Stage.Site.Origin);
+        // The corner's one cell loses the one triangle of its two that uses it.
+        Assert.Equal(2 * 81 - 1, Assert.Single(rig.Engine.Store.Project.Stage.Meshes).Triangles);
+    }
+
+    [Fact]
     public async Task AFailedImportLeavesTheProjectAsItWasAndSaysWhy()
     {
         await using var rig = new SiteRig();

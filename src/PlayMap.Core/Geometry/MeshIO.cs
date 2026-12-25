@@ -103,7 +103,7 @@ public static partial class MeshIO
     }
 
     /// <summary>A mesh without its vertices whose place is no number or endless, and without the triangles that use them, which the words
-    /// count: one such vertex makes every distance to the mesh endless.</summary>
+    /// count: one such vertex makes every distance to the mesh endless. One left with no triangle is refused.</summary>
     private static GeometryFile WithFinitePlaces(GeometryFile file)
     {
         if (file.Mesh is not { } m || Array.TrueForAll(m.Positions, float.IsFinite))
@@ -123,6 +123,8 @@ public static partial class MeshIO
             if (to[a] >= 0 && to[b] >= 0 && to[c] >= 0)
                 corners.AddRange([(uint)to[a], (uint)to[b], (uint)to[c]]);
         }
+        if (corners.Count == 0 && m.TriangleCount > 0)
+            throw new FormatException(string.Create(Inv, $"{to.Length - kept.Count:N0} of the model's {to.Length:N0} vertices have no finite place, and every triangle uses one of them"));
         T[] Of<T>(T[] values, int each) => values.Length == 0 ? values : [.. kept.SelectMany(v => new ArraySegment<T>(values, v * each, each))];
         var lost = string.Create(Inv, $"left out, as {to.Length - kept.Count:N0} vertices have no finite place: {m.TriangleCount - corners.Count / 3:N0} triangles");
         return file with

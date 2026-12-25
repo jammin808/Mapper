@@ -211,6 +211,39 @@ public sealed class HostileSurveyTests
         }
     }
 
+    private static GeometryFile Imported(string firstZ, string lastX, string lastZ)
+    {
+        var path = Path.Combine(Directory.CreateTempSubdirectory("playmap-lost-").FullName, "model.ply");
+        try
+        {
+            File.WriteAllText(path, "ply\nformat ascii 1.0\nelement vertex 5\nproperty double x\nproperty double y\nproperty double z\nelement face 3\n"
+                + $"property list uchar int vertex_indices\nend_header\n500 0 {firstZ}\n501 0 100\n501 1 100\n500 1 100\n{lastX} 0 {lastZ}\n3 0 1 2\n3 0 2 3\n3 0 1 4\n");
+            return MeshIO.Load(path, new GeometryReadOptions(1, ZUp: true, null, AutoSite: true) { Import = new ModelImportRules(1000) });
+        }
+        finally
+        {
+            Directory.Delete(Path.GetDirectoryName(path)!, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData("500", "nan")]
+    [InlineData("500", "1e39")]
+    [InlineData("-1e39", "100")]
+    public void TheSiteAnImportPicksIsNotPlacedByAVertexThatIsLeftOut(string x, string z)
+    {
+        var file = Imported("100", x, z);
+        Assert.Equal(new Vec3d(500, 0, 100), file.Site!.Origin);
+        Assert.Equal([0u, 1, 2, 0, 2, 3], file.Mesh!.Indices);
+        Assert.Equal(new Vec3d(1, 0, 0), file.Mesh.Position(1));
+        Assert.Equal("left out, as 1 vertices have no finite place: 1 triangles", file.LeftOut);
+    }
+
+    [Fact]
+    public void AModelLeftWithNoTriangleIsRefusedWithTheCountOfWhatWasLost() =>
+        Assert.Equal("2 of the model's 5 vertices have no finite place, and every triangle uses one of them",
+            Assert.Throws<FormatException>(() => Imported("nan", "500", "nan")).Message);
+
     private static byte[] Las(int n) =>
         LasTestWriter.Write([.. Enumerable.Range(0, n).Select(i => new Vec3d(512_000 + i, 5_401_000 + i, 100))], null, new Vec3d(0.001, 0.001, 0.001),
             new Vec3d(512_000, 5_401_000, 0));
