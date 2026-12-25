@@ -135,7 +135,7 @@ internal static class SurveyImporter
     private static SiteFrame FrameOf(GeometryReadOptions options, IReadOnlyList<Vec3d> grid) =>
         (options with { UnitScale = 1, ZUp = true }).Resolve(grid) ?? SiteFrame.None;
 
-    /// <summary>E57: each scan read in turn; a structured scan meshed on its own grid, at fewer of its rows and columns where the stations
+    /// <summary>E57: each scan read in turn; a structured scan meshed on its own grid, from fewer of its points where the stations
     /// together would pass what an import takes; every scan's points thinned into the cloud. The stations' meshes join into one,
     /// decimated as any mesh.</summary>
     private static SurveyProduct FromE57(SurveyRequest r, string hash, IProgress<double> progress, CancellationToken ct)
