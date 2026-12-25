@@ -158,8 +158,8 @@ public static partial class MeshIO
         var uvs = new float[cells.Length * 2];
         for (var v = 0; v < cells.Length; v++)
         {
-            uvs[v * 2] = (float)((scan.Origin.Column + cells[v] % w * step.Column + 0.5) / (scan.Origin.Column + width));
-            uvs[v * 2 + 1] = (float)((scan.Origin.Row + cells[v] / w * step.Row + 0.5) / (scan.Origin.Row + height));
+            uvs[v * 2] = (float)((column0 + cells[v] % w * step.Column + 0.5) / (column0 + width));
+            uvs[v * 2 + 1] = (float)((row0 + cells[v] / w * step.Row + 0.5) / (row0 + height));
         }
         return new MeshData(built.Mesh.Positions, built.Mesh.Normals, uvs, built.Mesh.Indices);
     }
@@ -174,6 +174,7 @@ public static partial class MeshIO
         var width = scan.Points.GridWidth;
         var w = Steps(width, step.Column);
         var points = new Vec3d[w * (to - from)];
+        var (column0, row0) = (UvOrigin(scan.Origin.Column, width), UvOrigin(scan.Origin.Row, height));
         for (var y = from; y < to; y++)
             for (var x = 0; x < w; x++)
             {
@@ -182,6 +183,10 @@ public static partial class MeshIO
                     p = place(p);
                 points[(y - from) * w + x] = float.IsFinite((float)p.X) && float.IsFinite((float)p.Y) && float.IsFinite((float)p.Z) ? p : PointCloud.Invalid;
             }
+    /// <summary>Where a station's UVs count its rows or columns from: the scanner's own numbers, or the station's first where the numbers
+    /// run past what the UVs' floats tell apart.</summary>
+    private static int UvOrigin(int origin, int count) => origin + count <= MaxE57UvSide ? origin : 0;
+
         return new PointCloud(points, null, null, w, to - from);
     }
 
@@ -513,10 +518,11 @@ public static partial class MeshIO
                 }
                 pts.Add(rot * local + translation);
                 cols?.Add((Byte(fields[red], v[red]) << 16) | (Byte(fields[green], v[green]) << 8) | Byte(fields[blue], v[blue]));
-                if (structured && Math.Max(v[row], v[column]) is >= MaxE57GridSide and var far)
+                // A number an int does not hold is damage, refused before it is narrowed; how far apart the numbers lie is held below.
+                if (structured && Math.Max(v[row], v[column]) is >= int.MaxValue and var far)
                 {
                     throw new FormatException(string.Create(CultureInfo.InvariantCulture,
-                        $"{name} numbers a row or a column {far:N0}, past the {MaxE57GridSide:N0} a grid may have: its row and column indices are damaged"));
+                        $"{name} numbers a row or a column {far:N0}, past the {int.MaxValue:N0} a grid may have: its row and column indices are damaged"));
                 }
                 rows?.Add(((int)v[row], (int)v[column]));
             }
@@ -575,9 +581,8 @@ public static partial class MeshIO
     /// <summary>The most cells a structured scan's grid may have (24 bytes each).</summary>
     private const long MaxE57GridCells = 200_000_000;
 
-    /// <summary>The most rows, and the most columns, a scanner's grid may number: as many as the UVs' floats still tell apart, far past
-    /// any scanner's and far under what an int holds, so an index past it is damage and is refused before it is narrowed.</summary>
-    private const int MaxE57GridSide = 1 << 22;
+    /// <summary>The most rows, and the most columns, that a UV over all of them still tells apart in a float.</summary>
+    private const int MaxE57UvSide = 1 << 22;
 
     /// <summary>How many grid cells a structured scan may have for each record it declares (cells no record names are invalid).</summary>
     private const long E57GridCellsPerRecord = 16;

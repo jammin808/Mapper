@@ -207,10 +207,20 @@ public sealed class E57Tests
         var e = Assert.Throws<FormatException>(() => MeshIO.ReadE57(new MemoryStream(E57TestWriter.Write([station]))));
         Assert.Contains("Station 1", e.Message, StringComparison.Ordinal);
         Assert.Contains("row and column indices are damaged", e.Message, StringComparison.Ordinal);
-        // Past any scanner's and still told apart: the station comes in whole, and no two of its columns share a UV.
-        var mesh = Assert.Single(MeshIO.MeshE57(MeshIO.ReadE57(new MemoryStream(E57TestWriter.Write([station with { CellsFrom = (0, 4_000_000) }]))), p => p).Stations);
+    }
+
+    [Theory]
+    [InlineData(4_000_000)]
+    [InlineData(5_000_000)]
+    [InlineData(2_147_483_000)]
+    public void RowsAndColumnsNumberedPastAnyScannersComeInWhole(long from)
+    {
+        // The points say how large the grid is, whatever its numbers begin at, and no two of its rows or columns share a UV.
+        var file = MeshIO.ReadE57(new MemoryStream(E57TestWriter.Write([Wall("Station 1", 40, 50) with { CellsFrom = (from, from) }])));
+        var mesh = Assert.Single(MeshIO.MeshE57(file, p => p).Stations);
         Assert.Equal(2 * 39 * 49 - 4, mesh.TriangleCount);
-        Assert.Equal(50, mesh.Uvs.Where((_, i) => i % 2 == 0).Distinct().Count());
+        Assert.Equal((50, 40), (mesh.Uvs.Where((_, i) => i % 2 == 0).Distinct().Count(), mesh.Uvs.Where((_, i) => i % 2 == 1).Distinct().Count()));
+        Assert.All(mesh.Uvs, x => Assert.InRange(x, 0, 1));
     }
 
     [Fact]
