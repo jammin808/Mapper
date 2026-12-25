@@ -39,6 +39,10 @@ public sealed class MediaBackend : IMediaBackend, IMediaStore, IAsyncDisposable
     /// <summary>How often the library's files are looked at again (present, changed) and the index revalidated.</summary>
     public static readonly TimeSpan SweepEvery = TimeSpan.FromSeconds(3);
 
+    /// <summary>The sweep leaves the sequences' folders alone for this many times as long as looking at them all took it: a folder of
+    /// thousands of pictures on a slow network drive has at most a fiftieth of the drive's time.</summary>
+    internal const int LookRest = 50;
+
     /// <summary>Files in the project folder the index hashes: pictures and sound, never a project or a sidecar.</summary>
     private static readonly HashSet<string> MediaExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -59,6 +63,9 @@ public sealed class MediaBackend : IMediaBackend, IMediaStore, IAsyncDisposable
         Channel.CreateUnbounded<Func<CancellationToken, Task>>(new UnboundedChannelOptions { SingleReader = true });
     /// <summary>The pictures said to be unreadable, by the item they are of.</summary>
     private readonly ConcurrentDictionary<string, ConcurrentDictionary<string, bool>> _unread = new(StringComparer.Ordinal);
+
+    /// <summary>When the sweep may look at the sequences' folders again (the sweep's own).</summary>
+    private long _nextLookNs = long.MinValue;
     private readonly CancellationTokenSource _stop = new();
     private readonly Task _worker;
     private Task _sweeper = Task.CompletedTask;
@@ -90,6 +97,10 @@ public sealed class MediaBackend : IMediaBackend, IMediaStore, IAsyncDisposable
 
     /// <summary>The sweep runs by itself every few seconds (a test that makes each sweep itself turns this off).</summary>
     internal bool SweepsItself { get; init; } = true;
+
+    /// <summary>How a sequence's folder is looked at: its names, sizes and times, and no picture opened (a test counts the looks and says how
+    /// long each takes).</summary>
+    internal Func<string, PicturesStamp?> LookAt { get; init; } = PicturesStamp.Of;
 
     /// <summary>A check finished, the index moved or a file came or went: STATE's media facts may have changed.</summary>
     public event Action? Changed;
@@ -515,6 +526,7 @@ public sealed class MediaBackend : IMediaBackend, IMediaStore, IAsyncDisposable
         var path = Resolve(item);
         MediaReadiness readiness;
         FileStat? stat = null;
+        PicturesStamp? pictures = null;
         if (path is null)
         {
             readiness = new MediaReadiness(false, false, false, false, "missing: " + item.Location);
@@ -522,6 +534,8 @@ public sealed class MediaBackend : IMediaBackend, IMediaStore, IAsyncDisposable
         else
         {
             stat = Stat(path);
+            if (item.Kind == MediaKind.ImageSequence)
+                pictures = LookAt(path);
             var found = await MediaLibrary.CheckAsync(item with { Location = path }, null, _hasher, null, 0, ct);
             var words = found.Problem.Length > 0 && found.Note.Length > 0 ? found.Problem + "; " + found.Note : found.Problem + found.Note;
             var refused = item.Kind == MediaKind.ImageSequence && !found.Decodable && !ContentHasher.IsValid(item.ContentHash);
@@ -544,11 +558,12 @@ public sealed class MediaBackend : IMediaBackend, IMediaStore, IAsyncDisposable
                 _index[Hex(item.ContentHash)] = new Indexed(path, stat.Value, Path.GetFileName(path));
         }
         if (_checks.TryGetValue(item.Id, out var current) && current.Key == key)
-            _checks[item.Id] = new Check(key, readiness, path, stat, Pending: false);
+            _checks[item.Id] = new Check(key, readiness, path, stat, Pending: false, pictures);
         Changed?.Invoke();
     }
 
-    /// <summary>Every few seconds: a checked file that changed or went is checked again, a missing one that appeared
+    /// <summary>Every few seconds: a checked file that changed or went is checked again (a sequence whose folder has another picture, one more
+    /// or one less too, seen by its listing at the pace <see cref="LookRest"/> sets), a missing one that appeared
     /// (a fetch landed, a drive came back) too; items no longer in the project are forgotten; the index drops what is
     /// gone and is rebuilt when the project's folder moved.</summary>
     private async Task SweepAsync(CancellationToken ct)
@@ -576,17 +591,42 @@ public sealed class MediaBackend : IMediaBackend, IMediaStore, IAsyncDisposable
         var ids = media.Select(m => m.Id).ToHashSet(StringComparer.Ordinal);
         foreach (var id in _checks.Keys.Where(id => !ids.Contains(id)).ToList())
             moved |= _checks.TryRemove(id, out _);
+        foreach (var id in _unread.Keys.Where(id => !ids.Contains(id)).ToList())
+            _unread.TryRemove(id, out _);
+        var began = engine.Services.Mono.NowNs;
+        var look = began >= _nextLookNs;
+        var looked = false;
         foreach (var item in media.Where(m => m.IsFile))
         {
             if (!_checks.TryGetValue(item.Id, out var check) || check.Pending || check.Key != Key(item))
                 continue;
             var stale = check.Path is null ? Resolve(item) is not null
                 : check.Stat is { } s ? !Still(check.Path, s) : item.Kind != MediaKind.ImageSequence && !File.Exists(check.Path);
+            if (item.Kind == MediaKind.ImageSequence && check.Path is not null && look)
+            {
+                looked = true;
+                if (NoLonger(item, check))
+                {
+                    // Checked again on the worker at once: a reader that found no check would list the folder itself.
+                    var again = new MediaReadiness(true, false, false, false, Checking);
+                    if (_checks.TryUpdate(item.Id, check with { Readiness = again, Pending = true }, check))
+                    {
+                        Queue(ct => CheckAsync(item, check.Key, ct));
+                        moved = true;
+                    }
+                    continue;
+                }
+            }
             if (stale)
             {
                 // Forgotten: the next reader queues the full check and says "checking" until it is done.
                 moved |= _checks.TryRemove(new KeyValuePair<string, Check>(item.Id, check));
             }
+        }
+        if (looked)
+        {
+            var now = engine.Services.Mono.NowNs;
+            _nextLookNs = now + (now - began) * LookRest;
         }
         foreach (var (hex, entry) in _index.ToList())
             if (!Still(entry.Path, entry.Stat))
@@ -595,6 +635,27 @@ public sealed class MediaBackend : IMediaBackend, IMediaStore, IAsyncDisposable
             QueueReindex();
         if (moved)
             Changed?.Invoke();
+    }
+
+    /// <summary>Whether a sequence's folder is another than the one checked. It says so once two looks in a row have found the same other
+    /// folder: one still being copied into is not read whole at every sweep.</summary>
+    private bool NoLonger(MediaItem item, Check check)
+    {
+        var now = LookAt(check.Path!);
+        if (now == check.Pictures)
+        {
+            if (check.Moved is not null)
+                _checks.TryUpdate(item.Id, check with { Moved = null }, check);
+            return false;
+        }
+        if (now == check.Moved)
+        {
+            // What was said of its pictures was of the folder as it was.
+            _unread.TryRemove(item.Id, out _);
+            return true;
+        }
+        _checks.TryUpdate(item.Id, check with { Moved = now }, check);
+        return false;
     }
 
     private void QueueReindex()
@@ -781,7 +842,10 @@ public sealed class MediaBackend : IMediaBackend, IMediaStore, IAsyncDisposable
         public string Ladder { get; init; } = "";
     }
 
-    private sealed record Check(string Key, MediaReadiness Readiness, string? Path, FileStat? Stat, bool Pending);
+    /// <param name="Pictures">A sequence's folder as it was just before the pictures were read.</param>
+    /// <param name="Moved">What the folder was at the last look, when that is not what was checked.</param>
+    private sealed record Check(string Key, MediaReadiness Readiness, string? Path, FileStat? Stat, bool Pending,
+        PicturesStamp? Pictures = null, PicturesStamp? Moved = null);
 
     private sealed record ZeroCopyState(IGpuShare? Share, ZeroCopyPlatform Platform)
     {

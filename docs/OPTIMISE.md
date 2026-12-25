@@ -76,6 +76,12 @@ with facts and no hash, from an older project, plays if its pictures are one seq
 sequence, stamped with the names, sizes and times of its pictures, so a check of one that has not changed reads no picture.
 A symbolic link counts as the file it leads to, in the stamp, the import's size and Patterns' list.
 
+**A folder that changes after its check.** The node looks at each sequence's folder again every few seconds, by its listing alone:
+names, sizes and times, no picture opened. A picture put in, taken away or changed has the sequence checked again, in the
+background, once two looks in a row have found the same: a copy still under way is not read at each look. The looks take at most
+a fiftieth of the time (after folders that took 2 s to list, the next look is 100 s on), whatever the drive and however many the
+pictures.
+
 **A picture that cannot be read while it plays** is held over by the one before it, and the journal says it once, in a row of kind
 `decode`: "Titles: s_0002.png cannot be read — the picture before it is held in its place"; not again as its turn comes round, nor
 when the sequence is opened again, until its folder changes. One open source names four such pictures at most.
