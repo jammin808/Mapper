@@ -168,6 +168,20 @@ public static partial class MeshIO
         /// <see cref="Accessor"/> takes as it takes floats.</summary>
         private const string ReadExtension = "KHR_mesh_quantization";
 
+        /// <summary>The extensions that say only how a model looks: how its textures are stored and laid on it, its materials, its lights.
+        /// Nothing of a look is read here, so the geometry of a file that requires one is whole without it. Each is named: one that is
+        /// not known may change geometry, whatever its name begins with.</summary>
+        private static readonly HashSet<string> LookExtensions = new(StringComparer.Ordinal)
+        {
+            "KHR_texture_basisu", "KHR_texture_transform", "EXT_texture_webp", "EXT_texture_avif", "MSFT_texture_dds",
+            "KHR_materials_anisotropy", "KHR_materials_clearcoat", "KHR_materials_common", "KHR_materials_diffuse_transmission",
+            "KHR_materials_dispersion", "KHR_materials_emissive_strength", "KHR_materials_ior", "KHR_materials_iridescence",
+            "KHR_materials_pbrSpecularGlossiness", "KHR_materials_sheen", "KHR_materials_specular", "KHR_materials_transmission",
+            "KHR_materials_unlit", "KHR_materials_variants", "KHR_materials_volume", "KHR_materials_volume_scatter",
+            "KHR_techniques_webgl", "MSFT_packing_normalRoughnessMetallic", "MSFT_packing_occlusionRoughnessMetallic",
+            "KHR_lights_punctual", "EXT_lights_ies", "EXT_lights_image_based",
+        };
+
         private readonly Dictionary<int, byte[]> _buffers = [];
         private readonly List<float> _pos = [];
         private readonly List<float> _nor = [];
@@ -181,6 +195,9 @@ public static partial class MeshIO
 
         /// <summary>The primitives left out, by what they are.</summary>
         private readonly SortedDictionary<string, int> _leftOut = new(StringComparer.Ordinal);
+
+        /// <summary>The extensions of its look an import requires, which are not read.</summary>
+        private readonly SortedSet<string> _look = new(StringComparer.Ordinal);
 
         /// <summary>What an import's meshes declare, each worked out once, and the sum of them as placed so far.</summary>
         private readonly Dictionary<int, Declared> _declared = [];
@@ -204,9 +221,16 @@ public static partial class MeshIO
                 uvs = [];
             return new GeometryFile(new MeshData([.. _pos], normals, uvs, [.. _idx]), null, [])
             {
-                LeftOut = _leftOut.Count == 0 ? ""
-                    : "left out, as only separate triangles are read: " + string.Join(", ", _leftOut.Select(k => string.Create(Inv, $"{k.Value:N0} × {k.Key}"))),
+                LeftOut = string.Join("; ", LeftOutWords()),
             };
+        }
+
+        private IEnumerable<string> LeftOutWords()
+        {
+            if (_leftOut.Count > 0)
+                yield return "left out, as only separate triangles are read: " + string.Join(", ", _leftOut.Select(k => string.Create(Inv, $"{k.Value:N0} × {k.Key}")));
+            if (_look.Count > 0)
+                yield return "left out, as only the shape is read and not the look: " + string.Join(", ", _look);
         }
 
         /// <summary>Every mesh the file places, with its world transform, in the order the scene lists them.</summary>
@@ -228,7 +252,8 @@ public static partial class MeshIO
         }
 
         /// <summary>glTF asks that a file be refused when it requires an extension the reader does not have: its geometry may be stored in
-        /// a way that would be read as something else (a compressed mesh reads as zeros).</summary>
+        /// a way that would be read as something else (a compressed mesh reads as zeros). One that says only how the model looks is
+        /// passed over and named.</summary>
         private void OnlyExtensionsReadHere()
         {
             if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("extensionsRequired", out var required))
@@ -236,7 +261,9 @@ public static partial class MeshIO
             foreach (var e in required.ValueKind == JsonValueKind.Array ? required.EnumerateArray().ToArray() : [required])
             {
                 var name = e.ValueKind == JsonValueKind.String ? e.GetString()! : e.GetRawText();
-                if (name != ReadExtension)
+                if (LookExtensions.Contains(name))
+                    _look.Add(name);
+                else if (name != ReadExtension)
                     throw new NotSupportedException($"The glTF requires the extension {Shown(name)}, which is not read here — export the model without it.");
             }
         }

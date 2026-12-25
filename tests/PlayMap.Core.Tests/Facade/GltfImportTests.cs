@@ -238,9 +238,9 @@ public sealed class GltfImportTests : IDisposable
     public void ASavedProjectsMeshReadsABufferBesideItsFolderAsItAlwaysDid()
     {
         File.WriteAllBytes(Path.Combine(_root, "shared.bin"), Triangle());
-        var path = Write(Json("../shared.bin", extra: ""","extensionsRequired":["KHR_texture_transform"]"""));
+        var path = Write(Json("../shared.bin", extra: ""","extensionsRequired":["KHR_draco_mesh_compression"]"""));
         IsTheTriangle(Plain(path));
-        Assert.Contains("KHR_texture_transform", Refused(path), StringComparison.Ordinal);
+        Assert.Contains("KHR_draco_mesh_compression", Refused(path), StringComparison.Ordinal);
     }
 
     [Theory]
@@ -248,12 +248,34 @@ public sealed class GltfImportTests : IDisposable
     [InlineData("""["KHR_mesh_quantization","EXT_meshopt_compression"]""", "EXT_meshopt_compression")]
     [InlineData("\"KHR_draco_mesh_compression\"", "KHR_draco_mesh_compression")]
     [InlineData("[7]", "7")]
+    [InlineData("""["KHR_texture_basisu","EXT_mesh_gpu_instancing"]""", "EXT_mesh_gpu_instancing")]
+    [InlineData("""["KHR_materials_unknown_displacement"]""", "KHR_materials_unknown_displacement")]
+    [InlineData("""["khr_texture_basisu"]""", "khr_texture_basisu")]
     public void AnExtensionTheModelRequiresAndThisReaderHasNotRefusesItByName(string required, string named)
     {
         var path = Write(Json(extra: $",\"extensionsRequired\":{required}"));
         Assert.Contains("requires the extension " + named + ",", Refused(path), StringComparison.Ordinal);
         IsTheTriangle(Plain(path));
     }
+
+    [Theory]
+    [InlineData("KHR_texture_basisu")]
+    [InlineData("EXT_texture_webp")]
+    [InlineData("KHR_texture_transform")]
+    [InlineData("KHR_materials_unlit")]
+    [InlineData("KHR_lights_punctual")]
+    public void AnExtensionOfTheModelsLookIsNotReadAndNamed(string look)
+    {
+        var file = MeshIO.Load(Write(Json(extra: $",\"extensionsRequired\":[\"{look}\",\"KHR_mesh_quantization\",\"{look}\"]")), Importing);
+        IsTheTriangle(file.Mesh!);
+        Assert.Equal("left out, as only the shape is read and not the look: " + look, file.LeftOut);
+    }
+
+    [Fact]
+    public void WhatIsLeftOutOfAModelIsSaidTogether() =>
+        Assert.Equal("left out, as only separate triangles are read: 1 × lines; left out, as only the shape is read and not the look: EXT_texture_webp, KHR_materials_ior",
+            MeshIO.Load(Write(Json(meshes: """[{"primitives":[{"attributes":{"POSITION":0},"indices":1},{"attributes":{"POSITION":0},"mode":1}]}]""",
+                extra: ""","extensionsRequired":["KHR_materials_ior","EXT_texture_webp"]""")), Importing).LeftOut);
 
     [Fact]
     public void AnExtensionsNameIsCutBeforeItIsSaid()
