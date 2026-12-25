@@ -184,16 +184,61 @@ public sealed class E57Tests
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void ThinPartsKeepThePointsAcrossThem(bool upright)
+    [InlineData(true, 15_000, 60)]
+    [InlineData(false, 15_000, 60)]
+    [InlineData(true, 10_000, 40)]
+    [InlineData(false, 10_000, 40)]
+    [InlineData(true, 5000, 24)]
+    [InlineData(false, 5000, 24)]
+    public void ThinPartsKeepThePointsAcrossThem(bool upright, int most, int along)
     {
-        // Two points across: with every second of those left out a part is a line, and gone.
+        // Two points across: with every second of those left out a part is a line, and gone, though the wall about it then makes more
+        // triangles than one point in three along the parts does, and comes under the lower two limits first.
         bool Near(int row, int column) => (upright ? column : row) % 12 is 1 or 2;
         var file = Parts(121, 121, Near);
-        var mesh = Assert.Single(MeshIO.MeshE57(file, p => p, new ModelImportRules(15_000)).Stations);
-        // Ten parts, each a strip of one cell by the sixty that every second point along it makes.
-        Assert.Equal(10 * 60 * 2, Enumerable.Range(0, mesh.TriangleCount).Count(t => mesh.Position(mesh.Triangle(t).A).Y < 9));
+        var mesh = Assert.Single(MeshIO.MeshE57(file, p => p, new ModelImportRules(most)).Stations);
+        // Ten parts, each a strip of one cell by as many as the points taken along it make.
+        Assert.Equal(10 * along * 2, Enumerable.Range(0, mesh.TriangleCount).Count(t => mesh.Position(mesh.Triangle(t).A).Y < 9));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ThinPartsWithNothingBehindThemAreNotThinnedAway(bool upright)
+    {
+        // Thirty parts of two points and then two of no return, seven thousand triangles: across them one point in two makes none.
+        var bars = Wall("Station 1", 121, 121) with { Invalid = [.. Enumerable.Range(0, 121 * 121).Select(i => (upright ? i % 121 : i / 121) % 4 is 0 or 3)] };
+        var file = MeshIO.ReadE57(new MemoryStream(E57TestWriter.Write([bars])));
+        Assert.Equal(30 * 40 * 2, Assert.Single(MeshIO.MeshE57(file, p => p, new ModelImportRules(3000)).Stations).TriangleCount);
+    }
+
+    [Theory]
+    [InlineData(2, 1000, 700, 2 * 333)]
+    [InlineData(1000, 2, 700, 2 * 333)]
+    [InlineData(3, 1000, 600, 2 * 2 * 142)]
+    [InlineData(1000, 3, 600, 2 * 2 * 142)]
+    public void AStationOfFewRowsOrColumnsIsThinnedAlongThem(int rows, int columns, int most, int triangles)
+    {
+        var file = MeshIO.ReadE57(new MemoryStream(E57TestWriter.Write([Wall("Station 1", rows, columns) with { Invalid = null }])));
+        var meshes = MeshIO.MeshE57(file, p => p, new ModelImportRules(most));
+        Assert.Equal(triangles, Assert.Single(meshes.Stations).TriangleCount);
+        Assert.Contains("the station is meshed from one point in ", meshes.Words, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AStationThatEndsWithNoMeshIsSaidToHaveNone()
+    {
+        // Patches of two points by two with no return between them: one point in two makes no triangle anywhere.
+        var patches = Wall("Station 1", 40, 40) with { Invalid = [.. Enumerable.Range(0, 1600).Select(i => i / 40 % 4 > 1 || i % 40 % 4 > 1)] };
+        var alone = MeshIO.MeshE57(MeshIO.ReadE57(new MemoryStream(E57TestWriter.Write([patches]))), p => p, new ModelImportRules(100));
+        Assert.Empty(alone.Stations);
+        Assert.Equal("the stations' grids make up to 200 triangles, more than the 100 an import takes, so the station has no mesh, as fewer of its points make none; "
+            + "the cloud is thinned from every point", alone.Words);
+        var file = MeshIO.ReadE57(new MemoryStream(E57TestWriter.Write([patches, Wall("Station 2", 40, 40) with { Invalid = null }])));
+        var both = MeshIO.MeshE57(file, p => p, new ModelImportRules(300));
+        Assert.InRange(Assert.Single(both.Stations).TriangleCount, 100, 150);
+        Assert.Contains("so 1 of the 2 stations are meshed from one point in ", both.Words, StringComparison.Ordinal);
+        Assert.Contains(" and 1 of the 2 stations have no mesh, as fewer of their points make none; thin parts", both.Words, StringComparison.Ordinal);
     }
 
     [Theory]

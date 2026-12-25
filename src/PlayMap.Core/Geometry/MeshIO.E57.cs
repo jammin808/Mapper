@@ -95,9 +95,9 @@ public static partial class MeshIO
 
     /// <summary>Meshes each structured station on its own grid (<see cref="GridMesher"/>), its points placed by <paramref name="place"/>.
     /// Under <paramref name="rules"/> the meshes hold no more triangles together than an import takes: where every point would make more,
-    /// the triangles are shared out, a station that needs less than its share keeps all of its own, and each of the others takes the
-    /// fewest rows or columns away that bring it under (<see cref="StepWithin"/>). UVs are the scanner's grid over the whole of what it
-    /// names, whatever is taken of it.</summary>
+    /// the triangles are shared out, a station that needs less than its share keeps all of its own, and each of the others leaves rows
+    /// or columns out until it is under (<see cref="StepWithin"/>). UVs are the scanner's grid over the whole of what it names, whatever
+    /// is taken of it.</summary>
     public static E57Meshes MeshE57(E57File file, Func<Vec3d, Vec3d> place, ModelImportRules? rules = null, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(file);
@@ -106,6 +106,7 @@ public static partial class MeshIO
         var most = rules?.MaxTriangles ?? long.MaxValue;
         var steps = Enumerable.Repeat((Row: 1, Column: 1), stations.Count).ToArray();
         var words = "";
+        var lost = 0;
         // Counting the cells is cheap and is never under the triangles; only past the most are the triangles themselves counted.
         var cells = rules is null ? 0 : stations.Sum(s => GridTriangles(s.Points, ct));
         if (cells > most)
@@ -124,23 +125,40 @@ public static partial class MeshIO
                     rest--;
                     continue;
                 }
-                steps[i] = StepWithin(stations[i], place, share, ct);
+                if (StepWithin(stations[i], place, share, ct) is { } step)
+                {
+                    steps[i] = step;
+                }
+                else
+                {
+                    steps[i] = (0, 0);
+                    lost++;
+                }
             }
             var thinned = steps.Select(s => s.Row * s.Column).Where(n => n > 1).ToList();
             var inv = CultureInfo.InvariantCulture;
+            string Of(int count, string one, string many) => stations.Count == 1 ? "the station " + one : string.Create(inv, $"{count:N0} of the {stations.Count:N0} stations {many}");
+            var what = new List<string>();
             if (thinned.Count > 0)
             {
-                words = string.Create(inv, $"the stations' grids make up to {cells:N0} triangles, more than the {most:N0} an import takes, so ")
-                    + (stations.Count == 1 ? "the station is" : string.Create(inv, $"{thinned.Count:N0} of the {stations.Count:N0} stations are"))
-                    + string.Create(inv, $" meshed from one point in {thinned.Min()}")
-                    + (thinned.Max() > thinned.Min() ? string.Create(inv, $" to {thinned.Max()}") : "")
-                    + "; thin parts may be missing from that mesh, and the deviation is from it and not from the points left out; the cloud is thinned from every point";
+                what.Add(Of(thinned.Count, "is", "are") + string.Create(inv, $" meshed from one point in {thinned.Min()}")
+                    + (thinned.Max() > thinned.Min() ? string.Create(inv, $" to {thinned.Max()}") : ""));
+            }
+            if (lost > 0)
+                what.Add(Of(lost, "has no mesh, as fewer of its points make none", "have no mesh, as fewer of their points make none"));
+            if (what.Count > 0)
+            {
+                words = string.Create(inv, $"the stations' grids make up to {cells:N0} triangles, more than the {most:N0} an import takes, so ") + string.Join(" and ", what)
+                    + (thinned.Count > 0 ? "; thin parts may be missing from that mesh, and the deviation is from it and not from the points left out" : "")
+                    + "; the cloud is thinned from every point";
             }
         }
         var meshes = new List<MeshData>();
         for (var i = 0; i < stations.Count; i++)
         {
             ct.ThrowIfCancellationRequested();
+            if (steps[i].Row == 0)
+                continue;
             var mesh = MeshStation(stations[i], steps[i], place);
             if (mesh.TriangleCount > 0)
                 meshes.Add(mesh);
@@ -156,6 +174,7 @@ public static partial class MeshIO
         var built = GridMesher.Build(taken);
         var cells = built.VertexCells;
         var uvs = new float[cells.Length * 2];
+        var (column0, row0) = (UvOrigin(scan.Origin.Column, width), UvOrigin(scan.Origin.Row, height));
         for (var v = 0; v < cells.Length; v++)
         {
             uvs[v * 2] = (float)((column0 + cells[v] % w * step.Column + 0.5) / (column0 + width));
@@ -163,6 +182,10 @@ public static partial class MeshIO
         }
         return new MeshData(built.Mesh.Positions, built.Mesh.Normals, uvs, built.Mesh.Indices);
     }
+
+    /// <summary>Where a station's UVs count its rows or columns from: the scanner's own numbers, or the station's first where the numbers
+    /// run past what the UVs' floats tell apart.</summary>
+    private static int UvOrigin(int origin, int count) => origin + count <= MaxE57UvSide ? origin : 0;
 
     /// <summary>How many are taken of a grid's rows or columns at one in <paramref name="step"/>, from the first.</summary>
     private static int Steps(int count, int step) => (count + step - 1) / step;
@@ -174,7 +197,6 @@ public static partial class MeshIO
         var width = scan.Points.GridWidth;
         var w = Steps(width, step.Column);
         var points = new Vec3d[w * (to - from)];
-        var (column0, row0) = (UvOrigin(scan.Origin.Column, width), UvOrigin(scan.Origin.Row, height));
         for (var y = from; y < to; y++)
             for (var x = 0; x < w; x++)
             {
@@ -183,37 +205,127 @@ public static partial class MeshIO
                     p = place(p);
                 points[(y - from) * w + x] = float.IsFinite((float)p.X) && float.IsFinite((float)p.Y) && float.IsFinite((float)p.Z) ? p : PointCloud.Invalid;
             }
-    /// <summary>Where a station's UVs count its rows or columns from: the scanner's own numbers, or the station's first where the numbers
-    /// run past what the UVs' floats tell apart.</summary>
-    private static int UvOrigin(int origin, int count) => origin + count <= MaxE57UvSide ? origin : 0;
-
         return new PointCloud(points, null, null, w, to - from);
     }
 
-    /// <summary>The finest step at which a station makes no more than <paramref name="share"/> triangles: one row and column in 1, 2, 3 …,
-    /// and between each and the next the rows alone or the columns alone, whichever keeps the more triangles. Upright parts are kept by
-    /// fewer rows and level ones by fewer columns, so the count says which of the two the station's thin parts can bear.</summary>
-    private static (int Row, int Column) StepWithin(E57Scan scan, Func<Vec3d, Vec3d> place, long share, CancellationToken ct)
+    /// <summary>The step at which a station makes no more than <paramref name="share"/> triangles, taking as many of its points as the
+    /// search finds, or null when none that is under makes any.</summary>
+    private static (int Row, int Column)? StepWithin(E57Scan scan, Func<Vec3d, Vec3d> place, long share, CancellationToken ct)
     {
-        for (var n = 1; ; n++)
+        if (share < 1)
+            return null;
+        var runs = new E57Runs(scan.Points.GridWidth, scan.Points.GridHeight);
+        var whole = Triangles(scan, (1, 1), place, long.MaxValue, ct, runs);
+        // One point in `over` is known to make too many and one in `under` not to; each count says where between them the share is met.
+        long over = 1, under = long.MaxValue, one = Math.Max(2, (whole + share - 1) / share);
+        (int Row, int Column)? within = null;
+        while (one > over && one < under)
         {
-            var rows = Triangles(scan, (n + 1, n), place, share, ct);
-            var columns = Triangles(scan, (n, n + 1), place, share, ct);
-            if (columns <= share && (rows > share || columns >= rows))
-                return (n, n + 1);
-            if (rows <= share)
-                return (n + 1, n);
-            if (Triangles(scan, (n + 1, n + 1), place, share, ct) <= share)
-                return (n + 1, n + 1);
+            var step = runs.Step(one);
+            var triangles = Triangles(scan, step, place, long.MaxValue, ct);
+            var met = triangles == 0 ? over + (one - over) / 2 : (long)Math.Ceiling((double)step.Row * step.Column * triangles / share);
+            if (triangles > share)
+            {
+                over = one;
+                one = Math.Min(Math.Max(met, one + 1), under - 1);
+            }
+            else
+            {
+                under = one;
+                if (triangles > 0)
+                    within = step;
+                one = met < one ? Math.Max(met, over + 1) : under;
+            }
+        }
+        return within;
+    }
+
+    /// <summary>How far a station's surfaces run along its rows and down its columns: the cells in a line that make triangles, one after the
+    /// other. A step longer than a run loses it, wherever the points taken fall, so the runs say which side can bear the longer step: an
+    /// upright part is a short run in every row it crosses and one long run in each of its columns, and a level one the other way about.</summary>
+    private sealed class E57Runs(int width, int height)
+    {
+        /// <summary>How much more of its cells a station must keep for a less even step to be taken.</summary>
+        private const double LopsidedGain = 0.01;
+
+        private readonly long[] _across = new long[width];
+        private readonly long[] _down = new long[height];
+        private readonly int[] _open = new int[width];
+        private bool _summed;
+
+        /// <summary>The next row of cells: which of them make a triangle.</summary>
+        public void Row(ReadOnlySpan<bool> made)
+        {
+            var run = 0;
+            for (var x = 0; x < made.Length; x++)
+            {
+                if (made[x])
+                {
+                    run++;
+                    _open[x]++;
+                    continue;
+                }
+                _across[run]++;
+                _down[_open[x]]++;
+                (run, _open[x]) = (0, 0);
+            }
+            _across[run]++;
+        }
+
+        /// <summary>The step that takes one point in <paramref name="one"/>, or the fewest more that whole rows and columns allow. Of the ways
+        /// to share it between rows and columns the most even is taken, but for one that keeps <see cref="LopsidedGain"/> more of the cells;
+        /// and none leaves a single row or column, which is no mesh, unless every one does.</summary>
+        public (int Row, int Column) Step(long one)
+        {
+            if (!_summed)
+            {
+                foreach (var run in _open)
+                    _down[run]++;
+                Sum(_across);
+                Sum(_down);
+                _summed = true;
+            }
+            var steps = new List<(int Row, int Column)>();
+            for (long row = 1, column; row < height; row = (one + column - 2) / (column - 1))
+            {
+                column = (one + row - 1) / row;
+                if (column < width)
+                    steps.Add(((int)row, (int)column));
+                if (column == 1)
+                    break;
+            }
+            var (best, most) = ((Row: height, Column: width), 0.0);
+            foreach (var step in steps.OrderBy(s => (double)Math.Max(s.Row, s.Column) / Math.Min(s.Row, s.Column)))
+            {
+                var kept = (double)_across[step.Column] * _down[step.Row];
+                if (kept > most * (step == (best.Column, best.Row) ? 1 : 1 + LopsidedGain))
+                    (best, most) = (step, kept);
+            }
+            return best;
+        }
+
+        /// <summary>From how many runs there are of each length to how many cells of them a step of each length keeps: a run of n cells has
+        /// room for a step of k at n + 1 − k places.</summary>
+        private static void Sum(long[] runs)
+        {
+            long longer = 0, kept = 0;
+            for (var k = runs.Length - 1; k > 0; k--)
+            {
+                longer += runs[k];
+                kept += longer;
+                runs[k] = kept;
+            }
         }
     }
 
     /// <summary>The triangles <see cref="MeshStation"/> makes at a step, or some number past <paramref name="most"/> when they are more.
-    /// The mesher itself is asked, some rows at a time and nothing kept, so what it leaves out where the depth jumps is not counted.</summary>
-    private static long Triangles(E57Scan scan, (int Row, int Column) step, Func<Vec3d, Vec3d> place, long most, CancellationToken ct)
+    /// The mesher itself is asked, some rows at a time and nothing kept, so what it leaves out where the depth jumps is not counted; every
+    /// row of cells is told to <paramref name="runs"/> as it is counted.</summary>
+    private static long Triangles(E57Scan scan, (int Row, int Column) step, Func<Vec3d, Vec3d> place, long most, CancellationToken ct, E57Runs? runs = null)
     {
         int w = Steps(scan.Points.GridWidth, step.Column), h = Steps(scan.Points.GridHeight, step.Row);
-        var band = Math.Max(1, CountedCells / w);
+        var band = Math.Max(CountedRows, CountedCells / w);
+        var made = runs is null ? [] : new bool[Math.Min(band, h) * w];
         long triangles = 0;
         for (var top = 0; top + 1 < h && w > 1 && triangles <= most; top += band)
         {
@@ -225,16 +337,26 @@ public static partial class MeshIO
             var (cells, corners) = (built.VertexCells, built.Mesh.Indices);
             for (var i = 0; i < corners.Length; i += 3)
             {
-                var row = from + Math.Min(cells[corners[i]], Math.Min(cells[corners[i + 1]], cells[corners[i + 2]])) / w;
-                if (row >= top && row < top + band)
-                    triangles++;
+                int a = cells[corners[i]], b = cells[corners[i + 1]], c = cells[corners[i + 2]];
+                var row = from + Math.Min(a, Math.Min(b, c)) / w;
+                if (row < top || row >= top + band)
+                    continue;
+                triangles++;
+                if (runs is not null)
+                    made[(row - top) * w + Math.Min(a % w, Math.Min(b % w, c % w))] = true;
             }
+            if (runs is null)
+                continue;
+            for (var row = top; row < Math.Min(h - 1, top + band); row++)
+                runs.Row(made.AsSpan((row - top) * w, w - 1));
+            Array.Clear(made);
         }
         return triangles;
     }
 
-    /// <summary>The cells of a grid that are meshed at a time to count its triangles.</summary>
+    /// <summary>The cells of a grid that are meshed at a time to count its triangles, and the fewest rows: three more are built with them.</summary>
     private const int CountedCells = 1 << 18;
+    private const int CountedRows = 8;
 
     /// <summary>The most triangles a grid can make: two where four neighbours have a point, one where three have.</summary>
     private static long GridTriangles(PointCloud grid, CancellationToken ct)
