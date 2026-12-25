@@ -101,6 +101,191 @@ public sealed class E57Tests
         }
     }
 
+    /// <summary>A station of a wall at y = 10 in cells of 2 cm, its scanner's rows and columns starting where it was cropped.</summary>
+    private static E57TestScan Wall(string name, int rows, int columns, int row0 = 0, int column0 = 0) =>
+        new(name, [.. Enumerable.Range(0, rows * columns).Select(i => new Vec3d(i % columns * 0.02, 10, i / columns * 0.02))])
+        {
+            Cells = [.. Enumerable.Range(0, rows * columns).Select(i => (row0 + i / columns, column0 + i % columns))],
+            Invalid = [.. Enumerable.Range(0, rows * columns).Select(i => i == columns + 1)],
+        };
+
+    [Fact]
+    public void AStationCroppedOutOfALargeGridCostsItsOwnWindow()
+    {
+        // Two stations of a scanner's 4 000 rows of 10 000 columns, each cropped to a far corner: 80 M cells if the grid began at nought.
+        var bytes = E57TestWriter.Write([Wall("Station 1", 40, 50, 3960, 9950), Wall("Station 2", 40, 50, 10, 9950)]);
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var file = MeshIO.ReadE57(new MemoryStream(bytes));
+        Assert.True(GC.GetAllocatedBytesForCurrentThread() - before < 16L * 1024 * 1024);
+        Assert.Equal([(3960, 9950), (10, 9950)], file.Scans.Select(s => s.Origin));
+        foreach (var points in file.Scans.Select(s => s.Points))
+        {
+            Assert.Equal((50, 40), (points.GridWidth, points.GridHeight));
+            Assert.False(PointCloud.IsValid(points.Points[51]));
+            Assert.True((points.Points[39 * 50 + 49] - new Vec3d(49 * 0.02, 10, 39 * 0.02)).Length < 1e-9);
+        }
+        // Meshed as the whole grid would be: the invalid cell takes four triangles, and a UV is a place on the scanner's own grid.
+        var meshes = MeshIO.MeshE57(file, p => p, new ModelImportRules(10_000));
+        Assert.Equal("", meshes.Words);
+        Assert.All(meshes.Stations, m => Assert.Equal(2 * 39 * 49 - 4, m.TriangleCount));
+        var uv = meshes.Stations[0].Uvs;
+        Assert.Equal((9950.5f / 10_000, 3960.5f / 4000), (uv.Where((_, i) => i % 2 == 0).Min(), uv.Where((_, i) => i % 2 == 1).Min()));
+    }
+
+    [Fact]
+    public void StationsPastTheTrianglesTakenAreMeshedFromFewerOfTheirPoints()
+    {
+        // The invalid cell of each takes four triangles of it.
+        var file = MeshIO.ReadE57(new MemoryStream(E57TestWriter.Write([Wall("Station 1", 100, 200), Wall("Station 2", 10, 10), Wall("Station 3", 100, 200)])));
+        const int Large = 2 * 99 * 199 - 4, Small = 2 * 81 - 4;
+        var every = MeshIO.MeshE57(file, p => p, new ModelImportRules(2 * Large + Small));
+        Assert.Equal([Large, Small, Large], every.Stations.Select(m => m.TriangleCount));
+        Assert.Equal("", every.Words);
+
+        var most = Large;
+        var shared = MeshIO.MeshE57(file, p => p, new ModelImportRules(most));
+        Assert.True(shared.Stations.Sum(m => m.TriangleCount) <= most);
+        // The small station keeps every point, and the two alike are taken alike: every row and every second column, no more than it takes.
+        Assert.Equal([2 * 99 * 99, Small, 2 * 99 * 99], shared.Stations.Select(m => m.TriangleCount));
+        var (min, max) = shared.Stations[0].Bounds();
+        Assert.True((max - min - new Vec3d(198 * 0.02, 0, 99 * 0.02)).Length < 1e-5, $"{max - min}");
+        Assert.Equal((198.5f / 200, 99.5f / 100), (shared.Stations[0].Uvs.Where((_, i) => i % 2 == 0).Max(), shared.Stations[0].Uvs.Where((_, i) => i % 2 == 1).Max()));
+        Assert.Equal("the stations' grids make up to 78,954 triangles, more than the 39,398 an import takes, so 2 of the 3 stations are meshed from one point in 2; "
+            + "thin parts may be missing from that mesh, and the deviation is from it and not from the points left out; the cloud is thinned from every point", shared.Words);
+
+        // However little is taken, the mesh is never past it.
+        Assert.All(new[] { 1, 10, 200, 3000 }, few => Assert.True(MeshIO.MeshE57(file, p => p, new ModelImportRules(few)).Stations.Sum(m => m.TriangleCount) <= few));
+    }
+
+    /// <summary>A wall at 10 m, rough by a millimetre, with what is <paramref name="near"/> two metres before it.</summary>
+    private static E57File Parts(int rows, int columns, Func<int, int, bool> near)
+    {
+        var rough = new Pcg32(9, 9);
+        return MeshIO.ReadE57(new MemoryStream(E57TestWriter.Write([Wall("Station 1", rows, columns) with
+        {
+            Points = [.. Enumerable.Range(0, rows * columns).Select(i =>
+                new Vec3d(i % columns * 0.02, (near(i / columns, i % columns) ? 8 : 10) + rough.Range(0.0, 0.001), i / columns * 0.02))],
+            PerPacket = 2000,
+        }])));
+    }
+
+    [Fact]
+    public void WhatTheDepthLeavesOutOfAStationsMeshIsNotCountedAgainstIt()
+    {
+        // Posts of three columns in every six: a third of the cells span the two metres and make nothing. The grid is counted in pieces.
+        var file = Parts(610, 600, (_, column) => column % 6 < 3);
+        var whole = Assert.Single(MeshIO.MeshE57(file, p => p).Stations).TriangleCount;
+        Assert.InRange(whole, 480_000, 490_000);
+        var every = MeshIO.MeshE57(file, p => p, new ModelImportRules(whole));
+        Assert.Equal((whole, ""), (Assert.Single(every.Stations).TriangleCount, every.Words));
+        var fewer = MeshIO.MeshE57(file, p => p, new ModelImportRules(whole - 1));
+        Assert.InRange(Assert.Single(fewer.Stations).TriangleCount, whole / 3, whole - 1);
+        Assert.Contains("make up to 729,", fewer.Words, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(true, 15_000, 60)]
+    [InlineData(false, 15_000, 60)]
+    [InlineData(true, 10_000, 40)]
+    [InlineData(false, 10_000, 40)]
+    [InlineData(true, 5000, 24)]
+    [InlineData(false, 5000, 24)]
+    public void ThinPartsKeepThePointsAcrossThem(bool upright, int most, int along)
+    {
+        // Two points across: with every second of those left out a part is a line, and gone, though the wall about it then makes more
+        // triangles than one point in three along the parts does, and comes under the lower two limits first.
+        bool Near(int row, int column) => (upright ? column : row) % 12 is 1 or 2;
+        var file = Parts(121, 121, Near);
+        var mesh = Assert.Single(MeshIO.MeshE57(file, p => p, new ModelImportRules(most)).Stations);
+        // Ten parts, each a strip of one cell by as many as the points taken along it make.
+        Assert.Equal(10 * along * 2, Enumerable.Range(0, mesh.TriangleCount).Count(t => mesh.Position(mesh.Triangle(t).A).Y < 9));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ThinPartsWithNothingBehindThemAreNotThinnedAway(bool upright)
+    {
+        // Thirty parts of two points and then two of no return, seven thousand triangles: across them one point in two makes none.
+        var bars = Wall("Station 1", 121, 121) with { Invalid = [.. Enumerable.Range(0, 121 * 121).Select(i => (upright ? i % 121 : i / 121) % 4 is 0 or 3)] };
+        var file = MeshIO.ReadE57(new MemoryStream(E57TestWriter.Write([bars])));
+        Assert.Equal(30 * 40 * 2, Assert.Single(MeshIO.MeshE57(file, p => p, new ModelImportRules(3000)).Stations).TriangleCount);
+    }
+
+    [Theory]
+    [InlineData(2, 1000, 700, 2 * 333)]
+    [InlineData(1000, 2, 700, 2 * 333)]
+    [InlineData(3, 1000, 600, 2 * 2 * 142)]
+    [InlineData(1000, 3, 600, 2 * 2 * 142)]
+    public void AStationOfFewRowsOrColumnsIsThinnedAlongThem(int rows, int columns, int most, int triangles)
+    {
+        var file = MeshIO.ReadE57(new MemoryStream(E57TestWriter.Write([Wall("Station 1", rows, columns) with { Invalid = null }])));
+        var meshes = MeshIO.MeshE57(file, p => p, new ModelImportRules(most));
+        Assert.Equal(triangles, Assert.Single(meshes.Stations).TriangleCount);
+        Assert.Contains("the station is meshed from one point in ", meshes.Words, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AStationThatEndsWithNoMeshIsSaidToHaveNone()
+    {
+        // Patches of two points by two with no return between them: one point in two makes no triangle anywhere.
+        var patches = Wall("Station 1", 40, 40) with { Invalid = [.. Enumerable.Range(0, 1600).Select(i => i / 40 % 4 > 1 || i % 40 % 4 > 1)] };
+        var alone = MeshIO.MeshE57(MeshIO.ReadE57(new MemoryStream(E57TestWriter.Write([patches]))), p => p, new ModelImportRules(100));
+        Assert.Empty(alone.Stations);
+        Assert.Equal("the stations' grids make up to 200 triangles, more than the 100 an import takes, so the station has no mesh, as fewer of its points make none; "
+            + "the cloud is thinned from every point", alone.Words);
+        var file = MeshIO.ReadE57(new MemoryStream(E57TestWriter.Write([patches, Wall("Station 2", 40, 40) with { Invalid = null }])));
+        var both = MeshIO.MeshE57(file, p => p, new ModelImportRules(300));
+        Assert.InRange(Assert.Single(both.Stations).TriangleCount, 100, 150);
+        Assert.Contains("so 1 of the 2 stations are meshed from one point in ", both.Words, StringComparison.Ordinal);
+        Assert.Contains(" and 1 of the 2 stations have no mesh, as fewer of their points make none; thin parts", both.Words, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(2_147_483_642, 2_147_483_547)]
+    [InlineData(5_000_000_000, 5_000_000_000)]
+    [InlineData(2_147_483_627, 2_147_483_627)]
+    [InlineData(0, 1L << 62)]
+    public void RowsAndColumnsNoGridHasAreRefusedAsDamaged(long row, long column)
+    {
+        var station = Wall("Station 1", 40, 50) with { CellsFrom = (row, column) };
+        var e = Assert.Throws<FormatException>(() => MeshIO.ReadE57(new MemoryStream(E57TestWriter.Write([station]))));
+        Assert.Contains("Station 1", e.Message, StringComparison.Ordinal);
+        Assert.Contains("row and column indices are damaged", e.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(4_000_000)]
+    [InlineData(5_000_000)]
+    [InlineData(2_147_483_000)]
+    public void RowsAndColumnsNumberedPastAnyScannersComeInWhole(long from)
+    {
+        // The points say how large the grid is, whatever its numbers begin at, and no two of its rows or columns share a UV.
+        var file = MeshIO.ReadE57(new MemoryStream(E57TestWriter.Write([Wall("Station 1", 40, 50) with { CellsFrom = (from, from) }])));
+        var mesh = Assert.Single(MeshIO.MeshE57(file, p => p).Stations);
+        Assert.Equal(2 * 39 * 49 - 4, mesh.TriangleCount);
+        Assert.Equal((50, 40), (mesh.Uvs.Where((_, i) => i % 2 == 0).Distinct().Count(), mesh.Uvs.Where((_, i) => i % 2 == 1).Distinct().Count()));
+        Assert.All(mesh.Uvs, x => Assert.InRange(x, 0, 1));
+    }
+
+    [Fact]
+    public void APointNoFloatHoldsIsNoPointOfAStationsMesh()
+    {
+        var wall = Wall("Station 1", 5, 5) with { Storage = "double", Invalid = null };
+        wall.Points[12] = new Vec3d(0.04, 10, 1e300);
+        var mesh = Assert.Single(MeshIO.MeshE57(MeshIO.ReadE57(new MemoryStream(E57TestWriter.Write([wall]))), p => p, new ModelImportRules(100)).Stations);
+        Assert.Equal(2 * 16 - 4, mesh.TriangleCount);
+        Assert.All(mesh.Positions, x => Assert.True(float.IsFinite(x)));
+    }
+
+    [Fact]
+    public void AStationWithNoPointLeftMakesNoMeshAndStopsNoOther()
+    {
+        var none = Wall("Station 1", 3, 3) with { Invalid = [.. Enumerable.Repeat(true, 9)] };
+        var file = MeshIO.ReadE57(new MemoryStream(E57TestWriter.Write([none, Wall("Station 2", 3, 3)])));
+        Assert.Equal(4, Assert.Single(MeshIO.MeshE57(file, p => p).Stations).TriangleCount);
+    }
+
     [Fact]
     public void OneFlippedByteFailsItsPagesCrcWithThePageInTheWords()
     {

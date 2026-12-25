@@ -46,6 +46,16 @@ public static partial class MeshIO
         ArgumentNullException.ThrowIfNull(options);
         var (format, elements) = ReadPlyHeader(stream);
         CheckPlyCounts(stream, format, elements);
+        if (options.Import is { } rules)
+        {
+            if (elements.Exists(e => e.Name == "vertex" && e.Count > 0
+                && !new[] { "x", "y", "z" }.All(axis => e.Properties.Exists(p => p.Name == axis && !p.IsList))))
+                throw new FormatException("the PLY header declares vertices without an x, a y and a z, so they have no place");
+            // A file with no faces is a cloud, which is thinned, and is held to its own bytes alone.
+            double Declared(string name) => elements.Where(e => e.Name == name).Sum(e => (double)e.Count);
+            if (Declared("face") is > 0 and var faces)
+                rules.Hold((long)faces, (long)Declared("vertex"));
+        }
         IPlyValues values = format == PlyFormat.Ascii ? new PlyAscii(stream) : new PlyBinary(stream, format == PlyFormat.BinaryBigEndian);
         try
         {
@@ -77,6 +87,9 @@ public static partial class MeshIO
         {
             if (e.Count < 0)
                 throw new FormatException($"the PLY header declares {e.Count} {e.Name} records");
+            // A record of no properties takes no bytes, so nothing in the file could bound how many there are.
+            if (e.Count > 0 && e.Properties.Count == 0)
+                throw new FormatException($"the PLY header declares {e.Count} {e.Name} records that hold nothing");
             if (e.Name == "vertex" && e.Count > MaxPlyVertices)
                 throw new FormatException($"the PLY header declares {e.Count} vertices — more than {MaxPlyVertices} are not read");
         }
@@ -241,6 +254,7 @@ public static partial class MeshIO
                         {
                             poly.Clear();
                             var n = (int)values.Read(p.CountType);
+                            options.Import?.Hold(idx.Count / 3 + n - 2L);
                             for (var k = 0; k < n; k++)
                                 poly.Add(checked((uint)values.Read(p.Type)));
                             for (var k = 1; k + 1 < poly.Count; k++)
@@ -260,11 +274,15 @@ public static partial class MeshIO
             else
             {
                 for (long r = 0; r < e.Count; r++)
+                {
+                    if ((r & 0xFFFF) == 0)
+                        ct.ThrowIfCancellationRequested();
                     foreach (var p in e.Properties)
                         if (p.IsList)
                             SkipList(values, p);
                         else
                             values.Read(p.Type);
+                }
             }
         }
         var frame = options.Resolve(RawPoints(raw, vertexCount));

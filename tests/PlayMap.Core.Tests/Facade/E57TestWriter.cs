@@ -13,6 +13,8 @@ internal sealed record E57TestScan(string Name, Vec3d[] Points)
 {
     public int[]? Colours { get; init; }
     public (int Row, int Column)[]? Cells { get; init; }
+    /// <summary>What the file adds to every cell's row and column (its fields' minimum).</summary>
+    public (long Row, long Column) CellsFrom { get; init; }
     public bool[]? Invalid { get; init; }
     /// <summary>"scaled", "double" or "single".</summary>
     public string Storage { get; init; } = "scaled";
@@ -27,6 +29,10 @@ internal sealed record E57TestScan(string Name, Vec3d[] Points)
     public long? RecordCount { get; init; }
     /// <summary>Every coordinate written as a ScaledInteger whose minimum is its maximum: no bits a point.</summary>
     public bool Constant { get; init; }
+    /// <summary>How many times the XML lists this scan, each naming the one section written for it.</summary>
+    public int Listed { get; init; } = 1;
+    /// <summary>Fields the prototype names beside the point's own, each constant, which no packet carries.</summary>
+    public int EmptyFields { get; init; }
 }
 
 /// <summary>Writes minimal valid E57 files for the reader's tests, from the format as libE57Format writes it: the 48-byte header, the
@@ -88,7 +94,8 @@ internal static class E57TestWriter
             BinaryPrimitives.WriteUInt64LittleEndian(header.AsSpan(16), (ulong)Physical(dataAt));
             for (var i = 0; i < 32; i++)
                 logical[sectionAt + i] = header[i];
-            xmlScans.Append(ScanXml(scan, fields, Physical(sectionAt)));
+            for (var n = 0; n < scan.Listed; n++)
+                xmlScans.Append(ScanXml(scan, fields, Physical(sectionAt)));
         }
         var xml = Encoding.UTF8.GetBytes(
             "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<e57Root type=\"Structure\" xmlns=\"http://www.astm.org/COMMIT/E57/2010-e57-v1.0\">\n"
@@ -177,8 +184,8 @@ internal static class E57TestWriter
             var rows = cells.Max(c => c.Row);
             var cols = cells.Max(c => c.Column);
             int Bits(int max) => max == 0 ? 0 : 32 - System.Numerics.BitOperations.LeadingZeroCount((uint)max);
-            fields.Add(new Field("rowIndex", $"<rowIndex type=\"Integer\" minimum=\"0\" maximum=\"{rows}\"/>", Bits(rows), i => (ulong)cells[i].Row));
-            fields.Add(new Field("columnIndex", $"<columnIndex type=\"Integer\" minimum=\"0\" maximum=\"{cols}\"/>", Bits(cols), i => (ulong)cells[i].Column));
+            fields.Add(new Field("rowIndex", $"<rowIndex type=\"Integer\" minimum=\"{scan.CellsFrom.Row}\" maximum=\"{scan.CellsFrom.Row + rows}\"/>", Bits(rows), i => (ulong)cells[i].Row));
+            fields.Add(new Field("columnIndex", $"<columnIndex type=\"Integer\" minimum=\"{scan.CellsFrom.Column}\" maximum=\"{scan.CellsFrom.Column + cols}\"/>", Bits(cols), i => (ulong)cells[i].Column));
         }
         if (scan.Invalid is { } invalid)
             fields.Add(new Field("cartesianInvalidState", "<cartesianInvalidState type=\"Integer\" minimum=\"0\" maximum=\"2\"/>", 2, i => invalid[i] ? 2UL : 0UL));
@@ -211,7 +218,8 @@ internal static class E57TestWriter
             + $"<w type=\"Float\">{X(w)}</w><x type=\"Float\">{X(x)}</x><y type=\"Float\">{X(y)}</y><z type=\"Float\">{X(z)}</z></rotation>"
             + $"<translation type=\"Structure\"><x type=\"Float\">{X(t.X)}</x><y type=\"Float\">{X(t.Y)}</y><z type=\"Float\">{X(t.Z)}</z></translation></pose>\n"
             + $"<points type=\"CompressedVector\" fileOffset=\"{sectionPhysical}\" recordCount=\"{scan.RecordCount ?? scan.Points.Length}\">\n"
-            + "<prototype type=\"Structure\">" + string.Concat(fields.Select(f => f.Xml)) + "</prototype>\n"
+            + "<prototype type=\"Structure\">" + string.Concat(fields.Select(f => f.Xml))
+            + string.Concat(Enumerable.Repeat("<e type=\"Integer\" minimum=\"0\" maximum=\"0\"/>", scan.EmptyFields)) + "</prototype>\n"
             + "<codecs type=\"Vector\" allowHeterogeneousChildren=\"1\"/>\n</points>\n</vectorChild>\n";
     }
 }
