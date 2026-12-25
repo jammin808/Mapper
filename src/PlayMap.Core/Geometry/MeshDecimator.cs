@@ -122,7 +122,7 @@ public static class MeshDecimator
         // Locked: seams, boundaries and non-manifold vertices.
         var locked = new bool[nw];
         var seam = new bool[nw];
-        var counts = new Dictionary<int, int>();
+        var counts = new int[nw];
         for (var w = 0; w < nw; w++)
         {
             seam[w] = copies[w] > 0;
@@ -131,22 +131,17 @@ public static class MeshDecimator
                 locked[w] = true;
                 continue;
             }
-            // Clearing a dictionary costs what it once held, so a large fan's is not kept for the vertices after it.
-            if (counts.Capacity > 4 * MaxFaces)
-                counts = [];
-            counts.Clear();
+            foreach (var t in adj[w])
+                for (var k = 0; k < 3; k++)
+                    counts[W(t, k)]++;
+            counts[w] = 0;
+            // Each neighbour's count is taken back as it is read, so every vertex costs its own faces and begins at nought.
             foreach (var t in adj[w])
                 for (var k = 0; k < 3; k++)
                 {
                     var u = W(t, k);
-                    if (u != w)
-                        counts[u] = counts.GetValueOrDefault(u) + 1;
-                }
-            foreach (var c in counts.Values)
-                if (c != 2)
-                {
-                    locked[w] = true;
-                    break;
+                    locked[w] |= counts[u] is not (0 or 2);
+                    counts[u] = 0;
                 }
         }
 
@@ -233,10 +228,12 @@ public static class MeshDecimator
             }
             var keep = e.Keep;
             var remove = e.Remove;
-            if (degree[keep] > MaxFaces || degree[remove] > MaxFaces)
+            // A vertex that may go has a whole fan, so as many neighbours as faces, and the one kept has three or more: past these the cap
+            // on what is left refuses the pair, and is asked here before either fan is walked.
+            if (degree[remove] > MaxValence + 1 || degree[keep] > MaxFaces)
                 continue;
-            Prune(adj[remove], dead);
-            Prune(adj[keep], dead);
+            Prune(adj[remove], degree[remove], dead);
+            Prune(adj[keep], degree[keep], dead);
             // The faces on the edge, and the link condition: the two fans share exactly the edge's two opposite vertices.
             var shared = 0;
             foreach (var t in adj[remove])
@@ -278,7 +275,7 @@ public static class MeshDecimator
             for (var i = 0; i < 10; i++)
                 q[keep * 10 + i] += q[remove * 10 + i];
             stamp[keep]++;
-            Prune(adj[keep], dead);
+            Prune(adj[keep], degree[keep], dead);
             Neighbours(adj[keep], keep, neighboursB, W);
             foreach (var u in neighboursB)
                 Push(Math.Min(keep, u), Math.Max(keep, u));
@@ -565,7 +562,12 @@ public static class MeshDecimator
         return Math.Max(c, 0);
     }
 
-    private static void Prune(List<int> faces, bool[] dead) => faces.RemoveAll(t => dead[t]);
+    /// <summary>Takes the dead faces out of a vertex's list, which is walked only when it holds more than the live.</summary>
+    private static void Prune(List<int> faces, int live, bool[] dead)
+    {
+        if (faces.Count > live)
+            faces.RemoveAll(t => dead[t]);
+    }
 
     /// <summary>The vertices around one, or enough of them to refuse a collapse by.</summary>
     private static void Neighbours(List<int> faces, int self, List<int> into, Func<int, int, int> w)

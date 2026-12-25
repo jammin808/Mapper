@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Numerics;
 using PlayMap.Core.Geometry;
 using PlayMap.Core.Numerics;
@@ -230,6 +231,68 @@ public sealed class DecimatorTests
         var d = await Within(new MeshData(pos, [], [], idx), 4000);
         Assert.True(d.TrianglesAfter <= 4000, d.Words);
         Assert.True(d.DeviationMeasured && d.DeviationM <= 0.005, d.Words);
+    }
+
+    /// <summary>Flat discs, each a rim of so many points about poles that all join every one of them.</summary>
+    private static MeshData Discs(int count, int rim, int poles, bool poleFirst, Func<int, (double Angle, double Radius)> at)
+    {
+        var pos = new List<float>();
+        var idx = new List<uint>();
+        for (var n = 0; n < count; n++)
+        {
+            var first = (uint)(pos.Count / 3);
+            var (pole, edge) = poleFirst ? (first, first + (uint)poles) : (first + (uint)rim, first);
+            var places = Enumerable.Range(0, rim).Select(i =>
+            {
+                var (angle, radius) = at(i);
+                return ((float)(n * 3 + radius * Math.Cos(angle)), (float)(radius * Math.Sin(angle)), 0f);
+            }).ToList();
+            places.InsertRange(poleFirst ? 0 : rim, Enumerable.Range(0, poles).Select(p => (n * 3f, 0f, 1e-4f * (p + 1))));
+            foreach (var (x, y, z) in places)
+                pos.AddRange([x, y, z]);
+            for (var i = 0u; i < rim; i++)
+                for (var p = 0u; p < poles; p++)
+                {
+                    uint a = edge + i, b = edge + (i + 1) % (uint)rim;
+                    idx.AddRange(p % 2 == 0 ? [pole + p, a, b] : [pole + p, b, a]);
+                }
+        }
+        return new MeshData([.. pos], [], [], [.. idx]);
+    }
+
+    [Fact]
+    public void AVertexOfTooManyFacesToGoIsPassedOverUnwalked()
+    {
+        // Four poles to a rim: no edge of the rim has two faces, so nothing may go, and every pole is asked at each of its edges. As many
+        // triangles and edges either way; poles of more than 256 faces are passed over at once, so the others are when they cost no more.
+        const int Triangles = 2_400_000;
+        TimeSpan Cost(int rim)
+        {
+            var discs = Discs(Triangles / 4 / rim, rim, 4, poleFirst: false, i => (2 * Math.PI * i / rim, 1));
+            var from = Stopwatch.GetTimestamp();
+            Assert.Equal(Triangles, MeshDecimator.Decimate(discs, 1000, 0.005).TrianglesAfter);
+            return Stopwatch.GetElapsedTime(from);
+        }
+        // One turn of three is enough: what else the machine does may fall on one of the two, and a walk falls on the 250 in every turn.
+        var turns = new List<string>();
+        while (turns.Count < 3)
+        {
+            var (few, many) = (Cost(250), Cost(300));
+            if (few < 2 * many)
+                return;
+            turns.Add($"{few.TotalSeconds:0.0} s against {many.TotalSeconds:0.0} s");
+        }
+        Assert.Fail(string.Join(", ", turns));
+    }
+
+    [Fact]
+    public async Task AVertexOfManyThousandFacesIsNotWalkedForEachItLoses()
+    {
+        // Rim points strewn over the disc: its edges and the poles' are of all lengths, so a pole is asked again after each face it loses.
+        const int Rim = 200_000;
+        var strewn = new Pcg32(11, 11);
+        var d = await Within(Discs(1, Rim, 2, poleFirst: true, _ => (strewn.Range(0, 2 * Math.PI), strewn.Range(0.1, 1.0))), 1000);
+        Assert.True(d.TrianglesAfter < Rim, d.Words);
     }
 
     [Fact]
