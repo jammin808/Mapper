@@ -216,9 +216,9 @@ public static unsafe class HapTranscode
                     if (ffmpeg.avcodec_receive_frame(decoder.Context, frame) != 0)
                         throw new InvalidDataException($"FFmpeg's HAP decoder gave no picture for frame {index} of the written file");
                     var back = scaler.Convert(frame);
-                    var psnr = Psnr.Rgb(back, source);
-                    if (codec is HapCodec.HapAlpha or HapCodec.HapQAlpha)
-                        psnr = Math.Min(psnr, Psnr.Alpha(back, source));
+                    var psnr = codec is HapCodec.HapAlpha or HapCodec.HapQAlpha
+                        ? Math.Min(Psnr.Seen(back, source), Psnr.Alpha(back, source))
+                        : Psnr.Rgb(back, source);
                     results.Add((psnr, atMs));
                     ffmpeg.av_frame_unref(frame);
                 }
