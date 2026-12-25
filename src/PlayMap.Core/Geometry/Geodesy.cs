@@ -327,7 +327,7 @@ public sealed partial record CrsInfo(string Code, string Name, CrsKind Kind, str
     [GeneratedRegex(@"(?:PROJCS|PROJCRS|PROJECTEDCRS)\[\s*""([^""]*)""", RegexOptions.IgnoreCase)]
     private static partial Regex WktProjectedName();
 
-    [GeneratedRegex(@"(WGS[\s_]*(?:19)?84|ETRS[\s_]*(?:19)?89|NAD[\s_]*(?:19)?83)(?![0-9]).*?UTM[\s_]*zone[\s_]*(\d{1,2})\s*([NS])\b", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"(WGS[\s_]*(?:19)?84|ETRS[\s_]*(?:19)?89|NAD[\s_]*(?:19)?83)(?![0-9]).{0,80}?UTM[\s_]*zone[\s_]*(\d{1,2})\s*([NS])\b", RegexOptions.IgnoreCase)]
     private static partial Regex UtmName();
 
     /// <summary>The EPSG code a WKT text names: the authority of its root element itself (WKT1 and WKT2 put it last, at the root's own
@@ -340,15 +340,27 @@ public sealed partial record CrsInfo(string Code, string Name, CrsKind Kind, str
         var text = wkt.TrimStart();
         var compound = text.StartsWith("COMPD_CS", StringComparison.OrdinalIgnoreCase) || text.StartsWith("COMPOUNDCRS", StringComparison.OrdinalIgnoreCase);
         var want = compound ? 2 : 1;
+        // In a compound system the first element at depth 2 is the horizontal one; its own authority is what is wanted.
+        var within = compound ? FirstChildEnds(text) : text.Length;
+        // The bracket depth at `at`, carried from one authority to the next, so the text is walked once however many it holds.
+        int depth = 0, at = 0;
+        var quoted = false;
         foreach (Match m in WktAuthority().Matches(text))
         {
             // A text that is an authority alone (as E57's coordinate metadata may be) names its system directly.
             if (m.Index == 0)
                 return "EPSG:" + m.Groups[1].Value;
-            if (Depth(text, m.Index) != want)
-                continue;
-            // In a compound system the first element at depth 2 is the horizontal one; its own authority is what is wanted.
-            if (!compound || FirstChildEnds(text) > m.Index)
+            for (; at < m.Index; at++)
+            {
+                var c = text[at];
+                if (c == '"')
+                    quoted = !quoted;
+                else if (!quoted && c is '[' or '(')
+                    depth++;
+                else if (!quoted && c is ']' or ')')
+                    depth--;
+            }
+            if (depth == want && within > m.Index)
                 return "EPSG:" + m.Groups[1].Value;
         }
         if (WktProjectedName().Match(text) is not { Success: true } named || UtmName().Match(named.Groups[1].Value) is not { Success: true } utm)
@@ -361,24 +373,6 @@ public sealed partial record CrsInfo(string Code, string Name, CrsKind Kind, str
         };
         var zone = int.Parse(utm.Groups[2].Value, CultureInfo.InvariantCulture);
         return UtmCode(datum, zone, utm.Groups[3].Value.Equals("N", StringComparison.OrdinalIgnoreCase));
-    }
-
-    /// <summary>The bracket depth at a position (0 outside the root element).</summary>
-    private static int Depth(string text, int at)
-    {
-        var depth = 0;
-        var quoted = false;
-        for (var i = 0; i < at; i++)
-        {
-            var c = text[i];
-            if (c == '"')
-                quoted = !quoted;
-            else if (!quoted && c is '[' or '(')
-                depth++;
-            else if (!quoted && c is ']' or ')')
-                depth--;
-        }
-        return depth;
     }
 
     /// <summary>Where the root's first child element (after the root's name) ends, or −1.</summary>

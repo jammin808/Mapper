@@ -8,6 +8,7 @@ using PlayMap.Core.Numerics;
 using PlayMap.Core.Tests.Facade;
 using PlayMap.Core.Time;
 using PlayMap.Core.Wire;
+using PlayMap.Engine.Site;
 using Xunit.Abstractions;
 
 namespace PlayMap.Engine.Tests.Facade;
@@ -418,6 +419,196 @@ public sealed class SurveyImportTests(ITestOutputHelper log)
         Assert.Equal(revision, rig.Engine.Store.Current.Revision);
         foreach (var folder in new[] { "meshes", "clouds" })
             Assert.False(Directory.Exists(rig.File(folder)) && Directory.EnumerateFiles(rig.File(folder)).Any(), folder);
+    }
+
+    /// <summary>A glTF of one triangle, 2 m wide and 1 m high, with a primitive of lines beside it, whose buffer is the file it
+    /// names: (0,0,0) (2,0,0) (0,1,0), then the indices 0 1 2.</summary>
+    private static string OneTriangleGltf(string buffer, string extra = "") =>
+        "{\"asset\":{\"version\":\"2.0\"},\"scenes\":[{\"nodes\":[0]}],\"nodes\":[{\"mesh\":0}],\"meshes\":[{\"primitives\":["
+        + "{\"attributes\":{\"POSITION\":0},\"indices\":1},{\"attributes\":{\"POSITION\":0},\"mode\":1}]}],"
+        + $"\"buffers\":[{{\"byteLength\":42,\"uri\":\"{buffer}\"}}],"
+        + "\"bufferViews\":[{\"buffer\":0,\"byteOffset\":0,\"byteLength\":36},{\"buffer\":0,\"byteOffset\":36,\"byteLength\":6}],"
+        + "\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"},{\"bufferView\":1,\"componentType\":5123,\"count\":3,\"type\":\"SCALAR\"}]"
+        + extra + "}";
+
+    private static byte[] OneTriangleBuffer()
+    {
+        using var bytes = new MemoryStream();
+        using (var w = new BinaryWriter(bytes))
+        {
+            foreach (var f in new float[] { 0, 0, 0, 2, 0, 0, 0, 1, 0 })
+                w.Write(f);
+            foreach (var i in new ushort[] { 0, 1, 2 })
+                w.Write(i);
+        }
+        return bytes.ToArray();
+    }
+
+    [Fact]
+    public async Task AGltfReadsItsBufferFromItsOwnFolderAndNoOther()
+    {
+        await using var rig = new SiteRig();
+        Directory.CreateDirectory(rig.File("model/buffers"));
+        await File.WriteAllBytesAsync(rig.File("secret.bin"), OneTriangleBuffer());
+        await File.WriteAllBytesAsync(rig.File("model/buffers/tri.bin"), OneTriangleBuffer());
+        var path = rig.File("model/stage.gltf");
+        var revision = rig.Engine.Store.Current.Revision;
+
+        await File.WriteAllTextAsync(path, OneTriangleGltf("../secret.bin"));
+        var job = await rig.Import(path);
+        Assert.Equal("failed", job.State);
+        Assert.Contains("outside its folder, '../secret.bin'", job.Words, StringComparison.Ordinal);
+        Assert.Contains("outside its folder", rig.State().GetProperty("stage").GetProperty("surveys")[0].GetProperty("state").GetString(), StringComparison.Ordinal);
+
+        await File.WriteAllTextAsync(path, OneTriangleGltf("buffers/tri.bin", ",\"extensionsRequired\":[\"KHR_draco_mesh_compression\"]"));
+        job = await rig.Import(path);
+        Assert.Equal("failed", job.State);
+        Assert.Contains("KHR_draco_mesh_compression", job.Words, StringComparison.Ordinal);
+        Assert.Equal(revision, rig.Engine.Store.Current.Revision);
+        Assert.False(Directory.Exists(rig.File("meshes")));
+
+        await File.WriteAllTextAsync(path, OneTriangleGltf("buffers/tri.bin"));
+        job = await rig.Import(path);
+        AssertReady(job);
+        Assert.Contains("; left out, as only separate triangles are read: 1 × lines", job.Words, StringComparison.Ordinal);
+        var survey = Assert.Single(rig.Engine.Store.Project.Stage.Surveys);
+        Assert.Equal(1, survey.SourceTriangles);
+        Assert.Contains("1 × lines", survey.Notes, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task WhyAnImportFailedIsSaidShortlyAndWithoutThisMachinesFolders()
+    {
+        await using var rig = new SiteRig();
+        Directory.CreateDirectory(rig.File("model/sub"));
+        await File.WriteAllTextAsync(rig.File("model/long.obj"), "v " + new string('x', 5_000_000) + " 0 0\n");
+        await File.WriteAllTextAsync(rig.File("model/bell.obj"), "v \u0007\u0007 0 0\n");
+        var written = new List<string> { "model/long.obj", "model/bell.obj" };
+        foreach (var uri in new[] { "missing.bin", "sub/", "a%0AFAKE%20ROW.bin", new string('a', 3_000_000) + ".bin", string.Concat(Enumerable.Repeat("a/", 1_000_000)) + "x.bin" })
+        {
+            var name = string.Create(CultureInfo.InvariantCulture, $"model/stage{written.Count}.gltf");
+            await File.WriteAllTextAsync(rig.File(name), OneTriangleGltf(uri));
+            written.Add(name);
+        }
+        foreach (var name in written)
+        {
+            var job = await rig.Import(rig.File(name));
+            Assert.Equal("failed", job.State);
+            var state = rig.State().GetProperty("stage").GetProperty("surveys")[0].GetProperty("state").GetString()!;
+            foreach (var words in new[] { job.Words, state })
+            {
+                Assert.True(words.Length < 500, string.Create(CultureInfo.InvariantCulture, $"{name}: {words.Length} characters"));
+                Assert.False(words.Any(char.IsControl), words);
+                Assert.DoesNotContain(rig.Folder, words, StringComparison.Ordinal);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task AFileTheSystemWillNotOpenIsSaidWithoutItsFolder()
+    {
+        await using var rig = new SiteRig();
+        var path = rig.File("front.ply");
+        await File.WriteAllTextAsync(path, "ply\n");
+        SurveyJobView job;
+        await using (new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            job = await rig.Import(path);
+        Assert.Equal("failed", job.State);
+        Assert.Contains("'front.ply'", job.Words, StringComparison.Ordinal);
+        Assert.DoesNotContain(rig.Folder, job.Words, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ASavedProjectWhoseMeshNamesABufferBesideItsFolderStillLoads()
+    {
+        // A show's own glTF, placed on its stage by hand: its buffer lies beside its folder and it requires an extension of its look.
+        var project = Project.CreateDefault("Show").WithStage(st => st with
+        {
+            Meshes = st.Meshes.Add(new MeshAsset("ms00000001", "Wall", MeshOrigin.Imported, "meshes/wall.gltf", "", "", ParamSet.Empty, 3, 1)),
+            Surfaces = st.Surfaces.Add(new Surface("sf00000001", "Wall", "ms00000001", Transform3.Identity, [], SurfaceContent.Empty, 1, [], true, false, "#9AA5B1", [])),
+        });
+        await using var saver = new SiteRig(project);
+        Directory.CreateDirectory(saver.File("meshes"));
+        Directory.CreateDirectory(saver.File("shared"));
+        await File.WriteAllBytesAsync(saver.File("shared/wall.bin"), OneTriangleBuffer());
+        await File.WriteAllTextAsync(saver.File("meshes/wall.gltf"), OneTriangleGltf("../shared/wall.bin", ",\"extensionsRequired\":[\"KHR_texture_transform\"]"));
+        await saver.Ok($"PROJECT SAVE {WireGrammar.Quote(saver.File("show.playmap"))}");
+
+        await using var rig = new SiteRig();
+        await rig.Ok($"PROJECT OPEN {WireGrammar.Quote(saver.File("show.playmap"))}");
+        var asset = Assert.Single(rig.Engine.Store.Project.Stage.Meshes);
+        var mesh = rig.Engine.Meshes.Get(asset);
+        Assert.Null(rig.Engine.Meshes.Problem(asset.Id));
+        Assert.Equal([0f, 0, 0, 2, 0, 0, 0, 1, 0], mesh!.Positions);
+    }
+
+    [Theory]
+    [InlineData("{\"POSITION\":7,\"NORMAL\":\"0\"}")]
+    [InlineData("{\"POSITION\":0,\"TEXCOORD_0\":null}")]
+    public async Task ASavedMeshWhoseAttributesNameNoAccessorKeepsNoOtherOffTheStage(string attributes)
+    {
+        MeshAsset Named(string id, string file) => new(id, file, MeshOrigin.Imported, "meshes/" + file, "", "", ParamSet.Empty, 3, 1);
+        Surface Of(string id, string mesh) => new(id, id, mesh, Transform3.Identity, [], SurfaceContent.Empty, 1, [], true, false, "#9AA5B1", []);
+        var project = Project.CreateDefault("Show").WithStage(st => st with
+        {
+            Meshes = st.Meshes.Add(Named("ms00000001", "bad.gltf")).Add(Named("ms00000002", "wall.gltf")),
+            Surfaces = st.Surfaces.Add(Of("sf00000001", "ms00000001")).Add(Of("sf00000002", "ms00000002")),
+        });
+        await using var saver = new SiteRig(project);
+        Directory.CreateDirectory(saver.File("meshes"));
+        var good = OneTriangleGltf("wall.bin");
+        await File.WriteAllBytesAsync(saver.File("meshes/wall.bin"), OneTriangleBuffer());
+        await File.WriteAllTextAsync(saver.File("meshes/wall.gltf"), good);
+        // Four points declared where three are held, so the attribute that comes first is itself at fault.
+        var bad = good.Replace("{\"POSITION\":0}", attributes, StringComparison.Ordinal).Replace("\"count\":3,\"type\":\"VEC3\"", "\"count\":99,\"type\":\"VEC3\"", StringComparison.Ordinal);
+        Assert.Contains("\"count\":99", bad, StringComparison.Ordinal);
+        await File.WriteAllTextAsync(saver.File("meshes/bad.gltf"), bad);
+        await saver.Ok($"PROJECT SAVE {WireGrammar.Quote(saver.File("show.playmap"))}");
+
+        await using var rig = new SiteRig();
+        await rig.Ok($"PROJECT OPEN {WireGrammar.Quote(saver.File("show.playmap"))}");
+        Assert.Null(rig.Engine.Meshes.Get(rig.Engine.Store.Project.FindMesh("ms00000001")!));
+        Assert.NotNull(rig.Engine.Meshes.Problem("ms00000001"));
+        Assert.Equal([0f, 0, 0, 2, 0, 0, 0, 1, 0], rig.Engine.Meshes.Get(rig.Engine.Store.Project.FindMesh("ms00000002")!)!.Positions);
+    }
+
+    [Fact]
+    public async Task AFileThatHoldsNoSurveyIsRefusedAndTheSiteIsLeftAsItWas()
+    {
+        await using var rig = new SiteRig();
+        await File.WriteAllTextAsync(rig.File("notes.txt"), string.Concat(Enumerable.Repeat("this is no survey\n", 10)));
+        await File.WriteAllTextAsync(rig.File("empty.ply"), "ply\nformat ascii 1.0\nelement vertex 0\nproperty float x\nproperty float y\nproperty float z\nend_header\n");
+        foreach (var file in new[] { "notes.txt", "empty.ply" })
+        {
+            var job = await rig.Import(rig.File(file));
+            Assert.Equal("failed", job.State);
+            Assert.Contains("the file holds no points", job.Words, StringComparison.Ordinal);
+            Assert.False(rig.Engine.Store.Project.Stage.Site.IsSet);
+            Assert.Empty(rig.Engine.Store.Project.Stage.Surveys);
+        }
+    }
+
+    [Fact]
+    public async Task ATextCloudBeingReadHearsTheStop()
+    {
+        await using var rig = new SiteRig();
+        await File.WriteAllTextAsync(rig.File("cloud.xyz"), "1 2 3\n4 5 6\n");
+        using var stop = new CancellationTokenSource();
+        var reported = new List<double>();
+        var progress = new Told(v =>
+        {
+            reported.Add(v);
+            stop.Cancel();
+        });
+        Assert.Throws<OperationCanceledException>(() => SurveyImporter.Run(new SurveyRequest("sv1", "Cloud", rig.File("cloud.xyz"), SurveyFormat.Xyz, 1, true, "LOCAL",
+            0.02, 1000, 0.005, SiteFrame.None, rig.Folder, "p"), progress, stop.Token));
+        // Stopped as the file is read (the first word is its hash's), not once it has been.
+        Assert.Equal([0.05], reported);
+    }
+
+    private sealed class Told(Action<double> hear) : IProgress<double>
+    {
+        public void Report(double value) => hear(value);
     }
 
     [Fact]

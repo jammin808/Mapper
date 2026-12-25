@@ -1,3 +1,4 @@
+using System.Numerics;
 using PlayMap.Core.Geometry;
 using PlayMap.Core.Numerics;
 
@@ -125,6 +126,74 @@ public sealed class DecimatorTests
         Assert.True(d.TrianglesAfter <= 400, d.Words);
         var stuck = MeshDecimator.Decimate(Grid(41, 21, 40, 20, (_, _) => 0, seamColumn: 20), 10, 0.005);
         Assert.Contains("short of the 10 budget", stuck.Words, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AVertexOfManyThousandFacesCostsNoSquare()
+    {
+        // Two poles, each joined to every point of a rim: whatever walks a pole's faces at each of its edges, or searches them for each
+        // point of the rim, costs their square. They are left as they are.
+        const int Rim = 60_000;
+        var pos = new float[(Rim + 2) * 3];
+        pos[2] = 0.001f;
+        var idx = new uint[Rim * 6];
+        for (var i = 0; i < Rim; i++)
+        {
+            var (y, x) = Math.SinCos(2 * Math.PI * i / Rim);
+            pos[(i + 2) * 3] = (float)(100 * x);
+            pos[(i + 2) * 3 + 1] = (float)(100 * y);
+            uint a = (uint)i + 2, b = (uint)((i + 1) % Rim) + 2;
+            new uint[] { 0, a, b, 1, b, a }.CopyTo(idx, i * 6);
+        }
+        var d = await Within(new MeshData(pos, [], [], idx), 1000);
+        Assert.Equal((2 * Rim, MeshDecimator.DeviationSlackM), (d.TrianglesAfter, d.DeviationM));
+    }
+
+    [Fact]
+    public async Task FacesNoCollapseMovedAreNotSearchedFor()
+    {
+        // The same small sheet 5 000 times over: no edge has two faces, so nothing moves, and any search meets every copy.
+        var sheet = Grid(6, 6, 1, 1, (x, y) => 0.01 * x * y);
+        var d = await Within(new MeshData(sheet.Positions, [], [], [.. Enumerable.Repeat(sheet.Indices, 5000).SelectMany(i => i)]), 1000);
+        Assert.Equal((250_000, MeshDecimator.DeviationSlackM), (d.TrianglesAfter, d.DeviationM));
+    }
+
+    [Fact]
+    public async Task SliversThatLieThroughEachOtherAreNotAllSearchedForEachPoint()
+    {
+        // Rough strips 2 m by 10 mm, each turned another way about one point: every sliver's box is near every point.
+        var strip = Grid(3, 101, 2, 0.01, (x, y) => 5e-5 * Math.Sin(x * 7919 + y * 1e9));
+        var random = new Pcg32(3, 3);
+        var pos = new List<float>();
+        var idx = new List<uint>();
+        for (var i = 0; i < 50; i++)
+        {
+            var turn = Quaternion.Normalize(new(random.NextInt(2001) - 1000, random.NextInt(2001) - 1000, random.NextInt(2001) - 1000, 1));
+            idx.AddRange(strip.Indices.Select(v => v + (uint)(pos.Count / 3)));
+            for (var v = 0; v < strip.VertexCount; v++)
+            {
+                var p = Vector3.Transform(new((float)strip.Position(v).X - 1, (float)strip.Position(v).Y, (float)strip.Position(v).Z), turn);
+                pos.AddRange([p.X, p.Y, p.Z]);
+            }
+        }
+        var d = await Within(new MeshData([.. pos], [], [], [.. idx]), 1000);
+        // What is left of a strip is never 10 mm from it: more than that is the bound of a point that was not searched for.
+        Assert.InRange(d.DeviationM, 0.01, 2);
+    }
+
+    /// <summary>Decimates in a second or two, or fails; a run over its time is stopped, not left to the tests after it.</summary>
+    private static async Task<DecimationResult> Within(MeshData mesh, int budget)
+    {
+        using var stop = new CancellationTokenSource();
+        var run = Task.Run(() => MeshDecimator.Decimate(mesh, budget, 0.005, ct: stop.Token));
+        try
+        {
+            return await run.WaitAsync(TimeSpan.FromSeconds(30));
+        }
+        finally
+        {
+            await stop.CancelAsync();
+        }
     }
 
     [Fact]

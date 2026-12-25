@@ -146,6 +146,17 @@ public sealed class GeodesyTests(ITestOutputHelper log)
         Assert.InRange(etrs.GridScaleAt(p), 0.99955, 0.99956);
     }
 
+    [Theory]
+    [InlineData("X[Y[", "ID[\"EPSG\",1]", "")]
+    [InlineData("COMPD_CS[\"x\",Y[\"h\"],", "AUTHORITY[\"EPSG\",\"1\"]", "")]
+    [InlineData("PROJCS[\"", "WGS84 ", "UTM\"]")]
+    public async Task ATextOfManyAuthoritiesOrNamesIsWalkedOnce(string head, string again, string tail)
+    {
+        // A megabyte and more, as a hostile file may carry: read in milliseconds, or in hours if every match walks the text again.
+        var wkt = head + string.Concat(Enumerable.Repeat(again, 100_000)) + tail;
+        Assert.Equal("", await Task.Run(() => CrsInfo.SniffWkt(wkt)).WaitAsync(TimeSpan.FromSeconds(10)));
+    }
+
     [Fact]
     public void ALas14FileWithAWktRecordReportsItsSystem()
     {

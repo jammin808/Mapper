@@ -14,10 +14,10 @@ public sealed record DecimationResult(MeshData Mesh, int[] Colours, int Triangle
 /// attributes are one vertex); a vertex on a boundary, on a UV or normal seam (one position, copies whose attributes differ) or on a
 /// non-manifold edge is never removed, so boundaries and seams keep their exact shape. A collapse is refused when it would join two
 /// fans that touch elsewhere (it would make the mesh non-manifold), turn a remaining face by more than 60°, make one degenerate or
-/// leave a vertex with more than 16 neighbours. Collapses run cheapest first until the triangle budget is met or the next one's
-/// quadric error (a sum of squared plane distances) passes the square of the deviation limit. The deviation reported is measured
-/// afterwards (<see cref="Measure"/>): what the result is, not what the quadrics estimated; the words say when it passes the limit
-/// or the budget was not met.</summary>
+/// leave a vertex with more than 16 neighbours; a fan of more than 256 faces about one vertex is left as it is. Collapses run
+/// cheapest first until the triangle budget is met or the next one's quadric error (a sum of squared plane distances) passes the
+/// square of the deviation limit. The deviation reported is measured afterwards (<see cref="Measure"/>): what the result is, not what
+/// the quadrics estimated; the words say when it passes the limit or the budget was not met.</summary>
 public static class MeshDecimator
 {
     /// <summary>A collapse turning a remaining face further than this (cosine of 60°) is refused.</summary>
@@ -26,6 +26,10 @@ public static class MeshDecimator
     /// <summary>A collapse leaving its vertex with more neighbours than this is refused: on a flat region every collapse costs
     /// nothing, and without the cap they pile onto one vertex (a fan whose every later collapse walks all of it).</summary>
     private const int MaxValence = 16;
+
+    /// <summary>A fan of more faces than this about one vertex is left as it is, its rim too: it has more neighbours than any collapse
+    /// allows, and to walk it at each of its edges, or to search its slivers for each point of its rim, is the square of them.</summary>
+    private const int MaxFaces = 256;
 
     /// <summary>Equal costs (a flat region) are ordered shortest edge first, by this weight on the squared length — far below any
     /// deviation limit, so it never changes what the limit allows.</summary>
@@ -109,14 +113,14 @@ public static class MeshDecimator
 
         int W(int t, int k) => weldOf[faces[t * 3 + k]];
 
-        // Locked: seams, boundaries and non-manifold vertices.
+        // Locked: seams, boundaries, non-manifold vertices and those of a fan's faces.
         var locked = new bool[nw];
         var seam = new bool[nw];
         var counts = new Dictionary<int, int>();
         for (var w = 0; w < nw; w++)
         {
             seam[w] = copies[w] > 0;
-            if (seam[w])
+            if (seam[w] || adj[w].Exists(t => degree[W(t, 0)] > MaxFaces || degree[W(t, 1)] > MaxFaces || degree[W(t, 2)] > MaxFaces))
             {
                 locked[w] = true;
                 continue;
@@ -205,9 +209,12 @@ public static class MeshDecimator
         var neighboursB = new List<int>(16);
         var startLive = live;
         var total = Math.Max(1, live - targetTriangles);
-        var collapses = 0;
+        long taken = 0, collapses = 0;
         while (live > targetTriangles && heap.TryDequeue(out var e, out var cost))
         {
+            // Asked by the edges taken, not the collapses made: a mesh may refuse every one.
+            if ((++taken & 4095) == 0)
+                ct.ThrowIfCancellationRequested();
             if (gone[e.Keep] || gone[e.Remove] || stamp[e.Keep] != e.SKeep || stamp[e.Remove] != e.SRemove)
                 continue;
             if (cost > limit2)
@@ -262,10 +269,7 @@ public static class MeshDecimator
             foreach (var u in neighboursB)
                 Push(Math.Min(keep, u), Math.Max(keep, u));
             if (++collapses % 4096 == 0)
-            {
-                ct.ThrowIfCancellationRequested();
                 progress?.Report(Math.Clamp((startLive - live) / (double)total, 0, 1) * 0.8);
-            }
         }
 
         // The remaining faces, re-indexed to the attribute vertices they use.
@@ -322,15 +326,29 @@ public static class MeshDecimator
     /// <summary>The slack the deviation search may stop within (metres), added to what it reports so the report stays a bound.</summary>
     public const double DeviationSlackM = 1e-5;
 
+    /// <summary>The nodes of the distance trees the searches may visit together, for each triangle: many times what a surface takes.
+    /// Slivers that lie through each other are all near every point, and to search them all for each is the square of them.</summary>
+    private const int MaxSearch = 128;
+
     /// <summary>An upper bound (within <see cref="DeviationSlackM"/>) of the distance between the original and the result, measured
     /// at every original vertex (to the result), at every result vertex (an original vertex, so 0) and at every result face's centre
-    /// (to the original). A removed vertex is measured first to the remaining faces around the vertex that absorbed it (following
-    /// the chain of collapses — part of the result, so at least its true distance), and only when that could raise the worst so far
-    /// to the whole result. A search stops at the first point within the slack of the worst so far: such a point is covered by the
-    /// report, and the worst is raised only by a distance measured exactly.</summary>
+    /// (to the original). A removed vertex is measured first to the remaining faces around the vertex that absorbed it (following the
+    /// chain of collapses — part of the result, so at least its true distance), and a face's centre to the original face it was; only
+    /// when that could raise the worst so far is the whole searched. A search stops at the first point within the slack of the worst so
+    /// far: such a point is covered by the report. The worst is raised by a distance measured exactly or, once the searches have spent
+    /// <see cref="MaxSearch"/>, by that first one, which is no less.</summary>
     private static double Measure(MeshData original, Vec3d[] pos, bool[] gone, int[] mergedInto, List<int>[] adj, bool[] dead, int[] faces,
         int[] weldOf, MeshData result, CancellationToken ct)
     {
+        var left = (long)MaxSearch * dead.Length;
+        double Search(MeshDistance whole, Vec3d p, double near, double enough)
+        {
+            if (left <= 0)
+                return near;
+            var d = whole.Closest(p, enough, out var visited).Distance;
+            left -= visited;
+            return d;
+        }
         MeshDistance? whole = null;
         int Final(int w)
         {
@@ -346,8 +364,7 @@ public static class MeshDecimator
         {
             if (!gone[w])
                 continue;
-            if ((w & 65535) == 0)
-                ct.ThrowIfCancellationRequested();
+            ct.ThrowIfCancellationRequested();
             var best = double.PositiveInfinity;
             foreach (var t in adj[Final(w)])
             {
@@ -361,18 +378,23 @@ public static class MeshDecimator
             if (best <= worst + DeviationSlackM)
                 continue;
             whole ??= new MeshDistance(result);
-            var exact = whole.Closest(pos[w], worst + DeviationSlackM).Distance;
+            var exact = Search(whole, pos[w], best, worst + DeviationSlackM);
             if (exact > worst + DeviationSlackM)
                 worst = exact;
         }
-        var source = new MeshDistance(original);
-        for (var t = 0; t < result.TriangleCount; t++)
+        MeshDistance? source = null;
+        for (var t = 0; t < dead.Length; t++)
         {
-            if ((t & 65535) == 0)
-                ct.ThrowIfCancellationRequested();
-            var (a, b, c) = result.Triangle(t);
-            var centre = (result.Position(a) + result.Position(b) + result.Position(c)) / 3;
-            var d = source.Closest(centre, worst + DeviationSlackM).Distance;
+            if (dead[t])
+                continue;
+            ct.ThrowIfCancellationRequested();
+            var centre = (pos[weldOf[faces[t * 3]]] + pos[weldOf[faces[t * 3 + 1]]] + pos[weldOf[faces[t * 3 + 2]]]) / 3;
+            var (i, j, k) = original.Triangle(t);
+            var was = (MeshDistance.ClosestOnTriangle(centre, original.Position(i), original.Position(j), original.Position(k)) - centre).Length;
+            if (was <= worst + DeviationSlackM)
+                continue;
+            source ??= new MeshDistance(original);
+            var d = Search(source, centre, was, worst + DeviationSlackM);
             if (d > worst + DeviationSlackM)
                 worst = d;
         }
@@ -419,16 +441,21 @@ public static class MeshDecimator
 
     private static void Prune(List<int> faces, bool[] dead) => faces.RemoveAll(t => dead[t]);
 
+    /// <summary>The vertices around one, or enough of them to refuse a collapse by.</summary>
     private static void Neighbours(List<int> faces, int self, List<int> into, Func<int, int, int> w)
     {
         into.Clear();
         foreach (var t in faces)
+        {
+            if (into.Count > MaxValence + 4)
+                return;
             for (var k = 0; k < 3; k++)
             {
                 var u = w(t, k);
                 if (u != self && !into.Contains(u))
                     into.Add(u);
             }
+        }
     }
 
     /// <summary>Every face of <paramref name="remove"/> that survives the collapse keeps its facing (within 60°) and an area.</summary>

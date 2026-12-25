@@ -46,7 +46,7 @@ public static partial class MeshIO
             throw new FormatException($"E57 pages of {pageSize} bytes are not read (1024 is the standard's).");
         if (major != 1)
             throw new NotSupportedException($"E57 version {major}.{minor} is not read (1.x is).");
-        if (xmlLength is 0 or > 64 * 1024 * 1024)
+        if (xmlLength is 0 or > MaxE57Xml)
             throw new FormatException("The E57 XML section has no sensible length.");
         if (xmlAt >= (ulong)file.PhysicalLength || (ulong)E57Pages.Logical((long)xmlAt) + xmlLength > (ulong)file.LogicalLength)
             throw new FormatException("The E57 XML section lies beyond the end of the file: the file is cut short or damaged.");
@@ -54,17 +54,29 @@ public static partial class MeshIO
         file.ReadLogical(E57Pages.Logical((long)xmlAt), xml);
         XDocument doc;
         var settings = new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null, IgnoreComments = true };
+        // Walked once before it is taken in: building the tree costs each element's depth, so nested tags alone cost their square.
+        using (var reader = XmlReader.Create(new MemoryStream(xml), settings))
+        {
+            for (long nodes = 0; reader.Read(); nodes++)
+            {
+                if ((nodes & 0xFFF) == 0)
+                    ct.ThrowIfCancellationRequested();
+                if (reader.Depth > MaxE57Depth)
+                    throw new FormatException(string.Create(CultureInfo.InvariantCulture, $"The E57 XML is nested more than {MaxE57Depth} deep, which no scan's description is."));
+            }
+        }
         using (var reader = XmlReader.Create(new MemoryStream(xml), settings))
             doc = XDocument.Load(reader);
         var root = doc.Root ?? throw new FormatException("The E57 XML has no root.");
         var crs = Child(root, "coordinateMetadata")?.Value.Trim() ?? "";
         var scans = new List<E57Scan>();
+        var taken = new E57Taken(file.LogicalLength);
         if (Child(root, "data3D") is { } data3D)
         {
             foreach (var scan in data3D.Elements())
             {
                 ct.ThrowIfCancellationRequested();
-                scans.Add(ReadE57Scan(file, scan, scans.Count, ct));
+                scans.Add(ReadE57Scan(file, scan, scans.Count, taken, ct));
             }
         }
         return new E57File(major, minor, crs, scans);
@@ -179,7 +191,27 @@ public static partial class MeshIO
         }
     }
 
-    private static E57Scan ReadE57Scan(E57Pages file, XElement scan, int index, CancellationToken ct)
+    /// <summary>What a file's scans have taken so far, of the file and of the node's memory. Each scan is held to its own section and
+    /// grid; together they are held to the file, so many scans cannot each claim the same bytes or the same allowance.</summary>
+    private sealed class E57Taken(long fileBytes)
+    {
+        private double _places;
+
+        public double SectionBytes { get; set; }
+
+        /// <summary>Takes room for points or grid cells, before memory is taken for them: one for every four bytes of the file, and
+        /// <see cref="MaxE57SparePlaces"/> more. A scanner's point is more than four bytes, so only empty cells and points of next to
+        /// no bits come past it.</summary>
+        public void Room(string name, long places)
+        {
+            _places += places;
+            if (_places > MaxE57SparePlaces + fileBytes / 4.0)
+                throw new FormatException(string.Create(CultureInfo.InvariantCulture,
+                    $"{name} and the scans before it take room for {_places:N0} points and grid cells, more than a file of {fileBytes:N0} bytes is given: their grids are mostly empty, or their points hold next to nothing — import fewer stations at a time"));
+        }
+    }
+
+    private static E57Scan ReadE57Scan(E57Pages file, XElement scan, int index, E57Taken taken, CancellationToken ct)
     {
         var name = Child(scan, "name")?.Value.Trim() ?? "Scan " + (index + 1).ToString(CultureInfo.InvariantCulture);
         var guid = Child(scan, "guid")?.Value.Trim() ?? "";
@@ -238,6 +270,10 @@ public static partial class MeshIO
         var sectionLength = BinaryPrimitives.ReadUInt64LittleEndian(section[8..]);
         if ((double)E57Pages.Logical(at) + sectionLength > file.LogicalLength)
             throw new FormatException(string.Create(CultureInfo.InvariantCulture, $"{name}'s section of {sectionLength:N0} bytes runs past the end of the file"));
+        taken.SectionBytes += sectionLength;
+        if (taken.SectionBytes > file.LogicalLength)
+            throw new FormatException(string.Create(CultureInfo.InvariantCulture,
+                $"{name}'s section and those of the scans before it are {taken.SectionBytes:N0} bytes, more than the file holds: scans share the same points"));
         // Every record takes its fields' bits of the section's byte streams: the count is held to what the section can carry before
         // anything is allocated for it, and a record of no bits (every field constant) carries nothing a count could be checked by.
         var bitsPerRecord = fields.Sum(f => (long)f.Bits);
@@ -248,6 +284,7 @@ public static partial class MeshIO
             throw new FormatException(string.Create(CultureInfo.InvariantCulture,
                 $"{name} declares {records:N0} points, more than its section of {sectionLength:N0} bytes holds at {bitsPerRecord} bits a point"));
         }
+        taken.Room(name, records);
         var pts = new List<Vec3d>((int)Math.Min(records, 1 << 20));
         var cols = colour ? new List<int>(pts.Capacity) : null;
         var rows = structured ? new List<(int R, int C)>(pts.Capacity) : null;
@@ -257,7 +294,8 @@ public static partial class MeshIO
         long done = 0;
         var header = new byte[6];
         var packet = new byte[65536];
-        Span<double> v = stackalloc double[fields.Count];
+        // On the heap: the file says how many fields there are, and a stack that runs out takes the process with it.
+        var v = new double[fields.Count];
         while (done < records)
         {
             ct.ThrowIfCancellationRequested();
@@ -324,6 +362,7 @@ public static partial class MeshIO
                 throw new FormatException(string.Create(CultureInfo.InvariantCulture,
                     $"{name}'s grid of {width:N0} × {height:N0} cells is far larger than its {records:N0} points: its row and column indices are damaged"));
             }
+            taken.Room(name, Math.Max(0, width * height - records));
             var grid = new Vec3d[width * height];
             Array.Fill(grid, new Vec3d(double.NaN, double.NaN, double.NaN));
             var gridColours = colour ? new int[grid.Length] : null;
@@ -350,6 +389,13 @@ public static partial class MeshIO
 
     /// <summary>How many grid cells a structured scan may have for each record it declares (cells no record names are invalid).</summary>
     private const long E57GridCellsPerRecord = 16;
+
+    /// <summary>The most points and grid cells all of a file's scans may have past one for every four bytes of it (24 bytes each and more).</summary>
+    private const long MaxE57SparePlaces = 1 << 24;
+
+    /// <summary>The longest XML read (a scan's description is a few thousand bytes of it), and the deepest: a scan's is under ten.</summary>
+    private const int MaxE57Xml = 16 * 1024 * 1024;
+    private const int MaxE57Depth = 64;
 
     /// <summary>An E57 file's pages: logical bytes read through the 1020-byte data of each 1024-byte page, each page's CRC-32C checked
     /// once on first read.</summary>

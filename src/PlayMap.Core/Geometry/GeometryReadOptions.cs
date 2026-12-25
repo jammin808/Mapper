@@ -4,6 +4,24 @@ using PlayMap.Core.Numerics;
 
 namespace PlayMap.Core.Geometry;
 
+/// <summary>What a model from elsewhere is held to while it is imported: no more than <paramref name="MaxTriangles"/> triangles, whatever
+/// its format. A glTF reads only the files in its own folder and below, each once and <paramref name="MaxBufferBytes"/> of them in all;
+/// an extension it requires that is not read here refuses it by name; its nodes are trees no deeper than 64; and its triangles are
+/// counted over the whole file before any of it is read. A PLY's vertices have an x, a y and a z.</summary>
+public sealed record ModelImportRules(long MaxTriangles, long MaxBufferBytes = 2_000_000_000)
+{
+    /// <summary>The most vertices: those the most triangles can have.</summary>
+    public long MaxVertices => MaxTriangles * 3;
+
+    /// <summary>Refuses a model past the most taken, as a reader finds what it holds and before it takes memory for more.</summary>
+    public void Hold(long triangles, long vertices = 0)
+    {
+        if (triangles > MaxTriangles || vertices > MaxVertices)
+            throw new FormatException(string.Create(CultureInfo.InvariantCulture,
+                $"the model holds more than {MaxTriangles:N0} triangles, or the {MaxVertices:N0} vertices they can have, which is more than an import takes — thin or split it first"));
+    }
+}
+
 /// <summary>How a geometry reader places what it reads: the file's unit (metres per file unit), whether the file is Z-up (survey
 /// grids: x east, y north, z up) or Y-up (the stage's own convention), and the site frame its coordinates are rebased into. Every
 /// step runs in double on the value as read, and only the rebased stage coordinate is narrowed to float, so a facade half a
@@ -16,6 +34,10 @@ public sealed record GeometryReadOptions(double UnitScale, bool ZUp, SiteFrame? 
 {
     /// <summary>Coordinates exactly as stored (no unit, axis or origin change).</summary>
     public static readonly GeometryReadOptions AsStored = new(1, false, null);
+
+    /// <summary>The rules of an import (null: none). A mesh a saved project names is read without them, so a show that opened before
+    /// opens the same.</summary>
+    public ModelImportRules? Import { get; init; }
 
     /// <summary>A frame's origin is rounded to this many metres when a reader picks it.</summary>
     public const double OriginRoundingM = 10;

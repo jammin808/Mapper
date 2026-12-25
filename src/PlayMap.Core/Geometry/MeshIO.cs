@@ -14,6 +14,9 @@ public sealed record GeometryFile(MeshData? Mesh, PointCloud? Cloud, int[] MeshC
     /// <summary>The site frame the coordinates were rebased into (null: as stored).</summary>
     public SiteFrame? Site { get; init; }
 
+    /// <summary>What the file holds that was not read, in words ("" when nothing was left out).</summary>
+    public string LeftOut { get; init; } = "";
+
     /// <summary>The points: the cloud as read, or the mesh's vertices with their normals and colours.</summary>
     public PointCloud ToPointCloud()
     {
@@ -48,8 +51,9 @@ public static partial class MeshIO
     /// <summary>Reads a file by its extension, placed by <paramref name="options"/> (rebased in double before narrowing).</summary>
     public static GeometryFile Load(string path, GeometryReadOptions options) => Load(path, options, CancellationToken.None);
 
-    /// <summary>Reads a file by its extension, placed by <paramref name="options"/>; <paramref name="ct"/> stops a long OBJ or PLY
-    /// between records.</summary>
+    /// <summary>Reads a file by its extension, placed by <paramref name="options"/>; <paramref name="ct"/> stops a long OBJ, PLY or
+    /// text cloud between records and a glTF between its nodes and primitives. With <see cref="GeometryReadOptions.Import"/> a model
+    /// is held to the import's rules.</summary>
     public static GeometryFile Load(string path, GeometryReadOptions options, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(path);
@@ -70,7 +74,7 @@ public static partial class MeshIO
             case ".xyz" or ".pts" or ".txt" or ".asc" or ".csv":
             {
                 using var reader = new StreamReader(path);
-                return Placed(new GeometryFile(null, ReadXyz(reader), []), options);
+                return Placed(new GeometryFile(null, ReadXyz(reader, ct), []), options);
             }
             case ".las":
             {
@@ -83,7 +87,9 @@ public static partial class MeshIO
             {
                 var dir = Path.GetDirectoryName(Path.GetFullPath(path)) ?? ".";
                 using var stream = File.OpenRead(path);
-                return Placed(ReadGltf(stream, uri => File.ReadAllBytes(Path.Combine(dir, Uri.UnescapeDataString(uri)))), options);
+                var own = options.Import is { } rules ? new OwnFiles(dir, rules, ct) : null;
+                return Placed(ReadGltf(stream, uri => own is null ? File.ReadAllBytes(Path.Combine(dir, Uri.UnescapeDataString(uri))) : own.Read(uri),
+                    options.Import, ct), options);
             }
             default:
                 throw new NotSupportedException($"No reader for '{ext}' files.");
@@ -125,7 +131,7 @@ public static partial class MeshIO
                 nor[i * 3 + 2] = (float)n.Z;
             }
         }
-        return new GeometryFile(new MeshData(pos, nor, m.Uvs, m.Indices), null, file.MeshColors) { Site = f };
+        return new GeometryFile(new MeshData(pos, nor, m.Uvs, m.Indices), null, file.MeshColors) { Site = f, LeftOut = file.LeftOut };
     }
 
     /// <summary>A Z-up point (surveying, LAS) in the stage's Y-up frame: (x, y, z) ↦ (x, z, −y).</summary>

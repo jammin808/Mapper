@@ -44,7 +44,8 @@ The result lands as one edit, so one UNDO takes the whole import back.
 
 - **Meshes** (OBJ, PLY, glTF): rebased as read, then decimated to the triangle budget by quadric edge collapse. A collapse keeps one of
   its edge's own vertices, so no vertex moves; boundary, seam and non-manifold vertices are never removed; a collapse that would make
-  the mesh non-manifold, turn a face by more than 60°, or give a vertex more than 16 neighbours is refused. Copies of a vertex
+  the mesh non-manifold, turn a face by more than 60°, or give a vertex more than 16 neighbours is refused, and a fan of more than 256
+  faces about one vertex is left as it is. Copies of a vertex
   with the same attributes are one vertex, so an unindexed or flat-shaded file decimates like an indexed one. Collapses stop at the
   budget or when the next one's quadric error passes the deviation limit (5 mm). The deviation reported is measured afterwards — at
   every vertex of the survey and of the result and at every face centre of the result, within 10 µm — and the words say when it
@@ -56,10 +57,39 @@ The result lands as one edit, so one UNDO takes the whole import back.
   named), the XML is read with no DTD and no resolver, and each scan's compressed vector is decoded with the bit-pack codec (Float
   single and double, ScaledInteger, Integer; cartesian or spherical; invalid states; colour; row and column indices). Each scan is
   moved into the file's frame by its pose. A structured scan is meshed on its own grid, one station at a time. Images are not read.
-- **Damaged and hostile files** are held to what they hold: an E57 scan's record count to the bits its section can carry (a scan
-  whose fields are all constant carries none), its offsets and XML to the file's length, and a structured grid to its records; a
-  LAS header shorter than its own fields, a count past what the file holds, or extended records past its end are refused or
-  passed over with words before anything is allocated for them.
+- **Damaged and hostile files** are held to what they hold: an E57 scan's record count to the bits its section can carry (a scan whose
+  fields are all constant carries none), the sections of all its scans together to the file (scans that name the same points are
+  refused), its offsets and XML to the file's length, and that XML to 16 MB and 64 elements deep. The points and grid cells of all its
+  scans together are held to 16,777,216 and one more for every four bytes of the file, so stations cropped to a wall come in and a file
+  of nearly empty grids is refused, with the advice to import fewer stations at a time. A LAS header shorter than its own fields, a
+  count past what the file holds, extended records past its end, or a PLY element that declares records and no properties, which nothing
+  in the file could bound: each is refused or passed over with words before anything is allocated for it. A PLY being imported needs an
+  x, a y and a z for its vertices. A file that holds no point and no triangle with an area is refused, and leaves the site as it was.
+- **The most an import takes** is 10,000,000 triangles, or the 30,000,000 vertices they can have, from a PLY, an OBJ, a glTF or the
+  scans of an E57 meshed on their grids, all of a file together; a larger one is refused with words, before its geometry is read where
+  the file declares it. Thin it, split it, or save a scan as LAS, which is read in pieces. Clouds have no such count: they are thinned.
+- **A glTF being imported** reads only the files in its own folder and below: a buffer named above it, by an absolute path, a drive, a
+  share or an address, or through a link, is refused and not opened. The name is walked from the model's folder down and no further than
+  the first link, so nothing beyond a link is looked at; one of more than 4,096 characters or 64 steps is refused unread. A file is read
+  once however many buffers name it, and 2,000,000,000 bytes of buffers are the most. An extension the file requires refuses it by name,
+  but for `KHR_mesh_quantization`, which is read. A node reached twice, a loop, or nodes nested more than 64 deep are refused. Lines,
+  points, strips and fans are left out, and the import's words say how many of each. The whole file is counted by what it declares, a
+  mesh each time it is placed, before any of its geometry is read, and one past the most an import takes is refused with its counts.
+  Vertices that several primitives of a mesh share are taken in, and counted, once. Values that no buffer holds, which glTF reads as
+  zeros, are refused past 65,536, and so is a buffer view whose elements lie over each other. These rules are the import's alone: a
+  saved project's own glTF is read as before, so no show loses a surface by them. For every reader, an accessor is held to its buffer
+  before memory is taken for it.
+- **What these limits do not do.** They bound an import and do not make it small. On the build machine (4 cores, Linux) a wall of
+  9,990,450 triangles took 67 to 77 s and up to 4.5 GB, and a file of 373 KB that places small tiles until it has as many took 51 s and
+  3.7 GB. The slowest found at that size, a file of 346 KB whose slivers all lie through each other, took 6 min 40 s and 4.2 GB: once
+  the search for the deviation has cost four times what a plain wall's does, the points left are given a distance that is no less than
+  theirs, so what is reported is still a bound and may be a wide one. An E57 point can take one bit in the file and 24 to 40 bytes in
+  the node, which holds every scan before it thins them; other clouds but LAS are held whole too, bounded only by their file. When
+  memory runs out the import is refused with words. A `.gltf` that reaches the stage as a mesh's path, by `ADD mesh`, and not by `SURVEY
+  IMPORT` is read as a saved project's own, with none of the import's rules: it may name a file outside its folder. Bring a stranger's
+  model in with `SURVEY IMPORT`.
+- **Why an import failed** is said in at most 400 characters on one line, without the folders of this machine; `SURVEY LIST` gives the
+  survey's path once it is in.
 - **Coordinate systems** come from the argument, else the file (LAS's WKT or GeoKey projection record; E57's coordinate metadata),
   else LOCAL. A file in another EPSG system than the site's, or whose points are more than 2 km from the site's origin, is
   refused: reprojection is not done here. LAS points flagged withheld are left out.

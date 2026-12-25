@@ -68,6 +68,124 @@ public sealed class HostileSurveyTests
         Assert.True(Allocations.Since(before) < 16L * 1024 * 1024);
     }
 
+    [Fact]
+    public void ScansOfAnE57ThatNameTheSamePointsAreRefused()
+    {
+        var scan = new E57TestScan("Station 1", Line(3000));
+        Assert.Equal(3000, Assert.Single(Read(E57TestWriter.Write([scan])).Scans).Points.Count);
+        var bytes = E57TestWriter.Write([scan with { Listed = 40 }]);
+        var before = Allocations.Start();
+        var e = Assert.Throws<FormatException>(() => Read(bytes));
+        Assert.Contains("scans share the same points", e.Message, StringComparison.Ordinal);
+        Assert.True(Allocations.Since(before) < 16L * 1024 * 1024);
+        // Two scans of their own points, as any two stations, are read.
+        Assert.Equal(2, Read(E57TestWriter.Write([scan, scan with { Name = "Station 2" }])).Scans.Count);
+    }
+
+    [Fact]
+    public void StationsCroppedToTheirWallAreReadAndTheirEmptyGridsAreBoundedTogether()
+    {
+        // A 10 × 10 patch at the far corner of a 1 000 × 1 000 grid, as a station exported cropped keeps its rows and columns.
+        E57TestScan Cropped(int n) => new("Station " + n.ToString(CultureInfo.InvariantCulture), Line(100))
+        {
+            Cells = [.. Enumerable.Range(0, 100).Select(i => (990 + i / 10, 990 + i % 10))],
+        };
+        var scans = Read(E57TestWriter.Write([.. Enumerable.Range(1, 12).Select(Cropped)])).Scans;
+        Assert.Equal(12, scans.Count);
+        Assert.All(scans, s => Assert.Equal((1000, 1000), (s.Points.GridWidth, s.Points.GridHeight)));
+        // Forty of them are 960 MB of empty cells in a file of a hundred kilobytes.
+        var e = Assert.Throws<FormatException>(() => Read(E57TestWriter.Write([.. Enumerable.Range(1, 40).Select(Cropped)])));
+        Assert.Contains("Station 17 and the scans before it take room for 17,000,000 points and grid cells", e.Message, StringComparison.Ordinal);
+        Assert.Contains("their grids are mostly empty", e.Message, StringComparison.Ordinal);
+        Assert.Contains("import fewer stations at a time", e.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AnE57sXmlIsNoDeeperThanAScansDescriptionAndHearsTheStop()
+    {
+        static byte[] Nested(int depth) => E57TestWriter.Write([new E57TestScan("Station 1", Line(10))],
+            "]]>" + string.Concat(Enumerable.Repeat("<a>", depth)) + string.Concat(Enumerable.Repeat("</a>", depth)) + "<![CDATA[");
+        Assert.Contains("nested more than 64 deep", Assert.Throws<FormatException>(() => Read(Nested(100))).Message, StringComparison.Ordinal);
+        Assert.Equal(10, Assert.Single(Read(Nested(20)).Scans).Points.Count);
+        using var stop = new CancellationTokenSource();
+        stop.Cancel();
+        Assert.ThrowsAny<OperationCanceledException>(() => MeshIO.ReadE57(new MemoryStream(E57TestWriter.Write([])), stop.Token));
+    }
+
+    [Fact]
+    public void APlyOrAnObjBeingImportedIsHeldToTheTrianglesTaken()
+    {
+        // One face of 1 003 corners is 1 001 triangles, and a line of an OBJ names corners it has named before: a byte or two for each corner.
+        static string Fan(int corners) => $"ply\nformat ascii 1.0\nelement vertex 3\nproperty float x\nproperty float y\nproperty float z\nelement face 1\nproperty list int uchar vertex_indices\nend_header\n0 0 0\n1 0 0\n0 1 0\n{corners}"
+            + string.Concat(Enumerable.Range(0, corners).Select(i => i % 3 == 0 ? " 0" : i % 3 == 1 ? " 1" : " 2")) + "\n";
+        Assert.Equal(1000, Ply(Fan(1002), import: true).Mesh!.TriangleCount);
+        Assert.Contains("more than 1,000 triangles", Assert.Throws<FormatException>(() => Ply(Fan(1003), import: true)).Message, StringComparison.Ordinal);
+        Assert.Equal(1001, Ply(Fan(1003)).Mesh!.TriangleCount);
+        var many = "ply\nformat ascii 1.0\nelement vertex 3001\nproperty float x\nproperty float y\nproperty float z\nelement face 1\nproperty list uchar int vertex_indices\nend_header\n"
+            + string.Concat(Enumerable.Repeat("0 0 0\n", 3001)) + "3 0 1 2\n";
+        Assert.Contains("3,000 vertices", Assert.Throws<FormatException>(() => Ply(many, import: true)).Message, StringComparison.Ordinal);
+
+        static GeometryFile Obj(int faces, bool import) => MeshIO.ReadObj(new StringReader("v 0 0 0\nv 1 0 0\nv 0 1 0\n" + string.Concat(Enumerable.Repeat("f 1 2 3\n", faces))),
+            import ? GeometryReadOptions.AsStored with { Import = new ModelImportRules(1000) } : GeometryReadOptions.AsStored);
+        Assert.Equal(1000, Obj(1000, import: true).Mesh!.TriangleCount);
+        Assert.Contains("more than 1,000 triangles", Assert.Throws<FormatException>(() => Obj(1001, import: true)).Message, StringComparison.Ordinal);
+        Assert.Equal(1001, Obj(1001, import: false).Mesh!.TriangleCount);
+    }
+
+    [Fact]
+    public void AnE57OfMoreFieldsThanAStackHoldsIsRefusedAndTheProcessLives()
+    {
+        var bytes = E57TestWriter.Write([new E57TestScan("Station 1", Line(10)) { EmptyFields = 100_000 }]);
+        string? why = null;
+        var reader = new Thread(() => why = Assert.Throws<FormatException>(() => Read(bytes)).Message, 256 * 1024);
+        reader.Start();
+        reader.Join();
+        Assert.Contains("3 streams for 100003 fields", why, StringComparison.Ordinal);
+    }
+
+    private static GeometryFile Ply(string text, bool import = false, CancellationToken ct = default) => MeshIO.ReadPly(
+        new MemoryStream(System.Text.Encoding.ASCII.GetBytes(text)),
+        import ? GeometryReadOptions.AsStored with { Import = new ModelImportRules(1000) } : GeometryReadOptions.AsStored, ct);
+
+    [Theory]
+    [InlineData("tristrips", "9000000000000000000")]
+    [InlineData("face", "9000000000000000000")]
+    [InlineData("vertex", "60000000")]
+    public async Task APlyElementOfNoPropertiesCannotClaimEndlessRecords(string element, string count)
+    {
+        using var stop = new CancellationTokenSource();
+        var read = Task.Run(() => Ply($"ply\nformat ascii 1.0\nelement {element} {count}\nend_header\n", ct: stop.Token));
+        try
+        {
+            var e = await Assert.ThrowsAsync<FormatException>(() => read.WaitAsync(TimeSpan.FromSeconds(20)));
+            Assert.Contains($"{count} {element} records that hold nothing", e.Message, StringComparison.Ordinal);
+        }
+        finally
+        {
+            await stop.CancelAsync();
+        }
+        // None of them is no claim at all.
+        Assert.Equal(1, Ply($"ply\nformat ascii 1.0\nelement extra 0\nelement vertex 1\nproperty float x\nproperty float y\nproperty float z\nend_header\n1 2 3\n").Cloud!.Count);
+    }
+
+    [Fact]
+    public void APlysOtherElementsHearTheStop()
+    {
+        using var stop = new CancellationTokenSource();
+        stop.Cancel();
+        Assert.Throws<OperationCanceledException>(() => Ply("ply\nformat ascii 1.0\nelement extra 1\nproperty uchar a\nend_header\n1\n", ct: stop.Token));
+    }
+
+    [Fact]
+    public void APlyBeingImportedNeedsAPlaceForItsVertices()
+    {
+        const string Flat = "ply\nformat ascii 1.0\nelement vertex 1\nproperty float x\nproperty float y\nend_header\n1 2\n";
+        Assert.Contains("without an x, a y and a z", Assert.Throws<FormatException>(() => Ply(Flat, import: true)).Message, StringComparison.Ordinal);
+        // One a saved project names reads as it did.
+        Assert.Equal(new Vec3d(1, 2, 0), Ply(Flat).Cloud!.Points[0]);
+        Assert.Equal(new Vec3d(1, 2, 3), Ply(Flat.Replace("y\nend", "y\nproperty float z\nend", StringComparison.Ordinal).Replace("1 2", "1 2 3", StringComparison.Ordinal), import: true).Cloud!.Points[0]);
+    }
+
     private static byte[] Las(int n) =>
         LasTestWriter.Write([.. Enumerable.Range(0, n).Select(i => new Vec3d(512_000 + i, 5_401_000 + i, 100))], null, new Vec3d(0.001, 0.001, 0.001),
             new Vec3d(512_000, 5_401_000, 0));

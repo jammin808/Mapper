@@ -121,8 +121,12 @@ public sealed class MeshDistance
 
     /// <summary>The nearest point of the mesh to <paramref name="p"/>, or — once one is found within <paramref name="enough"/> — that
     /// one (a search for a maximum of minima needs no more: the point cannot raise it).</summary>
-    public (Vec3d Point, double Distance) Closest(Vec3d p, double enough)
+    public (Vec3d Point, double Distance) Closest(Vec3d p, double enough) => Closest(p, enough, out _);
+
+    /// <summary>The same, and what it cost: the nodes of the tree <paramref name="visited"/>.</summary>
+    public (Vec3d Point, double Distance) Closest(Vec3d p, double enough, out int visited)
     {
+        visited = 0;
         var stop = enough > 0 ? enough * enough : 0;
         if (_a.Length == 0)
             return (p, double.PositiveInfinity);
@@ -133,6 +137,7 @@ public sealed class MeshDistance
         stack[top++] = 0;
         while (top > 0)
         {
+            visited++;
             var node = stack[--top];
             if (BoxDistance2(node, p) >= best)
                 continue;
