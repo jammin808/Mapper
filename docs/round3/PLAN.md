@@ -2225,9 +2225,12 @@ what thins a model. So `MeshIO.Ply.cs`, `MeshIO.E57.cs`, `EngineCore.Survey.cs` 
 the owner's yes, which was to the row without them; no other row names them. Nor has the owner been asked about the limits an import is
 held to (`docs/FACADE.md`). Those limits then turned away or misreported ordinary surveys: a column's deviation was said as a bound as
 long as the column, large or cropped E57 stations and models that ask for a texture format were refused, and round parts of more than
-256 sides were not thinned. The mend of that keeps the limits and stays in the same files, with `E57Tests.cs` beside them. No verb reads
-a drawing until the units that bring one land, and `docs/DRAWING.md` comes with them. Not answered: a real drawing with a video screen
-or a projector in it. None was found, so no paper claims one was read.
+256 sides were not thinned. The mend of that keeps the limits and stays in the same files, with `E57Tests.cs` beside them. Its review
+found a station a little over the limit cut to a quarter of its points and its thin parts broken, row and column numbers past what an
+integer holds let through, a model with one endless vertex reported as endlessly far off, and vertices of a few hundred faces still
+walked at each of their edges. Those are mended in the same files, and in `MeshIO.cs` and `E57TestWriter.cs`, which the row names. No
+verb reads a drawing until the units that bring one land, and `docs/DRAWING.md` comes with them. Not answered: a real drawing with a
+video screen or a projector in it. None was found, so no paper claims one was read.
 
 ---
 
