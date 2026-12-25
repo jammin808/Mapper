@@ -52,7 +52,8 @@ The result lands as one edit, so one UNDO takes the whole import back.
   at every face centre of the result, within 10 µm — and the words say when it passes the limit or the budget was not met. A measuring
   given up for its cost says so instead: "deviation not measured to its end: no more than" a figure, which is an upper bound and may be a
   wide one. The survey's `decimationErrorM` is that figure in either case, so its `notes` say which it is. A vertex whose place is not a
-  number, or is endless, is left out with the triangles that use it, and the words count both.
+  number, or is endless, is left out with the triangles that use it, and the words count both. The site is not placed by it, and a model
+  it leaves without a triangle is refused with the count.
 - **Clouds** (LAS, E57, XYZ/PTS/CSV, PLY or OBJ without faces): read in chunks (LAS streams; memory follows the occupied voxels) and
   thinned to one centroid per voxel. The thinned cloud is kept in grid coordinates as a double-precision PLY (`clouds/<sv>.ply`), so it
   stays exact whatever the frame becomes; SITE CHECK uses it when a survey has no mesh.
@@ -60,14 +61,16 @@ The result lands as one edit, so one UNDO takes the whole import back.
   named), the XML is read with no DTD and no resolver, and each scan's compressed vector is decoded with the bit-pack codec (Float
   single and double, ScaledInteger, Integer; cartesian or spherical; invalid states; colour; row and column indices). Each scan is
   moved into the file's frame by its pose. A structured scan is meshed on its own grid, one station at a time; that grid is the window
-  from the lowest to the highest row and column the scan's points name, so a station cropped out of a large scan costs its window; a row
-  or column numbered 4,194,304 or more is refused as damaged. Where the stations together make more triangles than an import takes,
-  counted as they are meshed, without those that would span a jump in depth, the triangles are shared out: a station that needs less
-  than its share keeps all of its own, and each of the others is meshed from as many of its points as come under it. First every second
-  row or every second column is left out, whichever leaves the more triangles, then both, and so on; so posts keep the points across
-  them, and level beams theirs. The words say from one point in how many. The deviation is then from that mesh and says nothing of the
-  points left out: parts a few points wide may be missing from it, or broken. The cloud is still thinned from every point. Images are
-  not read.
+  from the lowest to the highest row and column the scan's points name, so a station cropped out of a large scan costs its window; a grid
+  far larger than the scan's points, or a row or column numbered 2,147,483,647 or more, is refused as damaged. Where the stations together make more
+  triangles than an import takes, counted as they are meshed, without those that would span a jump in depth, the triangles are shared
+  out: a station that needs less than its share keeps all of its own, and each of the others is meshed from fewer of its points, to come
+  under it. Rows and columns are left out as evenly as that allows, but where a less even way keeps at least a hundredth more of what
+  the station's grid meshes, that way is taken: so a station of many posts keeps its columns, one of level beams its rows, and one of
+  few rows both ends of them. The words say from one point in how many. The deviation is then from that mesh and says nothing of the
+  points left out: parts a few points wide may be missing from it, or broken, and a few of them in a large room are too little to decide
+  the way. A station that makes no triangle under its share has no mesh, and the words say so. The cloud is still thinned from every
+  point. Images are not read.
 - **Damaged and hostile files** are held to what they hold: an E57 scan's record count to the bits its section can carry (a scan whose
   fields are all constant carries none), the sections of all its scans together to the file (scans that name the same points are
   refused), its offsets and XML to the file's length, and that XML to 16 MB and 64 elements deep. The points and grid cells of all its

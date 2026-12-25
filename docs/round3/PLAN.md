@@ -2228,7 +2228,9 @@ long as the column, large or cropped E57 stations and models that ask for a text
 256 sides were not thinned. The mend of that keeps the limits and stays in the same files, with `E57Tests.cs` beside them. Its review
 found a station a little over the limit cut to a quarter of its points and its thin parts broken, row and column numbers past what an
 integer holds let through, a model with one endless vertex reported as endlessly far off, and vertices of a few hundred faces still
-walked at each of their edges. Those are mended in the same files, and in `MeshIO.cs` and `E57TestWriter.cs`, which the row names. No
+walked at each of their edges. Those are mended in the same files, and in `MeshIO.cs` and `E57TestWriter.cs`, which the row names. A
+check of that found stations still losing their upright parts, or their whole mesh, to the wrong choice between rows and columns, one
+far vertex moving the site, and long scans numbered along one row refused; those are mended there too. No
 verb reads a drawing until the units that bring one land, and `docs/DRAWING.md` comes with them. Not answered: a real drawing with a
 video screen or a projector in it. None was found, so no paper claims one was read.
 
