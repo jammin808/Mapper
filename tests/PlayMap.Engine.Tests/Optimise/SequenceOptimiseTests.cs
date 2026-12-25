@@ -141,6 +141,58 @@ public sealed class SequenceOptimiseTests
         Assert.Empty(rig.Service.Jobs);
     }
 
+    /// <summary>A job whose pictures cannot even be looked at fails by itself and says why: it keeps no worker, and the jobs behind it are made.
+    /// </summary>
+    [FfmpegFact]
+    public async Task AJobThatCannotBeLookedAtHoldsNoneOfThoseBehindIt()
+    {
+        await using var rig = OptimiseRig.Start(options: OptimiseRig.HeldAtFirstFrame());
+        var (first, lost, last) = await Three(rig);
+        // No path at all, as a show written by hand can hold.
+        await rig.Engine.Lane.RunAsync(() => rig.Engine.Store.Replace(rig.Engine.Store.Project with
+        {
+            Media = rig.Engine.Store.Project.Media.Update(lost.Media, m => m with { Location = "no\0path" }),
+        }, "the test's show"));
+        await rig.Ok($"MEDIA OPTIMISE RESUME {first.Id}");
+        Assert.True((await Ended(rig, last.Id)).State == JobStates.Done, rig.Job(last.Id).Words);
+        Assert.Equal(JobStates.Failed, rig.Job(lost.Id).State);
+        Assert.StartsWith("it could not be started: ", rig.Job(lost.Id).Words, StringComparison.Ordinal);
+        Assert.Contains(rig.Engine.Journal.Recent(50), r => r.Text.StartsWith($"{lost.Id} failed: it could not be started: ", StringComparison.Ordinal));
+        Assert.True(rig.Job(first.Id).State == JobStates.Done, rig.Job(first.Id).Words);
+    }
+
+    [UnlistedFolderFact]
+    public async Task AFolderThatCannotBeListedIsSaidByNameAndHoldsNoneOfThoseBehindIt()
+    {
+        await using var rig = OptimiseRig.Start(options: OptimiseRig.HeldAtFirstFrame());
+        var (first, lost, last) = await Three(rig);
+        const string words = "the folder cannot be read: Access to the path 'lost' is denied.";
+        using (new UnlistedFolder(Path.Combine(rig.Dir.FullName, "lost")))
+        {
+            Assert.Equal("nothing to do: Lost: " + words, await Refused(rig, $"MEDIA OPTIMISE {lost.Media} TO hap"));
+            await rig.Ok($"MEDIA OPTIMISE RESUME {first.Id}");
+            Assert.Equal((JobStates.Failed, words), await Ended(rig, lost.Id) is { } j ? (j.State, j.Words) : default);
+            Assert.True((await Ended(rig, last.Id)).State == JobStates.Done, rig.Job(last.Id).Words);
+        }
+    }
+
+    /// <summary>Three jobs: the first held at its first picture, and two that wait behind it.</summary>
+    private static async Task<(OptimiseJob First, OptimiseJob Lost, OptimiseJob Last)> Three(OptimiseRig rig)
+    {
+        var ids = new List<string>();
+        foreach (var (name, pictures) in new[] { ("First", 3), ("Lost", 4), ("Last", 5) })
+        {
+            ids.Add(await Import(rig, Grey(rig, name.ToLowerInvariant(), pictures), name));
+            await rig.Ok($"MEDIA RATE {ids[^1]} 50");
+        }
+        var (running, _, _) = await Queue(rig, $"MEDIA OPTIMISE {ids[0]}");
+        await rig.Until(() => rig.Job(running).FramesDone >= 1, "the first picture");
+        await rig.PauseRunningAsync(running);
+        var (lost, _, _) = await Queue(rig, $"MEDIA OPTIMISE {ids[1]}");
+        var (last, _, _) = await Queue(rig, $"MEDIA OPTIMISE {ids[2]}");
+        return (rig.Job(running), rig.Job(lost), rig.Job(last));
+    }
+
     /// <summary>Patterns' list stands by the set: its rate comes with the import, and one somebody has said that is another refuses.</summary>
     [FfmpegFact]
     public async Task PatternsListAtAnotherRateRefuses()

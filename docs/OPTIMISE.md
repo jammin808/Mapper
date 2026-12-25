@@ -101,7 +101,8 @@ hap-alpha` makes a smaller file, and HAP Q is the default where it has none.
 **It needs a rate.** Without one it is refused ("Titles has no rate — MEDIA RATE Titles 50 (it plays at 25 until then)"), and so is one
 whose rate is not the one Patterns' list says. The rate is in the file's times and nowhere in its pictures, so it is part of the version's
 key: after another `MEDIA RATE` the version is of the old rate, the pictures play again, and the next `MEDIA OPTIMISE` makes another. A
-rate or a source that changes while a job waits or runs fails that job, and records nothing.
+rate or a source that changes while a job waits or runs fails that job, and records nothing; so does a folder that cannot be listed. The jobs
+behind it go on.
 
 **The same picture at every instant.** Picture *i* stands at time *i* in a time base of the rate's own fraction. At 24000/1001, 25,
 30000/1001, 50, 60000/1001 and 60, with 121 pictures, the version and the pictures were asked at the first and the last nanosecond of every

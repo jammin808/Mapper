@@ -364,7 +364,7 @@ public sealed class OptimiseService : IAsyncDisposable
         {
             probe = OptimiseProbe.Read(path, item);
         }
-        catch (Exception ex) when (ex is PlayMap.Media.Ffmpeg.MediaOpenException or PlayMap.Media.Ffmpeg.FfmpegUnavailableException or IOException)
+        catch (Exception ex) when (ex is PlayMap.Media.Ffmpeg.MediaOpenException or PlayMap.Media.Ffmpeg.FfmpegUnavailableException or IOException or UnauthorizedAccessException)
         {
             return (null, $"{item.Name} could not be read: {ex.Message}");
         }
@@ -422,6 +422,8 @@ public sealed class OptimiseService : IAsyncDisposable
         return new TargetFacts(engine.Services.Settings.NodeId, formats, [], Environment.ProcessorCount);
     }
 
+    /// <summary>Where an item's bytes are on this node; null when they are not. A sequence's folder that is there and cannot be listed is where
+    /// its pictures are: why it cannot is said by whoever looks at them (<see cref="SequenceTranscode.Unlike"/>).</summary>
     private static string? SourcePath(EngineCore engine, MediaItem item)
     {
         if (engine.Services.Media?.PathForHash(item.ContentHash) is { } indexed)
@@ -429,7 +431,7 @@ public sealed class OptimiseService : IAsyncDisposable
         var folder = engine.Services.ProjectFolder ?? (engine.ProjectPath is { } p ? Path.GetDirectoryName(Path.GetFullPath(p)) : null);
         var full = MediaLibrary.ResolvePath(item, folder);
         if (item.Kind == MediaKind.ImageSequence)
-            return ImageSequence.Resolve(full).Count > 0 ? full : null;
+            return ImageSequence.Read(full).None ? null : full;
         return File.Exists(full) ? full : null;
     }
 
@@ -615,22 +617,35 @@ public sealed class OptimiseService : IAsyncDisposable
 
     private void Dispatch(EngineCore engine, OptimiseJob job, WorkerKnobs knobs)
     {
-        var item = engine.Store.Project.FindMedia(job.Media);
-        var recipe = Recipe.Parse(job.Recipe);
-        var source = item is null ? null : SourcePath(engine, item);
-        var moved = item is null || recipe is null ? null : Moved(job, item, recipe, "while it waited");
-        if (moved is null && item?.Versions.FirstOrDefault(v => v.Key == job.Key) is { } have)
+        Recipe? recipe = null;
+        string? source = null;
+        WorkerSequence? sequence = null;
+        string? refuse;
+        try
         {
-            Finish(job.Id, JobStates.Done, $"already has {VersionChoice.Words(have)} ({have.Id})");
-            return;
+            var item = engine.Store.Project.FindMedia(job.Media);
+            recipe = Recipe.Parse(job.Recipe);
+            source = item is null ? null : SourcePath(engine, item);
+            var moved = item is null || recipe is null ? null : Moved(job, item, recipe, "while it waited");
+            if (moved is null && item?.Versions.FirstOrDefault(v => v.Key == job.Key) is { } have)
+            {
+                Finish(job.Id, JobStates.Done, $"already has {VersionChoice.Words(have)} ({have.Id})");
+                return;
+            }
+            sequence = item is { Kind: MediaKind.ImageSequence }
+                ? new WorkerSequence(job.Rate, SequenceRate.Count(item.Info), item.SizeBytes, item.ContentHash) : null;
+            refuse = item is null ? "the item was removed from the project"
+                : recipe is null ? "the job's recipe is not one this node reads"
+                : moved ?? (source is null ? $"{item.Name} is not on this node"
+                : sequence is { } s && SequenceTranscode.Unlike(source, s.Count, s.Bytes) is { Length: > 0 } unlike ? unlike
+                : DiskShort(item, recipe));
         }
-        var sequence = item is { Kind: MediaKind.ImageSequence }
-            ? new WorkerSequence(job.Rate, SequenceRate.Count(item.Info), item.SizeBytes, item.ContentHash) : null;
-        string? refuse = item is null ? "the item was removed from the project"
-            : recipe is null ? "the job's recipe is not one this node reads"
-            : moved ?? (source is null ? $"{item.Name} is not on this node"
-            : sequence is { } s && SequenceTranscode.Unlike(source, s.Count, s.Bytes) is { Length: > 0 } unlike ? unlike
-            : DiskShort(item, recipe));
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // The job is reserved: one left so would hold every job behind it, and one put back would come first again.
+            _log.LogWarning(ex, "The optimise job {Job} could not be looked at.", job.Id);
+            refuse = "it could not be started: " + ex.Message;
+        }
         if (refuse is not null)
         {
             Finish(job.Id, JobStates.Failed, refuse);
