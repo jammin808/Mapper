@@ -6,6 +6,7 @@ using PlayMap.Core.Media;
 using PlayMap.Core.Media.Decode;
 using PlayMap.Core.Media.Hap;
 using PlayMap.Core.Model;
+using PlayMap.Engine.Optimise;
 using PlayMap.Media;
 using PlayMap.Media.Ffmpeg;
 using PlayMap.Media.Hap;
@@ -387,10 +388,18 @@ public sealed class MediaBackend : IMediaBackend, IMediaStore, IAsyncDisposable
     }
 
     /// <summary>What the last check found for this item, or — the first time it is asked, or when the item changed — what
-    /// a look at the disk says now ("checking"), with the full check queued.</summary>
+    /// a look at the disk says now ("checking"), with the full check queued. A sequence whose pictures are not here is ready all the same
+    /// where a version of it plays: its pictures do not travel, and the version's bytes were verified as they landed.</summary>
     public MediaReadiness Readiness(MediaItem item)
     {
         ArgumentNullException.ThrowIfNull(item);
+        var found = Found(item);
+        return !found.Present && SequenceHere.Is(item) && SequenceHere.Played(this, item) is { } v
+            ? new MediaReadiness(true, true, true, false, $"{v.Id} plays: the pictures are not on this node") : found;
+    }
+
+    private MediaReadiness Found(MediaItem item)
+    {
         if (CaptureUri.Claims(item.Location))
             return new MediaReadiness(false, false, false, false, EngineCore.CaptureSourcesNotYetWords);
         if (!item.IsFile)

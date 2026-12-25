@@ -49,12 +49,12 @@ public static class VersionChoice
     }
 
     /// <summary>The item as this node plays it: the picked version's bytes and facts in the item's place (same id, name and
-    /// settings), or the item itself when the source plays.</summary>
+    /// settings), or the item itself when the source plays. A version is a clip whatever it was made from, so it opens as one.</summary>
     public static MediaItem Played(MediaItem item, BlockFormats formats, Func<string, bool> present)
     {
         ArgumentNullException.ThrowIfNull(item);
         var (v, _) = Pick(item, formats, present);
-        return v is null ? item : item with { ContentHash = v.ContentHash, SizeBytes = v.SizeBytes, Info = v.Info, Location = "" };
+        return v is null ? item : item with { Kind = MediaKind.Video, ContentHash = v.ContentHash, SizeBytes = v.SizeBytes, Info = v.Info, Location = "" };
     }
 
     /// <summary>Why this node cannot play a version (its codec's blocks, its file), or null.</summary>

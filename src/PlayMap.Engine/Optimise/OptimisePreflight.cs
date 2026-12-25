@@ -14,9 +14,11 @@ namespace PlayMap.Engine.Optimise;
 /// with the line that makes a version the GPU plays; a show with none is one green row. The clips and their path are the decode
 /// section's (<see cref="Decode.DecodePathCheck.FourKClips"/>, <see cref="Decode.DecodePathCheck.CpuPath"/>): the version this node
 /// plays is not a HAP codec, it is of the 4K class, and its frames come through system memory (a clip the decoder serves zero-copy is
-/// on the GPU already), so the two sections always name the same clips. An image sequence the show plays whose rate nobody has said is
-/// amber in a row of its own (<c>optimise.sequence-rate</c>), with no fix, for only a person knows the number: unless Patterns' list
-/// stands by the pictures and gives it, and then the fix is the whole line.</summary>
+/// on the GPU already), so the two sections always name the same clips. An image sequence of 1080p or more that the show plays from its
+/// pictures is amber in a row of its own (<c>optimise.sequence</c>) when the rules would make a version of it: the fix names no codec, so
+/// that the rules keep its alpha. One whose rate nobody has said is amber in a row of its own (<c>optimise.sequence-rate</c>), with no
+/// fix, for only a person knows the number: unless Patterns' list stands by the pictures and gives it, and then the fix is the whole
+/// line.</summary>
 public sealed class OptimisePreflight : IPreflightCheck
 {
     public string Section => "optimise";
@@ -54,7 +56,30 @@ public sealed class OptimisePreflight : IPreflightCheck
                     ? $"MEDIA RATE {item.Id} <pictures a second> says the rate it was made at"
                     : $"Patterns' list beside its pictures says {beside}"), beside is null ? null : $"MEDIA RATE {item.Id} {beside}"));
         }
+        foreach (var item in project.Media.Where(m => shown.Contains(m.Id) && SequenceHere.Is(m) && !SequenceRate.Missing(m)))
+        {
+            var info = item.Info;
+            if ((long)info.Width * info.Height < OptimisePlanner.LongGopMinPixels || media is null || SequenceHere.Played(media, item) is not null)
+                continue;
+            // A version made for these pictures at this rate is kept beside them: another would be the same, so what plays is said and not asked for.
+            var made = item.Versions.FirstOrDefault(v => VersionChoice.Stale(item, v) is null);
+            if (made is null && !Asked(project.Optimise, item))
+                continue;
+            rows.Add(new PreflightRow("optimise.sequence:" + item.Id, node, Section, item.Name, Light.Amber, "plays from its pictures",
+                string.Create(CultureInfo.InvariantCulture, $"{item.Name} is {SequenceRate.Words(item)}, {info.Width}×{info.Height}: this node decodes a file a picture on the CPU — ")
+                + (made is null ? "a HAP version plays on the GPU" : $"it has {made.Id}, and {VersionChoice.Pick(item, media.Formats, h => media.PathForHash(h) is not null).Why}"),
+                made is null ? $"MEDIA OPTIMISE {item.Id}" : null));
+        }
         return Task.FromResult<IReadOnlyList<PreflightRow>>(rows);
+    }
+
+    /// <summary>Whether <c>MEDIA OPTIMISE</c> would make a version of a sequence by the show's rules, as far as its item tells: an EXR is linear
+    /// light, which the rules keep as it is.</summary>
+    private static bool Asked(OptimiseSettings settings, MediaItem item)
+    {
+        var facts = ProbeFacts.From(item);
+        var plan = OptimisePlanner.Decide(item.Info.VideoCodec == "exr" ? facts with { Transfer = "linear" } : facts, item.Tags, settings, []);
+        return plan is { Recipe: not null, Decision: not Decision.Never };
     }
 }
 

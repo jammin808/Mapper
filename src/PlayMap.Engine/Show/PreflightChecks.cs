@@ -6,6 +6,7 @@ using PlayMap.Core.Model;
 using PlayMap.Core.Preflight;
 using PlayMap.Core.Show;
 using PlayMap.Devices.Model;
+using PlayMap.Engine.Optimise;
 
 namespace PlayMap.Engine.Show;
 
@@ -182,7 +183,10 @@ public sealed class MediaCheck : IPreflightCheck
         {
             ct.ThrowIfCancellationRequested();
             var r = media.Readiness(m);
-            rows.Add(!r.Present ? new PreflightRow("media:" + m.Id, node, Section, m.Name, Light.Red, "missing", $"{m.Name} is not on this machine", $"MEDIA FETCH {m.Id}")
+            // No line copies a sequence's pictures from a peer: only a version of it can come.
+            rows.Add(!r.Present && SequenceHere.Is(m) ? new PreflightRow("media:" + m.Id, node, Section, m.Name, Light.Red, "missing",
+                    $"{m.Name} is an image sequence, and its pictures are not on this machine — {SequenceHere.Ways(media, m)}", SequenceHere.Fix(media, m))
+                : !r.Present ? new PreflightRow("media:" + m.Id, node, Section, m.Name, Light.Red, "missing", $"{m.Name} is not on this machine", $"MEDIA FETCH {m.Id}")
                 : !r.Decodable ? new PreflightRow("media:" + m.Id, node, Section, m.Name, Light.Red, "unreadable", r.Words.Length > 0 ? r.Words : "it does not decode", null)
                 : !r.Verified ? new PreflightRow("media:" + m.Id, node, Section, m.Name, Light.Amber, "unverified", "present but its hash is not checked yet", null)
                 : new PreflightRow("media:" + m.Id, node, Section, m.Name, Light.Green, "ready", "present and readable", null));
