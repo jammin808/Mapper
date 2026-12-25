@@ -35,16 +35,19 @@ public sealed class CalibrationTruthTests(TruthFixture scans, ITestOutputHelper 
     [MemberData(nameof(Right))]
     public void AScanThatCanBeSolvedIsRight(string set, bool intoModel, string room)
     {
-        var verdict = Judge(new TruthCase(set) { IntoModel = intoModel, Room = room == "lit" ? TruthRoom.Lit : TruthRoom.Dark }, out _);
+        var verdict = Judge(new TruthCase(set) { IntoModel = intoModel, Room = room == "lit" ? TruthRoom.Lit : TruthRoom.Dark }, out var scan);
         Assert.True(verdict.Right, verdict.ToString());
+        // A solver that doubts everything is as little use as one that doubts nothing.
+        Assert.Empty(scan.Solution.Projectors[0].Doubt!);
     }
 
     /// <summary>Points off one plane fix the lens shift with the rest, so a shift nobody typed does no harm into a model.</summary>
     [Fact]
     public void AModelFindsALensShiftNobodyTyped()
     {
-        var verdict = Judge(new TruthCase("box") { IntoModel = true, ShiftTold = false }, out _);
+        var verdict = Judge(new TruthCase("box") { IntoModel = true, ShiftTold = false }, out var scan);
         Assert.True(verdict.Right, verdict.ToString());
+        Assert.Empty(scan.Solution.Projectors[0].Doubt!);
     }
 
     private TruthVerdict Judge(TruthCase of, out ScanOutcome scan)

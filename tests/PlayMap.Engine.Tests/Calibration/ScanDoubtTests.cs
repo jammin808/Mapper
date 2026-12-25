@@ -1,0 +1,237 @@
+using System.Globalization;
+using System.Text.Json.Nodes;
+using PlayMap.Core.Calibration;
+using PlayMap.Core.Geometry;
+using PlayMap.Core.Model;
+using PlayMap.Core.Numerics;
+using PlayMap.Engine.Scanning;
+using Xunit.Abstractions;
+
+namespace PlayMap.Engine.Tests.Calibration;
+
+/// <summary>A scan says what it cannot know, and why. The tests hold the doubt and never that the picture is wrong: a flat wall's answer
+/// is a draw of the noise, and some draws are right on the wall by luck. Only what no scan can see is held to be wrong, on one draw.</summary>
+public sealed class ScanDoubtTests(TruthFixture scans, ITestOutputHelper output) : IClassFixture<TruthFixture>
+{
+    private string[] DoubtOf(TruthCase of)
+    {
+        var scan = scans.Scan(of);
+        var solved = scan.Solution.Projectors[0];
+        var j = solved.Judgement!;
+        output.WriteLine(string.Create(CultureInfo.InvariantCulture,
+            $"{of.Set}{(of.IntoModel ? " into the model" : "")}: shared {j.SharedPx:0.000} px over {j.Tiles} tiles; on the wall {j.WallPx:0.00}, nearer {j.NearerPx:0.00}, by the zoom {j.ZoomPx:0.00} px; fit {solved.RmsPx:0.000}"));
+        output.WriteLine($"  {new TruthJudge(of.Set).Judge(scan.Solution, of.IntoModel)}");
+        output.WriteLine($"  {solved.Words}");
+        Assert.NotNull(solved.Doubt);
+        // What the doubt says is in the words everybody reads.
+        foreach (var d in solved.Doubt)
+        {
+            Assert.Contains(d.Words, solved.Words, StringComparison.Ordinal);
+            Assert.Contains(d.Words, scan.Solution.Words, StringComparison.Ordinal);
+        }
+        if (solved.Doubt.Count == 0)
+            Assert.DoesNotContain("in doubt", scan.Solution.Words, StringComparison.Ordinal);
+        return [.. solved.Doubt.Select(d => d.Reason)];
+    }
+
+    /// <summary>The room nearly as bright as the projector and more noise than a small sensor's: still no doubt, for there is none due.</summary>
+    [Theory]
+    [InlineData("box", false)]
+    [InlineData("box", true)]
+    [InlineData("curve", false)]
+    [InlineData("curve", true)]
+    [InlineData("box-lens", false)]
+    [InlineData("box-lens", true)]
+    public void ABrightRoomAloneIsNoDoubt(string set, bool intoModel) =>
+        Assert.Empty(DoubtOf(new TruthCase(set) { IntoModel = intoModel, Room = TruthRoom.Harsh }));
+
+    /// <summary>Three draws of the noise. Through a camera nobody calibrated the third does not solve at all, so two are asked.</summary>
+    [Theory]
+    [InlineData(1UL, true)]
+    [InlineData(2UL, true)]
+    [InlineData(3UL, true)]
+    [InlineData(1UL, false)]
+    [InlineData(2UL, false)]
+    public void AFlatWallAloneTellsNoZoom(ulong draw, bool calibrated) =>
+        Assert.Equal(calibrated ? [ScanDoubt.Zoom] : [ScanDoubt.Camera, ScanDoubt.Zoom],
+            DoubtOf(new TruthCase("flat") { Room = TruthRoom.Lit, Seed = draw, Calibrated = calibrated }));
+
+    [Fact]
+    public void AWallMetSquarelyTellsNoZoomEvenIntoTheModel()
+    {
+        var scan = new TruthCase("square") { IntoModel = true };
+        Assert.Equal([ScanDoubt.Zoom], DoubtOf(scan));
+        Assert.EndsWith("The projector meets the wall too squarely: measure its distance or its zoom",
+            scans.Scan(scan).Solution.Projectors[0].Doubt![0].Words, StringComparison.Ordinal);
+    }
+
+    /// <summary>Its zoom is as loose as a flat wall's, and neither is called a flat wall.</summary>
+    [Theory]
+    [InlineData("box")]
+    [InlineData("curve")]
+    public void ACameraNobodyMeasuredIsAlwaysADoubt(string set) =>
+        Assert.Equal([ScanDoubt.Camera], DoubtOf(new TruthCase(set) { Calibrated = false }));
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ACameraKnockedHalfWayIsADoubt(bool intoModel) =>
+        Assert.Equal([ScanDoubt.Disagrees], DoubtOf(new TruthCase("box") { RowsOf = "box-moved", IntoModel = intoModel }));
+
+    [Theory]
+    [InlineData("box")]
+    [InlineData("curve")]
+    public void ALensShiftNobodyTypedIsADoubtWithoutAModel(string set) =>
+        Assert.Equal([ScanDoubt.Disagrees], DoubtOf(new TruthCase(set) { ShiftTold = false }));
+
+    /// <summary>One plane cannot tell the shift, so a solve into the model holds the one it was given, wrong as it is.</summary>
+    [Fact]
+    public void AFlatWallsLensShiftNobodyTypedIsADoubtEvenIntoTheModel() =>
+        Assert.Equal([ScanDoubt.Disagrees], DoubtOf(new TruthCase("flat") { IntoModel = true, ShiftTold = false }));
+
+    /// <summary>The photographed box through its bent lens, with the lens typed wrong: all of it left out is seen, and part of it is not.</summary>
+    [Theory]
+    [InlineData("straight", ScanDoubt.Disagrees)]
+    [InlineData("p2 left out", "")]
+    [InlineData("p2 turned", "")]
+    public void OnlyABadlyWrongLensIsADoubt(string typed, string doubt) =>
+        Assert.Equal(doubt.Length > 0 ? [doubt] : [], DoubtOf(new TruthCase("box-lens")
+        {
+            LensTyped = typed switch
+            {
+                "straight" => LensDistortion.None,
+                "p2 turned" => new LensDistortion(-0.12, 0.02, 0.005, 0.004, 0),
+                _ => new LensDistortion(-0.12, 0.02, 0.005, 0, 0),
+            },
+        }));
+
+    // ---- worked out and not photographed ----
+
+    private static readonly DeviceView Above = Camera(0.3, 1.9, 4.4), Beside = Camera(-1.4, 1.1, 4.4), Lens = Projector(0.3, 1.1, 4.4);
+
+    private static DeviceView Camera(double x, double y, double z, double fov = 50) =>
+        new(Intrinsics.FromFieldOfView(320, 240, fov), LensDistortion.None, Pose.LookAt(new Vec3d(x, y, z), new Vec3d(0, 1.4, 0), Vec3d.UnitY));
+
+    private static DeviceView Projector(double x, double y, double z, double shiftX = 0, double shiftY = 0, double aimX = 0) =>
+        new(Intrinsics.FromThrowRatio(256, 160, 1.374, shiftX, shiftY), LensDistortion.None, Pose.LookAt(new Vec3d(x, y, z), new Vec3d(aimX, 1.4, 0), Vec3d.UnitY));
+
+    /// <summary>The projector as the project has it: no lens shift, and a zoom 7 % from its own.</summary>
+    private static ComputedDevice Typed(DeviceView projector) => new(projector, projector with { Intrinsics = Intrinsics.FromThrowRatio(256, 160, 1.278) });
+
+    private static DeviceView Moved(DeviceView device, double x, double y) => device with { Pose = device.Pose with { Position = device.Pose.Position + new Vec3d(x, y, 0) } };
+
+    private string[] DoubtOf(ComputedScan of, out TruthVerdict verdict)
+    {
+        var scan = of.Solve();
+        verdict = of.Judge().Judge(scan, of.Model is not null);
+        var p = scan.Projectors[0];
+        output.WriteLine(string.Create(CultureInfo.InvariantCulture, $"{verdict}; {p.Judgement}"));
+        output.WriteLine($"  {scan.Words}");
+        Assert.NotEmpty(ScanDoubt.GivenIn(scan.Words));
+        return [.. p.Doubt!.Select(d => d.Reason)];
+    }
+
+    public static TheoryData<string> Unseen => ["shift up, camera above", "shift sideways, camera beside", "projector knocked, camera beside", "projector knocked, camera above, into the model",
+        "camera above lifted, into the model", "camera beside lifted", "camera not where the stage has it", "camera's zoom 2 % off"];
+
+    /// <summary>What a scan from one place cannot see, each on the photographed box and each past the half pixel: the answer is wrong, the
+    /// fit is as good as a right one's and there is no doubt. docs/MAPPING.md names every one of them; one that starts to be seen moves
+    /// there. What a person can check, the scan says it took as given.</summary>
+    [Theory]
+    [MemberData(nameof(Unseen))]
+    public void WhatNoScanCanSeeIsNamedInThePapersAndNotInTheDoubt(string what)
+    {
+        var box = ComputedScan.Photographed("box");
+        ComputedDevice above = new(Above, Above), beside = new(Beside, Beside), projector = Typed(Lens);
+        var scan = what switch
+        {
+            "shift up, camera above" => new ComputedScan(box, above, Typed(Projector(0.3, 1.1, 4.4, shiftY: 0.05))),
+            "shift sideways, camera beside" => new ComputedScan(box, beside, Typed(Projector(0.3, 1.1, 4.4, shiftX: 0.1))),
+            "projector knocked, camera beside" => new ComputedScan(box, beside, projector with { ForRows = Moved(Lens, 0.04, 0) }),
+            "projector knocked, camera above, into the model" => new ComputedScan(box, above, projector with { ForRows = Moved(Lens, 0.04, 0) }) { Model = box },
+            "camera above lifted, into the model" => new ComputedScan(box, above with { ForRows = Moved(Above, 0, 0.04) }, projector) { Model = box },
+            "camera beside lifted" => new ComputedScan(box, beside with { ForRows = Moved(Beside, 0, 0.04) }, projector),
+            "camera not where the stage has it" => new ComputedScan(box, new(Beside, Moved(Beside, 0, 0.04)), projector) { Model = box },
+            _ => new ComputedScan(box, new(Beside, Beside with { Intrinsics = Beside.Intrinsics with { Fx = Beside.Intrinsics.Fx * 1.02, Fy = Beside.Intrinsics.Fy * 1.02 } }), projector),
+        };
+        Assert.Empty(DoubtOf(scan, out var verdict));
+        Assert.False(verdict.Right, verdict.ToString());
+    }
+
+    /// <summary>A flat wall a wide camera sees small tells its zoom no better than one that fills the picture.</summary>
+    [Theory]
+    [InlineData(60)]
+    [InlineData(100)]
+    [InlineData(120)]
+    public void AFlatWallSeenSmallTellsNoZoomEither(double fov)
+    {
+        var camera = Camera(-1.5, 1.75, 4.8, fov);
+        Assert.Equal([ScanDoubt.Zoom], DoubtOf(new ComputedScan(ComputedScan.Photographed("flat"), new(camera, camera), Typed(Projector(0.7, 1.1, 4.2))), out _));
+    }
+
+    /// <summary>Pictures that share too little of what the camera sees share no measure of how far away they are, so where the third and
+    /// the fourth of a row stand beside the first two is the solve's own guess, however well each fits. The stage's model gives it.</summary>
+    [Fact]
+    public void AProjectorNotTiedToTheFirstHasNoDistance()
+    {
+        var wall = ComputedScan.Curved(8, 6);
+        var camera = Camera(0, 1.6, 9, 60);
+        var row = new ComputedScan(wall, new(camera, camera), [.. new[] { -3.0, -1, 1, 3 }.Select(x => Typed(Projector(x, 1, 4.5, aimX: x)))]);
+        static string Reasons(ScanSolution scan) => string.Join('|', scan.Projectors.Select(p => string.Join(',', p.Doubt!.Select(d => d.Reason))));
+
+        var alone = row.Solve();
+        output.WriteLine(alone.Words);
+        Assert.Equal("||distance|distance", Reasons(alone));
+        // The camera and the first projector stand where they are typed, so the scan's frame is the stage's and the third's place can be asked.
+        var third = row.Judge(2).Judge(alone, true, 2);
+        output.WriteLine(third.ToString());
+        Assert.False(third.Right, third.ToString());
+
+        var into = (row with { Model = wall }).Solve();
+        Assert.Equal("|||", Reasons(into));
+        for (var j = 0; j < 4; j++)
+        {
+            var placed = row.Judge(j).Judge(into, true, j);
+            Assert.True(placed.PictureWorst <= TruthVerdict.WorstMark && placed.PictureP95 <= TruthVerdict.PictureMark && placed.NearerP95 <= TruthVerdict.NearerMark, placed.ToString());
+        }
+    }
+
+    // ---- what a scan's folder keeps ----
+
+    [Fact]
+    public void AScansFolderKeepsTheDoubtAndAnyOtherReasonAndAnOldScanWasNotJudged()
+    {
+        var folder = Directory.CreateTempSubdirectory("playmap-doubt-").FullName;
+        try
+        {
+            var scan = scans.Scan(new TruthCase("flat"));
+            var path = ScanArchive.Save(folder, scan);
+            Assert.Equal(scan.Solution.Projectors[0].Doubt, ScanArchive.Load(folder, path)!.Solution.Projectors[0].Doubt);
+
+            var json = Path.Combine(folder, path, "scan.json");
+            void Write(Action<JsonObject> change)
+            {
+                var file = JsonNode.Parse(File.ReadAllText(json))!;
+                change(file["projectors"]![0]!.AsObject());
+                File.WriteAllText(json, file.ToJsonString());
+            }
+            IReadOnlyList<ScanDoubtReason>? Read() => ScanArchive.Load(folder, path)!.Solution.Projectors[0].Doubt;
+
+            // A file from a build that knows more reasons, or from nobody known: the scan is never lost over a remark, nor swamped by one.
+            var many = new JsonArray([.. Enumerable.Range(0, 40).Select(i => (JsonNode)new JsonObject { ["reason"] = "dust-on-the-lens", ["words"] = new string('x', 5000) })]);
+            many.Insert(0, null);
+            many.Insert(1, new JsonObject { ["words"] = "a remark with no reason" });
+            Write(p => p["doubt"] = many);
+            var read = Read()!;
+            Assert.Equal(ScanDoubt.MostReasons, read.Count);
+            Assert.All(read, d => Assert.Equal(("dust-on-the-lens", ScanDoubt.MostWords), (d.Reason, d.Words.Length)));
+
+            Write(p => Assert.True(p.Remove("doubt")));
+            Assert.Null(Read());
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+}

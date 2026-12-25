@@ -33,6 +33,9 @@ public static class CorrespondenceAdapter
 /// Its pose anchors the scan in the world: the camera's frame is where self-calibration puts everything.</summary>
 public sealed record ScanCameraView(string Id, string Name, Intrinsics Intrinsics, LensDistortion Lens, Pose Pose, bool Calibrated)
 {
+    /// <summary>The camera counts as calibrated because a scan placed it, and that scan had only a guess of its optics.</summary>
+    public bool OpticsGuessed { get; init; }
+
     [System.Text.Json.Serialization.JsonIgnore]
     public DeviceView View => new(Intrinsics, Lens, Pose);
 }
@@ -60,7 +63,15 @@ public sealed record ScannedProjector(
     int Pairs,
     int Inliers,
     int Quality,
-    string Words);
+    string Words)
+{
+    /// <summary>Why the answer is in doubt; empty when the scan was judged and there is no doubt it can see; null when nothing judged it
+    /// (a scan of many views, one kept before scans were judged).</summary>
+    public IReadOnlyList<ScanDoubtReason>? Doubt { get; init; }
+
+    /// <summary>The figures the doubt rests on, kept with the solve and in no file.</summary>
+    internal ScanJudgement? Judgement { get; init; }
+}
 
 /// <summary>A plane the scan found, offered as a surface: what it looks like (floor, wall, top, ceiling, slope),
 /// where it is, and the scan mesh's triangles that lie on it.</summary>
@@ -151,12 +162,22 @@ public static class ScanSolver
             var d = devices[j];
             var model = c.Projector.Intrinsics;
             var intrinsics = d.Intrinsics.Width == model.Width && d.Intrinsics.Height == model.Height ? d.Intrinsics : d.Intrinsics.Scaled(model.Width, model.Height);
+            var doubt = d.Judgement?.Doubt;
+            var said = ScanDoubt.Words(doubt);
             projectors.Add(new ScannedProjector(c.Projector.Id, c.Projector.Name, d.Solved, intrinsics, d.Lens, d.Pose, d.RmsPx, pairs[j].Camera.Count, d.Inliers,
-                c.Quality.Score, d.Words));
+                c.Quality.Score, said.Length > 0 ? d.Words + "; " + said : d.Words)
+            {
+                Doubt = doubt,
+                Judgement = d.Judgement,
+            });
         }
         var solvedCount = projectors.Count(p => p.Solved);
+        string[] noShift = [.. captures.Where((c, j) => projectors[j].Solved && c.Prior.Cx == c.Prior.Width / 2.0 && c.Prior.Cy == c.Prior.Height / 2.0).Select(c => c.Projector.Name)];
+        if (solvedCount > 0)
+            words += "; " + ScanDoubt.Given(bridged, Guessed(camera), noShift);
         var summary = string.Create(CultureInfo.InvariantCulture,
-            $"{solvedCount} of {projectors.Count} projector{(projectors.Count == 1 ? "" : "s")} solved ({(bridged ? "bridged into the stage's model" : "self-calibrated")}); {valid:N0} points, {mesh?.TriangleCount ?? 0:N0} triangles, {planes.Count} plane{(planes.Count == 1 ? "" : "s")}; {words}");
+            $"{solvedCount} of {projectors.Count} projector{(projectors.Count == 1 ? "" : "s")} solved ({(bridged ? "bridged into the stage's model" : "self-calibrated")}); {valid:N0} points, {mesh?.TriangleCount ?? 0:N0} triangles, {planes.Count} plane{(planes.Count == 1 ? "" : "s")}; {words}")
+            + (ScanDoubt.WordsOfEach(projectors.Select(p => (p.Name, p.Doubt))) is { Length: > 0 } inDoubt ? "; " + inDoubt : "");
         return new ScanSolution(solvedCamera, projectors, withNormals ?? cloud, mesh, valid, planes, scale, metric || bridged,
             bridged ? "bridged" : "self-calibration", summary) { VertexCells = cells };
     }
@@ -165,7 +186,13 @@ public static class ScanSolver
     private sealed record SolvedDevice(bool Solved, Intrinsics Intrinsics, LensDistortion Lens, Pose Pose, double RmsPx, int Inliers, string Words)
     {
         public DeviceView View => new(Intrinsics, Lens, Pose);
+
+        /// <summary>What the solve was judged to be worth; null when it did not solve.</summary>
+        public ScanJudgement? Judgement { get; init; }
     }
+
+    /// <summary>Nobody measured the camera's optics: they were typed as a guess, or a scan that had only a guess put them there.</summary>
+    private static bool Guessed(ScanCameraView camera) => !camera.Calibrated || camera.OpticsGuessed;
 
     private sealed record PairSet(List<Vec2d> Camera, List<Vec2d> Projector);
 
@@ -194,7 +221,14 @@ public static class ScanSolver
         var (scaled, scaleWords) = Scale(result, camera, captures, options);
         // The camera's frame carried into the world by the camera's pose (its prior: the scan does not move it).
         var world = new Similarity3(camera.Pose.CameraToWorld, camera.Pose.Position, 1);
-        var devices = scaled.Projectors.Select(p => new SolvedDevice(p.Solved && p.InlierCount >= 8, p.Intrinsics, p.Lens, world.Apply(p.Pose), p.RmsPx, p.InlierCount, p.Words)).ToArray();
+        // A scale nothing gave leaves the result as it was solved.
+        var metres = scaled.Metric || !ReferenceEquals(scaled, result);
+        var devices = scaled.Projectors.Select(p => new SolvedDevice(p.Solved && p.InlierCount >= 8, p.Intrinsics, p.Lens, world.Apply(p.Pose), p.RmsPx, p.InlierCount, p.Words)
+        {
+            Judgement = p.Solved && p.InlierCount >= 8
+                ? ScanDoubt.Alone(Guessed(camera), p, Math.Min(p.InlierCount, SelfCalibrationOptions.Default.MaxPairsPerProjector), metres)
+                : null,
+        }).ToArray();
         var solvedCamera = camera with { Intrinsics = scaled.Camera, Lens = scaled.CameraLens };
         return (solvedCamera, devices, scaled.Scale, scaled.Metric, scaleWords);
     }
@@ -268,7 +302,14 @@ public static class ScanSolver
             var r = BridgedRegistration.SolveProjector(model, camera.View, pairs[j].Camera, pairs[j].Projector, c.Prior, c.Projector.Lens);
             var s = r.Projector;
             var inliers = s.Inliers.Count(x => x);
-            devices[j] = new SolvedDevice(inliers >= 8 && double.IsFinite(s.RmsPx), s.Intrinsics, s.Lens, s.Pose, s.RmsPx, inliers, r.Words);
+            var solved = inliers >= 8 && double.IsFinite(s.RmsPx);
+            // A lens shift the solve held comes back exactly as it was given. The zoom it always looks for: one that comes back as it was
+            // given is one nothing in the pairs moved, and that is a doubt and not a lock.
+            var held = s.Intrinsics.Cx == c.Prior.Cx && s.Intrinsics.Cy == c.Prior.Cy ? SolveLocks.Shift : SolveLocks.None;
+            devices[j] = new SolvedDevice(solved, s.Intrinsics, s.Lens, s.Pose, s.RmsPx, inliers, r.Words)
+            {
+                Judgement = solved ? ScanDoubt.IntoModel(Guessed(camera), camera.View, new DeviceView(s.Intrinsics, s.Lens, s.Pose), held, r.Pairs) : null,
+            };
         }
         return (camera, devices, 1, true, "in the stage model's frame and scale");
     }

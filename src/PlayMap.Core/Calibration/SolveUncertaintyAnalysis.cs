@@ -34,14 +34,7 @@ public static class SolveUncertaintyAnalysis
         ArgumentNullException.ThrowIfNull(lens);
         ArgumentNullException.ThrowIfNull(pose);
         ArgumentNullException.ThrowIfNull(inliers);
-        var free = new List<int> { 0, 1, 2, 3, 4, 5 };
-        if ((locks & SolveLocks.Focal) == 0)
-            free.Add(F);
-        if ((locks & SolveLocks.Shift) == 0)
-        {
-            free.Add(Cx);
-            free.Add(Cy);
-        }
+        var free = Free(locks);
         var n = inliers.Count;
         var m = free.Count;
         if (2 * n <= m)
@@ -63,29 +56,10 @@ public static class SolveUncertaintyAnalysis
             }
         }
         var sigma2 = ssr / (2 * n - m);
-        // Columns scaled to unit norm, so the condition and the weakest direction do not depend on the parameters' units.
         var info = j.NormalMatrix();
         AddPriors(info, free, priors);
-        var scale = new double[m];
-        for (var c = 0; c < m; c++)
-            scale[c] = info[c, c] > 0 ? 1 / Math.Sqrt(info[c, c]) : 0;
-        var normed = new DenseMatrix(m, m);
-        for (var r = 0; r < m; r++)
-            for (var c = 0; c < m; c++)
-                normed[r, c] = info[r, c] * scale[r] * scale[c];
-        var (values, vectors) = SymmetricEigen.Decompose(normed);
-        var lo = Math.Max(values[0], 1e-15);
-        var condition = values[^1] / lo;
-        // Σ = σ̂² · S · N⁻¹ · S, with N⁻¹ from the eigen-decomposition.
-        var cov = new double[9, 9];
-        for (var r = 0; r < m; r++)
-            for (var c = 0; c < m; c++)
-            {
-                var s = 0.0;
-                for (var e = 0; e < m; e++)
-                    s += vectors[r, e] * vectors[c, e] / Math.Max(values[e], 1e-15);
-                cov[free[r], free[c]] = sigma2 * s * scale[r] * scale[c];
-            }
+        var (cov, values, vectors) = Covariance(info, free, sigma2);
+        var condition = values[^1] / Math.Max(values[0], 1e-15);
 
         // The raster at the pins' median depth: where the picture lands if the stage were there.
         var depths = new double[n];
@@ -104,21 +78,7 @@ public static class SolveUncertaintyAnalysis
                 var world = pose.CameraToWorldPoint(dir * (depth / dir.Z));
                 if (!model.Derivatives(world, jx, out _))
                     continue;
-                // The 2 × 2 covariance J Σ Jᵀ and its larger eigenvalue.
-                double a = 0, b = 0, d = 0;
-                for (var p = 0; p < 9; p++)
-                    for (var q = 0; q < 9; q++)
-                    {
-                        var s = cov[p, q];
-                        if (s == 0)
-                            continue;
-                        a += jx[p] * s * jx[q];
-                        b += jx[p] * s * jx[9 + q];
-                        d += jx[9 + p] * s * jx[9 + q];
-                    }
-                var half = (a + d) / 2;
-                var disc = Math.Sqrt(Math.Max(0, (a - d) * (a - d) / 4 + b * b));
-                samples[count++] = Math.Sqrt(Math.Max(0, half + disc));
+                samples[count++] = Farthest(cov, jx);
             }
         if (count == 0)
             return null;
@@ -132,6 +92,99 @@ public static class SolveUncertaintyAnalysis
         var u = new SolveUncertainty(wall, worst, focalPct, Math.Sqrt(cov[Tz, Tz]), Math.Sqrt(cov[3, 3] + cov[4, 4]), condition,
             Weak(free, weakest, condition));
         return (u, used);
+    }
+
+    /// <summary>How far one pixel of an error the pairs share can carry the picture: over every way such an error can lie across the
+    /// pairs, the farthest the light moves at each of <paramref name="places"/>, 95 % of them. More pairs do not make it smaller, as they
+    /// do the uncertainty of an error each pair has of its own. Null when too few points can be seen, or none of the places.</summary>
+    public static double? Reach(DeviceView solved, SolveLocks locks, IReadOnlyList<Vec3d> points, IReadOnlyList<Vec3d> places)
+    {
+        ArgumentNullException.ThrowIfNull(solved);
+        ArgumentNullException.ThrowIfNull(points);
+        ArgumentNullException.ThrowIfNull(places);
+        var free = Free(locks);
+        var model = new Model(solved.Intrinsics, solved.Lens, solved.Pose);
+        var info = new DenseMatrix(free.Count, free.Count);
+        Span<double> row = stackalloc double[2 * 9];
+        var seen = 0;
+        foreach (var point in points)
+        {
+            if (!model.Derivatives(point, row, out _))
+                continue;
+            seen++;
+            for (var r = 0; r < free.Count; r++)
+                for (var c = 0; c < free.Count; c++)
+                    info[r, c] += row[free[r]] * row[free[c]] + row[9 + free[r]] * row[9 + free[c]];
+        }
+        if (2 * seen <= free.Count)
+            return null;
+        var (cov, _, _) = Covariance(info, free, seen);
+        var moved = new List<double>(places.Count);
+        foreach (var place in places)
+        {
+            if (model.Derivatives(place, row, out _))
+                moved.Add(Farthest(cov, row));
+        }
+        return moved.Count == 0 ? null : SolverMath.Quantile([.. moved], 0.95);
+    }
+
+    /// <summary>The parameters a solve was free to move.</summary>
+    private static List<int> Free(SolveLocks locks)
+    {
+        var free = new List<int> { 0, 1, 2, 3, 4, 5 };
+        if ((locks & SolveLocks.Focal) == 0)
+            free.Add(F);
+        if ((locks & SolveLocks.Shift) == 0)
+        {
+            free.Add(Cx);
+            free.Add(Cy);
+        }
+        return free;
+    }
+
+    /// <summary>Σ = σ² · (the information)⁻¹ over all nine parameters, a held one's rows zero, with the eigenvalues and vectors of the
+    /// information once its columns are scaled to unit norm, so neither depends on the parameters' units.</summary>
+    private static (double[,] Cov, double[] Values, DenseMatrix Vectors) Covariance(DenseMatrix info, List<int> free, double sigma2)
+    {
+        var m = free.Count;
+        var scale = new double[m];
+        for (var c = 0; c < m; c++)
+            scale[c] = info[c, c] > 0 ? 1 / Math.Sqrt(info[c, c]) : 0;
+        var normed = new DenseMatrix(m, m);
+        for (var r = 0; r < m; r++)
+            for (var c = 0; c < m; c++)
+                normed[r, c] = info[r, c] * scale[r] * scale[c];
+        var (values, vectors) = SymmetricEigen.Decompose(normed);
+        // Σ = σ² · S · N⁻¹ · S, with N⁻¹ from the eigen-decomposition.
+        var cov = new double[9, 9];
+        for (var r = 0; r < m; r++)
+            for (var c = 0; c < m; c++)
+            {
+                var s = 0.0;
+                for (var e = 0; e < m; e++)
+                    s += vectors[r, e] * vectors[c, e] / Math.Max(values[e], 1e-15);
+                cov[free[r], free[c]] = sigma2 * s * scale[r] * scale[c];
+            }
+        return (cov, values, vectors);
+    }
+
+    /// <summary>The larger axis of the 2 × 2 covariance J Σ Jᵀ of a place's pixel (px).</summary>
+    private static double Farthest(double[,] cov, ReadOnlySpan<double> jx)
+    {
+        double a = 0, b = 0, d = 0;
+        for (var p = 0; p < 9; p++)
+            for (var q = 0; q < 9; q++)
+            {
+                var s = cov[p, q];
+                if (s == 0)
+                    continue;
+                a += jx[p] * s * jx[q];
+                b += jx[p] * s * jx[9 + q];
+                d += jx[9 + p] * s * jx[9 + q];
+            }
+        var half = (a + d) / 2;
+        var disc = Math.Sqrt(Math.Max(0, (a - d) * (a - d) / 4 + b * b));
+        return Math.Sqrt(Math.Max(0, half + disc));
     }
 
     /// <summary>The priors' information beside the pins' (wp2-facade): a focal prior adds (σ_px/σ_f)² on the focal, a position prior

@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using System.Text;
 using System.Text.Json;
+using PlayMap.Core.Calibration;
 using PlayMap.Core.Geometry;
 using PlayMap.Core.Model;
 using PlayMap.Core.Scan;
@@ -192,7 +193,7 @@ public static class ScanArchive
             var cloud = ReadGrid(Path.Combine(folder, "grid.bin"));
             var cells = ReadInts(Path.Combine(folder, "cells.bin"));
             var image = ReadPpm(Path.Combine(folder, "camera.ppm"));
-            var solution = new ScanSolution(file.Camera, file.Projectors ?? [], cloud, mesh, file.Points, file.Planes ?? [], file.Scale, file.Metric, file.Method, file.Words)
+            var solution = new ScanSolution(file.Camera, [.. (file.Projectors ?? []).Select(p => p with { Doubt = ScanDoubt.Read(p.Doubt) })], cloud, mesh, file.Points, file.Planes ?? [], file.Scale, file.Metric, file.Method, file.Words)
             {
                 VertexCells = cells,
             };
