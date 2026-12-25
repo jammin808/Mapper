@@ -5,16 +5,27 @@ using System.Text;
 using System.Xml;
 using System.Xml.Linq;
 using PlayMap.Core.Numerics;
+using PlayMap.Core.Scan;
 
 namespace PlayMap.Core.Geometry;
 
 /// <summary>One scan (station) of an E57 file: its points in the file's frame (its pose applied, in double), whether it is a
-/// structured scan (row and column indices: <see cref="Points"/> is then organised on that grid, invalid cells NaN), and its pose.</summary>
+/// structured scan (row and column indices: <see cref="Points"/> is then organised on the part of that grid its points use, invalid
+/// cells NaN), and its pose.</summary>
 public sealed record E57Scan(string Name, string Guid, PointCloud Points, bool Structured, long Records, Vec3d Translation,
-    (double W, double X, double Y, double Z) Rotation);
+    (double W, double X, double Y, double Z) Rotation)
+{
+    /// <summary>The row and column of the scanner's grid that a structured scan's first row and column are: a station cropped to a wall
+    /// keeps its scanner's indices, and its points are organised from the lowest it uses.</summary>
+    public (int Row, int Column) Origin { get; init; }
+}
 
 /// <summary>What an E57 file holds: its version, the coordinate system words it carries, and its scans.</summary>
 public sealed record E57File(int Major, int Minor, string CoordinateMetadata, IReadOnlyList<E57Scan> Scans);
+
+/// <summary>The meshes of an E57's structured stations, each on its own grid, and the words when some of them take not every row and
+/// column ("" when all do).</summary>
+public sealed record E57Meshes(IReadOnlyList<MeshData> Stations, string Words);
 
 public static partial class MeshIO
 {
@@ -80,6 +91,108 @@ public static partial class MeshIO
             }
         }
         return new E57File(major, minor, crs, scans);
+    }
+
+    /// <summary>Meshes each structured station on its own grid (<see cref="GridMesher"/>), its points placed by <paramref name="place"/>.
+    /// Under <paramref name="rules"/> the meshes hold no more triangles together than an import takes: where every row and column would
+    /// make more, the triangles are shared out, a station that needs less than its share keeps all of its own, and each of the others
+    /// takes one row and column in as many as bring it under. UVs are the scanner's grid over the whole of what it names, whatever
+    /// is taken of it.</summary>
+    public static E57Meshes MeshE57(E57File file, Func<Vec3d, Vec3d> place, ModelImportRules? rules = null, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(file);
+        ArgumentNullException.ThrowIfNull(place);
+        var stations = file.Scans.Where(s => s.Structured && s.Points.IsOrganised).ToList();
+        var most = rules?.MaxTriangles ?? long.MaxValue;
+        var whole = rules is null ? [] : stations.Select(s => GridTriangles(s.Points, 1, ct)).ToArray();
+        var all = whole.Sum();
+        var steps = Enumerable.Repeat(1, stations.Count).ToArray();
+        // The count is of the grids' cells; a mesh leaves out the triangles that span a depth, so a count a little over may still fit.
+        if ((all <= most || all <= most + most / 10) && Build() is { } every)
+            return new E57Meshes(every, "");
+        var left = most;
+        var rest = stations.Count;
+        foreach (var i in Enumerable.Range(0, stations.Count).OrderBy(i => whole[i]))
+        {
+            var share = left / rest;
+            if (whole[i] <= share)
+            {
+                left -= whole[i];
+                rest--;
+                continue;
+            }
+            // The stations are in the order of what they hold, so each from here on takes the same share.
+            while (GridTriangles(stations[i].Points, steps[i], ct) > share)
+                steps[i]++;
+        }
+        var thinned = steps.Where(s => s > 1).ToList();
+        var inv = CultureInfo.InvariantCulture;
+        var words = string.Create(inv, $"the stations' grids make up to {all:N0} triangles, more than the {most:N0} an import takes, so ")
+            + (stations.Count == 1 ? "the station is" : string.Create(inv, $"{thinned.Count:N0} of the {stations.Count:N0} stations are"))
+            + string.Create(inv, $" meshed at one row and column in {thinned.Min()}")
+            + (thinned.Max() > thinned.Min() ? string.Create(inv, $" to {thinned.Max()}") : "")
+            + ", and the deviation is from that mesh; the cloud is thinned from every point";
+        return new E57Meshes(Build()!, words);
+
+        List<MeshData>? Build()
+        {
+            var meshes = new List<MeshData>();
+            long triangles = 0;
+            for (var i = 0; i < stations.Count; i++)
+            {
+                ct.ThrowIfCancellationRequested();
+                var mesh = MeshStation(stations[i], steps[i], place);
+                triangles += mesh.TriangleCount;
+                if (triangles > most)
+                    return null;
+                if (mesh.TriangleCount > 0)
+                    meshes.Add(mesh);
+            }
+            return meshes;
+        }
+    }
+
+    private static MeshData MeshStation(E57Scan scan, int step, Func<Vec3d, Vec3d> place)
+    {
+        int width = scan.Points.GridWidth, height = scan.Points.GridHeight;
+        int w = (width + step - 1) / step, h = (height + step - 1) / step;
+        var points = new Vec3d[w * h];
+        for (var y = 0; y < h; y++)
+            for (var x = 0; x < w; x++)
+            {
+                var p = scan.Points.Points[y * step * width + x * step];
+                points[y * w + x] = PointCloud.IsValid(p) ? place(p) : p;
+            }
+        var built = GridMesher.Build(new PointCloud(points, null, null, w, h));
+        var cells = built.VertexCells;
+        var uvs = new float[cells.Length * 2];
+        for (var v = 0; v < cells.Length; v++)
+        {
+            uvs[v * 2] = (float)((scan.Origin.Column + cells[v] % w * step + 0.5) / (scan.Origin.Column + width));
+            uvs[v * 2 + 1] = (float)((scan.Origin.Row + cells[v] / w * step + 0.5) / (scan.Origin.Row + height));
+        }
+        return new MeshData(built.Mesh.Positions, built.Mesh.Normals, uvs, built.Mesh.Indices);
+    }
+
+    /// <summary>The most triangles a grid can make at one row and column in <paramref name="step"/>: two where four neighbours have a
+    /// point, one where three have.</summary>
+    private static long GridTriangles(PointCloud grid, int step, CancellationToken ct)
+    {
+        int width = grid.GridWidth, height = grid.GridHeight;
+        long triangles = 0;
+        for (var y = 0; y + step < height; y += step)
+        {
+            ct.ThrowIfCancellationRequested();
+            bool Valid(int x, int row) => PointCloud.IsValid(grid.Points[row * width + x]);
+            var before = (Valid(0, y) ? 1 : 0) + (Valid(0, y + step) ? 1 : 0);
+            for (var x = step; x < width; x += step)
+            {
+                var here = (Valid(x, y) ? 1 : 0) + (Valid(x, y + step) ? 1 : 0);
+                triangles += Math.Max(0, before + here - 2);
+                before = here;
+            }
+        }
+        return triangles;
     }
 
     private static XElement? Child(XElement e, string name) => e.Elements().FirstOrDefault(c => c.Name.LocalName == name);
@@ -351,10 +464,23 @@ public static partial class MeshIO
         }
 
         PointCloud cloud;
+        var origin = (Row: 0, Column: 0);
         if (structured && rows!.Count > 0)
         {
-            var height = rows.Max(r => Math.Max(0L, r.R)) + 1;
-            var width = rows.Max(r => Math.Max(0L, r.C)) + 1;
+            // The window of the scanner's grid its points use, lowest to highest: what a crop left out costs nothing.
+            int top = int.MaxValue, left = int.MaxValue, bottom = -1, right = -1;
+            foreach (var (r, c) in rows)
+            {
+                if (r < 0 || c < 0)
+                    continue;
+                (top, left) = (Math.Min(top, r), Math.Min(left, c));
+                (bottom, right) = (Math.Max(bottom, r), Math.Max(right, c));
+            }
+            if (bottom < 0)
+                (top, left, bottom, right) = (0, 0, 0, 0);
+            origin = (top, left);
+            var height = (long)bottom - top + 1;
+            var width = (long)right - left + 1;
             // The grid organises the points it has: one far larger than the scan's records (invalid cells included) is a damaged
             // index, refused before the grid is allocated.
             if (width * height > Math.Min(MaxE57GridCells, Math.Max(E57GridCellsPerRecord * records, 1 << 20)))
@@ -371,9 +497,10 @@ public static partial class MeshIO
                 var (r, c) = rows[i];
                 if (r < 0 || c < 0)
                     continue;
-                grid[r * width + c] = pts[i];
+                var cell = (r - top) * width + (c - left);
+                grid[cell] = pts[i];
                 if (gridColours is not null)
-                    gridColours[r * width + c] = cols![i];
+                    gridColours[cell] = cols![i];
             }
             cloud = new PointCloud(grid, null, gridColours, (int)width, (int)height);
         }
@@ -381,7 +508,7 @@ public static partial class MeshIO
         {
             cloud = new PointCloud([.. pts], null, cols?.ToArray());
         }
-        return new E57Scan(name, guid, cloud, structured, records, translation, rotation);
+        return new E57Scan(name, guid, cloud, structured, records, translation, rotation) { Origin = origin };
     }
 
     /// <summary>The most cells a structured scan's grid may have (24 bytes each).</summary>

@@ -20,7 +20,8 @@ internal sealed record SurveyRequest(string Id, string Name, string Path, Survey
 }
 
 /// <summary>What an import made: the mesh (stage coordinates) and its file, the thinned cloud's file (grid coordinates), the counts
-/// read, the deviation decimation measured, the frame the stage coordinates are in, and the words.</summary>
+/// read, the most the decimated mesh deviates by (the words say when that is a bound and not a measurement), the frame the stage
+/// coordinates are in, and the words.</summary>
 internal sealed record SurveyProduct(MeshAsset? Mesh, string CloudPath, long SourcePoints, long SourceTriangles, double DecimationErrorM,
     SiteFrame Frame, string Crs, string SourceHash, string Words)
 {
@@ -134,8 +135,9 @@ internal static class SurveyImporter
     private static SiteFrame FrameOf(GeometryReadOptions options, IReadOnlyList<Vec3d> grid) =>
         (options with { UnitScale = 1, ZUp = true }).Resolve(grid) ?? SiteFrame.None;
 
-    /// <summary>E57: each scan read in turn; a structured scan meshed on its own grid (GridMesher), every scan's points thinned into
-    /// the cloud. The stations' meshes join into one, decimated as any mesh.</summary>
+    /// <summary>E57: each scan read in turn; a structured scan meshed on its own grid, at fewer of its rows and columns where the stations
+    /// together would pass what an import takes; every scan's points thinned into the cloud. The stations' meshes join into one,
+    /// decimated as any mesh.</summary>
     private static SurveyProduct FromE57(SurveyRequest r, string hash, IProgress<double> progress, CancellationToken ct)
     {
         E57File file;
@@ -155,25 +157,14 @@ internal static class SurveyImporter
         }
         var thinned = thinner.ToCloud(colour);
         var frame = FrameOf(options, thinned.Points);
-        var meshes = new List<MeshData>();
-        long triangles = 0;
-        foreach (var scan in file.Scans.Where(s => s.Structured))
-        {
-            ct.ThrowIfCancellationRequested();
-            var stage = scan.Points.Points.Select(p => PointCloud.IsValid(p) ? frame.ToStage(options.ToGrid(p)) : p).ToArray();
-            var organised = new PointCloud(stage, null, null, scan.Points.GridWidth, scan.Points.GridHeight);
-            var mesh = GridMesher.Build(organised).Mesh;
-            triangles += mesh.TriangleCount;
-            r.Rules.Hold(triangles);
-            if (mesh.TriangleCount > 0)
-                meshes.Add(mesh);
-        }
+        var meshes = MeshIO.MeshE57(file, p => frame.ToStage(options.ToGrid(p)), r.Rules, ct);
         progress.Report(0.5);
-        var merged = Merge(meshes);
-        return Finish(r, merged, [], merged?.TriangleCount ?? 0, thinner.PointsSeen, frame, hash, thinned, crs, progress, ct);
+        var merged = Merge(meshes.Stations);
+        var product = Finish(r, merged, [], merged?.TriangleCount ?? 0, thinner.PointsSeen, frame, hash, thinned, crs, progress, ct);
+        return meshes.Words.Length == 0 ? product : product with { Words = product.Words + "; " + meshes.Words };
     }
 
-    private static MeshData? Merge(List<MeshData> meshes)
+    private static MeshData? Merge(IReadOnlyList<MeshData> meshes)
     {
         if (meshes.Count == 0)
             return null;

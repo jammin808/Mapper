@@ -83,18 +83,14 @@ public sealed class HostileSurveyTests
     }
 
     [Fact]
-    public void StationsCroppedToTheirWallAreReadAndTheirEmptyGridsAreBoundedTogether()
+    public void StationsWhoseGridsAreMostlyEmptyAreBoundedTogether()
     {
-        // A 10 × 10 patch at the far corner of a 1 000 × 1 000 grid, as a station exported cropped keeps its rows and columns.
-        E57TestScan Cropped(int n) => new("Station " + n.ToString(CultureInfo.InvariantCulture), Line(100))
-        {
-            Cells = [.. Enumerable.Range(0, 100).Select(i => (990 + i / 10, 990 + i % 10))],
-        };
-        var scans = Read(E57TestWriter.Write([.. Enumerable.Range(1, 12).Select(Cropped)])).Scans;
+        // Two points at opposite corners of a 1 000 × 1 000 grid: forty of them are 960 MB of empty cells in a file of a hundred kilobytes.
+        static E57TestScan Empty(int n) => new("Station " + n.ToString(CultureInfo.InvariantCulture), Line(2)) { Cells = [(0, 0), (999, 999)] };
+        var scans = Read(E57TestWriter.Write([.. Enumerable.Range(1, 12).Select(Empty)])).Scans;
         Assert.Equal(12, scans.Count);
         Assert.All(scans, s => Assert.Equal((1000, 1000), (s.Points.GridWidth, s.Points.GridHeight)));
-        // Forty of them are 960 MB of empty cells in a file of a hundred kilobytes.
-        var e = Assert.Throws<FormatException>(() => Read(E57TestWriter.Write([.. Enumerable.Range(1, 40).Select(Cropped)])));
+        var e = Assert.Throws<FormatException>(() => Read(E57TestWriter.Write([.. Enumerable.Range(1, 40).Select(Empty)])));
         Assert.Contains("Station 17 and the scans before it take room for 17,000,000 points and grid cells", e.Message, StringComparison.Ordinal);
         Assert.Contains("their grids are mostly empty", e.Message, StringComparison.Ordinal);
         Assert.Contains("import fewer stations at a time", e.Message, StringComparison.Ordinal);
