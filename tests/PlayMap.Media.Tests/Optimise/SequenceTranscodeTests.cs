@@ -223,6 +223,11 @@ public sealed class SequenceTranscodeTests : IDisposable
     [InlineData("empty", "png")]
     [InlineData("cut", "jpg")]
     [InlineData("cut", "tif")]
+    [InlineData("cut", "webp")]
+    [InlineData("cut", "jp2")]
+    [InlineData("cut", "bmp")]
+    [InlineData("cut", "dpx")]
+    [InlineData("cut", "tga")]
     public async Task ACutOrDamagedPictureIsRefusedByItsName(string how, string ending)
     {
         var good = ending == "png" ? Pictures.Png(64, 48, 4, Pictures.Title(64, 48, 0)) : Made(ending, 64, 48);

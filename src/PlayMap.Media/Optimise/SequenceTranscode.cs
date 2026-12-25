@@ -23,9 +23,10 @@ public sealed record SequenceTranscodeRequest(string Source, string Output, HapC
 /// what the sequence shows at every instant. Each picture is held open for reading, hashed and decoded, and the hashes must come to the one
 /// the project names: a version is of the pictures that were imported or is not made. For a codec with alpha the colour under clear texels is
 /// filled (<see cref="AlphaEdge"/>), and what is read back is compared with that; a codec without alpha takes opaque pictures only. Nothing
-/// is stretched, patched or left out: a picture of another size, a damaged one or one that does not decode fails the run by its name. The
-/// pictures compared are ones with something drawn in them, for an empty one is equal to anything. Memory is a few pictures' worth, however
-/// many there are. Paced and stopped as <see cref="HapTranscode"/> is.</summary>
+/// is stretched or left out: a picture of another size, one that does not decode or one whose decoder calls it damaged fails the run by its
+/// name. A picture damaged before the import whose decoder says nothing is made as it decodes. The pictures compared are ones with something
+/// drawn in them, for an empty one is equal to anything. Memory is a few pictures' worth, however many there are. Paced and stopped as
+/// <see cref="HapTranscode"/> is.</summary>
 public static unsafe class SequenceTranscode
 {
     /// <summary>What is said when the pictures at a location are not the ones an item names; "" when their number and their bytes in all are

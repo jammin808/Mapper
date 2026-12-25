@@ -112,9 +112,15 @@ picture: 242 of 242 the same. The rate reads back exactly, and the duration to w
 **The pictures are the ones imported, or there is no version.** Their number and their bytes in all are compared when the job is asked for,
 when it starts and when it ends; each picture is held open, hashed and decoded, and the hashes must come to the item's. "The pictures are
 not the ones imported (120, now 134) — import the folder again." A folder with a gap is refused: a file would make the hole permanent. A
-picture of another size, a damaged one or one that does not decode fails the job by its name, and nothing is stretched or patched; only a
-TIFF whose compressed strip is damaged can be patched by its decoder without a word. 16-bit pictures are made at 8, which the job's words
-say.
+picture of another size, one that does not decode or one its decoder calls damaged fails the job by its name, and nothing is stretched.
+16-bit pictures are made at 8, which the job's words say.
+
+**Damage that was there before the import.** The hash catches a picture that changes after the import. One that was damaged before it is
+refused only where its format or its decoder shows it. A picture cut short is refused in every format, unless what is missing is bytes no
+pixel needs. One whose bytes are all there and some of them wrong is refused as a PNG, whose pixels carry a checksum, and was each time as
+a JPEG XL. Any other can be decoded wrong without a word: one wrong byte in a 320 × 240 picture put 1 texel out in a BMP, a DPX and a plain
+TIFF, 2 in a packed TGA, 54 in a JPEG 2000, and more than 40,000 in a JPEG, a WebP and an LZW TIFF. The version is as wrong as the picture
+is, so look through pictures that came over a doubtful copy.
 
 **A codec without alpha takes no picture with alpha.** `TO hap` and `TO hap-q` are refused when the first picture is not opaque, and fail by
 name at a later one ("titles_00012.png is not opaque — optimise it TO hap-q-alpha"): such a version would put a black stage behind a title.
