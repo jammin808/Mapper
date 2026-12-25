@@ -35,7 +35,8 @@ zooms are 7 and 8 % off. The projector's aim is nobody's to measure and is not g
 noise and no room light, which the tests add. Each pattern goes through a 2.2 power before it is projected, as a projector sends it, and
 the camera is linear, so the stripes reach the decoder bent.
 
-**What they do not check.** The lens's k3, which is nought. A real lens, focus, a phone's own processing and a hall are not in here.
+**What they do not check.** The sign of the lens's k2: a solver with it turned round passes every mark. k3 is nought. A real lens, focus, a
+phone's own processing and a hall are not in here.
 
 ## Making them again
 
