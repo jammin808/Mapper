@@ -44,47 +44,61 @@ The result lands as one edit, so one UNDO takes the whole import back.
 
 - **Meshes** (OBJ, PLY, glTF): rebased as read, then decimated to the triangle budget by quadric edge collapse. A collapse keeps one of
   its edge's own vertices, so no vertex moves; boundary, seam and non-manifold vertices are never removed; a collapse that would make
-  the mesh non-manifold, turn a face by more than 60°, or give a vertex more than 16 neighbours is refused, and a fan of more than 256
-  faces about one vertex is left as it is. Copies of a vertex
-  with the same attributes are one vertex, so an unindexed or flat-shaded file decimates like an indexed one. Collapses stop at the
-  budget or when the next one's quadric error passes the deviation limit (5 mm). The deviation reported is measured afterwards — at
-  every vertex of the survey and of the result and at every face centre of the result, within 10 µm — and the words say when it
-  passes the limit or the budget was not met.
+  the mesh non-manifold, turn a face by more than 60°, or give a vertex more than 16 neighbours is refused. A vertex of more than 256
+  faces is neither removed nor collapsed onto while it has them, though the rim about it is thinned as any edge, so a round part's caps
+  thin with it; the words count such vertices when the budget is not met. Copies of a vertex with the same attributes are one vertex, so
+  an unindexed or flat-shaded file decimates like an indexed one. Collapses stop at the budget or when the next one's quadric error
+  passes the deviation limit (5 mm). The deviation reported is measured afterwards — at every vertex of the survey and of the result and
+  at every face centre of the result, within 10 µm — and the words say when it passes the limit or the budget was not met. A measuring
+  given up for its cost says so instead: "deviation not measured to its end: no more than" a figure, which is an upper bound and may be a
+  wide one. The survey's `decimationErrorM` is that figure in either case, so its `notes` say which it is.
 - **Clouds** (LAS, E57, XYZ/PTS/CSV, PLY or OBJ without faces): read in chunks (LAS streams; memory follows the occupied voxels) and
   thinned to one centroid per voxel. The thinned cloud is kept in grid coordinates as a double-precision PLY (`clouds/<sv>.ply`), so it
   stays exact whatever the frame becomes; SITE CHECK uses it when a survey has no mesh.
 - **E57** is read in managed code (the whole file, scan after scan, before thinning) from the format libE57Format writes: every 1024-byte page's CRC-32C is checked (a damaged page is
   named), the XML is read with no DTD and no resolver, and each scan's compressed vector is decoded with the bit-pack codec (Float
   single and double, ScaledInteger, Integer; cartesian or spherical; invalid states; colour; row and column indices). Each scan is
-  moved into the file's frame by its pose. A structured scan is meshed on its own grid, one station at a time. Images are not read.
+  moved into the file's frame by its pose. A structured scan is meshed on its own grid, one station at a time; that grid is the window
+  from the lowest to the highest row and column the scan's points name, so a station cropped out of a large scan costs its window. Where
+  the stations' grids together make more triangles than an import takes, the triangles are shared out: a station that needs less than its
+  share keeps all of its own, and each of the others is meshed at one row and column in two, or in as many as bring it under. The words
+  say so; the deviation is then from that mesh, and the cloud is still thinned from every point. Images are not read.
 - **Damaged and hostile files** are held to what they hold: an E57 scan's record count to the bits its section can carry (a scan whose
   fields are all constant carries none), the sections of all its scans together to the file (scans that name the same points are
   refused), its offsets and XML to the file's length, and that XML to 16 MB and 64 elements deep. The points and grid cells of all its
-  scans together are held to 16,777,216 and one more for every four bytes of the file, so stations cropped to a wall come in and a file
-  of nearly empty grids is refused, with the advice to import fewer stations at a time. A LAS header shorter than its own fields, a
-  count past what the file holds, extended records past its end, or a PLY element that declares records and no properties, which nothing
-  in the file could bound: each is refused or passed over with words before anything is allocated for it. A PLY being imported needs an
-  x, a y and a z for its vertices. A file that holds no point and no triangle with an area is refused, and leaves the site as it was.
-- **The most an import takes** is 10,000,000 triangles, or the 30,000,000 vertices they can have, from a PLY, an OBJ, a glTF or the
-  scans of an E57 meshed on their grids, all of a file together; a larger one is refused with words, before its geometry is read where
-  the file declares it. Thin it, split it, or save a scan as LAS, which is read in pieces. Clouds have no such count: they are thinned.
+  scans together are held to 16,777,216 and one more for every four bytes of the file, a grid being its scan's own window, so stations
+  cropped to a wall come in and a file of nearly empty grids is refused, with the advice to import fewer stations at a time. A LAS
+  header shorter than its own fields, a count past what the file holds, extended records past its end, or a PLY element that declares
+  records and no properties, which nothing in the file could bound: each is refused or passed over with words before anything is
+  allocated for it. A PLY being imported needs an x, a y and a z for its vertices. A file that holds no point and no triangle with an
+  area is refused, and leaves the site as it was.
+- **The most an import takes** is 10,000,000 triangles, or the 30,000,000 vertices they can have, from a PLY, an OBJ or a glTF, all of a file
+  together; a larger one is refused with words, before its geometry is read where the file declares it. Thin it, split it, or save a
+  scan as LAS, which is read in pieces. An E57's stations are not refused for it but meshed at fewer of their rows and columns, so the
+  mesh kept is never past it. Clouds have no such count: they are thinned.
 - **A glTF being imported** reads only the files in its own folder and below: a buffer named above it, by an absolute path, a drive, a
   share or an address, or through a link, is refused and not opened. The name is walked from the model's folder down and no further than
   the first link, so nothing beyond a link is looked at; one of more than 4,096 characters or 64 steps is refused unread. A file is read
   once however many buffers name it, and 2,000,000,000 bytes of buffers are the most. An extension the file requires refuses it by name,
-  but for `KHR_mesh_quantization`, which is read. A node reached twice, a loop, or nodes nested more than 64 deep are refused. Lines,
-  points, strips and fans are left out, and the import's words say how many of each. The whole file is counted by what it declares, a
-  mesh each time it is placed, before any of its geometry is read, and one past the most an import takes is refused with its counts.
-  Vertices that several primitives of a mesh share are taken in, and counted, once. Values that no buffer holds, which glTF reads as
-  zeros, are refused past 65,536, and so is a buffer view whose elements lie over each other. These rules are the import's alone: a
-  saved project's own glTF is read as before, so no show loses a surface by them. For every reader, an accessor is held to its buffer
-  before memory is taken for it.
+  with two exceptions: `KHR_mesh_quantization`, which is read, and the known extensions of the look alone (the formats, placing and
+  sources of textures, materials, lights), without which the file comes in and which the import's words name as left out. One that
+  changes the shape or where the numbers lie, and any name not known here, refuses the file. A node reached twice, a loop, or nodes
+  nested more than 64 deep are refused. Lines, points, strips and fans are left out, and the import's words say how many of each. The
+  whole file is counted by what it declares, a mesh each time it is placed, before any of its geometry is read, and one past the most an
+  import takes is refused with its counts. Vertices that several primitives of a mesh share are taken in, and counted, once. Values that
+  no buffer holds, which glTF reads as zeros, are refused past 65,536, and so is a buffer view whose elements lie over each other. These
+  rules are the import's alone: a saved project's own glTF is read as before, so no show loses a surface by them. For every reader, an
+  accessor is held to its buffer before memory is taken for it.
 - **What these limits do not do.** They bound an import and do not make it small. On the build machine (4 cores, Linux) a wall of
-  9,990,450 triangles took 67 to 77 s and up to 4.5 GB, and a file of 373 KB that places small tiles until it has as many took 51 s and
-  3.7 GB. The slowest found at that size, a file of 346 KB whose slivers all lie through each other, took 6 min 40 s and 4.2 GB: once
-  the search for the deviation has cost four times what a plain wall's does, the points left are given a distance that is no less than
-  theirs, so what is reported is still a bound and may be a wide one. An E57 point can take one bit in the file and 24 to 40 bytes in
-  the node, which holds every scan before it thins them; other clouds but LAS are held whole too, bounded only by their file. When
+  9,988,760 triangles took about a minute and 3.4 GB, a file of 569 KB that places small tiles until it has as many took 44 s and 3.9
+  GB, and an E57 of two stations cropped out of 10,000 × 4,000 cells to as many took 73 s and 4.6 GB. The slowest found at that size, a
+  file of 427 KB whose slivers all lie through each other beside a mass of thin tubes, took up to 86 s and 7.3 GB. The search for the
+  deviation has an allowance, sixteen steps for each triangle, so that such files cannot make it run without end. Walls, columns, pipes
+  and stations do not spend it: most of their points are met by walking to them from the faces about them, and the walk's end is the
+  true distance. Where it is spent, the points left are given a distance that is no less than theirs, and the words say that the
+  deviation was not measured to its end. An E57 point can take one bit in the file and 24 to 40 bytes in the node, which holds every
+  scan before it thins them; other clouds but LAS are held whole too, bounded only by their file. An E57 station's window is from its
+  lowest column to its highest, so a crop that lies on both sides of the scanner's first column spans the whole turn and costs it. When
   memory runs out the import is refused with words. A `.gltf` that reaches the stage as a mesh's path, by `ADD mesh`, and not by `SURVEY
   IMPORT` is read as a saved project's own, with none of the import's rules: it may name a file outside its folder. Bring a stranger's
   model in with `SURVEY IMPORT`.
