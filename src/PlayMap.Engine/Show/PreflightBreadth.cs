@@ -54,6 +54,47 @@ public sealed class MappingCheck : IPreflightCheck
     }
 }
 
+/// <summary>The surfaces an enabled projector output shows: one whose mesh the show does not hold, or whose mesh cannot be loaded, is left out
+/// of the picture, and of the blend solved over it — red, by the surface's name. A quad drawn in a projector's picture needs no
+/// mesh.</summary>
+public sealed class SurfacesCheck : IPreflightCheck
+{
+    public string Section => "surfaces";
+
+    public PreflightDepth MinDepth => PreflightDepth.Quick;
+
+    public TimeSpan Budget { get; init; } = TimeSpan.FromSeconds(5);
+
+    public Task<IReadOnlyList<PreflightRow>> RunAsync(PreflightContext context, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        var e = context.Engine;
+        var node = e.Services.Settings.Name;
+        var p = e.Store.Project;
+        var rows = new List<PreflightRow>();
+        if (!p.Outputs.Any(o => o.Enabled && o.Mode == OutputMode.Projector && p.FindProjector(o.ProjectorId) is not null))
+            return Task.FromResult<IReadOnlyList<PreflightRow>>(rows);
+        var stood = 0;
+        foreach (var sf in p.Stage.Surfaces.Where(s => s.Visible && s.Opacity > 0 && s.Pixel is null))
+        {
+            ct.ThrowIfCancellationRequested();
+            var mesh = p.FindMesh(sf.MeshId);
+            if (mesh is not null && e.Meshes.Get(mesh) is not null)
+            {
+                stood++;
+                continue;
+            }
+            rows.Add(new PreflightRow("surface:" + sf.Id, node, Section, sf.Name, Light.Red, "not drawn", mesh is null
+                ? $"{sf.Name} is on a mesh the show does not hold — give it another"
+                : $"{e.Meshes.Problem(mesh.Id) ?? mesh.Name + " cannot be loaded"} — put the file back and open the show again, or give the surface another mesh", null));
+        }
+        if (stood > 0)
+            rows.Add(new PreflightRow("surfaces:drawn", node, Section, "Surfaces", Light.Green, stood.ToString(CultureInfo.InvariantCulture),
+                stood == 1 ? "its mesh is loaded" : "their meshes are loaded", null));
+        return Task.FromResult<IReadOnlyList<PreflightRow>>(rows);
+    }
+}
+
 /// <summary>The show clock: this node's role and, following, the uncertainty of its leader time (under 1 ms green, under 4 ms amber,
 /// else red); a playlist that follows a sync group while this node leads or follows none is amber with the line that leads it. On
 /// a node that runs the sync part's own check (its "sync" rows judge a follower's leader time against the group's bound), a

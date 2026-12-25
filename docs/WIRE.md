@@ -425,7 +425,7 @@ Round 2's packages add their verbs, topics and STATE keys through the engine's h
   `optimise`; `outputs[]` — `latencyMs`, `present`, `lock`, `fx`, `measured`; `playlists[]` — `chase`; `sync` — `group`, `feed`,
   `slewing`, `steps`, `freewheelS`, `outputs`, `pairs`, `verdict`, `words` (the sync part's), `groupLatencyMs`, `latencyMs`, `lock`, `epoch`, `light`; `show` — `sound`
   (after `preflight`), and `commitLeadMs` at the end of `show.rules`; `show.blind` is the open draft, or null;
-  `stage` — `site`, `controls`, `surveys`, `stacks`; `stage.site` — `next` (after `mainsHz`); `stage.projectors[]` — `uncertainty`,
+  `stage` — `site`, `controls`, `surveys`, `stacks`, `unloaded`; `stage.site` — `next` (after `mainsHz`); `stage.projectors[]` — `uncertainty`,
   `priors`, `stack`, `grade`, `quads`; `scan` — `pairing`, `view`,
   `views`, `coverage`, `suggestions`; `scan.regions[]` — `projector`, `projectors`; `machine` — `present`, `views` (each shown view's `id`, `what` and `ring`), `gl` (once the renderer has reported); `machine.present` — after
   output's keys, `asked`, `kept`, `fuse` (`state` clear, armed or blown, `attempt`, `at`), `airLatencyMs`, `latencyWords`; `decode.platform` —

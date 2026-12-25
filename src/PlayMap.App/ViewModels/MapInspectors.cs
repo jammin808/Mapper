@@ -307,7 +307,8 @@ public sealed class SurfaceInspector : InspectorViewModel
         }
         else
         {
-            Subtitle = "Surface on " + (p.FindMesh(sf.MeshId)?.Name ?? sf.MeshId);
+            var why = ViewModels.Map.UnloadedMeshes.Of(s).Why(sf.MeshId);
+            Subtitle = why.Length > 0 ? "Not drawn: " + why : "Surface on " + (p.FindMesh(sf.MeshId)?.Name ?? sf.MeshId);
             Corners.Clear();
         }
         if (Settled("name"))
@@ -1365,7 +1366,8 @@ public sealed class MeshInspector : InspectorViewModel
         if (m is null)
             return false;
         Title = m.Name;
-        Subtitle = m.Origin == MeshOrigin.Primitive ? "Primitive · " + m.Primitive : m.Origin + " mesh";
+        var why = ViewModels.Map.UnloadedMeshes.Of(s).Why(Id);
+        Subtitle = why.Length > 0 ? "Not loaded: " + why : m.Origin == MeshOrigin.Primitive ? "Primitive · " + m.Primitive : m.Origin + " mesh";
         if (Settled("name"))
             Name = m.Name;
         Facts = m.Origin == MeshOrigin.Primitive

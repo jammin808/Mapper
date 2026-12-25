@@ -56,7 +56,7 @@ public sealed class StateOrderTests
         Assert.True(items >= 0);
         TodayThenOnly("playlists[]", playlist[..(items + 1)], ["chase"], playlist);
         TodayThenOnly("media", ["items", "missing", "ready", "transfers"], ["optimise", "shownOn"], Keys(s.GetProperty("media")));
-        TodayThenOnly("stage", ["surfaces", "meshes", "projectors", "scans"], ["site", "controls", "surveys", "stacks"], Keys(s.GetProperty("stage")));
+        TodayThenOnly("stage", ["surfaces", "meshes", "projectors", "scans"], ["site", "controls", "surveys", "stacks", "unloaded"], Keys(s.GetProperty("stage")));
         TodayThenOnly("stage.projectors[]", ["id", "name", "solved", "residualPx", "pins"], ["uncertainty", "priors", "stack", "grade", "quads"],
             Keys(s.GetProperty("stage").GetProperty("projectors")[0]));
         TodayThenOnly("sync", ["role", "leader", "offsetMs", "rttMs", "driftPpm", "groups"],

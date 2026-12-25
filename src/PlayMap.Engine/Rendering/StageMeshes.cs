@@ -8,6 +8,7 @@ namespace PlayMap.Engine.Rendering;
 /// with <see cref="MeshIO.Load"/> from the project folder. An asset is the same while its record is equal
 /// (the model shares unchanged branches, so an untouched asset is the same instance); a changed asset loads
 /// again. A load that fails is remembered with its reason until the asset changes, never retried per frame.
+/// The reason is shown to people and other programs, so it names the file and never its folder.
 /// Thread-safe; <see cref="Get"/> loads on the caller's thread, so the render thread only ever calls
 /// <see cref="Peek"/>. Every mesh handed out is immutable and kept while its asset stays.</summary>
 public sealed class StageMeshes
@@ -18,6 +19,9 @@ public sealed class StageMeshes
     {
         public MeshAsset Asset { get; } = asset;
         public Lazy<Loaded> Load { get; } = load;
+
+        /// <summary>1 once <see cref="Failed"/> was raised for it.</summary>
+        public int Told;
     }
 
     private readonly Func<string?> _folder;
@@ -35,12 +39,19 @@ public sealed class StageMeshes
     /// <summary>Loads (files read so far, primitives made) since the cache was made.</summary>
     public int Loads { get; private set; }
 
+    /// <summary>A mesh could not be loaded: raised once a load, on the thread that asked for it.</summary>
+    public event Action? Failed;
+
     /// <summary>The asset's mesh, loading it now when it is not loaded yet; null when it cannot be
     /// (<see cref="Problem"/> says why). Never call it on the render thread.</summary>
     public MeshData? Get(MeshAsset asset)
     {
         ArgumentNullException.ThrowIfNull(asset);
-        return EntryFor(asset).Load.Value.Mesh;
+        var entry = EntryFor(asset);
+        var mesh = entry.Load.Value.Mesh;
+        if (mesh is null && Interlocked.Exchange(ref entry.Told, 1) == 0)
+            Failed?.Invoke();
+        return mesh;
     }
 
     /// <summary>The asset's mesh when it is loaded, without loading.</summary>
@@ -109,22 +120,22 @@ public sealed class StageMeshes
     {
         lock (_gate)
             Loads++;
+        var path = asset.Path;
         try
         {
             if (asset.Origin == MeshOrigin.Primitive || (asset.Path.Length == 0 && asset.Primitive.Length > 0))
                 return new Loaded(Primitives.FromAsset(asset), null);
             if (string.IsNullOrWhiteSpace(asset.Path))
                 return new Loaded(null, $"{asset.Name} names no file and no primitive");
-            var path = asset.Path;
             if (!Path.IsPathRooted(path))
             {
                 var folder = _folder();
                 if (string.IsNullOrEmpty(folder))
-                    return new Loaded(null, $"{asset.Name}'s file {asset.Path} is relative and the project has no folder yet — save the project first");
+                    return new Loaded(null, $"{asset.Name}'s file {Path.GetFileName(path)} is relative and the project has no folder yet — save the project first");
                 path = Path.Combine(folder, path);
             }
             if (!File.Exists(path))
-                return new Loaded(null, $"{asset.Name}'s file {path} is missing");
+                return new Loaded(null, $"{asset.Name}'s file {Path.GetFileName(path)} is missing");
             var file = MeshIO.Load(path);
             return file.Mesh is { TriangleCount: > 0 } mesh
                 ? new Loaded(mesh, null)
@@ -133,7 +144,9 @@ public sealed class StageMeshes
         catch (Exception ex) when (ex is IOException or InvalidDataException or NotSupportedException or ArgumentException or FormatException
             or UnauthorizedAccessException or OverflowException or IndexOutOfRangeException)
         {
-            return new Loaded(null, $"{asset.Name}: {ex.Message}");
+            // The system's own words for a file it could not read hold its whole path.
+            var why = ex is IOException or UnauthorizedAccessException ? "cannot be read" : ex.Message;
+            return new Loaded(null, $"{asset.Name}'s file {Path.GetFileName(path)}: {(path.Length > 0 ? why.Replace(path, Path.GetFileName(path), StringComparison.Ordinal) : why)}");
         }
     }
 }

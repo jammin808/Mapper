@@ -139,7 +139,8 @@
     "site": null,
     "controls": 0,
     "surveys": [],
-    "stacks": []
+    "stacks": [],
+    "unloaded": []
   },
   "scan": null,
   "sync": {

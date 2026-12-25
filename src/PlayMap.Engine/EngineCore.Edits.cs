@@ -707,8 +707,10 @@ public sealed partial class EngineCore
         }
         var project = read.Project;
         var opened = read.Note.Length > 0 ? $"opened {project.Name} — {read.Note}" : $"opened {project.Name}";
-        Store.Replace(project, opened);
+        // Before the show is in: its files are read from its own folder, and one that was missing may be there now.
         _projectPath = Path.GetFullPath(path);
+        Meshes.ForgetFailed();
+        Store.Replace(project, opened);
         _dirty = false;
         return CommandReply.Success(effect: opened);
     }

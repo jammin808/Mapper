@@ -177,7 +177,8 @@
     "site": null,
     "controls": 0,
     "surveys": [],
-    "stacks": []
+    "stacks": [],
+    "unloaded": []
   },
   "scan": {
     "id": null,

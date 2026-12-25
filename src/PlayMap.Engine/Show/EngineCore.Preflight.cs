@@ -33,7 +33,7 @@ public sealed partial class EngineCore
     internal event Action<IPreflightCheck>? PreflightCheckFinished;
 
     private void StartPreflight() =>
-        _builtInChecks = [new OutputsCheck(), new MediaCheck(), new DevicesCheck(), new DiskCheck(), new SafetyCheck(), new MappingCheck(),
+        _builtInChecks = [new OutputsCheck(), new MediaCheck(), new DevicesCheck(), new DiskCheck(), new SafetyCheck(), new MappingCheck(), new SurfacesCheck(),
             new ClockCheck(), new LinksCheck()];
 
     private async Task<CommandReply> PreflightAsync(VerbCall c)

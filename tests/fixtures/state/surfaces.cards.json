@@ -1,0 +1,24 @@
+[
+  {
+    "title": "Mesh",
+    "path": "stage.unloaded",
+    "each": true,
+    "label": "name",
+    "key": "mesh",
+    "light": [
+      {
+        "fixed": "red"
+      }
+    ],
+    "words": "{words} \u2014 its surfaces are not drawn",
+    "fields": [
+      {
+        "label": "Mesh",
+        "path": "name"
+      }
+    ],
+    "actions": [
+      "PREFLIGHT QUICK"
+    ]
+  }
+]
