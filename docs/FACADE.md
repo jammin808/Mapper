@@ -69,8 +69,10 @@ The result lands as one edit, so one UNDO takes the whole import back.
   the station's grid meshes, that way is taken: so a station of many posts keeps its columns, one of level beams its rows, and one of
   few rows both ends of them. The words say from one point in how many. The deviation is then from that mesh and says nothing of the
   points left out: parts a few points wide may be missing from it, or broken, and a few of them in a large room are too little to decide
-  the way. A station that makes no triangle under its share has no mesh, and the words say so. The cloud is still thinned from every
-  point. Images are not read.
+  the way. A station whose surfaces are all in pieces smaller than that way's spacing is taken as evenly as fits, and keeps what the
+  points taken happen to meet. Of the ways that were tried the one that keeps the most triangles under its share is meshed; not every
+  way is tried, so where the pieces are that small another could have kept more. Where none that was tried makes one the station has no
+  mesh, and the words say so. The cloud is still thinned from every point. Images are not read.
 - **Damaged and hostile files** are held to what they hold: an E57 scan's record count to the bits its section can carry (a scan whose
   fields are all constant carries none), the sections of all its scans together to the file (scans that name the same points are
   refused), its offsets and XML to the file's length, and that XML to 16 MB and 64 elements deep. The points and grid cells of all its
