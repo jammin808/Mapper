@@ -11,7 +11,7 @@ public static partial class MeshIO
     /// Columns: x y z, then by count — 4: intensity; 6: r g b (integers) or nx ny nz; 7: intensity r g b (PTS);
     /// 9: r g b nx ny nz or nx ny nz r g b. A PTS count line, header lines and comments are skipped. Intensity
     /// is not kept.</summary>
-    public static PointCloud ReadXyz(TextReader reader)
+    public static PointCloud ReadXyz(TextReader reader, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(reader);
         var pts = new List<Vec3d>();
@@ -26,9 +26,12 @@ public static partial class MeshIO
         int? columns = null;
         var colourAt = -1;
         var normalAt = -1;
+        var lines = 0;
         string? line;
         while ((line = reader.ReadLine()) is not null)
         {
+            if ((++lines & 0xFFFF) == 1)
+                ct.ThrowIfCancellationRequested();
             var span = line.AsSpan().Trim();
             if (span.IsEmpty || span[0] == '#' || span.StartsWith("//", StringComparison.Ordinal))
                 continue;

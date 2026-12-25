@@ -12,10 +12,16 @@ namespace PlayMap.Engine.Site;
 /// clouds, the triangle budget (0: no decimation) and deviation limit for meshes, the site frame as it stood when accepted (unset:
 /// the import picks one), the project it was asked for and the folder beside it the files are written in.</summary>
 internal sealed record SurveyRequest(string Id, string Name, string Path, SurveyFormat Format, double UnitScale, bool ZUp, string Crs,
-    double VoxelM, int Decimate, double MaxErrorM, SiteFrame SiteAtStart, string ProjectFolder, string ProjectId);
+    double VoxelM, int Decimate, double MaxErrorM, SiteFrame SiteAtStart, string ProjectFolder, string ProjectId)
+{
+    /// <summary>What a model is held to, whatever its format: as many triangles as the build machine thins in minutes, in memory a node
+    /// can find (docs/FACADE.md has the measurement).</summary>
+    public ModelImportRules Rules { get; init; } = new(10_000_000);
+}
 
 /// <summary>What an import made: the mesh (stage coordinates) and its file, the thinned cloud's file (grid coordinates), the counts
-/// read, the deviation decimation measured, the frame the stage coordinates are in, and the words.</summary>
+/// read, the most the decimated mesh deviates by (the words say when that is a bound and not a measurement), the frame the stage
+/// coordinates are in, and the words.</summary>
 internal sealed record SurveyProduct(MeshAsset? Mesh, string CloudPath, long SourcePoints, long SourceTriangles, double DecimationErrorM,
     SiteFrame Frame, string Crs, string SourceHash, string Words)
 {
@@ -70,9 +76,9 @@ internal static class SurveyImporter
             throw new FormatException($"the file says it is in {fileCrs} but the site is in {site.Crs} — reproject it in your survey software, or import it in the site's system");
     }
 
-    private static GeometryReadOptions Options(SurveyRequest r) => r.SiteAtStart.IsSet
+    private static GeometryReadOptions Options(SurveyRequest r) => (r.SiteAtStart.IsSet
         ? new GeometryReadOptions(r.UnitScale, r.ZUp, r.SiteAtStart)
-        : new GeometryReadOptions(r.UnitScale, r.ZUp, null, AutoSite: true, Crs: r.Crs);
+        : new GeometryReadOptions(r.UnitScale, r.ZUp, null, AutoSite: true, Crs: r.Crs)) with { Import = r.Rules };
 
     /// <summary>A mesh file (OBJ, PLY, glTF) — or one of those, or XYZ text, holding only points.</summary>
     private static SurveyProduct FromLoaded(SurveyRequest r, string hash, IProgress<double> progress, CancellationToken ct)
@@ -80,7 +86,7 @@ internal static class SurveyImporter
         var options = Options(r);
         if (r.Format is SurveyFormat.Xyz or SurveyFormat.Pts or SurveyFormat.Csv)
         {
-            var cloud = MeshIO.Load(r.Path).Cloud!;
+            var cloud = MeshIO.Load(r.Path, GeometryReadOptions.AsStored, ct).Cloud!;
             progress.Report(0.3);
             return FromChunks(r, new MemoryChunkSource(cloud, r.Crs), hash, progress, ct);
         }
@@ -94,7 +100,8 @@ internal static class SurveyImporter
             return FromChunks(r, new MemoryChunkSource(raw, r.Crs), hash, progress, ct);
         }
         var frame = file.Site ?? r.SiteAtStart;
-        return Finish(r, mesh, file.MeshColors, mesh.TriangleCount, mesh.VertexCount, frame, hash, null, null, progress, ct);
+        var product = Finish(r, mesh, file.MeshColors, mesh.TriangleCount, mesh.VertexCount, frame, hash, null, null, progress, ct);
+        return file.LeftOut.Length == 0 ? product : product with { Words = product.Words + "; " + file.LeftOut };
     }
 
     /// <summary>A cloud streamed in chunks: each chunk placed on the grid in double and voxel-thinned, so memory follows the
@@ -128,8 +135,9 @@ internal static class SurveyImporter
     private static SiteFrame FrameOf(GeometryReadOptions options, IReadOnlyList<Vec3d> grid) =>
         (options with { UnitScale = 1, ZUp = true }).Resolve(grid) ?? SiteFrame.None;
 
-    /// <summary>E57: each scan read in turn; a structured scan meshed on its own grid (GridMesher), every scan's points thinned into
-    /// the cloud. The stations' meshes join into one, decimated as any mesh.</summary>
+    /// <summary>E57: each scan read in turn; a structured scan meshed on its own grid, from fewer of its points where the stations
+    /// together would pass what an import takes; every scan's points thinned into the cloud. The stations' meshes join into one,
+    /// decimated as any mesh.</summary>
     private static SurveyProduct FromE57(SurveyRequest r, string hash, IProgress<double> progress, CancellationToken ct)
     {
         E57File file;
@@ -149,22 +157,14 @@ internal static class SurveyImporter
         }
         var thinned = thinner.ToCloud(colour);
         var frame = FrameOf(options, thinned.Points);
-        var meshes = new List<MeshData>();
-        foreach (var scan in file.Scans.Where(s => s.Structured))
-        {
-            ct.ThrowIfCancellationRequested();
-            var stage = scan.Points.Points.Select(p => PointCloud.IsValid(p) ? frame.ToStage(options.ToGrid(p)) : p).ToArray();
-            var organised = new PointCloud(stage, null, null, scan.Points.GridWidth, scan.Points.GridHeight);
-            var mesh = GridMesher.Build(organised).Mesh;
-            if (mesh.TriangleCount > 0)
-                meshes.Add(mesh);
-        }
+        var meshes = MeshIO.MeshE57(file, p => frame.ToStage(options.ToGrid(p)), r.Rules, ct);
         progress.Report(0.5);
-        var merged = Merge(meshes);
-        return Finish(r, merged, [], merged?.TriangleCount ?? 0, thinner.PointsSeen, frame, hash, thinned, crs, progress, ct);
+        var merged = Merge(meshes.Stations);
+        var product = Finish(r, merged, [], merged?.TriangleCount ?? 0, thinner.PointsSeen, frame, hash, thinned, crs, progress, ct);
+        return meshes.Words.Length == 0 ? product : product with { Words = product.Words + "; " + meshes.Words };
     }
 
-    private static MeshData? Merge(List<MeshData> meshes)
+    private static MeshData? Merge(IReadOnlyList<MeshData> meshes)
     {
         if (meshes.Count == 0)
             return null;
@@ -197,21 +197,24 @@ internal static class SurveyImporter
         var written = new List<string>();
         double deviation = 0;
         MeshAsset? asset = null;
-        if (mesh is not null)
+        if (mesh is not null && r.Decimate > 0 && mesh.TriangleCount > r.Decimate)
         {
-            if (r.Decimate > 0 && mesh.TriangleCount > r.Decimate)
-            {
-                var d = MeshDecimator.Decimate(mesh, r.Decimate, r.MaxErrorM, meshColours, new Relay(progress, 0.5, 0.35), ct);
-                mesh = d.Mesh;
-                meshColours = d.Colours;
-                deviation = d.DeviationM;
-                words.Add(d.Words);
-            }
-            else
-            {
-                words.Add(string.Create(CultureInfo.InvariantCulture, $"{mesh.TriangleCount:N0} triangles kept as read"));
-            }
-            ct.ThrowIfCancellationRequested();
+            var d = MeshDecimator.Decimate(mesh, r.Decimate, r.MaxErrorM, meshColours, new Relay(progress, 0.5, 0.35), ct);
+            mesh = d.Mesh;
+            meshColours = d.Colours;
+            deviation = d.DeviationM;
+            words.Add(d.Words);
+        }
+        else if (mesh is not null)
+        {
+            words.Add(string.Create(CultureInfo.InvariantCulture, $"{mesh.TriangleCount:N0} triangles kept as read"));
+        }
+        // A text file that is no survey reads as a cloud of no points; it is no reason to set the site.
+        if (mesh is not { TriangleCount: > 0 } && gridCloud is not { Count: > 0 })
+            throw new FormatException("the file holds no points, and no separate triangles with an area, that can be read");
+        ct.ThrowIfCancellationRequested();
+        if (mesh is { TriangleCount: > 0 })
+        {
             var relative = Fresh(r.ProjectFolder, $"meshes/{r.Id}-{Slug(r.Name)}", ".ply");
             written.Add(relative);
             var meshHash = Write(r.ProjectFolder, relative, s => MeshIO.WritePly(s, mesh, meshColours.Length == mesh.VertexCount ? meshColours : null));
