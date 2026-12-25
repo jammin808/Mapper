@@ -7,9 +7,9 @@ PlayMap is two things in one portable exe:
    patterns, 2D and raymarched 3D fractals, a GPU particle field, reactive scenes) and live inputs over NDI and OMT,
    through chains of ISF effects, from any number of independent playlists, a playlist chasing timecode if asked; it sends
    any output, canvas or source back out over NDI and OMT; in a sync group it follows one leader's show clock, transports
-   and air, so every node draws the frame for the same show instant; and it makes HAP versions of clips it decodes on the
-   CPU in the background. On the Show Bus it is a node of the Patterns ecosystem: Patterns (and Stagewatch, controllers,
-   and an AI through MCP) can see everything it is doing and drive everything it can do.
+   and air, so every node draws the frame for the same show instant; and it makes HAP versions of the clips and image
+   sequences it decodes on the CPU in the background. On the Show Bus it is a node of the Patterns ecosystem: Patterns
+   (and Stagewatch, controllers, and an AI through MCP) can see everything it is doing and drive everything it can do.
 2. **A 3D projection-mapping suite.** Scan an object, a room or a building with structured light (a capture camera, or
    the scan simulator) and/or put a LiDAR or photogrammetry model on the stage; get projector poses, a mesh and surfaces
    in minutes; click an object to make it a surface; play media through the warped 3D mesh with automatic blends;
@@ -443,10 +443,10 @@ either; on every frame a slot whose kind the node's quarantine holds draws bypas
   row and to the show's throttle is an open fix (docs/ROADMAP.md). Each node publishes readiness (present, verified,
   decodable, first frame ready).
 - **Media versions**: an item may carry versions (`MediaVersion`, `mv…`): HAP files the optimise worker made from its
-  source, each hashed into this node's media store and recorded on the item as one edit. At each open the media backend
-  asks `VersionChoice` which file to play — under `use: auto` a version this GPU samples whose file is here, the best
-  measured first, else the source; `MEDIA USE` pins the source or a version — so a change reaches the air at the item's
-  next open (docs/OPTIMISE.md).
+  source (a clip or an image sequence), each hashed into this node's media store and recorded on the item as one edit.
+  At each open the media backend asks `VersionChoice` which file to play — under `use: auto` a version this GPU samples
+  whose file is here, the best measured first, else the source; `MEDIA USE` pins the source or a version — so a change
+  reaches the air at the item's next open (docs/OPTIMISE.md).
 
 ## 8. Reliability rules (inherited from Patterns, enforced by the analyzers and tests)
 

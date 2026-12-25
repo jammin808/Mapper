@@ -1,6 +1,7 @@
 # Optimise on import
 
-A clip the operator drops in becomes the version this node plays best, in the background, without touching the show or the source.
+A clip or an image sequence the operator drops in becomes the version this node plays best, in the background, without touching the
+show or the source.
 PlayMap makes HAP, HAP Alpha, HAP Q and HAP Q Alpha versions with its own GPU encoder, keeps HDR sources as they are, and
 plays a version from the item's next open. The wire is `docs/wire/optimise.md`.
 
@@ -9,12 +10,13 @@ plays a version from the item's next open. The wire is `docs/wire/optimise.md`.
 | Part | Where | What |
 |---|---|---|
 | Planner | `Core/Media/Optimise/OptimisePlanner.cs` | Pure: probe facts, tags, the project's settings and the target nodes → keep, encode, ask or never, with the recipe, the rule and its words |
-| Recipe | `Core/Media/Optimise/Recipe.cs` | The target, quality, chunks, second stage, raw threshold and audio; canonical JSON (sorted keys, invariant numbers); key `ok:` + 32 hex of SHA-256 over source hash, recipe and the encoder algorithm (`hapenc/1`) |
+| Recipe | `Core/Media/Optimise/Recipe.cs` | The target, quality, chunks, second stage, raw threshold and audio; canonical JSON (sorted keys, invariant numbers); key `ok:` + 32 hex of SHA-256 over source hash, recipe and the encoder algorithm (`hapenc/1`; for a sequence its rate too, `hapenc/1+seq/1@50/1`) |
 | Version choice | `Core/Media/Optimise/VersionChoice.cs` | Pure: which file an item plays here (below) |
 | Governor | `Core/Media/Optimise/Governor.cs` | Pure state machine: run, trickle, paused, waiting |
 | Encoder | `Render/Gl/GlHapEncoder.cs`, programs `hapenc.bc1/.bc3/.ycocg/.bc4` | GL 3.3 core or ES 3.0 fragment programs, one texel per 4×4 block into an RGBA32UI target, in tiles of at most 256 × 256 blocks |
 | Packer | `Core/Media/Optimise/HapEncoding.cs`, `SnappyCompressor.cs` | Chunks on block boundaries; each chunk Snappy-compressed (PlayMap's own compressor, written from the published format description) or stored raw when Snappy saves under 10 %; the frame through decode's `HapFrameWriter` |
 | Transcode | `Media/Optimise/HapTranscode.cs` | Decode in order, RGBA through the frame's own matrix and range, encode, mux to `.mov` with the source's timestamps and its audio stream-copied; then read back |
+| Sequence transcode | `Media/Optimise/SequenceTranscode.cs`, `HapPieces.cs`, `Core/Media/Optimise/AlphaEdge.cs` | The same encoder, muxer and read-back over a sequence's pictures, one at a time (*A version of a sequence*, below) |
 | Service | `Engine/Optimise/OptimiseService.cs`, `JobStore.cs`, `OptimiseSupervisor.cs` | The queue, the worker's life, the governor loop, recording |
 | Worker | `Engine/Optimise/OptimiseWorker.cs`, entry `optimise-worker` | Its own process and GL context |
 
@@ -29,12 +31,16 @@ queue nothing; `MEDIA OPTIMISE` runs the rules by hand) and does nothing under `
 | `hap-keep` | the codec is HAP-family | keep | already a GPU codec |
 | `hdr` | PQ, HLG or linear transfer, or ≥ 10 bits in BT.2020 | keep | HDR source (PQ): kept as it is — a HAP HDR encoder arrives next round (the node's current words; no HAP HDR encoder is planned yet: *Not built yet*, below) |
 | `stills` | an image | keep | a still uploads once |
-| `alpha` | a video with alpha | HAP Q Alpha | prores with alpha: HAP Q Alpha keeps it on the GPU |
+| `alpha` | a video or an image sequence with alpha | HAP Q Alpha | prores with alpha: HAP Q Alpha keeps it on the GPU |
+| `sequence` | an image sequence without alpha | HAP Q | an image sequence decodes on the CPU, a file a picture: HAP Q plays on the GPU |
 | `long-gop-hw` | long-GOP, every target decodes it in hardware | keep | every target node decodes it on the GPU |
 | `long-gop-small` | long-GOP below 1920 × 1080 | keep | 1280×720 h264 decodes on the CPU at little cost |
 | `long-gop-cpu` | long-GOP, 1080p or larger, a target decodes it on the CPU | HAP Q | node a1b2c3d4 decodes this h264 on the CPU: HAP Q plays on the GPU |
 | `cpu-intra` | ProRes, DNxHD, CineForm, MJPEG, QuickTime Animation, PNG, TIFF, FFV1, … | HAP Q | prores decodes on the CPU here: HAP Q plays on the GPU |
-| `fallback` | anything else (image sequences included) | keep | no rule asks for a change |
+| `fallback` | anything else | keep | no rule asks for a change |
+
+A sequence meets the HDR rule first (an EXR is linear light, and is kept as it is), then `alpha`, then `sequence`; the still and the
+long-GOP rules never see one. A show's own rule that matches it comes before all of them.
 
 The target nodes are this node alone: the block families its renderer samples and no hardware decoder (proving those is
 wp2-zerocopy's decode-path ladder), so long-GOP at 1080p and larger becomes HAP Q here.
@@ -85,6 +91,66 @@ A symbolic link counts as the file it leads to, in the stamp, the import's size 
 included; its item then says what is wrong with the folder, and only a new import is refused. A folder that held `._` files,
 which could not play, now plays. One that held some other hidden picture loses that picture: its bytes are no longer the ones
 the project names, which the item says, and it plays.
+
+## A version of a sequence
+
+`MEDIA OPTIMISE <media>` makes one HAP file of a sequence's pictures through the queue, the worker, the governor and the store a clip's
+version goes through, and the item plays it from its next open. HAP Q Alpha is the default where the first picture has alpha, `TO
+hap-alpha` makes a smaller file, and HAP Q is the default where it has none.
+
+**It needs a rate.** Without one it is refused ("Titles has no rate — MEDIA RATE Titles 50 (it plays at 25 until then)"), and so is one
+whose rate is not the one Patterns' list says. The rate is in the file's times and nowhere in its pictures, so it is part of the version's
+key: after another `MEDIA RATE` the version is of the old rate, the pictures play again, and the next `MEDIA OPTIMISE` makes another. A
+rate or a source that changes while a job waits or runs fails that job, and records nothing.
+
+**The same picture at every instant.** Picture *i* stands at time *i* in a time base of the rate's own fraction. At 24000/1001, 25,
+30000/1001, 50, 60000/1001 and 60, with 121 pictures, the version and the pictures were asked at the first and the last nanosecond of every
+picture: 242 of 242 the same. The rate reads back exactly, and the duration to within 1 ns (the container rounds down).
+
+**The pictures are the ones imported, or there is no version.** Their number and their bytes in all are compared when the job is asked for,
+when it starts and when it ends; each picture is held open, hashed and decoded, and the hashes must come to the item's. "The pictures are
+not the ones imported (120, now 134) — import the folder again." A folder with a gap is refused: a file would make the hole permanent. A
+picture of another size, a damaged one or one that does not decode fails the job by its name, and nothing is stretched or patched; only a
+TIFF whose compressed strip is damaged can be patched by its decoder without a word. 16-bit pictures are made at 8, which the job's words
+say.
+
+**A codec without alpha takes no picture with alpha.** `TO hap` and `TO hap-q` are refused when the first picture is not opaque, and fail by
+name at a later one ("titles_00012.png is not opaque — optimise it TO hap-q-alpha"): such a version would put a black stage behind a title.
+
+**The edge.** A drawing with alpha stands on clear black, and a block codec or a filter mixes that black into the drawn texels beside it. For
+a codec with alpha the colour under clear texels is filled in first: the mean of what is drawn in the same 4 × 4 block, or in the blocks
+round it. No alpha changes, and no texel that is drawn at all does. The pictures compared after the trailer are the filled ones, and are
+taken among those with something drawn, for an empty picture is equal to anything. Measured on a 960 × 540 lower third of Patterns' with
+soft edges, laid over the grounds on the CPU: at its own size over black, white and #0078FF, and scaled up by linear sampling over white,
+where a dark edge shows most (levels of 255):
+
+| Over the drawing at that size | Lowest PSNR | Largest error | 99.9 % of texels within | Mean signed error along the edges |
+|---|---|---|---|---|
+| HAP Q Alpha, own size | 58.6 dB | 23 | 4 | −0.07 |
+| HAP Q Alpha, × 1.37 | 56.7 dB | 24 | 6 | −0.02 |
+| HAP Q Alpha, × 1.37, colour not filled in | 55.1 dB | 24 | 7 | −2.84 |
+| HAP Alpha, own size | 51.9 dB | 36 | 10 | +0.10 |
+| HAP Alpha, × 1.37 | 53.9 dB | 31 | 8 | −0.03 |
+| HAP Alpha, × 1.37, colour not filled in | 53.1 dB | 31 | 10 | −2.77 |
+| The pictures themselves, × 1.37 | 56.3 dB | 21 | 7 | −2.84 |
+
+The last column is the fringe: a dark edge moves it below nought and a light one above. Through the node's renderer the two versions stand
+within 0.2 of a level there, at both sizes. The numbers are for a picture of this kind; the node's own 30 dB floor judges every version.
+
+**What it costs.** At most every picture's blocks before the second stage, which the reply says before the work ("at most 7.5 GB") and the
+disk is asked for, with 10 GB over: 2,400 pictures of 1080p in HAP Q Alpha are 7.5 GB, and a lower third takes about a twentieth of it.
+On four cores with a GL in software a 1080p picture took 84 ms and 172 kB, and one of 7680 × 4320 took 1.3 s and 2.5 MB. Memory is a few
+pictures' worth however many there are, 2,000 pictures peak where 200 do: 180 MB above the process's start at 1080p and 1.2 GB at
+7680 × 4320, the software GL's textures among them.
+
+**On another node.** The pictures do not travel; the version does, by `MEDIA FETCH <media> VERSION <version>` and with a hot backup's
+mirror. A node that holds the version and not the pictures plays the item, and says "mv_1 plays: the pictures are not on this node".
+
+**A show made before this.** Nothing is made by itself after an upgrade: a library's items are known when the show opens, and `MEDIA RULE
+MODE AUTO` acts on imports, and for a sequence on its rate once it is given. Three things are new to such a show: `MEDIA OPTIMISE ALL`
+takes its sequences in; its own rules match them, a rule on the codec `png` among them; and preflight has amber rows for a sequence with no
+rate, and for one of 1920 × 1080 or more that plays from its pictures. An old sequence holds 25/1, which nobody can tell from a choice: the
+reply says the rate it goes by ("120 pictures at 25/1, 4.80 s").
 
 ## Jobs
 
@@ -177,5 +243,5 @@ plan (docs/round3/PLAN.md §3.11 item 8): a new encoder version, with its PSNR e
 `strip`, `snappy`); `MEDIA ESTIMATE` and the rate table; `MEDIA VERSION REMOVE` and `MEDIA PRUNE`; rule editing (`MEDIA RULE ADD`,
 `REMOVE`); keyframe-aligned segments and resume at a segment; `MEDIA FETCH` of each node's own pick with dedupe by key
 (`MEDIA DERIVED`); the farm over idle peers; stale versions; posters and the scrub strip (`IPosterStore`); watch folders;
-hardware long-GOP targets; VMAF; HAP Alpha-Only, HAP R and HAP HDR from our own encoder (BC7, BC6H); image sequences as sources;
+hardware long-GOP targets; VMAF; HAP Alpha-Only, HAP R and HAP HDR from our own encoder (BC7, BC6H);
 audio decoded to PCM when the muxer refuses its codec; the disk token bucket and I/O priority.

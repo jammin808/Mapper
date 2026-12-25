@@ -203,6 +203,17 @@ public class GeneratedMenuTests
             Assert.Null(DeskVerbRuleTests.Fault(c.Verb));
             Assert.True(PlayMap.Core.Media.SequenceRate.TryRead(c.Verb.Split(' ')[^1], out _, out var why), why);
         });
+        // The rules know whether its pictures have alpha, and a codec picked by hand does not: they come first. A clip's menu is as it was.
+        var optimise = desk.Main.ExtrasFor(Item("Titles")).Single(e => e.Id == "gen.optimise").Children;
+        Assert.Equal(["", "TO hap", "TO hap-alpha", "TO hap-q", "TO hap-q-alpha"],
+            optimise.Where(c => c.Verb.StartsWith("MEDIA OPTIMISE", StringComparison.Ordinal)).Select(c => c.Verb[$"MEDIA OPTIMISE {id}".Length..].Trim()));
+        Assert.All(new[] { clip, Item("Two") }, m => Assert.DoesNotContain(desk.Main.ExtrasFor(m).Single(e => e.Id == "gen.optimise").Children, c => c.Id == "gen.optimise.rules"));
+        Assert.Equal("As the rules say", optimise[0].Label);
+        Assert.Null(DeskVerbRuleTests.Fault(optimise[0].Verb));
+        desk.Link.ClearSent();
+        await optimise[0].Command.ExecuteAsync();
+        DeskHarness.Pump();
+        Assert.Contains($"MEDIA OPTIMISE {id}", desk.Link.SentLines);
         await rate.Children.Single(c => c.Label.StartsWith("29.97", StringComparison.Ordinal)).Command.ExecuteAsync();
         DeskHarness.Pump();
         Assert.Equal("30000/1001", desk.Link.CurrentProject.FindMedia(id)!.Info.FrameRate);

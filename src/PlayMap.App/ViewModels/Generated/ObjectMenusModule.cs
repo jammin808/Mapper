@@ -9,10 +9,11 @@ namespace PlayMap.App.ViewModels.Generated;
 
 /// <summary>The entries every object's menu gains from the round-2 packages, generated from what the node says it can do:
 /// Add effect ▸ (FX KINDS) on outputs, surfaces, layers and canvases; Modulate ▸ (a generator's numbers × MOD SOURCES);
-/// Bind ▸ (BIND LEARN for each of the object's own actions); Optimise ▸ on media; Rate ▸ on an image sequence, whose pictures
-/// carry none; Use input ▸ (STATE.videoio.inputs) on surfaces. Each is a catalogue verb line; an entry whose verb the node does
-/// not run hides. The same instances sit on the object's inspector toolbar, so the menu and the toolbar never disagree. The lists
-/// are asked quietly once the node's verbs are known, and the entries follow them.</summary>
+/// Bind ▸ (BIND LEARN for each of the object's own actions); Optimise ▸ on media, for an image sequence by the show's rules first,
+/// which keep its alpha; Rate ▸ on an image sequence, whose pictures carry none; Use input ▸ (STATE.videoio.inputs) on surfaces.
+/// Each is a catalogue verb line; an entry whose verb the node does not run hides. The same instances sit on the object's inspector
+/// toolbar, so the menu and the toolbar never disagree. The lists are asked quietly once the node's verbs are known, and the entries
+/// follow them.</summary>
 public sealed class ObjectMenusModule : DeskModule
 {
     /// <summary>The sources Modulate ▸ offers first (the beat clock and an LFO: pure, the same on every node); the node's
@@ -226,6 +227,8 @@ public sealed class ObjectMenusModule : DeskModule
                 list.Add(rate);
             }
             var opt = Menu("gen.optimise", "Optimise", "optimise");
+            if (_project?.FindMedia(id) is { } sequence && IsRated(sequence))
+                opt.Children.Add(Entry("gen.optimise.rules", "As the rules say", () => $"MEDIA OPTIMISE {id}"));
             foreach (var (to, words) in OptimiseTargets)
                 opt.Children.Add(Entry("gen.optimise." + to, words, () => $"MEDIA OPTIMISE {id} TO {to}"));
             opt.Children.Add(Entry("gen.optimise.versions", "Versions", () => $"MEDIA VERSIONS {id}").Look(separator: true));

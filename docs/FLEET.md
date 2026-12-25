@@ -128,7 +128,10 @@ primary's **mirror** (`SUBSCRIBE MIRROR <node>`, paired only):
 - the show: the primary announces each revision; the backup pulls the show from `/mirror/project` and applies it as one mirror edit
   (past the implicit locks an armed show adds; the primary's own gate already decided the edit);
 - the files: every media file and every optimised version the show names that the backup does not hold, pulled from
-  `/mirror/media/<sha256>` by hash, in ranges, verified before they land — so the backup plays the version the primary plays;
+  `/mirror/media/<sha256>` by hash, in ranges, verified before they land — so the backup plays the version the primary plays. An image
+  sequence is a folder of pictures and does not travel; its version does, and is all the backup needs to play it. One this
+  node can play from neither is counted in the mirror's words, and preflight says what brings it: the folder copied, or its version
+  fetched (`docs/OPTIMISE.md`);
 - the files the show names beside its folder — a mesh read from a file (a survey's or a scan's), each output's measured warp and
   blend map, a survey's thinned cloud — pulled by key from `/mirror/file/<kind>/<id>` into the backup's folder for them (its own
   project's, else `mirror/<primary id>` in the node's home), each checked against the hash the show names, before the show that

@@ -18,8 +18,14 @@ the project); a `<version>` is an `mv…` id (in the project, on its item).
 **MEDIA OPTIMISE.** Without `TO` each item is planned by the rules as though the mode were auto (a person asked); with `TO` the named
 target is made. The reply is an attempt, not a fact: `"stage":"accepted"`, one row per job queued
 (`{"id":"oj…","media":"md…","to":"hap-q","key":"ok:…"}`) and one per item skipped (`{"media":"md…","why":"…"}` — "already has HAP Q
-(mv…)", "already queued (oj…)", "every target node decodes it on the GPU", "only video clips are optimised this round", "not on this
-node", the HDR words). The version is the fact: it lands on the item (`MEDIA VERSIONS`) as one edit when the job is done.
+(mv…)", "already queued (oj…)", "every target node decodes it on the GPU", "a still uploads once", "not on this node", the HDR words). An
+image sequence's row in `jobs` ends with `words`, how many pictures at which rate and the most the file can take: "120 pictures at 50/1,
+2.40 s, at most 0.4 GB". The version is the fact: it lands on the item (`MEDIA VERSIONS`) as one edit when the job is done.
+
+A sequence is refused, or skipped beside others, when it has no rate ("Titles has no rate — MEDIA RATE Titles 50 (it plays at 25 until
+then)"), when Patterns' list says another ("Patterns' list says 50/1, Titles has 25/1 — MEDIA RATE Titles 50/1"), when its pictures are not
+the ones imported or lack some, when `TO hap` or `TO hap-q` is asked of pictures that are not opaque ("titles_00000.png is not opaque —
+optimise it TO hap-q-alpha"), and when the disk is short of the most the file can take.
 
 **Refusals**, with words: the node is armed ("optimise runs in rehearsal, not on an armed node — disarm first"; the show's gate
 refuses it first as a Heavy line); no such media; `TO rechunk|strip|snappy|hap-r|hap-hdr|hap-alpha-only` ("… arrives next round");
@@ -81,7 +87,9 @@ their path are the decode section's (`decode.cpu-4k:<media>`): the version playe
 (3840 × 2000 pixels or more: a DCI or cropped UHD frame counts), and its frames come through system memory (a clip the decoder
 serves zero-copy is not one), so both sections name the same clips. An image sequence the show plays that has no rate is amber in a
 row of its own, `optimise.sequence-rate:<media>`, with no fix, for only a person knows the number, unless Patterns' list stands by
-the pictures: then the fix is the whole line, `MEDIA RATE <media> 50/1`.
+the pictures: then the fix is the whole line, `MEDIA RATE <media> 50/1`. One that has a rate, is of 1920 × 1080 or more and plays from
+its pictures is amber in `optimise.sequence:<media>`, where the rules would make a version: the fix is `MEDIA OPTIMISE <media>`, with no
+`TO`, so that the rules keep its alpha. Where a version was made and is not what plays, the row says why and has no fix.
 
 ## Not in the catalogue
 
