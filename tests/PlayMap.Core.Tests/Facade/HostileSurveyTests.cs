@@ -182,6 +182,35 @@ public sealed class HostileSurveyTests
         Assert.Equal(new Vec3d(1, 2, 3), Ply(Flat.Replace("y\nend", "y\nproperty float z\nend", StringComparison.Ordinal).Replace("1 2", "1 2 3", StringComparison.Ordinal), import: true).Cloud!.Points[0]);
     }
 
+    [Theory]
+    [InlineData("nan")]
+    [InlineData("-Infinity")]
+    [InlineData("1e39")]
+    public void AModelBeingImportedComesWithoutTheVerticesThatHaveNoFinitePlace(string lost)
+    {
+        // A square about its middle and a corner no face uses, both lost: two of its four triangles stay, with their own colours and UVs.
+        var path = Path.Combine(Directory.CreateTempSubdirectory("playmap-lost-").FullName, "model.ply");
+        try
+        {
+            File.WriteAllText(path, "ply\nformat ascii 1.0\nelement vertex 6\nproperty double x\nproperty double y\nproperty double z\nproperty uchar red\nproperty uchar green\n"
+                + $"property uchar blue\nproperty float s\nproperty float t\nelement face 3\nproperty list uchar int vertex_indices\nend_header\n0 {lost} 0 9 9 9 0 0\n"
+                + $"0 0 0 1 0 0 0 0\n1 0 0 2 0 0 1 0\n0.5 {lost} 0 9 9 9 0 0\n1 1 0 3 0 0 1 1\n0 1 0 4 0 0 0 1\n3 1 2 4\n3 1 4 5\n3 1 2 3\n");
+            var file = MeshIO.Load(path, GeometryReadOptions.AsStored with { Import = new ModelImportRules(1000) });
+            Assert.Equal([0u, 1, 2, 0, 2, 3], file.Mesh!.Indices);
+            Assert.Equal([0f, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0], file.Mesh.Positions);
+            Assert.Equal([0x010000, 0x020000, 0x030000, 0x040000], file.MeshColors);
+            Assert.Equal([0f, 1, 1, 1, 1, 0, 0, 0], file.Mesh.Uvs);
+            Assert.Equal("left out, as 2 vertices have no finite place: 1 triangles", file.LeftOut);
+            // One a saved project names reads as it did.
+            var stored = MeshIO.Load(path);
+            Assert.Equal((6, 3, ""), (stored.Mesh!.VertexCount, stored.Mesh.TriangleCount, stored.LeftOut));
+        }
+        finally
+        {
+            Directory.Delete(Path.GetDirectoryName(path)!, recursive: true);
+        }
+    }
+
     private static byte[] Las(int n) =>
         LasTestWriter.Write([.. Enumerable.Range(0, n).Select(i => new Vec3d(512_000 + i, 5_401_000 + i, 100))], null, new Vec3d(0.001, 0.001, 0.001),
             new Vec3d(512_000, 5_401_000, 0));

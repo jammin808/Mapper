@@ -53,11 +53,17 @@ public static partial class MeshIO
 
     /// <summary>Reads a file by its extension, placed by <paramref name="options"/>; <paramref name="ct"/> stops a long OBJ, PLY or
     /// text cloud between records and a glTF between its nodes and primitives. With <see cref="GeometryReadOptions.Import"/> a model
-    /// is held to the import's rules.</summary>
+    /// is held to the import's rules, and comes without the vertices that have no finite place.</summary>
     public static GeometryFile Load(string path, GeometryReadOptions options, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(path);
         ArgumentNullException.ThrowIfNull(options);
+        var file = Read(path, options, ct);
+        return options.Import is null ? file : WithFinitePlaces(file);
+    }
+
+    private static GeometryFile Read(string path, GeometryReadOptions options, CancellationToken ct)
+    {
         var ext = Path.GetExtension(path).ToLowerInvariant();
         switch (ext)
         {
@@ -94,6 +100,37 @@ public static partial class MeshIO
             default:
                 throw new NotSupportedException($"No reader for '{ext}' files.");
         }
+    }
+
+    /// <summary>A mesh without its vertices whose place is no number or endless, and without the triangles that use them, which the words
+    /// count: one such vertex makes every distance to the mesh endless.</summary>
+    private static GeometryFile WithFinitePlaces(GeometryFile file)
+    {
+        if (file.Mesh is not { } m || Array.TrueForAll(m.Positions, float.IsFinite))
+            return file;
+        var to = new int[m.VertexCount];
+        var kept = new List<int>(m.VertexCount);
+        for (var v = 0; v < to.Length; v++)
+        {
+            to[v] = float.IsFinite(m.Positions[v * 3]) && float.IsFinite(m.Positions[v * 3 + 1]) && float.IsFinite(m.Positions[v * 3 + 2]) ? kept.Count : -1;
+            if (to[v] >= 0)
+                kept.Add(v);
+        }
+        var corners = new List<uint>(m.Indices.Length);
+        for (var t = 0; t < m.TriangleCount; t++)
+        {
+            var (a, b, c) = m.Triangle(t);
+            if (to[a] >= 0 && to[b] >= 0 && to[c] >= 0)
+                corners.AddRange([(uint)to[a], (uint)to[b], (uint)to[c]]);
+        }
+        T[] Of<T>(T[] values, int each) => values.Length == 0 ? values : [.. kept.SelectMany(v => new ArraySegment<T>(values, v * each, each))];
+        var lost = string.Create(Inv, $"left out, as {to.Length - kept.Count:N0} vertices have no finite place: {m.TriangleCount - corners.Count / 3:N0} triangles");
+        return file with
+        {
+            Mesh = new MeshData(Of(m.Positions, 3), Of(m.Normals, 3), Of(m.Uvs, 2), [.. corners]),
+            MeshColors = Of(file.MeshColors, 1),
+            LeftOut = file.LeftOut.Length == 0 ? lost : file.LeftOut + "; " + lost,
+        };
     }
 
     /// <summary>A file read as stored, placed by the options afterwards: clouds are held in double already; a glTF mesh's floats are
