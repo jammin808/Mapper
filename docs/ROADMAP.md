@@ -65,7 +65,7 @@ The lab checks still to do:
 - People: three operators at the desk in a dark room — whether they read the GO guard, the status shapes and the stale badge, reach
   PANIC under pressure, and find their place and a faulted output after a desk restart (L19, docs/round3/lab/L19.md).
 
-**Open fixes** (the detail of each but the last three is in docs/round2/CARRYOVER.md):
+**Open fixes** (the detail of each but the last four is in docs/round2/CARRYOVER.md):
 - An optimise pause whose knobs reach the worker before its encode thread has woken for the governor's let-go stays pending, with
   no "paused at frame" row, while STATE says held: the thread's hold waits on an event that a reset before it ran leaves unset. A
   worker that says every let-go it takes closes it.
@@ -234,6 +234,20 @@ The lab checks still to do:
   row's Fix (47 px down), and the next press lands on the tip. On the desktop a tip is a window of its own, and whether it takes a
   press there is not measured. Placing the desk's tips clear of the controls around them, with a test that rests on one Fix and
   presses the next, closes it; the headless tests open no tooltip on hover.
+- A scan from one place is confident and wrong in the cases below, each graded A today with no word of doubt. Measured on the pictures of
+  `tests/fixtures/calibration-truth`, which PlayMap did not make (projector pixels, 95 % of the picture; half a pixel is the mark):
+  - *A flat wall with no model of the stage.* The picture fits the wall, but zoom and distance are not known: 0.33 px on the wall, 4.19 px on
+    anything half a metre nearer, the zoom 22 % off beside a "±2.84 %". With a camera nobody calibrated, 10.2 px and 24.5 px.
+  - *A flat wall the projector meets squarely, into the stage's model.* The answer is the guessed zoom, 7 % off as it was typed: 0.02 px on
+    the wall and 1.32 px half a metre nearer.
+  - *A camera nobody calibrated.* A box is 1.29 px off, 2.04 px half a metre nearer.
+  - *A camera beside the projector, knocked 40 mm between the column and the row pictures.* 1.99 px, 2.90 px half a metre nearer.
+  - *A lens shift nobody typed, with no model.* A box 1.53 px, a wall of 3.5 m radius 1.24 px; half a metre nearer 2.61 and 2.78 px.
+  - *A camera above the projector lifted 40 mm, at the same moment.* 2.99 px, 3.59 px half a metre nearer, and the fit is perfect (0.05 px
+    RMS), so nothing in the scan's own pictures shows it. Made with the same script, and not kept beside the others.
+
+  Saying the doubt beside the answer, before it is applied and in the score after, closes all but the last. White shown once more at the
+  end of every camera's scan and compared with the first would show the last.
 
 **Next:** round 3's packages (below). On the spine they build the Windows-native node of docs/round3/PLAN.md, the desk's
 guided workflows and capture-card pass-through. Every decision the plan put to the owner is answered (its §9), and the round
