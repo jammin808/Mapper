@@ -2222,8 +2222,8 @@ read any file on the machine by naming it. A review of that mend found the same 
 failed import says, and a second one files of a few kilobytes that kept an import running for minutes or hours, in the readers and in
 what thins a model. So `MeshIO.Ply.cs`, `MeshIO.E57.cs`, `EngineCore.Survey.cs` and their two test files, and then `MeshIO.Obj.cs`,
 `MeshIO.Points.cs`, `MeshDecimator.cs`, `MeshDistance.cs`, `Geodesy.cs`, `DecimatorTests.cs` and `GeodesyTests.cs`, joined the row after
-the owner's yes, which was to the row without them; no other row names them. Nor has the owner been asked about the limits an import is
-held to (`docs/FACADE.md`). Those limits then turned away or misreported ordinary surveys: a column's deviation was said as a bound as
+the owner's yes of 24 December to the first five and of 25 December to the rest and to the limits an import is held to
+(`docs/FACADE.md`); no other row names them. Those limits then turned away or misreported ordinary surveys: a column's deviation was said as a bound as
 long as the column, large or cropped E57 stations and models that ask for a texture format were refused, and round parts of more than
 256 sides were not thinned. The mend of that keeps the limits and stays in the same files, with `E57Tests.cs` beside them. Its review
 found a station a little over the limit cut to a quarter of its points and its thin parts broken, row and column numbers past what an
