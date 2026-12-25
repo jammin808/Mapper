@@ -57,6 +57,8 @@ public sealed class MediaBackend : IMediaBackend, IMediaStore, IAsyncDisposable
     private readonly ConcurrentDictionary<string, Indexed> _index = new(StringComparer.Ordinal);
     private readonly Channel<Func<CancellationToken, Task>> _work =
         Channel.CreateUnbounded<Func<CancellationToken, Task>>(new UnboundedChannelOptions { SingleReader = true });
+    /// <summary>The pictures said to be unreadable, by the item they are of.</summary>
+    private readonly ConcurrentDictionary<string, ConcurrentDictionary<string, bool>> _unread = new(StringComparer.Ordinal);
     private readonly CancellationTokenSource _stop = new();
     private readonly Task _worker;
     private Task _sweeper = Task.CompletedTask;
@@ -86,6 +88,9 @@ public sealed class MediaBackend : IMediaBackend, IMediaStore, IAsyncDisposable
         QueueReindex();
     }
 
+    /// <summary>The sweep runs by itself every few seconds (a test that makes each sweep itself turns this off).</summary>
+    internal bool SweepsItself { get; init; } = true;
+
     /// <summary>A check finished, the index moved or a file came or went: STATE's media facts may have changed.</summary>
     public event Action? Changed;
 
@@ -103,7 +108,8 @@ public sealed class MediaBackend : IMediaBackend, IMediaStore, IAsyncDisposable
     public void Attach(EngineCore engine)
     {
         _engine = engine ?? throw new ArgumentNullException(nameof(engine));
-        _sweeper = Task.Run(() => SweepAsync(_stop.Token), CancellationToken.None);
+        if (SweepsItself)
+            _sweeper = Task.Run(() => SweepAsync(_stop.Token), CancellationToken.None);
         QueueReindex();
     }
 
@@ -182,7 +188,9 @@ public sealed class MediaBackend : IMediaBackend, IMediaStore, IAsyncDisposable
             var why = "";
             if (item.Kind == MediaKind.Video && HapRoute(item, out why) is { } hap)
                 return Track(item, new HapVideoSource(path, hap, item.Id), "");   // the arena is handed over in Track, under the gate
-            var options = MediaSourceOptions.Default;
+            var options = item.Kind == MediaKind.ImageSequence
+                ? MediaSourceOptions.Default with { Sequence = ImageSequenceOptions.Default with { Unread = (picture, plays) => OnUnread(item, picture, plays) } }
+                : MediaSourceOptions.Default;
             var choice = default(LadderChoice);
             if (item.Kind == MediaKind.Video)
             {
@@ -276,6 +284,19 @@ public sealed class MediaBackend : IMediaBackend, IMediaStore, IAsyncDisposable
         _log.LogWarning("{Words}", words);
         if (_engine is { } engine)
             engine.Journal.Add("decode", words, ok: false);
+        Changed?.Invoke();
+    }
+
+    /// <summary>A picture of a sequence that cannot be read, in the journal's place for a decode fault: one row for the picture however
+    /// often its turn comes and the sequence is opened again, until the sequence is checked again.</summary>
+    private void OnUnread(MediaItem item, string picture, bool plays)
+    {
+        var said = _unread.GetOrAdd(item.Id, _ => new ConcurrentDictionary<string, bool>(StringComparer.Ordinal));
+        if (!said.TryAdd(picture, true))
+            return;
+        var words = $"{item.Name}: {SequenceFrames.Shown(picture)} cannot be read — {(plays ? "the picture before it is held in its place" : "it is the first, and the sequence does not play")}";
+        _log.LogWarning("{Words}", words);
+        _engine?.Journal.Add("decode", words, ok: false);
         Changed?.Invoke();
     }
 
@@ -546,7 +567,7 @@ public sealed class MediaBackend : IMediaBackend, IMediaStore, IAsyncDisposable
         }
     }
 
-    private void Sweep()
+    internal void Sweep()
     {
         if (_engine is not { } engine)
             return;

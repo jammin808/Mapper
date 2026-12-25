@@ -308,6 +308,40 @@ public sealed class StillAndSequenceTests
         Assert.Equal([0, 1, 11, 5, 11, 6], new long[] { 0, 1, 11, 5, 11, 6 }.Select(At));
     }
 
+    /// <summary>A jump onto a picture that cannot be read shows the nearest one before it that can, as playing up to it does, and the picture
+    /// is told by its name once however often it is asked for.</summary>
+    [Fact]
+    public async Task AJumpOntoAnUnreadablePictureShowsTheOneBeforeIt()
+    {
+        var rate = FrameRate.Fps25;
+        var folder = Directory.CreateTempSubdirectory("playmap-unread-");
+        try
+        {
+            foreach (var file in Directory.GetFiles(TestMedia.Clip("seq")))
+                File.Copy(file, Path.Combine(folder.FullName, Path.GetFileName(file)));
+            var broken = Directory.GetFiles(folder.FullName).Order(StringComparer.Ordinal).ElementAt(8);
+            await File.WriteAllTextAsync(broken, "not a picture");
+            var told = new System.Collections.Concurrent.ConcurrentQueue<(string, bool)>();
+            using var seq = new ImageSequenceSource(folder.FullName, rate, new ImageSequenceOptions { Unread = (name, plays) => told.Enqueue((name, plays)) });
+            Assert.True(await seq.Opened);
+            foreach (var (frame, shown) in new[] { (8L, 7), (0L, 0), (8L, 7), (9L, 9) })
+            {
+                var t = rate.TimeOf(frame);
+                seq.Prepare(t, false, 1);
+                Assert.True(seq.WaitUntilReady(t, Wait), $"frame {frame} never came: {seq.Health.Status}");
+                using var lease = seq.Acquire(t);
+                Assert.NotNull(lease);
+                Assert.Equal((frame, shown), (frame, TestMedia.ReadIndex(lease)));
+            }
+            Assert.Equal([(Path.GetFileName(broken), true)], told);
+            Assert.DoesNotContain(folder.FullName, seq.Health.Status, StringComparison.Ordinal);
+        }
+        finally
+        {
+            folder.Delete(true);
+        }
+    }
+
     [Fact]
     public async Task ALoopingSequenceContinuesItsTimesAcrossTheLoopPoint()
     {

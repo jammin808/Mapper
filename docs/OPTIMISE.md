@@ -76,6 +76,10 @@ with facts and no hash, from an older project, plays if its pictures are one seq
 sequence, stamped with the names, sizes and times of its pictures, so a check of one that has not changed reads no picture.
 A symbolic link counts as the file it leads to, in the stamp, the import's size and Patterns' list.
 
+**A picture that cannot be read while it plays** is held over by the one before it, and the journal says it once, in a row of kind
+`decode`: "Titles: s_0002.png cannot be read — the picture before it is held in its place"; not again as its turn comes round, nor
+when the sequence is opened again, until its folder changes. One open source names four such pictures at most.
+
 **The rate.** Pictures carry none. A sequence plays at 25 pictures a second until its rate is given, and says so in
 `MEDIA LIST`, on the desk's card and in preflight. It is given in one of two ways:
 

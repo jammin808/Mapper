@@ -20,6 +20,11 @@ public sealed record ImageSequenceOptions
     /// <summary>0 = the last frame's end.</summary>
     public long OutNs { get; init; }
 
+    /// <summary>Told of each picture that cannot be read, by its file name, and whether the sequence plays all the same (it does not when
+    /// it is the first, at the open): once for each while the source is open, on its decode thread, and of no more than
+    /// <see cref="ImageSequenceSource.PicturesSaid"/> of them.</summary>
+    public Action<string, bool>? Unread { get; init; }
+
     public static readonly ImageSequenceOptions Default = new();
 }
 
@@ -29,6 +34,9 @@ public sealed record ImageSequenceOptions
 /// loop continues the times by the loop length, as a clip's does, so the same queue serves both.</summary>
 public sealed unsafe class ImageSequenceSource : IVideoSource
 {
+    /// <summary>How many pictures one open source names as unreadable: a folder that went is not said a picture at a time.</summary>
+    public const int PicturesSaid = 4;
+
     private readonly string _location;
     private readonly FrameRate _rate;
     private readonly ImageSequenceOptions _options;
@@ -55,7 +63,12 @@ public sealed unsafe class ImageSequenceSource : IVideoSource
     private long _next;
     private long _iteration;
     private bool _atEnd;
+    /// <summary>How far back a picture is looked for to hold in place of one that cannot be read: a folder that went is not tried
+    /// whole at each of its pictures.</summary>
+    private const int HoldFrom = 8;
+
     private bool _gap;
+    private readonly HashSet<int> _unread = [];
     private long _generation;
 
     public ImageSequenceSource(string location, FrameRate rate, ImageSequenceOptions? options = null, string? key = null)
@@ -125,7 +138,7 @@ public sealed unsafe class ImageSequenceSource : IVideoSource
             _files = ImageSequence.Resolve(_location);
             if (_files.Count == 0)
             {
-                _status = "no images match " + _location;
+                _status = "no images match " + SequenceFrames.Shown(Path.GetFileName(Path.TrimEndingDirectorySeparator(_location)));
                 _opened.TrySetResult(false);
                 return;
             }
@@ -134,7 +147,7 @@ public sealed unsafe class ImageSequenceSource : IVideoSource
             var first = MediaProbe.Probe(_files[0]);
             if (!first.Decodable)
             {
-                _status = first.Message;
+                SayUnread(0);
                 _opened.TrySetResult(false);
                 return;
             }
@@ -246,12 +259,26 @@ public sealed unsafe class ImageSequenceSource : IVideoSource
                 _wake.Wait(100);
                 continue;
             }
-            DecodeAndPublish((int)_next, t, dur);
+            if (!DecodeAndPublish((int)_next, t, dur) && (_gap || _queue.Count == 0))
+                HoldBefore((int)_next, (int)inIndex, control);
             _next++;
         }
     }
 
-    private void DecodeAndPublish(int index, long t, long dur)
+    // After a seek, or pictures skipped to catch up, nothing stands right before the picture asked for: when that one cannot be read, the nearest one before it that can is what
+    // holds in its place, as it would have had the sequence played up to it.
+    private void HoldBefore(int index, int inIndex, in QueueControl control)
+    {
+        for (var i = index - 1; i >= Math.Max(inIndex, index - HoldFrom) && !_stop && !_queue.SeekPending; i--)
+        {
+            var t = _rate.TimeOf(i) + (control.Loop ? _iteration * control.LoopLengthNs : 0);
+            if (DecodeAndPublish(i, t, _rate.TimeOf(i + 1) - _rate.TimeOf(i)))
+                return;
+        }
+    }
+
+    // False when the picture cannot be read.
+    private bool DecodeAndPublish(int index, long t, long dur)
     {
         var started = Stopwatch.GetTimestamp();
         try
@@ -283,7 +310,7 @@ public sealed unsafe class ImageSequenceSource : IVideoSource
             while ((slot = _pool.TryRent(layout)) is null)
             {
                 if (_stop)
-                    return;
+                    return true;
                 _wake.Wait(50);
                 _wake.Reset();
             }
@@ -295,16 +322,26 @@ public sealed unsafe class ImageSequenceSource : IVideoSource
             _stats.DecodeTime(Stopwatch.GetElapsedTime(started).TotalMilliseconds);
             _queue.Publish(slot, _gap);
             _gap = false;
+            return true;
         }
-        catch (MediaOpenException e)
+        catch (MediaOpenException)
         {
             // One unreadable image is a dropped frame (the one before it holds), not a stopped sequence.
             _stats.FrameDropped();
-            _status = e.Message;
+            SayUnread(index);
+            return false;
         }
         finally
         {
             ffmpeg.av_frame_unref(_frame);
         }
+    }
+
+    private void SayUnread(int index)
+    {
+        var name = Path.GetFileName(_files[index]);
+        _status = SequenceFrames.Shown(name) + " cannot be read";
+        if (_unread.Count < PicturesSaid && _unread.Add(index))
+            _options.Unread?.Invoke(name, _isOpen);
     }
 }
