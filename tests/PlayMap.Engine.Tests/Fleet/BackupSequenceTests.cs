@@ -4,7 +4,9 @@ using PlayMap.Core.Model;
 using PlayMap.Core.Time;
 using PlayMap.Engine.Optimise;
 using PlayMap.Engine.Tests.Host;
+using PlayMap.Engine.Tests.Optimise;
 using PlayMap.Engine.Tests.Sync;
+using PlayMap.Media;
 
 namespace PlayMap.Engine.Tests.Fleet;
 
@@ -53,6 +55,29 @@ public sealed class BackupSequenceTests
         // With only the one whose version came, the backup plays what the primary plays.
         await SyncRig.OpenShowAsync(a, SyncRig.Show() with { Media = [titles] });
         Assert.True(await Eventually.TrueAsync(() => BackupRig.MirrorState(b) == "identical"), BackupRig.Saw(b));
+        Assert.Equal("all here", (await BackupRig.PreflightAsync(b)).Single(r => r.Id == "backup:files").Value);
+    }
+
+    /// <summary>The same folder of pictures on both machines, and no version of them: the backup plays its own and lacks nothing.</summary>
+    [Fact]
+    public async Task PicturesOnBothMachinesAreNotMissing()
+    {
+        FfmpegFactAttribute.UseDefaultLibraries();
+        var clock = new ManualClock(1_000 * Second);
+        var time = new ManualTime();
+        await using var a = await BackupRig.StartAsync("FOH-A", BackupRig.PrimaryId, clock, time);
+        await using var b = await BackupRig.StartAsync("FOH-B", BackupRig.BackupId, clock, time);
+        var folder = SequenceClips.Folder(a.Dir.FullName, "titles", "s_0001.png", "s_0002.png", "s_0003.png");
+        var titles = (await MediaLibrary.ImportAsync(folder, new ContentHasher(new HashCache(Path.Combine(a.Dir.FullName, "import.json"))))).ToItem("md_titles");
+        await SyncRig.OpenShowAsync(a, SyncRig.Show() with { Media = [titles] });
+        await a.OkAsync("SYNC LEAD show");
+        await BackupRig.MeetAsync(a, b);
+        await b.OkAsync($"CREDENTIAL SET node.{a.Id} {HostRig.Token}");
+        await b.OkAsync("FLEET BACKUP " + a.Id);
+
+        Assert.True(await Eventually.TrueAsync(() => BackupRig.MirrorState(b) == "identical"), BackupRig.Saw(b));
+        Assert.True(await Eventually.TrueAsync(() => b.Engine.Services.Media!.Readiness(titles).Verified), "the backup's pictures were not checked");
+        Assert.Equal("identical", BackupRig.MirrorState(b));
         Assert.Equal("all here", (await BackupRig.PreflightAsync(b)).Single(r => r.Id == "backup:files").Value);
     }
 
