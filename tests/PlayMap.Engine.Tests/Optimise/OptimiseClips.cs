@@ -1,7 +1,10 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
+using PlayMap.Core.Media.Optimise;
+using PlayMap.Core.Model;
 using PlayMap.Engine.Tests.Host;
+using PlayMap.Media.Optimise;
 
 namespace PlayMap.Engine.Tests.Optimise;
 
@@ -145,6 +148,20 @@ internal sealed class GlThread : IDisposable
         });
         return done.Task.GetAwaiter().GetResult();
     }
+
+    /// <summary>A sequence's file, made with the node's own encoder by the recipe the worker is given.</summary>
+    public HapTranscodeResult Make(SequenceTranscodeRequest request) => Run(() =>
+    {
+        using var encoder = new Render.Gl.GlHapEncoder(Context);
+        using var blocks = new HapBlocks();
+        var packer = new HapPacker();
+        var recipe = Recipe.For(OptimiseTargets.Word(request.Codec), EncodeQuality.Show);
+        return SequenceTranscode.Run(request, (ReadOnlySpan<byte> rgba, int w, int h, ref byte[] packet) =>
+        {
+            encoder.Encode(rgba, w, h, request.Codec, EncodeQuality.Show, blocks);
+            return packer.Pack(blocks, recipe.ChunksFor(w), recipe.SecondStage, recipe.RawBelowGain, ref packet);
+        }, null, null, CancellationToken.None);
+    });
 
     public void Dispose()
     {
