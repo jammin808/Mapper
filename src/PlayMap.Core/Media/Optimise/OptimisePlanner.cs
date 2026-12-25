@@ -10,11 +10,12 @@ namespace PlayMap.Core.Media.Optimise;
 /// HAP file its chunk count.</summary>
 public sealed record ProbeFacts(MediaInfo Info, MediaKind Kind, int BitDepth, string Transfer, bool WideGamut, bool LongGop, int HapChunks)
 {
-    /// <summary>A probe from the library facts alone: 8-bit SDR, long-GOP when the codec is one of the long-GOP family.</summary>
+    /// <summary>A probe from the library facts alone: SDR unless the pixel format is linear light's, long-GOP when the codec is one of the
+    /// long-GOP family.</summary>
     public static ProbeFacts From(MediaItem item)
     {
         ArgumentNullException.ThrowIfNull(item);
-        return new ProbeFacts(item.Info, item.Kind, BitDepthOf(item.Info.PixelFormat), "sdr", false,
+        return new ProbeFacts(item.Info, item.Kind, BitDepthOf(item.Info.PixelFormat), UntaggedTransfer(item.Info.PixelFormat), false,
             OptimisePlanner.LongGopCodecs.Contains(item.Info.VideoCodec), 0);
     }
 
@@ -34,6 +35,11 @@ public sealed record ProbeFacts(MediaInfo Info, MediaKind Kind, int BitDepth, st
             return 16;
         return 8;
     }
+
+    /// <summary>The transfer of a picture whose tags name none: linear light in floating point (EXR, Radiance), whose levels go on above
+    /// white and which few of its files say; SDR in whole numbers.</summary>
+    public static string UntaggedTransfer(string pixelFormat) =>
+        pixelFormat is { } f && (f.Contains("f16", StringComparison.Ordinal) || f.Contains("f32", StringComparison.Ordinal)) ? "linear" : "sdr";
 
     /// <summary>HDR: a PQ or HLG transfer, linear light, or 10 bits and more in a wide gamut.</summary>
     public bool Hdr => Transfer is "pq" or "hlg" or "linear" || (BitDepth >= 10 && WideGamut);

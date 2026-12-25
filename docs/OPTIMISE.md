@@ -29,7 +29,7 @@ queue nothing; `MEDIA OPTIMISE` runs the rules by hand) and does nothing under `
 | Rule | When | Decision | Words |
 |---|---|---|---|
 | `hap-keep` | the codec is HAP-family | keep | already a GPU codec |
-| `hdr` | PQ, HLG or linear transfer, or ≥ 10 bits in BT.2020 | keep | HDR source (PQ): kept as it is — a HAP HDR encoder arrives next round (the node's current words; no HAP HDR encoder is planned yet: *Not built yet*, below) |
+| `hdr` | PQ, HLG or linear transfer, pictures in floating point that name no transfer, or ≥ 10 bits in BT.2020 | keep | HDR source (PQ): kept as it is — a HAP HDR encoder arrives next round (the node's current words; no HAP HDR encoder is planned yet: *Not built yet*, below) |
 | `stills` | an image | keep | a still uploads once |
 | `alpha` | a video or an image sequence with alpha | HAP Q Alpha | prores with alpha: HAP Q Alpha keeps it on the GPU |
 | `sequence` | an image sequence without alpha | HAP Q | an image sequence decodes on the CPU, a file a picture: HAP Q plays on the GPU |
@@ -39,8 +39,9 @@ queue nothing; `MEDIA OPTIMISE` runs the rules by hand) and does nothing under `
 | `cpu-intra` | ProRes, DNxHD, CineForm, MJPEG, QuickTime Animation, PNG, TIFF, FFV1, … | HAP Q | prores decodes on the CPU here: HAP Q plays on the GPU |
 | `fallback` | anything else | keep | no rule asks for a change |
 
-A sequence meets the HDR rule first (an EXR is linear light, and is kept as it is), then `alpha`, then `sequence`; the still and the
-long-GOP rules never see one. A show's own rule that matches it comes before all of them.
+A sequence meets the HDR rule first (EXR and Radiance `.hdr` pictures are linear light, whose levels go on above white, and are kept as
+they are), then `alpha`, then `sequence`; the still and the long-GOP rules never see one. A show's own rule that matches it comes before
+all of them.
 
 The target nodes are this node alone: the block families its renderer samples and no hardware decoder (proving those is
 wp2-zerocopy's decode-path ladder), so long-GOP at 1080p and larger becomes HAP Q here.

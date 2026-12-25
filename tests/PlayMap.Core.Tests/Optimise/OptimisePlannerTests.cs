@@ -42,6 +42,8 @@ public class OptimisePlannerTests
             "png with alpha: HAP Q Alpha keeps it on the GPU" },
         { "sequence-exr", Probe("exr", 1920, 1080, MediaKind.ImageSequence, alpha: true, bits: 32, transfer: "linear", pix: "gbrapf32le"), Decision.Keep, null, "hdr",
             "HDR source (linear light): kept as it is — a HAP HDR encoder arrives next round" },
+        { "sequence-hdr", ProbeFacts.From(new MediaItem("m", "Sky", MediaKind.ImageSequence, "/sky", "", 0, Probe("hdr", 1920, 1080, pix: "gbrpf32le").Info, [])),
+            Decision.Keep, null, "hdr", "HDR source (linear light): kept as it is — a HAP HDR encoder arrives next round" },
         { "other", Probe("theora", 1920, 1080), Decision.Keep, null, "fallback", "no rule asks for a change" },
     };
 
@@ -52,6 +54,21 @@ public class OptimisePlannerTests
         var r = OptimisePlanner.Decide(probe, [], Auto, [Cpu]);
         Assert.True((decision, to, rule, words) == (r.Decision, r.Recipe?.To, r.Rule, r.Words), $"{row}: {r}");
     }
+
+    [Theory]
+    [InlineData("gbrpf32le", "linear")]
+    [InlineData("gbrapf32be", "linear")]
+    [InlineData("grayf32le", "linear")]
+    [InlineData("rgbaf16le", "linear")]
+    [InlineData("gbrpf16le", "linear")]
+    [InlineData("rgba64be", "sdr")]
+    [InlineData("gray16be", "sdr")]
+    [InlineData("yuv420p16le", "sdr")]
+    [InlineData("p016le", "sdr")]
+    [InlineData("yuvj420p", "sdr")]
+    [InlineData("", "sdr")]
+    public void APictureInFloatingPointIsLinearLightWhenNothingSaysOtherwise(string pixelFormat, string transfer) =>
+        Assert.Equal(transfer, ProbeFacts.UntaggedTransfer(pixelFormat));
 
     [Fact]
     public void TheHdrRowDecidesAheadOfTheLongGopRow()

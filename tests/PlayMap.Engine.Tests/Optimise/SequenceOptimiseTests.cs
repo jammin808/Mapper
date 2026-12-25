@@ -141,6 +141,24 @@ public sealed class SequenceOptimiseTests
         Assert.Empty(rig.Service.Jobs);
     }
 
+    [FfmpegFact]
+    public async Task PicturesInLinearLightAreKeptAndNoCodecIsMadeOfThem()
+    {
+        await using var rig = OptimiseRig.Start();
+        var folder = Directory.CreateDirectory(Path.Combine(rig.Dir.FullName, "sky")).FullName;
+        for (var i = 0; i < 4; i++)
+            File.WriteAllBytes(Path.Combine(folder, $"sky_{i:000}.hdr"), Radiance((byte)(130 + i)));
+        var sky = await Import(rig, folder, "Sky");
+        await rig.Ok($"MEDIA RATE {sky} 50");
+        Assert.Equal("nothing to do: Sky: HDR source (linear light): kept as it is — a HAP HDR encoder arrives next round", await Refused(rig, $"MEDIA OPTIMISE {sky}"));
+        Assert.Equal("nothing to do: Sky: HDR source (linear light): HAP Q would clip its range — a HAP HDR encoder arrives next round",
+            await Refused(rig, $"MEDIA OPTIMISE {sky} TO hap-q"));
+
+        // A Radiance picture of one colour, its texels not packed: red at 128/256 of 2^(exponent - 128).
+        static byte[] Radiance(byte exponent) =>
+            [.. "#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 18 +X 32\n"u8, .. Enumerable.Range(0, 32 * 18).SelectMany(_ => new byte[] { 128, 64, 32, exponent })];
+    }
+
     /// <summary>A job whose pictures cannot even be looked at fails by itself and says why: it keeps no worker, and the jobs behind it are made.
     /// </summary>
     [FfmpegFact]

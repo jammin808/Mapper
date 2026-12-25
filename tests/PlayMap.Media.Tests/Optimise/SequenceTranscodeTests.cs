@@ -250,6 +250,20 @@ public sealed class SequenceTranscodeTests : IDisposable
         Assert.Equal("no folder " + Path.GetFileName(folder), SequenceTranscode.Unlike(Path.Combine(folder, "titles_%05d.png"), 3, 0));
     }
 
+    /// <summary>EXR says that it is linear light and Radiance does not: both go on above white, which eight bits would cut off.</summary>
+    [Theory]
+    [InlineData("exr", "gbrpf32le", "linear")]
+    [InlineData("hdr", "gbrpf32le", "linear")]
+    [InlineData("png", "gbrpf32le", "sdr")]
+    public async Task FloatingPointPicturesAreLinearLight(string ending, string format, string transfer)
+    {
+        var path = Path.Combine(_pictures.Root, "one." + ending);
+        TestMedia.Run("-f", "lavfi", "-i", $"color=s=64x48:d=1,format={format},geq=r='4':g='0.25':b='1'", "-frames:v", "1", path);
+        var folder = _pictures.Folder(2, _ => File.ReadAllBytes(path), ending);
+        var probe = OptimiseProbe.Read(folder, Item(folder) with { Info = (await MediaProbe.ProbeAsync(folder)).Info });
+        Assert.Equal((transfer, transfer == "linear"), (probe.Transfer, probe.Hdr));
+    }
+
     private static MediaItem Item(string folder) => new("m", "Titles", MediaKind.ImageSequence, folder, "", 0, MediaInfo.Unknown, []);
 
     [Fact]

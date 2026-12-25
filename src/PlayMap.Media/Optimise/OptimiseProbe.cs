@@ -7,8 +7,8 @@ using PlayMap.Media.Ffmpeg;
 namespace PlayMap.Media.Optimise;
 
 /// <summary>The planner's facts about a file beyond the library's: the bit depth of its pixel format, its transfer (the stream's
-/// colour tags: PQ, HLG, linear, else SDR), whether its primaries are BT.2020, and whether its codec is intra-only (its
-/// descriptor's own property). An image sequence's are its first picture's.</summary>
+/// colour tags: PQ, HLG, linear, else what its pixel format holds untagged), whether its primaries are BT.2020, and whether its codec
+/// is intra-only (its descriptor's own property). An image sequence's are its first picture's.</summary>
 public static unsafe class OptimiseProbe
 {
     public static ProbeFacts Read(string path, MediaItem item)
@@ -47,7 +47,7 @@ public static unsafe class OptimiseProbe
             AVColorTransferCharacteristic.AVCOL_TRC_SMPTE2084 => "pq",
             AVColorTransferCharacteristic.AVCOL_TRC_ARIB_STD_B67 => "hlg",
             AVColorTransferCharacteristic.AVCOL_TRC_LINEAR => "linear",
-            _ => "sdr",
+            _ => ProbeFacts.UntaggedTransfer(desc is null ? "" : FfmpegUtil.Text(desc->name)),
         };
         var wide = p->color_primaries == AVColorPrimaries.AVCOL_PRI_BT2020;
         var codec = ffmpeg.avcodec_descriptor_get(p->codec_id);

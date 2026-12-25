@@ -306,7 +306,9 @@ public sealed class SequencePlaysTests(ITestOutputHelper log)
             row is { } r ? (r.Light, r.Value, r.Fix, r.Note) : default);
         await Info(i => i with { VideoCodec = "exr" });
         Assert.Null(await Row());
-        await Info(i => i with { VideoCodec = "png", FrameRate = "" });
+        await Info(i => i with { VideoCodec = "hdr", PixelFormat = "gbrpf32le" });
+        Assert.Null(await Row());
+        await Info(i => i with { VideoCodec = "png", PixelFormat = "gray", FrameRate = "" });
         Assert.Null(await Row());
         await Info(i => i with { FrameRate = "50/1" });
         await Edit(rig, p => p with { Optimise = p.Optimise with { Mode = OptimiseMode.Never } });
