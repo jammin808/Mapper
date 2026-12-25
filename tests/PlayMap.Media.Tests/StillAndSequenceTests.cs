@@ -4,6 +4,7 @@ using PlayMap.Core.Mapping;
 using PlayMap.Core.Media;
 using PlayMap.Core.Time;
 using PlayMap.Media.Ffmpeg;
+using PlayMap.Media.Frames;
 using PlayMap.Media.Sources;
 using PlayMap.Media.Stills;
 
@@ -284,6 +285,27 @@ public sealed class StillAndSequenceTests
             Assert.Equal(n, TestMedia.ReadIndex(lease));
             Assert.Equal(t, lease.PtsNs);
         }
+    }
+
+    /// <summary>A jump forward skips the pictures before the play head. A step back into them is not ready with the picture before the
+    /// skipped ones: it is ready once its own picture is decoded.</summary>
+    [Fact]
+    public async Task AStepBackIntoASkippedStretchWaitsForItsOwnPicture()
+    {
+        var rate = FrameRate.Fps25;
+        using var seq = new ImageSequenceSource(TestMedia.Clip("seq"), rate,
+            new ImageSequenceOptions { Queue = QueueSettings.Default with { LookaheadNs = rate.FrameDurationNs } });
+        Assert.True(await seq.Opened);
+        int At(long frame)
+        {
+            var t = rate.TimeOf(frame);
+            seq.Prepare(t, false, 1);
+            Assert.True(seq.WaitUntilReady(t, Wait), $"frame {frame} never came: {seq.Health.Status}");
+            using var lease = seq.Acquire(t);
+            Assert.NotNull(lease);
+            return TestMedia.ReadIndex(lease);
+        }
+        Assert.Equal([0, 1, 11, 5, 11, 6], new long[] { 0, 1, 11, 5, 11, 6 }.Select(At));
     }
 
     [Fact]

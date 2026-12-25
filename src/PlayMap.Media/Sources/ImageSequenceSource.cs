@@ -55,6 +55,7 @@ public sealed unsafe class ImageSequenceSource : IVideoSource
     private long _next;
     private long _iteration;
     private bool _atEnd;
+    private bool _gap;
     private long _generation;
 
     public ImageSequenceSource(string location, FrameRate rate, ImageSequenceOptions? options = null, string? key = null)
@@ -203,6 +204,7 @@ public sealed unsafe class ImageSequenceSource : IVideoSource
                 }
                 _next = Math.Clamp(_rate.FrameAt(file), 0, _files.Count - 1);
                 _atEnd = false;
+                _gap = false;
                 continue;
             }
             if (_atEnd || !_queue.WantMore())
@@ -235,6 +237,7 @@ public sealed unsafe class ImageSequenceSource : IVideoSource
             {
                 if (control.Playing)
                     _stats.FrameDropped();
+                _gap = true;
                 _next++;
                 continue;
             }
@@ -290,7 +293,8 @@ public sealed unsafe class ImageSequenceSource : IVideoSource
             slot.Generation = ++_generation;
             slot.ArrivalNs = MonoClock.Instance.NowNs;
             _stats.DecodeTime(Stopwatch.GetElapsedTime(started).TotalMilliseconds);
-            _queue.Publish(slot);
+            _queue.Publish(slot, _gap);
+            _gap = false;
         }
         catch (MediaOpenException e)
         {
