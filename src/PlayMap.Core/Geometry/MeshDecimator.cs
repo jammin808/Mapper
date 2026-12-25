@@ -3,21 +3,27 @@ using PlayMap.Core.Numerics;
 
 namespace PlayMap.Core.Geometry;
 
-/// <summary>A decimated mesh and what it cost: the triangles before and after, the deviation measured between the two surfaces (the
+/// <summary>A decimated mesh and what it cost: the triangles before and after, the deviation between the two surfaces (no less than the
 /// largest distance from any vertex of either mesh to the other mesh's surface, in the mesh's units), and whether the deviation
 /// limit stopped it before the triangle budget.</summary>
 public sealed record DecimationResult(MeshData Mesh, int[] Colours, int TrianglesBefore, int TrianglesAfter, double DeviationM,
-    bool StoppedAtError, string Words);
+    bool StoppedAtError, string Words)
+{
+    /// <summary>True when <see cref="DeviationM"/> was measured to its end (it is the deviation, within
+    /// <see cref="MeshDecimator.DeviationSlackM"/>); false when the measuring was given up, and it is only known to be no more.</summary>
+    public bool DeviationMeasured { get; init; } = true;
+}
 
 /// <summary>Quadric edge-collapse decimation (Garland and Heckbert's plane quadrics, collapsing an edge onto one of its own
 /// vertices, so no vertex ever moves and its UV, normal and colour stay its own). Positions are welded first (copies with the same
 /// attributes are one vertex); a vertex on a boundary, on a UV or normal seam (one position, copies whose attributes differ) or on a
 /// non-manifold edge is never removed, so boundaries and seams keep their exact shape. A collapse is refused when it would join two
 /// fans that touch elsewhere (it would make the mesh non-manifold), turn a remaining face by more than 60°, make one degenerate or
-/// leave a vertex with more than 16 neighbours; a fan of more than 256 faces about one vertex is left as it is. Collapses run
-/// cheapest first until the triangle budget is met or the next one's quadric error (a sum of squared plane distances) passes the
-/// square of the deviation limit. The deviation reported is measured afterwards (<see cref="Measure"/>): what the result is, not what
-/// the quadrics estimated; the words say when it passes the limit or the budget was not met.</summary>
+/// leave a vertex with more than 16 neighbours; a vertex of more than 256 faces is neither removed nor collapsed onto, though the rim
+/// about it is thinned as any edge. Collapses run cheapest first until the triangle budget is met or the next one's quadric error (a
+/// sum of squared plane distances) passes the square of the deviation limit. The deviation reported is measured afterwards
+/// (<see cref="Measure"/>): what the result is, not what the quadrics estimated; the words say when it passes the limit, when it was
+/// not measured to its end, and when the budget was not met.</summary>
 public static class MeshDecimator
 {
     /// <summary>A collapse turning a remaining face further than this (cosine of 60°) is refused.</summary>
@@ -27,8 +33,8 @@ public static class MeshDecimator
     /// nothing, and without the cap they pile onto one vertex (a fan whose every later collapse walks all of it).</summary>
     private const int MaxValence = 16;
 
-    /// <summary>A fan of more faces than this about one vertex is left as it is, its rim too: it has more neighbours than any collapse
-    /// allows, and to walk it at each of its edges, or to search its slivers for each point of its rim, is the square of them.</summary>
+    /// <summary>While a vertex has more faces than this no edge to it is collapsed: a whole fan has more neighbours than a collapse
+    /// allows, and to find that out by walking it at each of its edges is the square of them. Its rim's own edges never walk it.</summary>
     private const int MaxFaces = 256;
 
     /// <summary>Equal costs (a flat region) are ordered shortest edge first, by this weight on the squared length — far below any
@@ -113,18 +119,21 @@ public static class MeshDecimator
 
         int W(int t, int k) => weldOf[faces[t * 3 + k]];
 
-        // Locked: seams, boundaries, non-manifold vertices and those of a fan's faces.
+        // Locked: seams, boundaries and non-manifold vertices.
         var locked = new bool[nw];
         var seam = new bool[nw];
         var counts = new Dictionary<int, int>();
         for (var w = 0; w < nw; w++)
         {
             seam[w] = copies[w] > 0;
-            if (seam[w] || adj[w].Exists(t => degree[W(t, 0)] > MaxFaces || degree[W(t, 1)] > MaxFaces || degree[W(t, 2)] > MaxFaces))
+            if (seam[w])
             {
                 locked[w] = true;
                 continue;
             }
+            // Clearing a dictionary costs what it once held, so a large fan's is not kept for the vertices after it.
+            if (counts.Capacity > 4 * MaxFaces)
+                counts = [];
             counts.Clear();
             foreach (var t in adj[w])
                 for (var k = 0; k < 3; k++)
@@ -224,6 +233,8 @@ public static class MeshDecimator
             }
             var keep = e.Keep;
             var remove = e.Remove;
+            if (degree[keep] > MaxFaces || degree[remove] > MaxFaces)
+                continue;
             Prune(adj[remove], dead);
             Prune(adj[keep], dead);
             // The faces on the edge, and the link condition: the two fans share exactly the edge's two opposite vertices.
@@ -251,12 +262,15 @@ public static class MeshDecimator
                 {
                     dead[t] = true;
                     live--;
+                    for (var k = 0; k < 3; k++)
+                        degree[W(t, k)]--;
                     continue;
                 }
                 for (var k = 0; k < 3; k++)
                     if (W(t, k) == remove)
                         faces[t * 3 + k] = keepAttr;
                 adj[keep].Add(t);
+                degree[keep]++;
             }
             adj[remove].Clear();
             gone[remove] = true;
@@ -310,46 +324,62 @@ public static class MeshDecimator
         var result = new MeshData(outPos, outNor, outUv, [.. idx]);
         ct.ThrowIfCancellationRequested();
         progress?.Report(0.85);
-        var deviation = Measure(mesh, pos, gone, mergedInto, adj, dead, faces, weldOf, result, ct);
+        var (deviation, least, measured) = Measure(mesh, pos, gone, mergedInto, dead, faces, weldOf, result, ct);
         progress?.Report(1);
         var inv = CultureInfo.InvariantCulture;
-        var words = string.Create(inv, $"{before:N0} → {result.TriangleCount:N0} triangles, deviation {deviation * 1000:0.##} mm");
+        var words = string.Create(inv, $"{before:N0} → {result.TriangleCount:N0} triangles, ")
+            + (measured ? string.Create(inv, $"deviation {deviation * 1000:0.##} mm")
+                : string.Create(inv, $"deviation not measured to its end: no more than {Math.Ceiling(deviation * 100_000) / 100:0.##} mm"));
         if (stoppedAtError)
             words += string.Create(inv, $" (stopped at the {maxErrorM * 1000:0.#} mm limit before the {targetTriangles:N0} budget)");
         else if (result.TriangleCount > targetTriangles)
-            words += string.Create(inv, $" (short of the {targetTriangles:N0} budget: the rest hold boundaries, seams or edges no collapse may take)");
-        if (deviation > maxErrorM)
+        {
+            var fans = degree.Count(d => d > MaxFaces);
+            words += string.Create(inv, $" (short of the {targetTriangles:N0} budget: the rest hold boundaries, seams or edges no collapse may take")
+                + (fans == 0 ? ")" : string.Create(inv, $", or meet at a vertex of more than {MaxFaces} faces, {fans:N0} in all)"));
+        }
+        // Only what was measured is said to pass the limit: the bound of a measuring given up may be far above the deviation.
+        if (measured && deviation > maxErrorM)
             words += string.Create(inv, $"; the measured deviation is beyond the {maxErrorM * 1000:0.#} mm limit the collapses were stopped by");
-        return new DecimationResult(result, outCol, before, result.TriangleCount, deviation, stoppedAtError, words);
+        else if (!measured && least > maxErrorM)
+            words += string.Create(inv, $"; as far as it was measured it reaches {least * 1000:0.##} mm, beyond the {maxErrorM * 1000:0.#} mm limit the collapses were stopped by");
+        return new DecimationResult(result, outCol, before, result.TriangleCount, deviation, stoppedAtError, words) { DeviationMeasured = measured };
     }
 
     /// <summary>The slack the deviation search may stop within (metres), added to what it reports so the report stays a bound.</summary>
     public const double DeviationSlackM = 1e-5;
 
-    /// <summary>The nodes of the distance trees the searches may visit together, for each triangle: many times what a surface takes.
-    /// Slivers that lie through each other are all near every point, and to search them all for each is the square of them.</summary>
-    private const int MaxSearch = 128;
+    /// <summary>The nodes of the distance trees the searches may visit together, for each triangle: many times what a surface takes, most
+    /// of whose points are met by walking to them. Slivers that lie through each other are all near every point, and to search them all
+    /// for each is the square of them.</summary>
+    private const int MaxSearch = 16;
 
-    /// <summary>An upper bound (within <see cref="DeviationSlackM"/>) of the distance between the original and the result, measured
-    /// at every original vertex (to the result), at every result vertex (an original vertex, so 0) and at every result face's centre
-    /// (to the original). A removed vertex is measured first to the remaining faces around the vertex that absorbed it (following the
-    /// chain of collapses — part of the result, so at least its true distance), and a face's centre to the original face it was; only
-    /// when that could raise the worst so far is the whole searched. A search stops at the first point within the slack of the worst so
-    /// far: such a point is covered by the report. The worst is raised by a distance measured exactly or, once the searches have spent
-    /// <see cref="MaxSearch"/>, by that first one, which is no less.</summary>
-    private static double Measure(MeshData original, Vec3d[] pos, bool[] gone, int[] mergedInto, List<int>[] adj, bool[] dead, int[] faces,
-        int[] weldOf, MeshData result, CancellationToken ct)
+    /// <summary>The faces a walk to one point may look at.</summary>
+    private const int MaxWalk = 256;
+
+    /// <summary>An upper bound of the distance between the original and the result, measured at every original vertex (to the result), at
+    /// every result vertex (an original vertex, so 0) and at every result face's centre (to the original), with the largest distance
+    /// measured exactly, and whether the bound is that one within <see cref="DeviationSlackM"/>.
+    /// <para>Each point is first walked to: a removed vertex over the result, from the faces about the vertex that absorbed it (following
+    /// the chain of collapses), and a face's centre over the original, from the face it was and those about its corners. Where it ends
+    /// is a point of the surface, so at least the true distance; along a chain of collapses on a flat, a column or a pipe it is the
+    /// true one. Only a point that could still raise the worst so far is searched for in the whole mesh, and a search stops at the
+    /// first point within the slack of the worst so far: such a point is covered by the report. Once the searches have spent
+    /// <see cref="MaxSearch"/> the points left raise the bound by the distances they are known to have no more than, and the bound is
+    /// no longer a measured one.</para></summary>
+    private static (double Bound, double Measured, bool Whole) Measure(MeshData original, Vec3d[] pos, bool[] gone, int[] mergedInto, bool[] dead,
+        int[] faces, int[] weldOf, MeshData result, CancellationToken ct)
     {
-        var left = (long)MaxSearch * dead.Length;
-        double Search(MeshDistance whole, Vec3d p, double near, double enough)
-        {
-            if (left <= 0)
-                return near;
-            var d = whole.Closest(p, enough, out var visited).Distance;
-            left -= visited;
-            return d;
-        }
-        MeshDistance? whole = null;
+        var report = new Report((long)MaxSearch * dead.Length);
+        OverResult(report, pos, gone, mergedInto, dead, faces, weldOf, result, ct);
+        OverOriginal(report, original, pos, dead, faces, weldOf, ct);
+        return (report.Bound + DeviationSlackM, report.Exact + DeviationSlackM, report.Whole);
+    }
+
+    /// <summary>The removed vertices, each against the result.</summary>
+    private static void OverResult(Report report, Vec3d[] pos, bool[] gone, int[] mergedInto, bool[] dead, int[] faces, int[] weldOf,
+        MeshData result, CancellationToken ct)
+    {
         int Final(int w)
         {
             var root = w;
@@ -359,46 +389,142 @@ public static class MeshDecimator
                 (w, mergedInto[w]) = (mergedInto[w], root);
             return root;
         }
-        var worst = 0.0;
+        Surface? surface = null;
+        MeshDistance? tree = null;
         for (var w = 0; w < pos.Length; w++)
         {
             if (!gone[w])
                 continue;
             ct.ThrowIfCancellationRequested();
-            var best = double.PositiveInfinity;
-            foreach (var t in adj[Final(w)])
-            {
-                if (dead[t])
-                    continue;
-                var a = pos[weldOf[faces[t * 3]]];
-                var b = pos[weldOf[faces[t * 3 + 1]]];
-                var c = pos[weldOf[faces[t * 3 + 2]]];
-                best = Math.Min(best, (MeshDistance.ClosestOnTriangle(pos[w], a, b, c) - pos[w]).Length);
-            }
-            if (best <= worst + DeviationSlackM)
-                continue;
-            whole ??= new MeshDistance(result);
-            var exact = Search(whole, pos[w], best, worst + DeviationSlackM);
-            if (exact > worst + DeviationSlackM)
-                worst = exact;
+            surface ??= new Surface([.. faces.Select(v => weldOf[v])], dead, pos);
+            report.Take(ref tree, result, pos[w], surface.WalkTo(pos[w], -1, [Final(w)], report.Covered));
         }
-        MeshDistance? source = null;
+    }
+
+    /// <summary>The centres of the result's faces, each against the original.</summary>
+    private static void OverOriginal(Report report, MeshData original, Vec3d[] pos, bool[] dead, int[] faces, int[] weldOf, CancellationToken ct)
+    {
+        Surface? surface = null;
+        MeshDistance? tree = null;
         for (var t = 0; t < dead.Length; t++)
         {
             if (dead[t])
                 continue;
             ct.ThrowIfCancellationRequested();
-            var centre = (pos[weldOf[faces[t * 3]]] + pos[weldOf[faces[t * 3 + 1]]] + pos[weldOf[faces[t * 3 + 2]]]) / 3;
+            int a = weldOf[faces[t * 3]], b = weldOf[faces[t * 3 + 1]], c = weldOf[faces[t * 3 + 2]];
+            var centre = (pos[a] + pos[b] + pos[c]) / 3;
             var (i, j, k) = original.Triangle(t);
-            var was = (MeshDistance.ClosestOnTriangle(centre, original.Position(i), original.Position(j), original.Position(k)) - centre).Length;
-            if (was <= worst + DeviationSlackM)
+            if ((MeshDistance.ClosestOnTriangle(centre, pos[weldOf[i]], pos[weldOf[j]], pos[weldOf[k]]) - centre).Length <= report.Covered)
                 continue;
-            source ??= new MeshDistance(original);
-            var d = Search(source, centre, was, worst + DeviationSlackM);
-            if (d > worst + DeviationSlackM)
-                worst = d;
+            surface ??= new Surface([.. original.Indices.Select(v => weldOf[v])], null, pos);
+            report.Take(ref tree, original, centre, surface.WalkTo(centre, t, [a, b, c], report.Covered));
         }
-        return worst + DeviationSlackM;
+    }
+
+    /// <summary>What the measuring has found so far, and the nodes its searches may still visit.</summary>
+    private sealed class Report(long left)
+    {
+        private long _left = left;
+
+        /// <summary>No less than the distance of every point taken so far, but for the slack.</summary>
+        public double Bound { get; private set; }
+
+        /// <summary>The largest distance a search ended on.</summary>
+        public double Exact { get; private set; }
+
+        /// <summary>False once a point raised the bound by a distance that no search ended on.</summary>
+        public bool Whole { get; private set; } = true;
+
+        /// <summary>A point no farther than this changes nothing.</summary>
+        public double Covered => Bound + DeviationSlackM;
+
+        /// <summary>Takes a point known to be no farther than <paramref name="known"/> from <paramref name="mesh"/>.</summary>
+        public void Take(ref MeshDistance? tree, MeshData mesh, Vec3d p, double known)
+        {
+            if (known <= Covered)
+                return;
+            var whole = false;
+            if (_left > 0)
+            {
+                tree ??= new MeshDistance(mesh);
+                (known, whole) = tree.Within(p, Covered, known, _left, out var visited);
+                _left -= visited;
+                if (known <= Covered)
+                    return;
+            }
+            Bound = known;
+            if (whole)
+                Exact = known;
+            else
+                Whole = false;
+        }
+    }
+
+    /// <summary>A mesh's faces and the faces about each of its welded vertices, to walk over it.</summary>
+    private sealed class Surface
+    {
+        private readonly int[] _corners;
+        private readonly Vec3d[] _pos;
+        private readonly int[] _first;
+        private readonly int[] _about;
+
+        /// <summary>Corners are welded vertices, three to a face; the faces that are <paramref name="dead"/> are not of the mesh.</summary>
+        public Surface(int[] corners, bool[]? dead, Vec3d[] pos)
+        {
+            (_corners, _pos) = (corners, pos);
+            _first = new int[pos.Length + 1];
+            for (var i = 0; i < corners.Length; i++)
+                if (dead is null || !dead[i / 3])
+                    _first[corners[i] + 1]++;
+            for (var w = 0; w < pos.Length; w++)
+                _first[w + 1] += _first[w];
+            _about = new int[_first[^1]];
+            var next = _first.AsSpan(0, pos.Length).ToArray();
+            for (var i = 0; i < corners.Length; i++)
+                if (dead is null || !dead[i / 3])
+                    _about[next[corners[i]]++] = i / 3;
+        }
+
+        /// <summary>The distance from <paramref name="p"/> to the nearest face found by going, from a face (−1: none) and those about the
+        /// vertices given, always to the nearest of the faces about the last one's corners, until none is nearer, one is within
+        /// <paramref name="enough"/> or <see cref="MaxWalk"/> have been looked at. Of a vertex of more than <see cref="MaxFaces"/> faces
+        /// only its own place is looked at.</summary>
+        public double WalkTo(Vec3d p, int face, ReadOnlySpan<int> vertices, double enough)
+        {
+            var best = double.PositiveInfinity;
+            var looked = 0;
+            var at = -1;
+            void Look(int t)
+            {
+                looked++;
+                var d = (MeshDistance.ClosestOnTriangle(p, _pos[_corners[t * 3]], _pos[_corners[t * 3 + 1]], _pos[_corners[t * 3 + 2]]) - p).LengthSquared;
+                if (d < best)
+                    (best, at) = (d, t);
+            }
+            void LookAbout(int w)
+            {
+                if (_first[w + 1] - _first[w] > MaxFaces)
+                {
+                    best = Math.Min(best, (_pos[w] - p).LengthSquared);
+                    return;
+                }
+                for (var i = _first[w]; i < _first[w + 1] && looked < MaxWalk; i++)
+                    Look(_about[i]);
+            }
+            if (face >= 0)
+                Look(face);
+            foreach (var w in vertices)
+                LookAbout(w);
+            var stop = enough * enough;
+            var last = -1;
+            while (at != last && best > stop && looked < MaxWalk)
+            {
+                last = at;
+                for (var k = 0; k < 3; k++)
+                    LookAbout(_corners[last * 3 + k]);
+            }
+            return Math.Sqrt(best);
+        }
     }
 
     /// <summary>Two attribute vertices at one position are one vertex when their UV, normal and colour agree.</summary>

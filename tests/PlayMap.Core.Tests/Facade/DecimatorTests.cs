@@ -128,11 +128,93 @@ public sealed class DecimatorTests
         Assert.Contains("short of the 10 budget", stuck.Words, StringComparison.Ordinal);
     }
 
+    /// <summary>Closed upright columns, ten to a row, of straight sides in rings, their two caps fans about a centre or, without one,
+    /// about a corner.</summary>
+    private static MeshData Column(double radius, double height, int sides, int rings, double flute = 0, bool centre = true, int count = 1)
+    {
+        var pos = new List<float>();
+        var idx = new List<uint>();
+        for (var n = 0; n < count; n++)
+        {
+            var at = pos.Count / 3;
+            double x = n % 10 * 4 * radius, z = n / 10 * 4 * radius;
+            for (var y = 0; y <= rings; y++)
+                for (var s = 0; s < sides; s++)
+                {
+                    var (sin, cos) = Math.SinCos(2 * Math.PI * s / sides);
+                    var r = radius + flute * Math.Cos(48 * Math.PI * s / sides);
+                    pos.AddRange([(float)(x + r * cos), (float)(height * y / rings), (float)(z + r * sin)]);
+                }
+            uint V(int y, int s) => (uint)(at + y * sides + s % sides);
+            for (var y = 0; y < rings; y++)
+                for (var s = 0; s < sides; s++)
+                    idx.AddRange([V(y, s), V(y + 1, s), V(y + 1, s + 1), V(y, s), V(y + 1, s + 1), V(y, s + 1)]);
+            if (centre)
+            {
+                var hub = (uint)(pos.Count / 3);
+                pos.AddRange([(float)x, 0, (float)z, (float)x, (float)height, (float)z]);
+                for (var s = 0; s < sides; s++)
+                    idx.AddRange([hub, V(0, s), V(0, s + 1), hub + 1, V(rings, s + 1), V(rings, s)]);
+            }
+            else
+            {
+                for (var s = 1; s + 1 < sides; s++)
+                    idx.AddRange([V(0, 0), V(0, s), V(0, s + 1), V(rings, 0), V(rings, s + 1), V(rings, s)]);
+            }
+        }
+        return new MeshData([.. pos], [], [], [.. idx]);
+    }
+
+    [Theory]
+    [InlineData(12, 0.4, 6, 200, 60, 0)]
+    [InlineData(16, 0.4, 6, 256, 40, 0)]
+    [InlineData(100, 0.024, 3, 24, 50, 0)]
+    [InlineData(12, 0.4, 6, 360, 40, 0.02)]
+    public void ColumnsAndPipesThatLoseNothingAreMeasuredToHaveLostNothing(int count, double radius, double height, int sides, int rings, double flute)
+    {
+        // At two fifths of their triangles only rings are gone, and straight parts are the same without them. What is left is slivers up to
+        // as long as the part, where a point's own corners are metres away and a search looks at hundreds of faces.
+        var parts = Column(radius, height, sides, rings, flute, count: count);
+        var budget = parts.TriangleCount * 2 / 5;
+        var d = MeshDecimator.Decimate(parts, budget, 0.005);
+        Assert.True(d.TrianglesAfter <= budget, d.Words);
+        Assert.True(d.DeviationMeasured && d.DeviationM <= 2 * MeshDecimator.DeviationSlackM, d.Words);
+        Assert.EndsWith(" triangles, deviation 0.01 mm", d.Words, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(360, true, 1000)]
+    [InlineData(257, true, 1000)]
+    [InlineData(720, true, 1200)]
+    [InlineData(256, false, 1000)]
+    public void ARoundPartsCapsAreThinnedHoweverManySidesItHas(int sides, bool centre, int budget)
+    {
+        // Every vertex but the caps' centres lies on a large fan's rim, and the rim is thinned as any edge.
+        var parts = Column(0.4, 6, sides, 1, centre: centre, count: 4);
+        var d = MeshDecimator.Decimate(parts, budget, 0.005);
+        Assert.True(d.TrianglesAfter <= budget, d.Words);
+        Assert.True(d.DeviationMeasured && d.DeviationM <= 0.005, d.Words);
+        // Still closed: every edge has its two faces.
+        var edges = Enumerable.Range(0, d.Mesh.Indices.Length).Select(i => (A: d.Mesh.Indices[i], B: d.Mesh.Indices[i % 3 == 2 ? i - 2 : i + 1]));
+        Assert.All(edges.CountBy(e => (Math.Min(e.A, e.B), Math.Max(e.A, e.B))), e => Assert.Equal(2, e.Value));
+    }
+
+    [Fact]
+    public void AFanLeftForItsSizeIsNamed()
+    {
+        // The rim's normals differ at every point, so it is a seam and only the hub's size is left to say.
+        var fan = Column(1, 1, 400, 1);
+        var soup = new MeshData([.. fan.Indices.SelectMany(i => fan.Positions.AsSpan((int)i * 3, 3).ToArray())], [],
+            [.. Enumerable.Range(0, fan.Indices.Length).SelectMany(i => new float[] { i, 0 })], [.. Enumerable.Range(0, fan.Indices.Length).Select(i => (uint)i)]);
+        Assert.Contains("(short of the 10 budget: the rest hold boundaries, seams or edges no collapse may take, or meet at a vertex of more than 256 faces, 2 in all)",
+            MeshDecimator.Decimate(soup, 10, 0.005).Words, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task AVertexOfManyThousandFacesCostsNoSquare()
     {
         // Two poles, each joined to every point of a rim: whatever walks a pole's faces at each of its edges, or searches them for each
-        // point of the rim, costs their square. They are left as they are.
+        // point of the rim, costs their square. The rim is thinned without either.
         const int Rim = 60_000;
         var pos = new float[(Rim + 2) * 3];
         pos[2] = 0.001f;
@@ -145,8 +227,9 @@ public sealed class DecimatorTests
             uint a = (uint)i + 2, b = (uint)((i + 1) % Rim) + 2;
             new uint[] { 0, a, b, 1, b, a }.CopyTo(idx, i * 6);
         }
-        var d = await Within(new MeshData(pos, [], [], idx), 1000);
-        Assert.Equal((2 * Rim, MeshDecimator.DeviationSlackM), (d.TrianglesAfter, d.DeviationM));
+        var d = await Within(new MeshData(pos, [], [], idx), 4000);
+        Assert.True(d.TrianglesAfter <= 4000, d.Words);
+        Assert.True(d.DeviationMeasured && d.DeviationM <= 0.005, d.Words);
     }
 
     [Fact]
@@ -177,8 +260,44 @@ public sealed class DecimatorTests
             }
         }
         var d = await Within(new MeshData([.. pos], [], [], [.. idx]), 1000);
-        // What is left of a strip is never 10 mm from it: more than that is the bound of a point that was not searched for.
-        Assert.InRange(d.DeviationM, 0.01, 2);
+        // Each point is met on its own strip, so what is said is what the strip is from its remains.
+        Assert.True(d.DeviationMeasured && d.DeviationM < 0.0002, d.Words);
+        Assert.DoesNotContain("beyond", d.Words, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ADeviationNotMeasuredToItsEndIsSaidToBeABound()
+    {
+        // Forty square tubes of 400 rings amid 30 000 slivers 4 m long that all pass through the same half metre. The tubes thin to faces
+        // as long as they are, their middles far from any corner, and to search for one is to look at the slivers.
+        var random = new Pcg32(5, 5);
+        float Some() => random.NextInt(20_001) / 10_000f - 1;
+        Vector3 Within(float size) => new Vector3(Some(), Some(), Some()) * size;
+        var pos = new List<float>();
+        var idx = new List<uint>();
+        for (var i = 0; i < 30_000; i++)
+        {
+            var (at, along) = (Within(0.2f), 2 * Vector3.Normalize(Within(1)));
+            foreach (var p in new[] { at + along, at - along, at - along + Within(0.001f) })
+            {
+                idx.Add((uint)(pos.Count / 3));
+                pos.AddRange([p.X, p.Y, p.Z]);
+            }
+        }
+        var tube = Column(0.007, 0.4, 4, 400);
+        for (var i = 0; i < 40; i++)
+        {
+            var at = Within(0.2f) - new Vector3(0, 0.2f, 0);
+            idx.AddRange(tube.Indices.Select(v => v + (uint)(pos.Count / 3)));
+            for (var v = 0; v < tube.Positions.Length; v += 3)
+                pos.AddRange([tube.Positions[v] + at.X, tube.Positions[v + 1] + at.Y, tube.Positions[v + 2] + at.Z]);
+        }
+        var d = await DecimatorTests.Within(new MeshData([.. pos], [], [], [.. idx]), 30_640);
+        // A straight tube loses nothing: what is said past that is a bound, as long as a face, and never a deviation past the limit.
+        Assert.False(d.DeviationMeasured);
+        Assert.InRange(d.DeviationM, 0.005, 0.4);
+        Assert.Contains(" triangles, deviation not measured to its end: no more than ", d.Words, StringComparison.Ordinal);
+        Assert.DoesNotContain("beyond", d.Words, StringComparison.Ordinal);
     }
 
     /// <summary>Decimates in a second or two, or fails; a run over its time is stopped, not left to the tests after it.</summary>
