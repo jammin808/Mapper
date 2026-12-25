@@ -26,8 +26,6 @@ internal sealed class FxBoard
     /// <summary>A slot the renderer has not drawn for this many frames is not on its picture now.</summary>
     private const long RecentFrames = 120;
 
-    internal const string HistoryWords = "integrates frame to frame: not frame-exact across nodes";
-
     /// <summary>Why a canvas's own chain shows nowhere: its layers' chains, and the chains of the outputs and surfaces that show
     /// it, are drawn; the canvas's is kept.</summary>
     internal const string CanvasWords = "not drawn: this build draws a canvas's layers' chains, not the canvas's own";
@@ -81,10 +79,11 @@ internal sealed class FxBoard
     {
         var kind = catalog.Find(slot.Kind);
         var history = kind?.Traits.HistoryDependent ?? false;
-        var deterministic = kind is not null && !history && !kind.Traits.ReadsAudio;
+        var why = kind?.Traits.NotFrameExact ?? "";
+        var deterministic = kind is not null && why.Length == 0;
         var (state, words, gpu) = Observe(slot, kind, owner);
-        if (!deterministic && kind is not null && words.Length == 0)
-            words = kind.Traits.ReadsAudio ? "reads live sound: not frame-exact across nodes" : HistoryWords;
+        if (words.Length == 0)
+            words = why;
         var light = state switch
         {
             "ok" => Light.Green,

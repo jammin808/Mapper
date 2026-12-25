@@ -150,7 +150,7 @@ public sealed class IsfParserTests
         Assert.Equal("0.25", kind.Param("center.y")!.Default);
         Assert.Equal("#FF8000", kind.Param("tint")!.Default);
         Assert.Equal(["matte", "wave", "fft"], kind.ImageInputs.ToArray());
-        Assert.Equal(new FxTraits(true, true, false, false, false), kind.Traits);
+        Assert.Equal(new FxTraits(true, true, false, false, false, false), kind.Traits);
         Assert.True(kind.AtDefaults(ParamSet.Empty));
         Assert.False(kind.AtDefaults(ParamSet.Empty.With("amount", 1.0)));
 
@@ -164,5 +164,18 @@ public sealed class IsfParserTests
         Assert.True(FxKinds.TryUniform(kind.Document.Input("center")!, kind, ParamSet.Empty.With("center.x", 0.75), v));
         Assert.Equal((0.75f, 0.25f), (v[0], v[1]));
         Assert.False(FxKinds.TryUniform(kind.Document.Input("matte")!, kind, ParamSet.Empty, v));
+    }
+
+    /// <summary>A file that names DATE, in its fragment or its vertex source, draws by the wall clock; one that says it in a comment, or as
+    /// part of a longer name, does not.</summary>
+    [Theory]
+    [InlineData("void main() { gl_FragColor = vec4(fract(DATE.w)); }", null, true)]
+    [InlineData("void main() { gl_FragColor = vec4(1.0); }", "void main() { isf_vertShaderInit(); gl_Position.x += DATE.x; }", true)]
+    [InlineData("// DATE\nvoid main() { /* DATE.w */ gl_FragColor = vec4(TIME); }", "/* DATE */ void main() { isf_vertShaderInit(); }", false)]
+    [InlineData("float UPDATE = 1.0; float DATE_2 = 2.0;\nvoid main() { gl_FragColor = vec4(UPDATE * DATE_2); }", null, false)]
+    public void ReadingTheTimeOfDayIsATrait(string fragment, string? vertex, bool reads)
+    {
+        var kind = FxKinds.FromIsf("isf:test", FxFormat.Isf, "Test", "isf", "", IsfParser.Parse("/*{ \"DESCRIPTION\": \"DATE\" }*/\n" + fragment), vertex);
+        Assert.Equal((reads, reads ? "reads the time of day (DATE): not frame-exact across nodes" : ""), (kind.Traits.ReadsWallClock, kind.Traits.NotFrameExact));
     }
 }
