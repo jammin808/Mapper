@@ -175,7 +175,11 @@ public sealed class SurfaceMeshOnTheAirTests
                     await rig.Ok("PROJECT SAVE " + show);
                     break;
                 default:
+                    var loads = rig.Engine.Meshes.Loads;
                     await rig.Ok("PROJECT SAVE " + show);
+                    // The save reads the missing file again on the builder's thread: only once that has failed is it the open that finds it.
+                    Assert.True(await Host.Eventually.TrueAsync(() => Task.FromResult(rig.Engine.Meshes.Loads > loads
+                        && rig.Engine.Meshes.Problem(rig.Engine.Store.Project.FindMesh("ms_statue")!) is not null)), "the save never read the file again");
                     PlayMap.Core.Storage.DurableFile.WriteAllText(named, Obj);
                     await rig.Ok("PROJECT OPEN " + show);
                     break;
