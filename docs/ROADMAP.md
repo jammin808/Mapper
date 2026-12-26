@@ -83,6 +83,12 @@ The lab checks still to do:
   stretch with no tick charged to an interrupt, so a slice the stopwatch reads over the budget passes on its ticks unproven, and
   the Perf twin's 10 ms fails on a stall inside a slice; the Windows job runs the tick measure and passes both slice tests. A
   precise Windows thread time (L22) closes it.
+- A stage drawing (docs/DRAWING.md) is taken in with its zero at the stage's zero: a drawing read onto a stage that is already scanned or
+  calibrated needs an `AT <x> <y> <z> TURN <deg>` on `DRAWING READ`, which is not built. Nor is a drawing's place kept with the stage once its last piece is deleted. Left out besides: projectors as objects (MVR says
+  no direction, lens or raster), an MVR's fixtures (LED's), materials, a drop on MAP, replacing a piece whose shape has changed, MVR out
+  and the live MVR exchange. No drawing with a video screen or a projector in it has been read, and on the show laptop none at all.
+- `SURVEY IMPORT` brings its surface in visible and empty, and an empty visible surface is black: on a stage that is in use it can stand
+  in front of a picture on the air. A drawing's pieces come in hidden there; the survey's should too.
 - A node's first survey import holds the lane 12 to 22 ms in its slices in a Debug build (their first-call compilation), past the
   10 ms slice; Release is not measured cold.
 - Whether the Windows job's Spout test takes the real WARP round trip or its fallback is not verified.

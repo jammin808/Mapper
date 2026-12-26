@@ -2239,9 +2239,10 @@ found a station a little over the limit cut to a quarter of its points and its t
 integer holds let through, a model with one endless vertex reported as endlessly far off, and vertices of a few hundred faces still
 walked at each of their edges. Those are mended in the same files, and in `MeshIO.cs` and `E57TestWriter.cs`, which the row names. A
 check of that found stations still losing their upright parts, or their whole mesh, to the wrong choice between rows and columns, one
-far vertex moving the site, and long scans numbered along one row refused; those are mended there too. No
-verb reads a drawing until the units that bring one land, and `docs/DRAWING.md` comes with them. Not answered: a real drawing with a
-video screen or a projector in it. None was found, so no paper claims one was read.
+far vertex moving the site, and long scans numbered along one row refused; those are mended there too. The
+drawing's own units are built: `DRAWING READ`, `LIST`, `ACCEPT` and `DISCARD`, `STATE.stage.drawing` with its cards, and MAP's add
+menu (`docs/DRAWING.md`, `docs/wire/drawing.md`). Not answered: a real drawing with a video screen or a projector in it. None was found,
+so no paper claims one was read.
 
 ---
 

@@ -112,6 +112,8 @@ The result lands as one edit, so one UNDO takes the whole import back.
   memory runs out the import is refused with words. A `.gltf` that reaches the stage as a mesh's path, by `ADD mesh`, and not by `SURVEY
   IMPORT` is read as a saved project's own, with none of the import's rules: it may name a file outside its folder. Bring a stranger's
   model in with `SURVEY IMPORT`.
+- **A stage drawing (MVR)** is not a survey: `DRAWING READ` proposes its screens and objects one by one (`docs/DRAWING.md`), its shapes
+  read by the same strict rules. An `.mvr` given to `SURVEY IMPORT` is refused.
 - **Why an import failed** is said in at most 400 characters on one line, without the folders of this machine; `SURVEY LIST` gives the
   survey's path once it is in.
 - **Coordinate systems** come from the argument, else the file (LAS's WKT or GeoKey projection record; E57's coordinate metadata),

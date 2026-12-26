@@ -15,6 +15,8 @@ vector, scale); projectors, cameras and viewpoints have a pose (optical centre a
 rewritten by a placement: a surface carries it. A pixel quad is drawn in its projector's raster rather than on a mesh, so no
 stage move touches it.
 
+A stage can be brought in from a designer's drawing (MVR) as a proposal a person takes in whole or in part: `docs/DRAWING.md`.
+
 ## The site frame
 
 A surveyed site puts the stage in a coordinate system (`Stage.Site`): `EPSG:<code>` or `LOCAL`, a grid origin (E, N, H in metres,
@@ -161,6 +163,8 @@ transverse Mercator by Krüger's series to sixth order in n (UTM by zone and hem
 32N"), and reads a WKT's system from its root element's own EPSG authority (a compound system's horizontal part's) or, without one,
 from a UTM name. Other systems are refused with
 their words, never guessed.
+
+A stage drawing has no place on the earth: its zero is the stage's zero, its x the stage's x, its z up, and its y the stage's −z.
 
 ## The facade guide
 

@@ -1267,7 +1267,8 @@ These are changes to today's five-step SCAN wizard (D3 owns `ScanWizardViewModel
 - **Live values** (a toggle) poll `LED MONITOR <ln> <u>` at 4 Hz while visible, and shade each cell by its byte.
 
 **Import:** dropping `.mvr`, `.gdtf` or `.csv` on MAP sends `LED IMPORT <path>`, one undo step. A preview first is
-next round.
+next round. *Note:* no drop is built. An `.mvr` holds a stage as well as fixtures, and MAP's add menu reads the stage (`DRAWING READ`,
+docs/DRAWING.md); what a dropped one offers is settled when its fixtures can be read too.
 
 **Previs:** fixtures are drawn as dots in the 3D and canvas views, in their editor colour (positions only).
 

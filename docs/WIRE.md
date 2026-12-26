@@ -20,7 +20,7 @@ escaped, by the one rule `WireGrammar.Quote` writes (the desk's `VerbText.Word`,
 suggestions and preflight fixes): bare when it holds no white space or quote and opens with neither `{` nor `[`, else quoted; SET's
 value rides as a JSON string. So a Windows path rides bare (`MEDIA IMPORT C:\clips\a.mp4`) or, holding a space, quoted with its
 backslashes doubled (`MEDIA IMPORT "C:\\My clips\\a.mp4"`). A verb that takes a path as its first word (`MEDIA IMPORT`,
-`PROJECT SAVE`, `PROJECT OPEN`, `FX IMPORT`, `LED IMPORT`, `SITE POINTS`, `SURVEY IMPORT`: `VerbSyntax.TakesPath`) refuses one quoted
+`PROJECT SAVE`, `PROJECT OPEN`, `FX IMPORT`, `LED IMPORT`, `SITE POINTS`, `SURVEY IMPORT`, `DRAWING READ`: `VerbSyntax.TakesPath`) refuses one quoted
 with a backslash before any other mark, as Explorer gives a path and a person or a model types it, before anything reads it: at the
 node's door, where a binding's target is read (`BIND ADD`, `BIND LEARN`, a binding's `target` set; a control fires its target later,
 rebuilt from the words read then), and in the assistant's gate and MCP's `run_command`, which read a binding's target too (such a
@@ -425,7 +425,7 @@ Round 2's packages add their verbs, topics and STATE keys through the engine's h
   `optimise`; `outputs[]` — `latencyMs`, `present`, `lock`, `fx`, `measured`; `playlists[]` — `chase`; `sync` — `group`, `feed`,
   `slewing`, `steps`, `freewheelS`, `outputs`, `pairs`, `verdict`, `words` (the sync part's), `groupLatencyMs`, `latencyMs`, `lock`, `epoch`, `light`; `show` — `sound`
   (after `preflight`), and `commitLeadMs` at the end of `show.rules`; `show.blind` is the open draft, or null;
-  `stage` — `site`, `controls`, `surveys`, `stacks`; `stage.site` — `next` (after `mainsHz`); `stage.projectors[]` — `uncertainty`,
+  `stage` — `site`, `controls`, `surveys`, `stacks`, `drawing` (only while a stage drawing is read, being read or refused); `stage.site` — `next` (after `mainsHz`); `stage.projectors[]` — `uncertainty`,
   `priors`, `stack`, `grade`, `quads`; `scan` — `pairing`, `view`,
   `views`, `coverage`, `suggestions`; `scan.regions[]` — `projector`, `projectors`; `machine` — `present`, `views` (each shown view's `id`, `what` and `ring`), `gl` (once the renderer has reported); `machine.present` — after
   output's keys, `asked`, `kept`, `fuse` (`state` clear, armed or blown, `attempt`, `at`), `airLatencyMs`, `latencyWords`; `decode.platform` —
@@ -451,7 +451,7 @@ Round 2's packages add their verbs, topics and STATE keys through the engine's h
   [facade](wire/facade.md) · [stacks](wire/stacks.md) (`STACK NEW|LIST|ALIGN|MATCH|FAILOVER`, `PLAN LIGHT`, `SITE GUIDE` and
   `FACADE GUIDE`; `stage.stacks`, `stage.site.next`, each projector's `stack`, a member's lattice and gains in its output's
   `measured`) · [multiscan](wire/multiscan.md) (views INTO a scan, the joint solve, suggestions, the folder
-  camera) · [multiview](wire/multiview.md) (Core's solver behind multiscan's rows: no verb, no STATE of its own) ·
+  camera) · [drawing](wire/drawing.md) (`DRAWING READ|LIST|ACCEPT|DISCARD`, `stage.drawing`) · [multiview](wire/multiview.md) (Core's solver behind multiscan's rows: no verb, no STATE of its own) ·
   [desk](wire/desk.md) (no rows: what the desk asks and the STATE it reads) ·
   [d3d11](wire/d3d11.md) (`PRESENT PATH AUTO|DXGI|GL` from the render host's next start, DXGI explicit and experimental, the
   present fuse that `PRESENT RESET` clears; Spout's lines through videoio's rows; each output's `latencyMs` and the node's air

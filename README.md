@@ -70,6 +70,10 @@ PlayMap engine headless     a rack render node driven by Patterns, with no desk 
   Projectors stacked on one picture are aligned to their master's picture and colour-matched from one scan, and blended as one
   projector; when a member fails, the rest of the building dims to the light the stack has left. A light plan predicts each
   surface's lux and pixel pitch, and the facade guide names the next step.
+- **Takes a stage in from a drawing.** A designer's MVR file is read as a proposal: its screens, its objects and its projectors' places,
+  each with its size. A person takes in what they want, a screen, a layer or all of it, as one undo step; nothing already on the stage is
+  changed, and a later drawing is told against what is there. Read with files of Capture and Vectorworks, none of which held a screen or a
+  projector.
 - **Drives LEDs.** Fixtures laid on a canvas, an output, a surface or a source sample its picture in linear light every frame
   and leave as Art-Net 4, sACN or DDP, latched with the projection; patching with an overlap check and a bandwidth guard, test
   patterns and locate, all by verb. The rig follows the air: dark under blackout, black and terminated when the node stops,
@@ -240,6 +244,7 @@ tests (`docs/FLEET.md`); until then it draws PlayMap as a grey app heard on the 
   projector that moved
 - `docs/FACADE.md` — buildings: the site frame, survey import, control points, long-throw solves, geodesy, stacks, the light
   plan and the facade guide
+- `docs/DRAWING.md` — a stage taken in from a drawing (MVR): what is read, where it stands, a later drawing, the refusals
 - `docs/ALIGN.md` — camera auto-align of flat screens: warp, blend, white, rescanning one output, the verify pass and the score
 - `docs/PHONESCAN.md` — the phone as a scan camera, fully local
 - `docs/SCAN-MULTIVIEW.md` — many views of many projectors, solved together
