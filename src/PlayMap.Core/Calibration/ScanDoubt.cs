@@ -79,6 +79,10 @@ public static class ScanDoubt
 
     private const int TracksPerTile = 5;
 
+    /// <summary>No distance, pixel or zoom of a stage is as large as this. A number past it is as good as none: multiplied by its like it
+    /// ends as no number at all.</summary>
+    private const double Most = 1e6;
+
     private const string Marker = "in doubt: ", GivenMarker = "taken as given: ";
     private const int TilesAcross = 6, MostSolved = 2000, MostPlaces = 400;
     private const double NearerMetres = 0.5;
@@ -130,15 +134,15 @@ public static class ScanDoubt
         {
             // The point lies on the camera's ray, so the pair's one free error is across the line the ray draws in the projector's picture.
             var point = solved.Points[i];
-            if (PointCloud.IsValid(point) && solved.View.Project(point) is { } at && SolveUncertaintyAnalysis.AcrossTheRay(solved.View, Vec3d.Zero, point) is { } across
-                && IsFinite(solved.ProjectorPixels[i] - at) && IsFinite(across))
+            if (IsSane(point) && IsSane(solved.CameraPixels[i]) && solved.View.Project(point) is { } at
+                && SolveUncertaintyAnalysis.AcrossTheRay(solved.View, Vec3d.Zero, point) is { } across && IsSane(solved.ProjectorPixels[i] - at) && IsSane(across))
                 pairs.Add(new ScanPair(solved.CameraPixels[i], point, new Vec2d(Vec2d.Dot(solved.ProjectorPixels[i] - at, across), 0), solved.Inliers[i]));
         }
         var tiles = Tiles(pairs);
         var stage = Smoothed(tiles);
         var locked = double.IsNaN(solved.FocalUncertainty);
         return Judge(cameraGuessed, solved.ScaleLinked, solved.View, locked ? SolveLocks.Shift | SolveLocks.Focal : SolveLocks.Shift, tiles, stage, pairsUsed,
-            locked ? 0 : SolveUncertaintyAnalysis.ZoomReach(solved.View, Vec3d.Zero, Every(stage, MostSolved)), metres, intoModel: false);
+            locked || !IsSane(solved.View) ? 0 : SolveUncertaintyAnalysis.ZoomReach(solved.View, Vec3d.Zero, Every(stage, MostSolved)), metres, intoModel: false);
     }
 
     /// <summary>Judges a projector solved into the stage's model through a camera that stands in it.</summary>
@@ -154,7 +158,7 @@ public static class ScanDoubt
         var read = new List<ScanPair>(pairs.Count);
         for (var i = 0; i < pairs.Count; i++)
         {
-            if (camera.Project(pairs[i].World) is { } seen && solved.Project(pairs[i].World) is { } at && IsFinite(seen) && IsFinite(pairs[i].Pixel - at))
+            if (IsSane(pairs[i].World) && camera.Project(pairs[i].World) is { } seen && solved.Project(pairs[i].World) is { } at && IsSane(seen) && IsSane(pairs[i].Pixel - at))
                 read.Add(new ScanPair(seen, pairs[i].World, pairs[i].Pixel - at, fits[i]));
         }
         // The solve was made from some of the pairs. How far that left it from what all of them say is known, so it is counted as it is, and
@@ -167,7 +171,20 @@ public static class ScanDoubt
             metres: true, intoModel: true, left, RunsOn(tiles, TileSide(read)));
     }
 
-    private static bool IsFinite(Vec2d v) => double.IsFinite(v.X) && double.IsFinite(v.Y);
+    private static bool IsSane(double v) => Math.Abs(v) <= Most;
+
+    private static bool IsSane(Vec2d v) => IsSane(v.X) && IsSane(v.Y);
+
+    private static bool IsSane(Vec3d v) => PointCloud.IsValid(v) && IsSane(v.X) && IsSane(v.Y) && IsSane(v.Z);
+
+    /// <summary>A device a scan could have: it has a zoom, and none of its numbers is past what a stage has.</summary>
+    private static bool IsSane(DeviceView device)
+    {
+        var (k, lens) = (device.Intrinsics, device.Lens);
+        return k.Fx >= 1 / Most && k.Fy >= 1 / Most && IsSane(k.Fx) && IsSane(k.Fy) && IsSane(new Vec2d(k.Cx, k.Cy))
+            && IsSane(lens.K1) && IsSane(lens.K2) && IsSane(lens.P1) && IsSane(lens.P2) && IsSane(lens.K3)
+            && IsSane(device.Pose.Position) && device.Pose.CameraToWorld * Vec3d.UnitZ is { Length: > 0.5 and < 2 };
+    }
 
     private static ScanJudgement Judge(bool cameraGuessed, bool tied, DeviceView solved, SolveLocks held, List<List<ScanPair>> tiles, List<Vec3d> stage,
         int pairsUsed, double zoomReach, bool metres, bool intoModel, Func<Vec3d, Vec2d?>? left = null, bool runsOn = false)
@@ -179,7 +196,7 @@ public static class ScanDoubt
             reasons.Add(NotTied);
         ScanJudgement Unknown() => new([.. reasons, TooLittle], double.NaN, double.NaN, double.NaN, double.NaN, tiles.Count);
 
-        if (tiles.Count < LeastTiles || stage.Count == 0)
+        if (tiles.Count < LeastTiles || stage.Count == 0 || !IsSane(solved))
             return Unknown();
         var shared = Shared(tiles, pairsUsed);
         var forward = solved.Pose.CameraToWorld * Vec3d.UnitZ;
@@ -236,7 +253,10 @@ public static class ScanDoubt
     {
         ArgumentNullException.ThrowIfNull(solved);
         // A kept scan's file may lack what a solve always has.
-        if (solved.Tracks.IsDefaultOrEmpty || solved.Rigs.IsDefaultOrEmpty || solved.Rigs.All(r => r.Id != cameraId))
+        if (solved.Tracks.IsDefaultOrEmpty || solved.Rigs.IsDefaultOrEmpty || solved.Views.IsDefaultOrEmpty || solved.Projectors.IsDefaultOrEmpty
+            || solved.Rigs.All(r => r.Id != cameraId) || solved.Views.Any(v => solved.Rigs.All(r => r.Id != v.RigId)))
+            return false;
+        if (!IsSane(solved.RmsPx) || !solved.Views.All(v => IsSane(solved.CameraOf(v.Id))) || !solved.Projectors.All(p => IsSane(p.View)))
             return false;
         var points = new List<(string ProjectorId, Vec3d Point)>();
         var lights = 0;
@@ -244,6 +264,7 @@ public static class ScanDoubt
         {
             // A point lies on its projector pixel's ray, as a single scan's lies on the camera's.
             var lit = solved.Tracks.Where(t => t.Views > 1 && string.Equals(t.ProjectorId, p.Id, StringComparison.Ordinal))
+                .Where(t => IsSane(t.Projector) && IsSane(t.Point))
                 .Select(t => new ScanPair(t.Projector, p.Pose.WorldToCamera(t.Point), Vec2d.Zero, true)).Where(t => t.Point.Z > 0).ToList();
             var smoothed = Smoothed(Tiles(lit, TracksPerTile));
             points.AddRange(smoothed.Select(at => (p.Id, p.Pose.CameraToWorldPoint(at))));

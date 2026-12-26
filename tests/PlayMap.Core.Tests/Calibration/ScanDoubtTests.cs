@@ -240,6 +240,45 @@ public class ScanDoubtTests
         Assert.Equal([ScanDoubt.Little], ScanDoubt.Alone(false, alone with { Intrinsics = alone.Intrinsics with { Fx = bad } }, alone.InlierCount, true).Doubt.Select(d => d.Reason));
     }
 
+    /// <summary>An answer of numbers no stage has, finite as they are, is not known, whoever is asked of it, and so is one with no zoom; a
+    /// pair of such a number says nothing.</summary>
+    [Fact]
+    public void AnAnswerNoStageCouldHaveIsNotKnown()
+    {
+        double[] absurd = [1e160, 1e200, 1e300, -1e200];
+        var alone = Alone(at => 4.5 + at.X * at.X);
+        var pairs = Wall(120, 90, _ => Vec2d.Zero);
+        bool[] all = [.. pairs.Select(_ => true)];
+        IEnumerable<DeviceView> Broken(DeviceView d) => absurd.SelectMany<double, DeviceView>(a =>
+        [
+            d with { Intrinsics = d.Intrinsics with { Fx = a } }, d with { Intrinsics = d.Intrinsics with { Fy = a } }, d with { Intrinsics = d.Intrinsics with { Cx = a } },
+            d with { Lens = d.Lens with { K1 = a } }, d with { Lens = d.Lens with { K2 = a } }, d with { Pose = d.Pose with { Position = new Vec3d(a, 0, 0) } },
+            d with { Pose = d.Pose with { Position = new Vec3d(0, 0, a) } },
+        ]).Append(d with { Intrinsics = d.Intrinsics with { Fx = 0, Fy = 0 } });
+        foreach (var d in Broken(alone.View))
+            Assert.Equal([ScanDoubt.Little], ScanDoubt.Alone(false, alone with { Intrinsics = d.Intrinsics, Lens = d.Lens, Pose = d.Pose }, alone.InlierCount, true).Doubt.Select(x => x.Reason));
+        foreach (var d in Broken(Projector))
+            Assert.Equal([ScanDoubt.Little], ScanDoubt.IntoModel(false, Camera, d, SolveLocks.Shift, pairs, all).Doubt.Select(x => x.Reason));
+        foreach (var d in Broken(Camera))
+            Assert.NotEmpty(ScanDoubt.IntoModel(false, d, Projector, SolveLocks.Shift, pairs, all).Doubt);
+
+        foreach (var a in absurd)
+        {
+            var some = Alone(at => 4.5 + at.X * at.X);
+            some.Points[9] = new Vec3d(a, 0, 4);
+            some.Points[12] = new Vec3d(0, 0, Math.Abs(a));
+            ((List<Vec2d>)some.ProjectorPixels)[90] = new Vec2d(a, 1);
+            ((List<Vec2d>)some.CameraPixels)[95] = new Vec2d(3, a);
+            Assert.Empty(ScanDoubt.Alone(false, some, some.InlierCount, true).Doubt);
+            Correspondence[] read = [.. pairs];
+            read[7] = read[7] with { Pixel = new Vec2d(a, 3) };
+            read[700] = read[700] with { World = new Vec3d(0, a, 0) };
+            Assert.Empty(ScanDoubt.IntoModel(false, Camera, Projector, SolveLocks.Shift, read, all).Doubt);
+            Assert.Null(SolveUncertaintyAnalysis.Of(Projector.Intrinsics, Projector.Lens, Projector.Pose, read, SolveLocks.Shift));
+            Assert.Null(SolveUncertaintyAnalysis.Of(Projector.Intrinsics with { Fx = a }, Projector.Lens, Projector.Pose, pairs, SolveLocks.Shift));
+        }
+    }
+
     /// <summary>Views solved together tell their camera's zoom when they stand apart and see two projectors' light on more than one plane, by
     /// what their own solve left: the same answer read ten times worse, from one place, by one projector, or of a flat wall, tells nothing
     /// of it.</summary>
@@ -271,7 +310,19 @@ public class ScanDoubtTests
             [.. tracks], left, false, [], 9, "");
         Assert.Equal(measured, ScanDoubt.ZoomMeasured(solved, "cm"));
         Assert.False(ScanDoubt.ZoomMeasured(solved, "another"));
+        // A kept scan's file may lack any of it, or hold what no solve has.
         Assert.False(ScanDoubt.ZoomMeasured(solved with { Tracks = default }, "cm"));
+        Assert.False(ScanDoubt.ZoomMeasured(solved with { Views = default }, "cm"));
+        Assert.False(ScanDoubt.ZoomMeasured(solved with { Projectors = default }, "cm"));
+        Assert.False(ScanDoubt.ZoomMeasured(solved with { Rigs = default }, "cm"));
+        Assert.False(ScanDoubt.ZoomMeasured(solved with { Views = [.. solved.Views, solved.Views[0] with { Id = "v3", RigId = "gone" }] }, "cm"));
+        foreach (var bad in new[] { double.NaN, double.PositiveInfinity, 1e200 })
+        {
+            Assert.False(ScanDoubt.ZoomMeasured(solved with { RmsPx = bad }, "cm"));
+            Assert.False(ScanDoubt.ZoomMeasured(solved with { Rigs = [solved.Rigs[0] with { Intrinsics = Camera.Intrinsics with { Fx = bad } }] }, "cm"));
+            Assert.False(ScanDoubt.ZoomMeasured(solved with { Views = solved.Views.SetItem(1, solved.Views[1] with { Pose = new Pose(new Vec3d(0, bad, 0), Vec3d.Zero) }) }, "cm"));
+            Assert.Equal(measured, ScanDoubt.ZoomMeasured(solved with { Tracks = solved.Tracks.SetItem(3, solved.Tracks[3] with { Point = new Vec3d(bad, 0, 0) }) }, "cm"));
+        }
     }
 
     [Fact]

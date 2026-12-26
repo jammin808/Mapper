@@ -20,7 +20,7 @@ public static class SolveUncertaintyAnalysis
     private const int Rx = 0, Tz = 5, F = 6, Cx = 7, Cy = 8;
 
     /// <summary>The uncertainty of a solved device whose inlier pairs are given, or null when the pairs cannot carry it (fewer
-    /// residuals than parameters, or a point behind the device).</summary>
+    /// residuals than parameters, a point behind the device, or numbers so large that no finite answer comes of them).</summary>
     public static SolveUncertainty? Of(Intrinsics k, LensDistortion lens, Pose pose, IReadOnlyList<Correspondence> inliers, SolveLocks locks,
         PosePriors? priors = null)
     {
@@ -59,6 +59,8 @@ public static class SolveUncertaintyAnalysis
         var sigma2 = ssr / (2 * n - m);
         var info = j.NormalMatrix();
         AddPriors(info, free, priors);
+        if (!double.IsFinite(sigma2) || !IsFinite(info))
+            return null;
         var (cov, values, vectors) = Covariance(info, free, sigma2);
         var condition = values[^1] / Math.Max(values[0], 1e-15);
 
@@ -92,7 +94,8 @@ public static class SolveUncertaintyAnalysis
         var focalPct = cov[F, F] > 0 ? Math.Sqrt(cov[F, F]) / k.Fx * 100 : 0;
         var u = new SolveUncertainty(wall, worst, focalPct, Math.Sqrt(cov[Tz, Tz]), Math.Sqrt(cov[3, 3] + cov[4, 4]), condition,
             Weak(free, weakest, condition));
-        return (u, used);
+        return double.IsFinite(wall) && double.IsFinite(worst) && double.IsFinite(focalPct) && double.IsFinite(u.AxisM) && double.IsFinite(u.LateralM)
+            && double.IsFinite(condition) ? (u, used) : null;
     }
 
     /// <summary>How far one pixel of an error the pairs share can carry the picture: over every way such an error can lie across the
@@ -117,7 +120,7 @@ public static class SolveUncertaintyAnalysis
                 for (var c = 0; c < free.Count; c++)
                     info[r, c] += row[free[r]] * row[free[c]] + row[9 + free[r]] * row[9 + free[c]];
         }
-        if (2 * seen <= free.Count)
+        if (2 * seen <= free.Count || !IsFinite(info))
             return null;
         var (cov, _, _) = Covariance(info, free, seen);
         var moved = new List<double>(places.Count);
@@ -152,7 +155,7 @@ public static class SolveUncertaintyAnalysis
                     info[r, c] += row[free[r]] * row[free[c]] + row[9 + free[r]] * row[9 + free[c]];
             }
         }
-        if (2 * seen <= free.Count)
+        if (2 * seen <= free.Count || !IsFinite(info))
             return null;
         var (inverse, _, _) = Covariance(info, free, 1);
         var step = new double[9];
@@ -195,7 +198,7 @@ public static class SolveUncertaintyAnalysis
                 for (var c = 0; c < free.Count; c++)
                     info[r, c] += (row[r] * across.X + row[9 + r] * across.Y) * (row[c] * across.X + row[9 + c] * across.Y);
         }
-        if (seen <= free.Count)
+        if (seen <= free.Count || !IsFinite(info))
             return double.NaN;
         // The way to the camera is held by a weight as large as the other ways have together.
         for (var t = 3; t < 6; t++)
@@ -333,6 +336,16 @@ public static class SolveUncertaintyAnalysis
             free.Add(Cy);
         }
         return free;
+    }
+
+    /// <summary>Numbers too large to multiply leave an information that says nothing, and no eigenvalues can be taken of it.</summary>
+    private static bool IsFinite(DenseMatrix info)
+    {
+        for (var r = 0; r < info.Rows; r++)
+            for (var c = 0; c < info.Cols; c++)
+                if (!double.IsFinite(info[r, c]))
+                    return false;
+        return true;
     }
 
     /// <summary>Σ = σ² · (the information)⁻¹ over all nine parameters, a held one's rows zero, with the eigenvalues and vectors of the
