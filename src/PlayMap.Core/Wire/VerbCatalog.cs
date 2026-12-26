@@ -478,6 +478,7 @@ public static class VerbCatalog
         // Stage drawings: a proposal read from an MVR file, taken in by its mark.
         V2("DRAWING READ", "DRAWING READ <path>", "Reads a stage drawing (MVR) off the control lane and proposes what it holds: screens, objects, projectors' places; changes nothing", VerbCategory.Site, VerbRisk.Review, true) with { Show = ShowClass.Heavy },
         V2("DRAWING LIST", "DRAWING LIST [LAYER <n>] [FROM <row>]", "The rows of the drawing read, 100 at a time, each with how it stands to the stage", VerbCategory.Site, VerbRisk.Low, false),
+        V2("DRAWING ACCEPT", "DRAWING ACCEPT <mark> ALL | DRAWING ACCEPT <mark> SCREENS | DRAWING ACCEPT <mark> LAYER <n> | DRAWING ACCEPT <mark> ROWS <row>…", "Adds what the drawing proposes as one edit, at most 200 surfaces: every new piece, the screens, a layer as one surface, or the rows named; replaces nothing", VerbCategory.Site, VerbRisk.Review, true) with { Show = ShowClass.Heavy },
         V2("DRAWING DISCARD", "DRAWING DISCARD", "Drops the drawing read, or stops the reading or the taking in that runs", VerbCategory.Site, VerbRisk.Low, true) with { Show = ShowClass.Perform },
 
         V2("PROJECTOR PRIOR", "PROJECTOR PRIOR <projector> THROW <ratio> [±<pct>] | PROJECTOR PRIOR <projector> AT <control> [±<m>] | PROJECTOR PRIOR <projector> AT <x> <y> <z> [±<m>] | PROJECTOR PRIOR <projector> CLEAR", "What a solve may assume about a projector's lens and position", VerbCategory.Mapping, VerbRisk.Review, true),

@@ -255,14 +255,15 @@ internal static class SurveyImporter
         public void Report(double value) => to.Report(from + span * Math.Clamp(value, 0, 1));
     }
 
-    private static string Slug(string name)
+    /// <summary>A name as part of a file's: plain letters and digits, <paramref name="fallback"/> when it has none.</summary>
+    internal static string Slug(string name, string fallback = "survey")
     {
         var s = new string([.. name.ToLowerInvariant().Select(c => char.IsAsciiLetterOrDigit(c) ? c : '-')]).Trim('-');
-        return s.Length == 0 ? "survey" : s.Length > 40 ? s[..40] : s;
+        return s.Length == 0 ? fallback : s.Length > 40 ? s[..40] : s;
     }
 
     /// <summary>A path no file has yet (an id handed out again after an UNDO never overwrites what the history still names).</summary>
-    private static string Fresh(string folder, string stem, string extension)
+    internal static string Fresh(string folder, string stem, string extension)
     {
         var path = stem + extension;
         for (var n = 2; File.Exists(System.IO.Path.Combine(folder, path)); n++)
@@ -271,7 +272,7 @@ internal static class SurveyImporter
     }
 
     /// <summary>Written beside, then moved over (the half-written file removed when writing fails); answers the content hash.</summary>
-    private static string Write(string folder, string relative, Action<Stream> write)
+    internal static string Write(string folder, string relative, Action<Stream> write)
     {
         var full = System.IO.Path.Combine(folder, relative);
         Directory.CreateDirectory(System.IO.Path.GetDirectoryName(full)!);

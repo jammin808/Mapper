@@ -38,6 +38,14 @@
     ],
     "actions": [
       {
+        "label": "Accept all",
+        "line": "DRAWING ACCEPT $(mark) ALL"
+      },
+      {
+        "label": "Accept screens",
+        "line": "DRAWING ACCEPT $(mark) SCREENS"
+      },
+      {
         "label": "Its rows",
         "line": "DRAWING LIST"
       },
@@ -84,6 +92,10 @@
       }
     ],
     "actions": [
+      {
+        "label": "Accept as one surface",
+        "line": "DRAWING ACCEPT $(mark) LAYER $(number)"
+      },
       {
         "label": "Its rows",
         "line": "DRAWING LIST LAYER $(number)"
@@ -229,6 +241,10 @@
       }
     ],
     "actions": [
+      {
+        "label": "Accept",
+        "line": "DRAWING ACCEPT $(mark) ROWS $(row)"
+      },
       {
         "label": "Listed from here",
         "line": "DRAWING LIST FROM $(row)"

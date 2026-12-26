@@ -48,11 +48,11 @@ public sealed partial class EngineCore
             w.WriteNumber("total", plan.Rows.Length);
             w.WriteStartArray("layers");
             foreach (var l in plan.Layers.Where(l => layer == 0 || l.Layer.Number == layer).Take(DrawingListRows))
-                WriteDrawnLayer(w, l);
+                WriteDrawnLayer(w, plan, l);
             w.WriteEndArray();
             w.WriteStartArray("rows");
             foreach (var r in rows.Take(DrawingListRows))
-                WriteDrawnRow(w, r);
+                WriteDrawnRow(w, plan, r);
             w.WriteEndArray();
             if (rows.Length > DrawingListRows)
                 w.WriteNumber("next", rows[DrawingListRows].Row.Number);
@@ -112,7 +112,7 @@ public sealed partial class EngineCore
         w.WriteEndObject();
         w.WriteStartArray("layers");
         foreach (var l in plan?.Layers.Take(DrawingStateRows) ?? [])
-            WriteDrawnLayer(w, l);
+            WriteDrawnLayer(w, plan!, l);
         w.WriteEndArray();
         var shown = (plan?.Rows.Where(r => r.Row.Kind != DrawnKind.Piece) ?? [])
             .Concat(plan?.Rows.Where(r => r.Row.Kind == DrawnKind.Piece && r.State is DrawnState.Changed or DrawnState.Moved or DrawnState.ByHand or DrawnState.Copied) ?? [])
@@ -121,11 +121,11 @@ public sealed partial class EngineCore
         var bad = plan?.Rows.Where(r => r.Row.Kind == DrawnKind.Piece && r.State == DrawnState.NotOffered).Take(DrawingStateRows - shown.Count - gone.Count).ToList() ?? [];
         w.WriteStartArray("rows");
         foreach (var r in shown)
-            WriteDrawnRow(w, r);
+            WriteDrawnRow(w, plan!, r);
         foreach (var g in gone)
             WriteGone(w, g);
         foreach (var r in bad)
-            WriteDrawnRow(w, r);
+            WriteDrawnRow(w, plan!, r);
         w.WriteEndArray();
         w.WriteNumber("more", plan is null ? 0 : plan.Rows.Length + plan.Gone.Length - shown.Count - gone.Count - bad.Count);
         w.WriteEndObject();
@@ -168,7 +168,7 @@ public sealed partial class EngineCore
     }
 
     /// <summary>What can be done about a layer or a row, exactly one of three: <c>take</c>, what ACCEPT takes it by; <c>line</c>, the whole
-    /// line that moves it to <c>to</c>; or <c>note</c>, its words, when there is nothing to send. A card is drawn from the one it has, so
+    /// line that moves it to <c>to</c>; or <c>note</c>, why there is nothing to send. A card is drawn from the one it has, so
     /// no card offers what the node would refuse.</summary>
     private static void WriteOffer(Utf8JsonWriter w, int? take, Vec3d? to, string line, string words)
     {
@@ -178,7 +178,7 @@ public sealed partial class EngineCore
         WriteOr(w, "note", take is null && line.Length == 0 ? words : "");
     }
 
-    private static void WriteDrawnLayer(Utf8JsonWriter w, PlannedLayer l)
+    private static void WriteDrawnLayer(Utf8JsonWriter w, DrawingPlan plan, PlannedLayer l)
     {
         w.WriteStartObject();
         w.WriteString("id", string.Create(SiteInv, $"layer {l.Layer.Number}"));
@@ -190,11 +190,11 @@ public sealed partial class EngineCore
         w.WriteString("state", StateWord(l.State));
         WriteOr(w, "here", l.SurfaceId);
         w.WriteString("words", l.Words);
-        WriteOffer(w, l.State == DrawnState.New ? l.Layer.Number : null, l.To, l.Line, l.Words);
+        WriteOffer(w, l.State == DrawnState.New && plan.FrameFault.Length == 0 ? l.Layer.Number : null, l.To, l.Line, l.State == DrawnState.New ? plan.FrameFault : l.Words);
         w.WriteEndObject();
     }
 
-    private static void WriteDrawnRow(Utf8JsonWriter w, PlannedRow r)
+    private static void WriteDrawnRow(Utf8JsonWriter w, DrawingPlan plan, PlannedRow r)
     {
         w.WriteStartObject();
         w.WriteString("id", string.Create(SiteInv, $"row {r.Row.Number}"));
@@ -209,7 +209,7 @@ public sealed partial class EngineCore
         w.WriteString("state", StateWord(r.State));
         WriteOr(w, "here", r.SurfaceId);
         w.WriteString("words", r.Words);
-        WriteOffer(w, r.State == DrawnState.New ? r.Row.Number : null, r.To, r.Line, r.Words);
+        WriteOffer(w, r.State == DrawnState.New && plan.FrameFault.Length == 0 ? r.Row.Number : null, r.To, r.Line, r.State == DrawnState.New ? plan.FrameFault : r.Words);
         w.WriteEndObject();
     }
 

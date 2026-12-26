@@ -16,6 +16,7 @@ public sealed class DrawingShowClassTests
     [Theory]
     [InlineData("DRAWING READ /stage/venue.mvr", ShowClass.Heavy, VerbRisk.Review)]
     [InlineData("DRAWING LIST LAYER 2", ShowClass.Query, VerbRisk.Low)]
+    [InlineData("DRAWING ACCEPT 5c0e91ab ROWS 3 4", ShowClass.Heavy, VerbRisk.Review)]
     [InlineData("DRAWING DISCARD", ShowClass.Perform, VerbRisk.Low)]
     public void EachLineHasItsClassAndRisk(string text, ShowClass expected, VerbRisk risk)
     {
@@ -31,6 +32,7 @@ public sealed class DrawingShowClassTests
         foreach (var role in new[] { ShowRole.Operator, ShowRole.Remote, ShowRole.Assistant, ShowRole.Approved, ShowRole.Peer })
         {
             Assert.Equal(ShowVerdict.Refuse, Of("DRAWING READ /stage/venue.mvr", role, armed: true));
+            Assert.Equal(ShowVerdict.Refuse, Of("DRAWING ACCEPT 5c0e91ab ALL", role, armed: true));
             Assert.Equal(ShowVerdict.Allow, Of("DRAWING LIST", role, armed: true));
         }
         Assert.Equal(ShowVerdict.Allow, Of("DRAWING DISCARD", ShowRole.Operator, armed: true));

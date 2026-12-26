@@ -10,7 +10,7 @@ namespace PlayMap.Engine;
 /// taken from), <c>accepting</c> or <c>refused</c>, how far, and in words. <paramref name="Path"/> is told to nobody.</summary>
 public sealed record DrawingView(string File, string Path, string ProjectId, string State, double Progress, string Words, DrawingProposal? Proposal);
 
-/// <summary>DRAWING READ, LIST and DISCARD. READ checks the line and the node as SURVEY IMPORT does and answers accepted; a worker below
+/// <summary>DRAWING READ, LIST, ACCEPT and DISCARD. READ checks the line and the node as SURVEY IMPORT does and answers accepted; a worker below
 /// the lane's priority hashes, reads and measures the drawing, one shape at a time, and makes a proposal held in memory only: the project
 /// is not touched, and a restart or another project drops it. One read or accept runs at a time. One that runs hears the show arm, the
 /// node stop and DISCARD at once, inside a large shape too, and ends without a trace but its words. Names from a drawing are a
@@ -45,13 +45,14 @@ public sealed partial class EngineCore
         }
     }
 
-    /// <summary>Called on the worker as it begins a step ("read", "shape 1", "built 1"): a test holds it there.</summary>
+    /// <summary>Called on the worker as it begins a step ("read", "shape 1", "piece 1"): a test holds it there.</summary>
     internal Action<string>? DrawingStepForTests { get; set; }
 
     private void RouteDrawing(VerbRoutes routes)
     {
         routes.Lane("DRAWING READ", DrawingRead);
         routes.OffLane("DRAWING LIST", c => Task.FromResult(DrawingList(c.Args)));
+        routes.Lane("DRAWING ACCEPT", DrawingAccept);
         routes.Lane("DRAWING DISCARD", DrawingDiscard);
     }
 
@@ -62,6 +63,7 @@ public sealed partial class EngineCore
         private readonly CancellationTokenSource _stop = new();
         private string _why = "";
         private bool _ended;
+        private bool _settled;
 
         /// <summary>A person stopped it.</summary>
         public bool Discarded { get; private set; }
@@ -81,11 +83,21 @@ public sealed partial class EngineCore
         {
             lock (_gate)
             {
-                if (_ended || _why.Length > 0)
+                if (_ended || _settled || _why.Length > 0)
                     return false;
                 _why = why;
                 _stop.Cancel();
                 return true;
+            }
+        }
+
+        /// <summary>The work is about to be done for good: nothing stops it from here. False when it was stopped before.</summary>
+        public bool Settle()
+        {
+            lock (_gate)
+            {
+                _settled = _why.Length == 0;
+                return _settled;
             }
         }
 
@@ -324,7 +336,7 @@ public sealed partial class EngineCore
             if (_drawingRun is { } run)
             {
                 var what = $"{Drawing?.File} {(Drawing?.State == "accepting" ? "being taken in" : "being read")}";
-                return run.Discard("stopped by " + call.Session.ClientName) ? CommandReply.Success(effect: "stopping " + what) : CommandReply.Fail($"{what} is stopping already");
+                return run.Discard("stopped by " + call.Session.ClientName) ? CommandReply.Success(effect: "stopping " + what) : CommandReply.Fail($"{what} is ending already");
             }
         }
         if (DrawingNow() is not { } v)

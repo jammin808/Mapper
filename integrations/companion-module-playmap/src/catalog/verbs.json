@@ -12293,6 +12293,92 @@
     "press": "instant"
   },
   {
+    "name": "DRAWING ACCEPT",
+    "syntax": "DRAWING ACCEPT \u003Cmark\u003E ALL | DRAWING ACCEPT \u003Cmark\u003E SCREENS | DRAWING ACCEPT \u003Cmark\u003E LAYER \u003Cn\u003E | DRAWING ACCEPT \u003Cmark\u003E ROWS \u003Crow\u003E\u2026",
+    "words": "Adds what the drawing proposes as one edit, at most 200 surfaces: every new piece, the screens, a layer as one surface, or the rows named; replaces nothing",
+    "category": "site",
+    "risk": "review",
+    "mutates": true,
+    "aliases": [],
+    "show": "heavy",
+    "riskWhen": [],
+    "ephemeral": false,
+    "gesture": false,
+    "pairedOnly": false,
+    "forms": [
+      "DRAWING ACCEPT \u003Cmark\u003E ALL",
+      "DRAWING ACCEPT \u003Cmark\u003E SCREENS",
+      "DRAWING ACCEPT \u003Cmark\u003E LAYER \u003Cn\u003E",
+      "DRAWING ACCEPT \u003Cmark\u003E ROWS \u003Crow\u003E\u2026"
+    ],
+    "available": false,
+    "params": [
+      {
+        "name": "mark",
+        "kind": "text"
+      },
+      {
+        "name": "all",
+        "kind": "enum",
+        "values": [
+          "ALL"
+        ]
+      }
+    ],
+    "formParams": [
+      [
+        {
+          "name": "mark",
+          "kind": "text"
+        },
+        {
+          "name": "all",
+          "kind": "enum",
+          "values": [
+            "ALL"
+          ]
+        }
+      ],
+      [
+        {
+          "name": "mark",
+          "kind": "text"
+        },
+        {
+          "name": "screens",
+          "kind": "enum",
+          "values": [
+            "SCREENS"
+          ]
+        }
+      ],
+      [
+        {
+          "name": "mark",
+          "kind": "text"
+        },
+        {
+          "name": "layer",
+          "kind": "integer",
+          "keyword": "LAYER"
+        }
+      ],
+      [
+        {
+          "name": "mark",
+          "kind": "text"
+        },
+        {
+          "name": "rows",
+          "kind": "integer",
+          "keyword": "ROWS",
+          "repeats": true
+        }
+      ]
+    ],
+    "press": "instant"
+  },
+  {
     "name": "DRAWING DISCARD",
     "syntax": "DRAWING DISCARD",
     "words": "Drops the drawing read, or stops the reading or the taking in that runs",

@@ -159,6 +159,9 @@ public sealed class DrawingPlan
     /// stage's was moved ("" otherwise).</summary>
     public string ZeroNote { get; }
 
+    /// <summary>Where this drawing's piece stands on the stage as it is now, by its middle in the drawing.</summary>
+    public Transform3 PlaceOf(Vec3d pivot) => Put(Frame, pivot);
+
     /// <summary>Where a drawing puts what it draws at <paramref name="pivot"/>: turned only as far as the stage has been since.</summary>
     private static Transform3 Put(StageMove frame, Vec3d pivot) => frame.Apply(Transform3.Identity with { Position = pivot });
 
