@@ -189,6 +189,7 @@ public static partial class MeshIO
         private readonly List<uint> _idx = [];
         private bool _anyNormal;
         private bool _anyUv;
+        private bool _everyUv = true;
 
         /// <summary>The nodes an import has walked: each is reached once.</summary>
         private readonly HashSet<int> _walked = [];
@@ -222,6 +223,7 @@ public static partial class MeshIO
             return new GeometryFile(new MeshData([.. _pos], normals, uvs, [.. _idx]), null, [])
             {
                 LeftOut = string.Join("; ", LeftOutWords()),
+                UvsOnEveryPart = _everyUv || !_anyUv,
             };
         }
 
@@ -311,18 +313,23 @@ public static partial class MeshIO
         {
             if (node.TryGetProperty("matrix", out var m))
             {
-                var v = m.EnumerateArray().Select(e => e.GetSingle()).ToArray();
+                var v = Vec(m, 16);
                 return new Matrix4x4(v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], v[9], v[10], v[11], v[12], v[13], v[14], v[15]);
             }
-            var s = node.TryGetProperty("scale", out var se) ? Vec(se) : [1, 1, 1];
-            var r = node.TryGetProperty("rotation", out var re) ? Vec(re) : [0, 0, 0, 1];
-            var t = node.TryGetProperty("translation", out var te) ? Vec(te) : [0, 0, 0];
+            var s = node.TryGetProperty("scale", out var se) ? Vec(se, 3) : [1, 1, 1];
+            var r = node.TryGetProperty("rotation", out var re) ? Vec(re, 4) : [0, 0, 0, 1];
+            var t = node.TryGetProperty("translation", out var te) ? Vec(te, 3) : [0, 0, 0];
             return Matrix4x4.CreateScale(s[0], s[1], s[2])
                 * Matrix4x4.CreateFromQuaternion(new Quaternion(r[0], r[1], r[2], r[3]))
                 * Matrix4x4.CreateTranslation(t[0], t[1], t[2]);
         }
 
-        private static float[] Vec(JsonElement e) => e.EnumerateArray().Select(x => x.GetSingle()).ToArray();
+        private static float[] Vec(JsonElement e, int least)
+        {
+            var values = e.EnumerateArray().Select(x => x.GetSingle()).ToArray();
+            return values.Length >= least ? values
+                : throw new FormatException(string.Create(Inv, $"A glTF node's transform has {values.Length} numbers where it needs {least}."));
+        }
 
         private void AddMesh(int meshIndex, Matrix4x4 world)
         {
@@ -405,6 +412,7 @@ public static partial class MeshIO
             }
             _anyNormal |= normals is not null;
             _anyUv |= uvs is not null;
+            _everyUv &= uvs is not null;
             return (first, count);
         }
 

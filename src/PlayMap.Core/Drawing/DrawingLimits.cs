@@ -38,7 +38,19 @@ public sealed record DrawingLimits
     /// <summary>Shapes placed and symbols opened, counted together.</summary>
     public int Placed { get; init; } = 50_000;
 
-    /// <summary>How far from the drawing's zero a place is, in metres.</summary>
+    /// <summary>The triangles of one surface.</summary>
+    public long SurfaceTriangles { get; init; } = 5_000_000;
+
+    /// <summary>The triangles of the drawing, a shape counted each time it is placed.</summary>
+    public long DrawingTriangles { get; init; } = 20_000_000;
+
+    /// <summary>A surface of more triangles than this is reduced to it, as a survey's is.</summary>
+    public int KeptTriangles { get; init; } = 400_000;
+
+    /// <summary>How far reducing moves the surface at most, in metres.</summary>
+    public double KeptErrorM { get; init; } = 0.005;
+
+    /// <summary>How large a piece is, and how far from the drawing's zero it reaches, in metres.</summary>
     public double ReachM { get; init; } = 2000;
 }
 

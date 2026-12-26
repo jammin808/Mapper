@@ -17,6 +17,9 @@ public sealed record GeometryFile(MeshData? Mesh, PointCloud? Cloud, int[] MeshC
     /// <summary>What the file holds that was not read, in words ("" when nothing was left out).</summary>
     public string LeftOut { get; init; } = "";
 
+    /// <summary>False when the mesh has UVs and some of the file's parts have none: theirs are noughts.</summary>
+    public bool UvsOnEveryPart { get; init; } = true;
+
     /// <summary>The points: the cloud as read, or the mesh's vertices with their normals and colours.</summary>
     public PointCloud ToPointCloud()
     {
@@ -104,7 +107,7 @@ public static partial class MeshIO
 
     /// <summary>A mesh without its vertices whose place is no number or endless, and without the triangles that use them, which the words
     /// count: one such vertex makes every distance to the mesh endless. One left with no triangle is refused.</summary>
-    private static GeometryFile WithFinitePlaces(GeometryFile file)
+    internal static GeometryFile WithFinitePlaces(GeometryFile file)
     {
         if (file.Mesh is not { } m || Array.TrueForAll(m.Positions, float.IsFinite))
             return file;
