@@ -342,18 +342,20 @@ export function actionDefinitions(ctx: Ctx): CompanionActionDefinitions {
 		callback: async (action) => ctx.send(Lines.panic(text(action.options.outcome)), action.controlId),
 	}
 	// The key says what its light does not show yet, never TOGGLE: a second press before the light moves asks for the same again and
-	// does not undo the first. With no STATE it asks for ON.
-	const notShown = (path: Parameters<typeof at>[1]): boolean => !bool(at(ctx.model.state, path))
+	// does not undo the first. With no STATE, or one that is stale (the light is out), it asks for ON.
+	const notShown = (path: Parameters<typeof at>[1]): boolean =>
+		ctx.link() !== 'live' || !bool(at(ctx.model.state, path))
 	defs.blackout_toggle = {
 		name: 'Blackout: toggle',
-		description: 'BLACKOUT ON, or OFF while the node says it is black',
+		description:
+			'BLACKOUT ON, or OFF while the key’s light says the node is black (a black Patterns holds is let go there: the refusal says so)',
 		options: [],
 		hasResult: true,
 		callback: async (action) => ctx.send(Lines.blackout(notShown(P.blackout)), action.controlId),
 	}
 	defs.freeze_toggle = {
 		name: 'Freeze: toggle',
-		description: 'FREEZE ON, or OFF while the node says it is frozen',
+		description: 'FREEZE ON, or OFF while the key’s light says the node is frozen',
 		options: [],
 		hasResult: true,
 		callback: async (action) => ctx.send(Lines.freeze(notShown(P.frozen)), action.controlId),
