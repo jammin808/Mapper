@@ -70,7 +70,7 @@ port from the hello and subscribes with its node id and output ids (so the leade
 in order:
 
 - **`ANCHOR <group> <playlist> <json>`** on every transport change of a playlist in a sync group (the existing `AnchorJson`:
-  index, item, state, media and leader instants, rate, in/out, loop, seq). A follower adopts each **through its own
+  index, item, state, media and leader instants, rate, in/out, loop, seq, the picture shown). A follower adopts each **through its own
   `PLAYLIST ANCHOR`** (session `sync`, the peer role, its own gate), for the playlist of that id in the group, or else every
   playlist of the group here when the leader has shown one playlist for the group and the group has one here (projects made apart);
   otherwise the anchor is not taken and the journal says so once. An anchor that sets the playlist playing on another item than

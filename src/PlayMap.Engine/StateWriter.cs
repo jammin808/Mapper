@@ -367,12 +367,11 @@ public static class StateWriter
         else
             w.WriteString("syncGroup", list.SyncGroup);
         w.WriteNumber("seq", lane?.Clip.Seq ?? 0);
-        var nextIndex = lane is null || lane.IsIdle ? (list.Items.Length > 0 ? 0 : -1) : PlaylistCursor.NextIndex(list, list.Items.IndexOfId(lane.At(now).ItemId));
-        if (nextIndex >= 0 && nextIndex < list.Items.Length)
+        if (PlaybackLanes.NextOf(list, lane, now) is { } next)
         {
             w.WriteStartObject("next");
-            w.WriteString("id", list.Items[nextIndex].Id);
-            w.WriteString("label", list.Items[nextIndex].Label);
+            w.WriteString("id", next.Id);
+            w.WriteString("label", next.Label);
             w.WriteEndObject();
         }
         else

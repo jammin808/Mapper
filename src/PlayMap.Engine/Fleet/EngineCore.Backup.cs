@@ -117,7 +117,7 @@ public sealed partial class EngineCore
                 r.GetProperty("rate").GetDouble(), r.GetProperty("running").GetBoolean());
             var clip = new ClipTransport(itemId ?? "", state, anchor, r.GetProperty("inNs").GetInt64(), r.GetProperty("outNs").GetInt64(),
                 r.GetProperty("loop").GetBoolean(), r.GetProperty("seq").GetInt64());
-            var (ok, words) = Playback.Adopt(list, index, clip, LeaderNowNs);
+            var (ok, words) = Playback.Adopt(list, index, clip, LeaderNowNs, AnchorSource(r));
             return ok || words == "already at that anchor" ? CommandReply.NoReply(words) : CommandReply.Fail(words);
         }
         catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException or FormatException)

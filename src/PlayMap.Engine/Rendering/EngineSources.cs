@@ -282,7 +282,7 @@ internal sealed class EngineSources : ISourceProvider, IDisposable
         if (!_playback.Playlists.TryGetValue(playlistId, out var lane) || lane.IsIdle)
             return null;
         if (string.Equals(lane.ItemId, itemId, StringComparison.Ordinal))
-            return ItemFrame(lane.Source, lane.Clip, itemId, leaderNs);
+            return ItemFrame(lane.Source, lane.Clip, itemId, leaderNs, Repeats(lane));
         if (string.Equals(lane.NextItemId, itemId, StringComparison.Ordinal))
             return ItemFrame(lane.NextSource, lane.NextClip, itemId, leaderNs);
         return null;
@@ -295,11 +295,16 @@ internal sealed class EngineSources : ISourceProvider, IDisposable
         if (!_playback.Playlists.TryGetValue(playlistId, out var lane) || lane.IsIdle)
             return null;
         var (source, clip, itemId) = lane.At(leaderNs);
-        return itemId is null ? null : ItemFrame(source, clip, itemId, leaderNs);
+        return itemId is null ? null : ItemFrame(source, clip, itemId, leaderNs, Repeats(lane));
     }
 
+    /// <summary>The item on the air follows itself with the same picture, so its decoder goes round as a looping item's does.</summary>
+    private static bool Repeats(PlaylistPlayback lane) =>
+        lane.NextItemId is not null && string.Equals(lane.NextItemId, lane.ItemId, StringComparison.Ordinal) && lane.NextSource == lane.Source
+        && lane.NextClip.InNs == lane.Clip.InNs && lane.NextClip.OutNs == lane.Clip.OutNs;
+
     /// <summary>An item's frame at a leader instant on its own clip, from the item's own decoder.</summary>
-    private VideoFrameLease? ItemFrame(SourceRef source, Core.Playback.ClipTransport clip, string itemId, long leaderNs)
+    private VideoFrameLease? ItemFrame(SourceRef source, Core.Playback.ClipTransport clip, string itemId, long leaderNs, bool repeats = false)
     {
         if (source.Kind == SourceKind.Live)
             return LiveFor(source.Id) is { } liveItem ? Live(source.Id, liveItem) : null;
@@ -314,7 +319,7 @@ internal sealed class EngineSources : ISourceProvider, IDisposable
         if (slot.PreparedSeq != clip.Seq)
         {
             // A discontinuity (load, seek, pause, play, rate, loop): the decoder's play head and loop move once.
-            SetLoop(slot, src, clip.Loop, clip.InNs, clip.OutNs);
+            SetLoop(slot, src, clip.Loop || repeats, clip.InNs, clip.OutNs);
             src.Prepare(clip.PositionAt(leaderNs), clip.State == Core.Playback.TransportState.Playing, clip.Anchor.Rate);
             slot.PreparedSeq = clip.Seq;
         }
@@ -322,10 +327,11 @@ internal sealed class EngineSources : ISourceProvider, IDisposable
     }
 
     /// <summary>Opens and prerolls the item a playlist switches to next, once the instant it first shows (its
-    /// transition window's opening, or the switch) is near; it prerolls at its first frame.</summary>
+    /// transition window's opening, or the switch) is near; it prerolls at its first frame. An item that follows itself has the
+    /// one decoder, which plays on to the switch.</summary>
     private void PrepareNext(PlaylistPlayback lane, long leaderNs)
     {
-        if (lane.NextItemId is null || leaderNs >= lane.SwitchAtLeaderNs || lane.NextShowsAtNs - leaderNs > PrepareAheadNs
+        if (lane.NextItemId is null || string.Equals(lane.NextItemId, lane.ItemId, StringComparison.Ordinal) || leaderNs >= lane.SwitchAtLeaderNs || lane.NextShowsAtNs - leaderNs > PrepareAheadNs
             || lane.NextSource.Kind != SourceKind.Media || _project.FindMedia(lane.NextSource.Id) is not { } item || item.Kind == MediaKind.Stream)
             return;
         var slot = SlotFor(_itemSlots, lane.NextItemId, item);

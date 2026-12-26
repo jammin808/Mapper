@@ -39,9 +39,14 @@ public sealed partial class EngineCore
             w.WriteNumber("outNs", c.OutNs);
             w.WriteBoolean("loop", c.Loop);
             w.WriteNumber("seq", c.Seq);
+            w.WriteString("source", lane.Source.ToString());
             w.WriteEndObject();
         });
     }
+
+    /// <summary>The picture an anchor's sender shows, or null when it does not say one this node reads.</summary>
+    private static SourceRef? AnchorSource(JsonElement anchor) =>
+        anchor.TryGetProperty("source", out var said) && said.ValueKind == JsonValueKind.String && SourceRef.TryParse(said.GetString(), out var source) ? source : null;
 
     private CommandReply PlaylistAnchor(List<string> args, WireLine line)
     {
@@ -68,9 +73,12 @@ public sealed partial class EngineCore
                 r.GetProperty("loop").GetBoolean(), r.GetProperty("seq").GetInt64());
             var moved = IsAdoptedGo(list, Playback.Lane(list.Id), index, clip, out var switches) ? BlindOnGo(list.Id, anchor.LeaderNs, switches) : null;
             var (from, at) = AsCommitted(list, index, moved);
-            var (ok, words) = Playback.Adopt(from, at, clip, LeaderNowNs);
+            var now = LeaderNowNs;
+            var (ok, words) = Playback.Adopt(from, at, clip, now, AnchorSource(r), go: moved is not null, until: moved is not null && anchor.LeaderNs > now ? list : null);
             if (!ok)
                 BlindGoRefused(moved);
+            else if (moved is not null)
+                AimPlayback(now);
             return ok ? CommandReply.Success(effect: words) : CommandReply.Fail(words);
         }
         catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException or FormatException)

@@ -3,6 +3,8 @@ using PlayMap.Core.Model;
 using PlayMap.Core.Playback;
 using PlayMap.Engine.Playback;
 using PlayMap.Engine.Rendering;
+using PlayMap.Engine.Tests.Host;
+using PlayMap.Media.Sources;
 
 namespace PlayMap.Engine.Tests.Show;
 
@@ -109,7 +111,7 @@ public sealed class ListFollowTests
         Assert.Equal(("it_a", "it_c"), (mixing.ItemId, mixing.NextItemId));
         await Source(rig, "it_c");
         await Source(rig, "it_b");
-        Assert.Equal(mixing, Lane(rig));
+        Assert.Equal(mixing with { NextItem = Item(rig, "it_c") }, Lane(rig));
     }
 
     [Fact]
@@ -248,6 +250,7 @@ public sealed class ListFollowTests
             {
                 lanes.Tick(project, at);
                 sources.BeginFrame(new EngineSnapshot(new ProjectSnapshot(project, 1, ""), lanes.Snapshot, AirState.Initial), ++frame);
+                sources.Route(SourceRef.Playlist("pl_1"), at);
                 sources.Acquire(SourceRef.Playlist("pl_1"), at)?.Dispose();
                 while (opens.TryDequeue(out var open))
                     open();
@@ -260,6 +263,10 @@ public sealed class ListFollowTests
         lanes.Follow(project, Pass / 2);
         Play(Pass / 2, Pass * 3);
         Assert.Equal(["md_old"], media.Opened);
+        // The decoder is moved once as it opens (where the show stands then) and once as each pass after begins, and plays on to the end of
+        // each: nothing is made ready on it meanwhile.
+        Assert.Equal(3, media.Prepared.Count);
+        Assert.Equal([0L, 0], media.Prepared.Skip(1));
         Assert.Equal(SourceRef.Media("md_old"), lanes.Lane("pl_1")!.Source);
 
         Assert.True(lanes.Go(project.Playlists[0], 0, Pass * 3).Ok);
@@ -267,16 +274,66 @@ public sealed class ListFollowTests
         Assert.Equal(["md_old", "md_new"], media.Opened);
     }
 
+    [FfmpegFact]
+    public async Task ARepeatingClipHasItsNextPassDecodedBeforeThisOneEnds()
+    {
+        const long Pass = 2_000_000_000, Frame = 40_000_000;
+        var folder = Directory.CreateTempSubdirectory("playmap-repeat-");
+        try
+        {
+            var media = new Clips(await FfmpegFactAttribute.MakeClipAsync(folder.FullName));
+            var item = new MediaItem("md_1", "Title", MediaKind.Video, "/clip.mp4", "", 0, MediaInfo.Unknown with { DurationNs = Pass }, []);
+            var project = Project.CreateDefault() with { Media = [item], Playlists = [new Playlist("pl_1", "Title", [PlaylistItem.For("it_1", SourceRef.Media("md_1"), "Title")], true, null)] };
+            var opens = new Queue<Action>();
+            using var sources = new EngineSources(media, work: opens.Enqueue, closeWait: TimeSpan.Zero);
+            var lanes = new PlaybackLanes(_ => Pass);
+            lanes.Reconcile(project);
+            Assert.True(lanes.Go(project.Playlists[0], 0, 0).Ok);
+            for (long at = 0, frame = 1; at < Pass; at += Frame, frame++)
+            {
+                lanes.Tick(project, at);
+                sources.BeginFrame(new EngineSnapshot(new ProjectSnapshot(project, 1, ""), lanes.Snapshot, AirState.Initial), frame);
+                sources.Route(SourceRef.Playlist("pl_1"), at);
+                sources.Acquire(SourceRef.Playlist("pl_1"), at)?.Dispose();
+                while (opens.TryDequeue(out var open))
+                    open();
+                Assert.True(media.Opened!.WaitUntilReady(at, TimeSpan.FromSeconds(20)), $"no frame at {at}");
+            }
+            Assert.True(media.Opened!.WaitUntilReady(0, TimeSpan.FromSeconds(10)), "the next pass is not decoded");
+        }
+        finally
+        {
+            folder.Delete(recursive: true);
+        }
+    }
+
+    /// <summary>One clip on disk behind every library item.</summary>
+    private sealed class Clips(string path) : IMediaBackend
+    {
+        public FfmpegVideoSource? Opened { get; private set; }
+
+        public Task<MediaImport> ImportAsync(string location, IProgress<double>? progress, CancellationToken ct) => throw new NotSupportedException();
+
+        public IVideoSource? Open(MediaItem item) => Opened = new FfmpegVideoSource(path, null, item.Id);
+
+        public MediaReadiness Readiness(MediaItem item) => new(true, true, true, true, "ready");
+
+        public string? PathForHash(string contentHash) => null;
+    }
+
     private sealed class CountedMedia : IMediaBackend
     {
         public List<string> Opened { get; } = [];
+
+        /// <summary>The positions its sources' play heads were moved to.</summary>
+        public List<long> Prepared { get; } = [];
 
         public Task<MediaImport> ImportAsync(string location, IProgress<double>? progress, CancellationToken ct) => throw new NotSupportedException();
 
         public IVideoSource? Open(MediaItem item)
         {
             Opened.Add(item.Id);
-            return new Dark(item.Id);
+            return new Dark(item.Id, Prepared);
         }
 
         public MediaReadiness Readiness(MediaItem item) => new(true, true, true, true, "ready");
@@ -284,7 +341,7 @@ public sealed class ListFollowTests
         public string? PathForHash(string contentHash) => null;
     }
 
-    private sealed class Dark(string key) : IVideoSource
+    private sealed class Dark(string key, List<long> prepared) : IVideoSource
     {
         public string Key => key;
         public MediaInfo Info => MediaInfo.Unknown;
@@ -292,10 +349,7 @@ public sealed class ListFollowTests
         public VideoFrameLease? Acquire(long mediaNs) => null;
         public bool IsReadyAt(long mediaNs) => true;
 
-        public void Prepare(long mediaNs, bool playing, double rate)
-        {
-            // No frame is ever asked of it.
-        }
+        public void Prepare(long mediaNs, bool playing, double rate) => prepared.Add(mediaNs);
 
         public void Dispose()
         {
