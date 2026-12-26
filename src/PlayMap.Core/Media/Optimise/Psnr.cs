@@ -37,8 +37,9 @@ public static class Psnr
         return a.Length == 0 ? Identical : FromMse(sum / (a.Length / 4.0));
     }
 
-    /// <summary>PSNR of what can be seen of a straight-alpha picture: over its RGB channels, where the source is drawn at all (its alpha is
-    /// not 0). The colour under a clear texel is never shown, so an error there is none.</summary>
+    /// <summary>PSNR of what a straight-alpha picture puts over something else: over its RGB channels, where the source is drawn at all (its
+    /// alpha is not 0). The colour under a clear texel adds nothing there, so an error in it is none. A picture shown alone, straight on an
+    /// output or a surface, is drawn without its alpha and shows that colour: the number says nothing of it.</summary>
     public static double Seen(ReadOnlySpan<byte> made, ReadOnlySpan<byte> source)
     {
         if (made.Length != source.Length || made.Length % 4 != 0)

@@ -196,7 +196,10 @@ runs at a time, oldest first, through the worker:
   its first frame. A clip that stops the worker `MaxAttempts` (3) times fails with "the worker stopped (exit code …) 3 times on
   this clip — it is not optimised". A node that restarts mid-job queues the job again with its words.
 - **Verify.** After the trailer the worker reads its file back: every packet must parse as a HAP frame of the codec, and the first,
-  middle and last frames, decoded by FFmpeg's own HAP decoder, are compared with the source's in PSNR over RGB (for HAP Alpha and HAP Q Alpha over the RGB of what is drawn, for nobody sees the colour under a clear pixel, and over alpha: the lower counts). A read error is an error, never the end of
+  middle and last frames, decoded by FFmpeg's own HAP decoder, are compared with the source's in PSNR over RGB (for HAP Alpha and HAP Q Alpha
+  over the RGB of what is not clear, and over alpha: the lower counts; laid over something, the colour under a clear pixel adds
+  nothing. A clip with alpha put straight on an output or a surface, with nothing under it, is drawn without its alpha and does show
+  that colour, which the version keeps only roughly and the number says nothing of: put such a clip on a canvas). A read error is an error, never the end of
   the file, and a version shorter than the container's own frame count fails. The engine then
   refuses a version whose lowest PSNR is below `MinPsnr` (30 dB) with "lowest 28.4 dB at 1.2 s is below this node's floor of 30
   dB — the version is not kept", hashes the file, probes it, moves it into the node's media store by its hash and records the
