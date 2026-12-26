@@ -32,6 +32,10 @@ public sealed record DrawingLimits
 
     public int Elements { get; init; } = 1_000_000;
 
+    /// <summary>What a proposal lists: layers, screens, objects and projectors in all. They are told against the stage anew after each edit of
+    /// it, so their number is what a held drawing costs the node; an element costs its file next to nothing.</summary>
+    public int Listed { get; init; } = 10_000;
+
     /// <summary>How deep symbols lie in each other.</summary>
     public int SymbolLevels { get; init; } = 16;
 

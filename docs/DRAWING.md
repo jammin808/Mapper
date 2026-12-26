@@ -18,6 +18,7 @@ reshaped, shown, hidden or deleted by a drawing. The wire is in `docs/wire/drawi
    layer that cannot be one surface is left out and named, and its objects are taken by rows.
    A line makes at most 200 surfaces, as one edit that one UNDO takes back. (The mesh files stay on disk after an UNDO, as a survey's do.)
    Measured on a build machine: 200 boxes of a drawing of 2,000 in a quarter of a second, the control lane held twice, for 2.3 ms at most.
+   A drawing of 10,000 rows, the most there may be, is told anew after an edit of the stage in 2 to 3 ms.
 5. Give the new surfaces their content, then show them.
 
 `DRAWING DISCARD` drops the proposal, or stops the read or the taking in that runs. The proposal is held in memory only: a restart, or
@@ -131,10 +132,11 @@ offered here, its shapes are still listed as objects when they are plain objects
 A fault in the archive or its scene refuses the drawing; a fault in one piece refuses that piece, with its reason on its row, and the rest
 is read. Refused as a whole: a file that is not a zip or has no scene at its root; any entry whose name leads out of the archive, wherever
 it stands in it; two scenes; a scene with a document type; and more than is taken: 512 MB on disk, 20,000 entries, 256 MB unpacked from
-one entry, 2 GB from all of them, 64 MB of scene, 1,000,000 elements, 50,000 shapes placed and symbols opened, 20,000,000 triangles in the
-drawing. Sizes the archive declares are never trusted; what is unpacked is counted as it unpacks. Refused as a piece: an identifier that is
-missing, malformed or used twice; a matrix that is flat or not twelve numbers; a shape's file that is missing, broken or names a file that
-is not in the archive; over 5,000,000 triangles in one surface; a piece larger than 2 km or further than that from the drawing's zero.
+one entry, 2 GB from all of them, 64 MB of scene, 1,000,000 elements, 10,000 layers, screens, objects and projectors in all, 50,000 shapes
+placed and symbols opened, 20,000,000 triangles in the drawing. Sizes the archive declares are never trusted; what is unpacked is counted as
+it unpacks. Refused as a piece: an identifier that is missing, malformed or used twice; a matrix that is flat or not twelve numbers; a
+shape's file that is missing, broken or names a file that is not in the archive; over 5,000,000 triangles in one surface; a piece larger
+than 2 km or further than that from the drawing's zero.
 
 These bounds are guards against a hostile or damaged file. They make a read end; they do not make it short: a file built to spend them
 can take tens of seconds before it is refused, on its own thread, and `DRAWING DISCARD` stops it at once.

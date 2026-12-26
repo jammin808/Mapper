@@ -378,11 +378,13 @@ public sealed record MvrScene(string Version, string Provider, IReadOnlyList<Dra
         private int _screens;
         private int _objects;
         private int _placed;
+        private int _listed;
 
         public MvrScene Place()
         {
             foreach (var node in read.Layers)
             {
+                List();
                 var uuid = Known(node, out var fault);
                 _layers.Add(new DrawnLayer(_layers.Count + 1, uuid, node.Name) { Fault = fault });
                 var at = DrawnMatrix.Read(node.Matrix, out var astray);
@@ -398,6 +400,14 @@ public sealed record MvrScene(string Version, string Provider, IReadOnlyList<Dra
                 ScreensWithNoShape = _screens,
                 ObjectsWithNoShape = _objects,
             };
+        }
+
+        /// <summary>One more of what a proposal lists.</summary>
+        private void List()
+        {
+            if (++_listed > limits.Listed)
+                throw new DrawingRefusedException(string.Create(CultureInfo.InvariantCulture,
+                    $"{drawing} has more than {limits.Listed:N0} layers, screens, objects and projectors in all, which is the most taken"));
         }
 
         private string Known(Node node, out string fault)
@@ -439,6 +449,8 @@ public sealed record MvrScene(string Version, string Provider, IReadOnlyList<Dra
                 _bare.TryAdd(known, how);
             if (node.Kind is not (Object or Screen or Projector))
                 return;
+            if (node.Kind == Projector || node.Shapes.Count > 0)
+                List();
             var uuid = Known(node, out var unknown);
             var source = string.Join(", ", node.Sources);
             if (node.Kind == Projector)
