@@ -248,21 +248,27 @@ The lab checks still to do:
     shown once more sees a camera that moved, and a projector only by its edges.
   - *A lens shift nobody typed along the line from the camera to the projector* fits as another depth. On the box, 5 % up with the camera
     above was 5.1 px off and 10 % sideways with the camera beside 7.5 px, no doubt in either; 5 % up with the camera beside was 0.56 px
-    off, just past the mark, and not said. The scan says which projectors have no shift typed. Finding the shift needs a second camera
+    off, just past the mark, and not said. Into a flat wall's own model the shift is held and not found: with the projector straight below
+    its picture, 5, 10 and 20 % up put the zoom 9.6, 18.2 and 33.7 % out, the picture right on the wall to 0.01 px and 1.45, 2.52 and 4.08
+    px off half a metre nearer, with no doubt. The scan says which projectors have no shift typed. Finding the shift needs a second camera
     place or a model with depth, which the scan uses already when it has them.
-  - *A camera that is not as told.* A calibrated camera's zoom 2 % off: 0.78 px, 5 % off: 2.08 px, on the box alone. Its place 40 mm off,
-    into the model: 4.5 px on the box, 3.2 px on a flat wall. No doubt in any. The scan says it took these as given. The project keeps no
-    error of a camera's calibration and no mark for a place nobody measured; both, and a camera re-solved from the scan's own pairs where
-    the model has depth, would close it.
+  - *A camera that is not as told.* A calibrated camera's zoom 2 % off: 0.78 px, 5 % off: 2.08 px, on the box alone. Into a model of 3.5 m
+    radius 2 % off was 2.6 to 2.7 px with no doubt, and 5 % off, with the camera above, 6.5 px. Its place 40 mm off, into the model: 1.4 to
+    5.0 px over the box and the curved wall, wherever it was not doubted. The scan says it took these as given. The project keeps no error
+    of a camera's calibration and no mark for a place nobody measured; both, and a camera re-solved from the scan's own pairs where the
+    model has depth, would close it.
   - *Part of a lens typed wrong*, alone: p2 with its sign turned 0.82 px, p1 or p2 left out 0.4 px (0.61 px half a metre nearer), no doubt.
     A bend of a tenth (k1) nobody typed was said everywhere but on the curved wall into its model: 1.43 px, no doubt.
-  - *Several projectors with no model whose pictures barely overlap* are in doubt of their distance (one of four stood 44 px off) and are not
-    mended: each could be scaled by where its own project place and the camera's are typed, as the first is.
+  - *Several projectors with no model, one of whose pictures does not overlap the first projector's*, are in doubt of their distance (one of
+    four stood 44 px off) and are not mended. `SelfCalibration.LinkScales` ties each to the first alone; tied to any already tied, a row
+    whose neighbours overlap would hold together. Without an overlap each could be scaled by where its own project place and the camera's
+    are typed, as the first is.
   - *The ± in a scan's words* counts the noise of the pairs and nothing else, so it is far too small where an answer is in doubt: "±2.84 %"
     beside a zoom 22 % off on a flat wall. The doubt now stands beside it. A ± worked out from the error the pairs share would close it.
-  - *A scan of many views* is not judged: `doubt` is absent.
-  - *A flat or gently curved wall met at an angle, into the model*, can be called in doubt while it is right: a wall of 30 m radius was, right to
-    0.02 px, with no light in the room but the projector's.
+  - *A scan of many views* is not judged: `doubt` is absent, or `camera` alone where only one view was solved and its zoom was a guess.
+  - *A flat or gently curved wall met at an angle, into the model*, can be called in doubt while it is right. Of the right answers over 40
+    chance places and noises each, 5 of 39 on a wall of 30 m radius were, all read to 0.25 px or worse, and 7 of 35 on a flat one, one of
+    them read to 0.1 px. Of 60 on surfaces with more relief, none was.
   - *The doubt's readers*: the assistant's `EXPLAIN` of a scan (`StateExplainer`), the outliner's camera row and its right-click menu
     (`MapViewModel`) say nothing of a doubt or of a guessed zoom, and `SCAN SUGGEST` puts its own message in the place of the scan's, whose
     doubt then stands only in `qualityWords`. `SET <camera> opticsGuessed` is refused as no field while the camera has no guess to clear.
