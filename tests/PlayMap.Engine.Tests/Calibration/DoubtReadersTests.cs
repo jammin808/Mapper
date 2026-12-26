@@ -182,6 +182,43 @@ public sealed class DoubtReadersTests(ITestOutputHelper output)
         }
     }
 
+    /// <summary>A second view from the first one's place, or a hand's breadth from it, says nothing more of the zoom: the mark, the doubt, the
+    /// score and the next scan of one place stay what one view leaves them.</summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(0.02)]
+    [InlineData(0.1)]
+    public async Task TwoViewsFromOnePlaceMeasureNoZoom(double apart)
+    {
+        var rig = new OpsRig(project: MultiViewScanKit.Project(), scan: new ScanRunnerOptions
+        {
+            SimulatedNudge = (view, _, camera) => view == "v2"
+                ? camera with { Pose = MultiViewScanKit.Scene.Views[0].Pose with { Position = MultiViewScanKit.Scene.Views[0].Pose.Position + new Vec3d(apart, 0, 0) } }
+                : camera,
+        });
+        try
+        {
+            var scan = await MultiViewScanKit.ScanAsync(rig, TwoProjectors);
+            await MultiViewScanKit.ScanAsync(rig, TwoProjectors + " INTO " + scan);
+            Assert.Equal(["v1", "v2"], rig.Scanner.Find(scan)!.Multi!.ViewIds.ToArray());
+            Assert.Contains("in doubt: Left — " + Words, rig.Scanner.View!.Message, StringComparison.Ordinal);
+
+            using var said = JsonDocument.Parse(await rig.Ok("SCAN APPLY " + scan));
+            foreach (var row in said.RootElement.GetProperty("projectors").EnumerateArray())
+            {
+                Assert.Equal([ScanDoubt.Camera], row.GetProperty("doubt").EnumerateArray().Select(d => d.GetProperty("reason").GetString()!));
+                Assert.Contains(row.GetProperty("score").GetProperty("grade").GetString(), new[] { "C", "F" });
+            }
+            Assert.True(rig.Engine.Store.Project.Stage.Cameras.Find(MultiViewScanKit.Camera) is { Calibrated: true, OpticsGuessed: true });
+            Assert.Contains(ScanDoubt.Camera, Doubts(rig, await MultiViewScanKit.ScanAsync(rig, TwoProjectors)));
+        }
+        finally
+        {
+            await rig.DisposeAsync();
+            rig.DeleteFolder();
+        }
+    }
+
     private static string[] Doubts(OpsRig rig, string scan) =>
         [.. rig.Scanner.Find(scan)!.Solution.Projectors[0].Doubt!.Select(d => d.Reason)];
 

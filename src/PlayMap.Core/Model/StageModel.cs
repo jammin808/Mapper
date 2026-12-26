@@ -259,7 +259,7 @@ public sealed record CameraRig(
     public FolderCapture? Folder { get; init; }
 
     /// <summary>Calibrated says the camera is placed; this, that its zoom was a guess when the scan that placed it was solved, and stays so
-    /// until a person clears it. The file and the wire carry it only while it is so.</summary>
+    /// until views solved together measure it or a person clears it. The file and the wire carry it only while it is so.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool OpticsGuessed { get; init; }
 }

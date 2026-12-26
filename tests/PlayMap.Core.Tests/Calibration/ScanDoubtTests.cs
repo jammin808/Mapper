@@ -3,6 +3,7 @@ using PlayMap.Core.Geometry;
 using PlayMap.Core.Mapping;
 using PlayMap.Core.Model;
 using PlayMap.Core.Numerics;
+using PlayMap.Core.Scan.MultiView;
 using ProjectorCalibration = PlayMap.Core.Calibration.ProjectorCalibration;
 
 namespace PlayMap.Core.Tests.Calibration;
@@ -237,6 +238,40 @@ public class ScanDoubtTests
         ((List<Vec2d>)alone.ProjectorPixels)[90] = new Vec2d(bad, bad);
         Assert.Empty(ScanDoubt.Alone(false, alone, alone.InlierCount, true).Doubt);
         Assert.Equal([ScanDoubt.Little], ScanDoubt.Alone(false, alone with { Intrinsics = alone.Intrinsics with { Fx = bad } }, alone.InlierCount, true).Doubt.Select(d => d.Reason));
+    }
+
+    /// <summary>Views solved together tell their camera's zoom when they stand apart and see two projectors' light on more than one plane, by
+    /// what their own solve left: the same answer read ten times worse, from one place, by one projector, or of a flat wall, tells nothing
+    /// of it.</summary>
+    [Theory]
+    [InlineData("corner", 2, 3, 0.02, true)]
+    [InlineData("corner", 2, 3, 0.2, false)]
+    [InlineData("corner", 2, 0.4, 0.002, false)]
+    [InlineData("corner", 2, 0, 0.002, false)]
+    [InlineData("corner", 1, 3, 0.02, false)]
+    [InlineData("flat", 2, 3, 0.002, false)]
+    public void OnlyViewsApartOfASurfaceWithReliefMeasureTheZoom(string surface, int lit, double apart, double left, bool measured)
+    {
+        var aim = new Vec3d(0, 1.4, 0);
+        double Depth(double x) => surface == "corner" ? Math.Abs(x) : 0;
+        SolvedView View(string id, double x) => new(id, "cm", Pose.LookAt(new Vec3d(x, 1.9, 4.8), aim, Vec3d.UnitY), left, 400, 400);
+        SolvedProjector Lit(string id, double x) => new(id, Projector.Intrinsics, LensDistortion.None, Pose.LookAt(new Vec3d(x, 0.8, 4.4), aim, Vec3d.UnitY), false, left, 200, 200, 0, "");
+        SolvedProjector[] projectors = [.. new[] { Lit("a", -0.7), Lit("b", 0.8) }.Take(lit)];
+        var noise = new Pcg32(5);
+        var tracks = new List<SolvedTrack>();
+        foreach (var p in projectors)
+            for (var i = 0; i < 480 / lit; i++)
+            {
+                // Where the light lands, a little off along its ray as a solved depth is.
+                var x = -1 + 2 * noise.NextDouble();
+                var at = new Vec3d(x, 0.7 + 1.4 * noise.NextDouble(), Depth(x));
+                tracks.Add(new SolvedTrack(p.Id, p.View.Project(at)!.Value, at + (at - p.Pose.Position) * (0.002 * noise.NextGaussian()), left, 2));
+            }
+        MultiViewResult solved = new([View("v1", -1.4), View("v2", -1.4 + apart)], [.. projectors], [new SolvedRig("cm", Camera.Intrinsics, LensDistortion.None, false, 0.001)],
+            [.. tracks], left, false, [], 9, "");
+        Assert.Equal(measured, ScanDoubt.ZoomMeasured(solved, "cm"));
+        Assert.False(ScanDoubt.ZoomMeasured(solved, "another"));
+        Assert.False(ScanDoubt.ZoomMeasured(solved with { Tracks = default }, "cm"));
     }
 
     [Fact]

@@ -184,9 +184,10 @@ public static class CalibrationScoring
         };
         if (s.Doubt.Count > 0)
         {
-            // One point: whatever the fit says, a doubted scan of one view is C at best. The pins' fixes would solve pins the scan has
-            // none of, or put a pin solve over the scan's answer, so there is no line to run and the next term's is offered.
-            terms.Add(Term(ScoreTermCodes.Conditioning, string.Join("; ", s.Doubt.Select(d => d.Words)), s.Doubt.Count, 1, "", holes) with
+            // Whatever the fit says, a doubted scan is C at best, and views that left it in doubt earn it nothing. The pins' fixes would
+            // solve pins the scan has none of, or put a pin solve over the scan's answer, so there is no line to run and the next term's
+            // is offered.
+            terms.Add(Term(ScoreTermCodes.Conditioning, string.Join("; ", s.Doubt.Select(d => d.Words)), s.Doubt.Count, s.Views < 2 ? 1 : 1.5, "", holes) with
             {
                 Unit = "reasons",
                 Fix = "",

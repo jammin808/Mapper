@@ -2,6 +2,7 @@ using PlayMap.Core.Geometry;
 using PlayMap.Core.Mapping;
 using PlayMap.Core.Model;
 using PlayMap.Core.Numerics;
+using PlayMap.Core.Scan.MultiView;
 
 namespace PlayMap.Core.Calibration;
 
@@ -71,6 +72,12 @@ public static class ScanDoubt
     /// <summary>As shares of the projector's distance: what noise leaves of a flat wall once its points are smoothed, and a wall flat enough that
     /// a loose zoom is told in a flat wall's words.</summary>
     private const double OnePlane = 0.003, NearlyOnePlane = 0.01;
+
+    /// <summary>Views measured their camera's zoom when they stand this share of the distance apart and it is known to this share of itself, for
+    /// an error of what their solve left, and of no less than a camera reads a point to.</summary>
+    private const double LeastApart = 0.2, ZoomKnown = 0.015, LeastLeftPx = 0.02;
+
+    private const int TracksPerTile = 5;
 
     private const string Marker = "in doubt: ", GivenMarker = "taken as given: ";
     private const int TilesAcross = 6, MostSolved = 2000, MostPlaces = 400;
@@ -216,6 +223,40 @@ public static class ScanDoubt
             reasons.Add(NotAsTold);
         }
         return new ScanJudgement(reasons, shared, wallPx, nearerPx, zoomPx, tiles.Count);
+    }
+
+    /// <summary>
+    /// Whether views solved together measured their camera's zoom. They did when they stand apart by a share of the distance, see the light of
+    /// two projectors on more than one plane, and an error as large as what their solve left could not take the zoom far: from one place, or
+    /// of a wall that is one plane, any zoom fits as well as any other, and the solve gives back the guess it began with; and by one
+    /// projector's light alone that projector's own zoom stays loose, and its answer with it. The points are smoothed first, for noise in
+    /// their depths is no relief.
+    /// </summary>
+    public static bool ZoomMeasured(MultiViewResult solved, string cameraId)
+    {
+        ArgumentNullException.ThrowIfNull(solved);
+        // A kept scan's file may lack what a solve always has.
+        if (solved.Tracks.IsDefaultOrEmpty || solved.Rigs.IsDefaultOrEmpty || solved.Rigs.All(r => r.Id != cameraId))
+            return false;
+        var points = new List<(string ProjectorId, Vec3d Point)>();
+        var lights = 0;
+        foreach (var p in solved.Projectors)
+        {
+            // A point lies on its projector pixel's ray, as a single scan's lies on the camera's.
+            var lit = solved.Tracks.Where(t => t.Views > 1 && string.Equals(t.ProjectorId, p.Id, StringComparison.Ordinal))
+                .Select(t => new ScanPair(t.Projector, p.Pose.WorldToCamera(t.Point), Vec2d.Zero, true)).Where(t => t.Point.Z > 0).ToList();
+            var smoothed = Smoothed(Tiles(lit, TracksPerTile));
+            points.AddRange(smoothed.Select(at => (p.Id, p.Pose.CameraToWorldPoint(at))));
+            lights += smoothed.Count > 0 ? 1 : 0;
+        }
+        Vec3d[] places = [.. solved.Views.Where(v => string.Equals(v.RigId, cameraId, StringComparison.Ordinal)).Select(v => v.Pose.Position)];
+        if (points.Count < PairsPerTile || places.Length < 2 || lights < 2)
+            return false;
+        var middle = points.Aggregate(Vec3d.Zero, (sum, p) => sum + p.Point) / points.Count;
+        var away = places.Average(a => Vec3d.Distance(a, middle));
+        return places.Max(a => places.Max(b => Vec3d.Distance(a, b))) >= LeastApart * away
+            && !IsFlat([.. points.Select(p => p.Point)], away * NearlyOnePlane)
+            && SolveUncertaintyAnalysis.ZoomReach(solved, cameraId, Every(points, MostPlaces), Math.Max(solved.RmsPx, LeastLeftPx)) <= ZoomKnown;
     }
 
     /// <summary>Whether what the solve left over runs smoothly across the picture: the middles of tiles that touch, multiplied together, average

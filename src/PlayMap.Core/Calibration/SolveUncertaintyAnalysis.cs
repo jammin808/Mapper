@@ -2,6 +2,7 @@ using System.Globalization;
 using PlayMap.Core.Mapping;
 using PlayMap.Core.Model;
 using PlayMap.Core.Numerics;
+using PlayMap.Core.Scan.MultiView;
 
 namespace PlayMap.Core.Calibration;
 
@@ -205,6 +206,109 @@ public static class SolveUncertaintyAnalysis
             for (var c = 0; c < 3; c++)
                 info[3 + r, 3 + c] += moves * way[r] * way[c];
         return Math.Sqrt(Covariance(info, free, seen).Cov[F, F]) / solved.Intrinsics.Fx;
+    }
+
+    /// <summary>How far an error of <paramref name="px"/> pixels that the points share can take a camera's zoom, as a share of it, in views and
+    /// projectors solved together. The points were found by the same solve, so each says only how its rays miss one another; every pose, zoom
+    /// and lens shift is free but what the solve held, a lens shift within what such a solve expects of it. No number when the points
+    /// do not tell it.</summary>
+    internal static double ZoomReach(MultiViewResult solved, string rigId, IReadOnlyList<(string ProjectorId, Vec3d Point)> points, double px)
+    {
+        // Each device's place in the parameters: its pose, and its zoom and lens shift, which a camera's views have together (-1: held).
+        var count = 0;
+        int Take(int many, bool held)
+        {
+            var from = held ? -1 : count;
+            count += held ? 0 : many;
+            return from;
+        }
+        var held = solved.Projectors.Count(p => p.Held);
+        var optics = solved.Rigs.ToDictionary(r => r.Id, r => Take(3, r.Held), StringComparer.Ordinal);
+        (Model Model, DeviceView View, int Pose, int Optics)[] cameras = [.. solved.Views.Select((v, i) => (solved.CameraOf(v.Id), v.RigId, First: i == 0))
+            .Select(v => (new Model(v.Item1.Intrinsics, v.Item1.Lens, v.Item1.Pose), v.Item1, Take(6, held == 0 && v.First), optics[v.RigId]))];
+        var projectors = solved.Projectors.ToDictionary(p => p.Id, p => (new Model(p.Intrinsics, p.Lens, p.Pose), p.View, Take(6, p.Held), Take(3, p.Held)), StringComparer.Ordinal);
+        if (optics[rigId] < 0)
+            return 0;
+
+        var info = new DenseMatrix(count, count);
+        var seen = 0;
+        var row = new double[2 * 9];
+        foreach (var (projectorId, point) in points)
+        {
+            var rows = new List<(double[] ByDevice, Vec3d ByPoint)>();
+            foreach (var (model, view, pose, own) in cameras.Append(projectors[projectorId]))
+            {
+                if (view.Project(point) is not { } at || !Geometry.CameraModel.InRaster(at, view.Intrinsics) || !model.Derivatives(point, row, out _))
+                    continue;
+                for (var axis = 0; axis < 2; axis++)
+                {
+                    var by = new double[count];
+                    var of = row.AsSpan(9 * axis, 9);
+                    if (pose >= 0)
+                        of[..6].CopyTo(by.AsSpan(pose));
+                    if (own >= 0)
+                        of[6..].CopyTo(by.AsSpan(own));
+                    // The point moved one way looks as the device moved the other.
+                    rows.Add((by, view.Pose.CameraToWorld * new Vec3d(-of[3], -of[4], -of[5])));
+                }
+            }
+            // What moving the point takes out of the rows says nothing of the devices.
+            var across = new Mat3d(0, 0, 0, 0, 0, 0, 0, 0, 0);
+            foreach (var (_, p) in rows)
+                across += new Mat3d(p.X * p.X, p.X * p.Y, p.X * p.Z, p.Y * p.X, p.Y * p.Y, p.Y * p.Z, p.Z * p.X, p.Z * p.Y, p.Z * p.Z);
+            if (rows.Count < 6 || !across.TryInverse(out var free))
+                continue;
+            seen++;
+            for (var a = 0; a < rows.Count; a++)
+                for (var b = 0; b < rows.Count; b++)
+                {
+                    var left = (a == b ? 1 : 0) - Vec3d.Dot(rows[a].ByPoint, free * rows[b].ByPoint);
+                    for (var r = 0; r < count; r++)
+                    {
+                        if (rows[a].ByDevice[r] == 0)
+                            continue;
+                        for (var c = 0; c < count; c++)
+                            info[r, c] += rows[a].ByDevice[r] * left * rows[b].ByDevice[c];
+                    }
+                }
+        }
+        if (seen == 0)
+            return double.NaN;
+        // Such a solve expects a lens shift within a fiftieth of the picture's width.
+        void Expect(int from, double width)
+        {
+            for (var i = from + 1; from >= 0 && i < from + 3; i++)
+                info[i, i] += seen * px * px / Math.Pow(MultiViewOptions.Default.PrincipalPointPrior * width, 2);
+        }
+        foreach (var r in solved.Rigs)
+            Expect(optics[r.Id], r.Intrinsics.Width);
+        foreach (var p in solved.Projectors)
+            Expect(projectors[p.Id].Item4, p.Intrinsics.Width);
+        // Nothing in the points tells how large the whole is, and any hold on one distance settles it.
+        if (held < 2)
+        {
+            var lit = solved.Projector(points[0].ProjectorId);
+            var (from, to, pose) = solved.Projectors.FirstOrDefault(p => p.Held) is { } still
+                ? (still.Pose, solved.Views[0].Pose, cameras[0].Pose) : (solved.Views[0].Pose, lit.Pose, projectors[lit.Id].Item3);
+            var way = to.CameraToWorld.Transposed() * (to.Position - from.Position).Normalized();
+            double[] along = [way.X, way.Y, way.Z];
+            var hold = info[pose + 3, pose + 3] + info[pose + 4, pose + 4] + info[pose + 5, pose + 5];
+            for (var r = 0; r < 3; r++)
+                for (var c = 0; c < 3; c++)
+                    info[pose + 3 + r, pose + 3 + c] += hold * along[r] * along[c];
+        }
+        // Scaled to a unit diagonal, so what counts as telling nothing does not hang on the parameters' units; a device none of the points is
+        // seen through stands by itself.
+        for (var i = 0; i < count; i++)
+            info[i, i] = info[i, i] == 0 ? 1 : info[i, i];
+        double[] scale = [.. Enumerable.Range(0, count).Select(i => 1 / Math.Sqrt(info[i, i]))];
+        for (var r = 0; r < count; r++)
+            for (var c = 0; c < count; c++)
+                info[r, c] *= scale[r] * scale[c];
+        double[] zoom = new double[count], answer = new double[count];
+        zoom[optics[rigId]] = 1;
+        return LinearSolve.TryCholesky(info, zoom, answer) && answer[optics[rigId]] > 0
+            ? Math.Sqrt(seen * answer[optics[rigId]]) * px * scale[optics[rigId]] / solved.Rig(rigId).Intrinsics.Fx : double.NaN;
     }
 
     /// <summary>The way, in the projector's picture, across the line the ray from <paramref name="camera"/> through a point draws there; null

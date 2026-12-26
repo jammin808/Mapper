@@ -45,8 +45,9 @@ public sealed record ScanOutcome(
     /// <summary>The views solved together, when the scan has more than one (wp2-multiscan).</summary>
     public MultiViewOutcome? Multi { get; init; }
 
-    /// <summary>The camera's zoom is still a guess: nobody had measured it, and only two places or more solved together do.</summary>
-    public bool ZoomGuessed => (!Solution.Camera.Calibrated || Solution.Camera.OpticsGuessed) && !(Multi is { ViewIds.Length: > 1 });
+    /// <summary>The camera's zoom is still a guess: nobody had measured it, and no views solved together did (<see cref="ScanDoubt.ZoomMeasured"/>).</summary>
+    public bool ZoomGuessed => (!Solution.Camera.Calibrated || Solution.Camera.OpticsGuessed)
+        && !(Multi is { ViewIds.Length: > 1 } m && ScanDoubt.ZoomMeasured(m.Result, Solution.Camera.Id));
 
     /// <summary>Why a projector's answer is in doubt, as everybody who reads the scan hears it: what its solve was judged to be, or, where
     /// nothing judged it, that it rests on a guessed zoom.</summary>
