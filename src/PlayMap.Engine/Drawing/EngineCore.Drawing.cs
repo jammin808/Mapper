@@ -49,6 +49,10 @@ public sealed partial class EngineCore
         }
     }
 
+    /// <summary>How long a node that closes waits for a drawing's work to end: a stop is heard in a moment, but for one that waits in the
+    /// system for a file which does not answer.</summary>
+    internal TimeSpan DrawingEndsWithin { get; set; } = TimeSpan.FromSeconds(10);
+
     /// <summary>Called on the worker as it begins a step ("read", "shape 1", "piece 1"): a test holds it there.</summary>
     internal Action<string>? DrawingStepForTests { get; set; }
 
@@ -292,8 +296,11 @@ public sealed partial class EngineCore
     }
 
     /// <summary>A drawing's file, open from its hash to its last shape: others may read it meanwhile and not write it, so the bytes hashed
-    /// are the bytes read.</summary>
-    private static FileStream OpenDrawing(string path) => new(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16);
+    /// are the bytes read. What is no file has no length: a pipe is not opened, since that waits for its writer and nothing stops it.</summary>
+    private static FileStream OpenDrawing(string path) =>
+        ((FileInfo?)File.ResolveLinkTarget(path, returnFinalTarget: true) ?? new FileInfo(path)).Length > 0
+            ? new(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16)
+            : throw new FormatException($"{DrawingProposal.Shown(Path.GetFileName(path))} is empty, or is no file");
 
     /// <summary>The worker of READ. A read nobody wants any more leaves nothing behind, asked where its end is shown, so that a DISCARD answered
     /// before that is kept; any other end is said until the next read or a DISCARD.</summary>

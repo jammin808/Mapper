@@ -220,13 +220,21 @@ public sealed partial class EngineCore
     }
 
     /// <summary>Once the lane has stopped: the running import has ended (failed with the stop's words, its files removed) before
-    /// disposal goes on, so no import outlives the node or writes beside the project after it; a drawing's work likewise.</summary>
+    /// disposal goes on, so no import outlives the node or writes beside the project after it; a drawing's work likewise, for as long as <see cref="DrawingEndsWithin"/>.</summary>
     private async Task EndSurveyAsync()
     {
         await WhenSurveyed.ConfigureAwait(false);
         _surveyStop.Dispose();
-        await WhenDrawn.ConfigureAwait(false);
-        _drawingRun?.Dispose();
+        try
+        {
+            await WhenDrawn.WaitAsync(DrawingEndsWithin, CancellationToken.None).ConfigureAwait(false);
+            _drawingRun?.Dispose();
+        }
+        catch (TimeoutException)
+        {
+            // Its run stays with it, stopped: whenever the system lets it go it finds that, edits nothing and removes what it wrote.
+            Journal.Add("fault", string.Create(SiteInv, $"the work on {Drawing?.File} had not ended {DrawingEndsWithin.TotalSeconds:0.#} s after the node was told to close: its file does not answer"), "node", "", false);
+        }
     }
 
     /// <summary>A lane slice's start by its measures. The collections' pause total is read first and the stopwatch before the
