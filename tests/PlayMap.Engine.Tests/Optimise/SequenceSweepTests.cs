@@ -45,7 +45,7 @@ public sealed class SequenceSweepTests : IAsyncLifetime, IAsyncDisposable
             return;
         await _engine.DisposeAsync();
         await _media.DisposeAsync();
-        _dir.Delete(recursive: true);
+        _dir.DeleteClosed();
         _dir.Refresh();
     }
 

@@ -277,6 +277,26 @@ public sealed class ListFollowTests
         Assert.Equal(loops ? "it_1" : "it_2", show.Lane.ItemId);
     }
 
+    /// <summary>A title opened ahead of its step and passed over is closed while the show goes on, as the one that was on the air is; the one that
+    /// plays is closed with the show, and each is closed once.</summary>
+    [Fact]
+    public void ATitleOpenedAheadAndPassedOverIsClosed()
+    {
+        var show = new Played(repeats: false, Title("it_1", "md_old"), Title("it_2", "md_new"), Title("it_3", "md_last") with { End = EndAction.Hold });
+        using (show)
+        {
+            show.Play(Played.Length - Second);
+            Assert.Equal(["md_old", "md_new"], show.Media.Opened);
+            Assert.Empty(show.Media.Closed);
+            show.Go(2);
+            show.Play(3 * Played.Length);
+            Assert.Equal("it_3", show.Lane.ItemId);
+            Assert.Equal(["md_new", "md_old"], show.Media.Closed.Order(StringComparer.Ordinal));
+        }
+        Assert.Equal(["md_old", "md_new", "md_last"], show.Media.Opened);
+        Assert.Equal(show.Media.Opened.Order(StringComparer.Ordinal), show.Media.Closed.Order(StringComparer.Ordinal));
+    }
+
     /// <summary>A title that is not to come round again after all plays its last pass with no frame missing, and holds its last picture at
     /// the end, though its decoder has the first of another pass.</summary>
     [FfmpegFact]
@@ -285,99 +305,158 @@ public sealed class ListFollowTests
     [FfmpegFact]
     public Task ATitleThatNoLongerLoopsHoldsItsLastPicture() => HoldsItsLastPictureAsync(loops: true);
 
-    private static async Task HoldsItsLastPictureAsync(bool loops)
+    private static Task HoldsItsLastPictureAsync(bool loops) => WithAClipAsync((media, worker, sources) =>
+    {
+        const long Pass = 2_000_000_000, Frame = 40_000_000;
+        var title = Title("it_1", "md_1") with { End = loops ? EndAction.Loop : EndAction.Next };
+        Project With(PlaylistItem item, bool repeats) => Project.CreateDefault() with
+        {
+            Media = [new MediaItem("md_1", "Title", MediaKind.Video, "/clip.mp4", "", 0, MediaInfo.Unknown with { DurationNs = Pass }, [])],
+            Playlists = [new Playlist("pl_1", "Title", [item], repeats, null)],
+        };
+        var project = With(title, !loops);
+        var lanes = new PlaybackLanes(_ => Pass);
+        lanes.Reconcile(project);
+        lanes.Follow(project, 0);
+        Assert.True(lanes.Go(project.Playlists[0], 0, 0).Ok);
+        var shown = new List<long>();
+        // Too near its end to make another title ready, the pass on the air is followed by one more.
+        for (long at = 0, frame = 1; at < 2 * Pass + 10 * Frame; at += Frame, frame++)
+        {
+            if (at == 12 * Frame)
+            {
+                project = With(title with { End = EndAction.Hold }, false);
+                lanes.Follow(project, at);
+            }
+            lanes.Tick(project, at);
+            sources.BeginFrame(new EngineSnapshot(new ProjectSnapshot(project, 1, ""), lanes.Snapshot, AirState.Initial), frame);
+            sources.Route(SourceRef.Playlist("pl_1"), at);
+            using (var lease = sources.Acquire(SourceRef.Playlist("pl_1"), at))
+            {
+                // The frame the file is opened on, and the one its decoder is first aimed on, show nothing yet. A decoder that goes round
+                // numbers its frames on from pass to pass.
+                if (frame > 2)
+                    shown.Add(lease is null ? -1 : lease.PtsNs / Frame % 50);
+            }
+            worker.Run();
+            var next = at + Frame < 2 * Pass ? (at + Frame) % Pass : Pass - Frame;
+            Assert.True(Assert.Single(media.Opened).WaitUntilReady(next, TimeSpan.FromSeconds(20)), $"no frame at {at + Frame}");
+        }
+        Assert.Equal([.. Enumerable.Range(2, 98).Select(i => i % 50L), .. Enumerable.Repeat(49L, 10)], shown);
+    });
+
+    [FfmpegFact]
+    public Task ARepeatingClipHasItsNextPassDecodedBeforeThisOneEnds() => WithAClipAsync((media, worker, sources) =>
+    {
+        const long Pass = 2_000_000_000, Frame = 40_000_000;
+        var item = new MediaItem("md_1", "Title", MediaKind.Video, "/clip.mp4", "", 0, MediaInfo.Unknown with { DurationNs = Pass }, []);
+        var project = Project.CreateDefault() with { Media = [item], Playlists = [new Playlist("pl_1", "Title", [PlaylistItem.For("it_1", SourceRef.Media("md_1"), "Title")], true, null)] };
+        var lanes = new PlaybackLanes(_ => Pass);
+        lanes.Reconcile(project);
+        Assert.True(lanes.Go(project.Playlists[0], 0, 0).Ok);
+        for (long at = 0, frame = 1; at < Pass; at += Frame, frame++)
+        {
+            lanes.Tick(project, at);
+            sources.BeginFrame(new EngineSnapshot(new ProjectSnapshot(project, 1, ""), lanes.Snapshot, AirState.Initial), frame);
+            sources.Route(SourceRef.Playlist("pl_1"), at);
+            sources.Acquire(SourceRef.Playlist("pl_1"), at)?.Dispose();
+            worker.Run();
+            Assert.True(Assert.Single(media.Opened).WaitUntilReady(at, TimeSpan.FromSeconds(20)), $"no frame at {at}");
+        }
+        Assert.True(Assert.Single(media.Opened).WaitUntilReady(0, TimeSpan.FromSeconds(10)), "the next pass is not decoded");
+    });
+
+    /// <summary>A clip opened ahead of its step has its file open; stopped before it was ever shown, a show that goes lets go of that file as
+    /// of the one on the air, on the workers of its own the sources have in a node.</summary>
+    [FfmpegFact]
+    public async Task AClipOpenedAheadAndNeverShownIsLetGoOfWithTheShow()
     {
         const long Pass = 2_000_000_000, Frame = 40_000_000;
         var folder = Directory.CreateTempSubdirectory("playmap-repeat-");
         try
         {
             var media = new Clips(await FfmpegFactAttribute.MakeClipAsync(folder.FullName));
-            var title = Title("it_1", "md_1") with { End = loops ? EndAction.Loop : EndAction.Next };
-            Project With(PlaylistItem item, bool repeats) => Project.CreateDefault() with
+            MediaItem Clip(string id) => new(id, id, MediaKind.Video, "/clip.mp4", "", 0, MediaInfo.Unknown with { DurationNs = Pass }, []);
+            var project = Project.CreateDefault() with
             {
-                Media = [new MediaItem("md_1", "Title", MediaKind.Video, "/clip.mp4", "", 0, MediaInfo.Unknown with { DurationNs = Pass }, [])],
-                Playlists = [new Playlist("pl_1", "Title", [item], repeats, null)],
+                Media = [Clip("md_1"), Clip("md_2")],
+                Playlists = [new Playlist("pl_1", "Titles", [Title("it_1", "md_1"), Title("it_2", "md_2")], false, null)],
             };
-            var project = With(title, !loops);
-            var opens = new Queue<Action>();
-            using var sources = new EngineSources(media, work: opens.Enqueue, closeWait: TimeSpan.Zero);
             var lanes = new PlaybackLanes(_ => Pass);
             lanes.Reconcile(project);
-            lanes.Follow(project, 0);
             Assert.True(lanes.Go(project.Playlists[0], 0, 0).Ok);
-            var shown = new List<long>();
-            // Too near its end to make another title ready, the pass on the air is followed by one more.
-            for (long at = 0, frame = 1; at < 2 * Pass + 10 * Frame; at += Frame, frame++)
+            using (var sources = new EngineSources(media))
             {
-                if (at == 12 * Frame)
-                {
-                    project = With(title with { End = EndAction.Hold }, false);
-                    lanes.Follow(project, at);
-                }
-                lanes.Tick(project, at);
-                sources.BeginFrame(new EngineSnapshot(new ProjectSnapshot(project, 1, ""), lanes.Snapshot, AirState.Initial), frame);
-                sources.Route(SourceRef.Playlist("pl_1"), at);
-                using (var lease = sources.Acquire(SourceRef.Playlist("pl_1"), at))
-                {
-                    // The frame the file is opened on, and the one its decoder is first aimed on, show nothing yet. A decoder that goes round
-                    // numbers its frames on from pass to pass.
-                    if (frame > 2)
-                        shown.Add(lease is null ? -1 : lease.PtsNs / Frame % 50);
-                }
-                while (opens.TryDequeue(out var open))
-                    open();
-                var next = at + Frame < 2 * Pass ? (at + Frame) % Pass : Pass - Frame;
-                Assert.True(media.Opened!.WaitUntilReady(next, TimeSpan.FromSeconds(20)), $"no frame at {at + Frame}");
+                sources.BeginFrame(new EngineSnapshot(new ProjectSnapshot(project, 1, ""), lanes.Snapshot, AirState.Initial), 1);
+                sources.Route(SourceRef.Playlist("pl_1"), Frame);
+                Assert.Null(sources.Acquire(SourceRef.Playlist("pl_1"), Frame));
+                Assert.True(await Eventually.TrueAsync(() => sources.Closing == 0), "the clips were never opened");
+                Assert.Equal(["md_1", "md_2"], media.Opened.Select(o => o.Key).Order(StringComparer.Ordinal));
+                foreach (var clip in media.Opened)
+                    Assert.True(await clip.Opened.WaitAsync(TimeSpan.FromSeconds(20)));
+                if (OperatingSystem.IsLinux())
+                    Assert.Equal(["clip.mp4", "clip.mp4"], TestFolders.Open(folder));
             }
-            Assert.Equal([.. Enumerable.Range(2, 98).Select(i => i % 50L), .. Enumerable.Repeat(49L, 10)], shown);
+            Assert.All(media.Opened, clip => Assert.True(clip.IsDisposed));
         }
         finally
         {
-            folder.Delete(recursive: true);
+            folder.DeleteClosed();
         }
     }
 
-    [FfmpegFact]
-    public async Task ARepeatingClipHasItsNextPassDecodedBeforeThisOneEnds()
+    /// <summary>Plays a clip on disk through sources whose opens and closes the test runs; when they have gone, every clip they opened is
+    /// closed and its file is let go of.</summary>
+    private static async Task WithAClipAsync(Action<Clips, Worker, EngineSources> play)
     {
-        const long Pass = 2_000_000_000, Frame = 40_000_000;
         var folder = Directory.CreateTempSubdirectory("playmap-repeat-");
         try
         {
             var media = new Clips(await FfmpegFactAttribute.MakeClipAsync(folder.FullName));
-            var item = new MediaItem("md_1", "Title", MediaKind.Video, "/clip.mp4", "", 0, MediaInfo.Unknown with { DurationNs = Pass }, []);
-            var project = Project.CreateDefault() with { Media = [item], Playlists = [new Playlist("pl_1", "Title", [PlaylistItem.For("it_1", SourceRef.Media("md_1"), "Title")], true, null)] };
-            var opens = new Queue<Action>();
-            using var sources = new EngineSources(media, work: opens.Enqueue, closeWait: TimeSpan.Zero);
-            var lanes = new PlaybackLanes(_ => Pass);
-            lanes.Reconcile(project);
-            Assert.True(lanes.Go(project.Playlists[0], 0, 0).Ok);
-            for (long at = 0, frame = 1; at < Pass; at += Frame, frame++)
-            {
-                lanes.Tick(project, at);
-                sources.BeginFrame(new EngineSnapshot(new ProjectSnapshot(project, 1, ""), lanes.Snapshot, AirState.Initial), frame);
-                sources.Route(SourceRef.Playlist("pl_1"), at);
-                sources.Acquire(SourceRef.Playlist("pl_1"), at)?.Dispose();
-                while (opens.TryDequeue(out var open))
-                    open();
-                Assert.True(media.Opened!.WaitUntilReady(at, TimeSpan.FromSeconds(20)), $"no frame at {at}");
-            }
-            Assert.True(media.Opened!.WaitUntilReady(0, TimeSpan.FromSeconds(10)), "the next pass is not decoded");
+            using (var worker = new Worker())
+            using (var sources = new EngineSources(media, work: worker.Add, closeWait: TimeSpan.Zero))
+                play(media, worker, sources);
+            Assert.All(media.Opened, clip => Assert.True(clip.IsDisposed));
         }
         finally
         {
-            folder.Delete(recursive: true);
+            folder.DeleteClosed();
         }
+    }
+
+    /// <summary>The worker a test's sources open and close on: the test runs what they handed it, on its own thread. Disposed after the
+    /// sources, it runs the closes they left it, so what they opened is closed when it returns.</summary>
+    private sealed class Worker : IDisposable
+    {
+        private readonly Queue<Action> _work = new();
+
+        public void Add(Action work) => _work.Enqueue(work);
+
+        public void Run()
+        {
+            while (_work.TryDequeue(out var work))
+                work();
+        }
+
+        public void Dispose() => Run();
     }
 
     /// <summary>One clip on disk behind every library item.</summary>
     private sealed class Clips(string path) : IMediaBackend
     {
-        public FfmpegVideoSource? Opened { get; private set; }
+        private readonly System.Collections.Concurrent.ConcurrentQueue<FfmpegVideoSource> _opened = new();
+
+        /// <summary>Every source that was opened, in order.</summary>
+        public IReadOnlyCollection<FfmpegVideoSource> Opened => _opened;
 
         public Task<MediaImport> ImportAsync(string location, IProgress<double>? progress, CancellationToken ct) => throw new NotSupportedException();
 
-        public IVideoSource? Open(MediaItem item) => Opened = new FfmpegVideoSource(path, null, item.Id);
+        public IVideoSource? Open(MediaItem item)
+        {
+            var source = new FfmpegVideoSource(path, null, item.Id);
+            _opened.Enqueue(source);
+            return source;
+        }
 
         public MediaReadiness Readiness(MediaItem item) => new(true, true, true, true, "ready");
 
@@ -391,7 +470,7 @@ public sealed class ListFollowTests
         public const long Length = 10 * Second;
 
         private readonly PlaybackLanes _lanes = new(_ => Length);
-        private readonly Queue<Action> _opens = new();
+        private readonly Worker _worker = new();
         private readonly EngineSources _sources;
         private Project _project;
         private long _at;
@@ -399,8 +478,8 @@ public sealed class ListFollowTests
 
         public Played(bool repeats, params PlaylistItem[] items)
         {
-            _sources = new EngineSources(Media, work: _opens.Enqueue, closeWait: TimeSpan.Zero);
-            _project = Project.CreateDefault() with { Media = [Clip("md_old"), Clip("md_new")], Playlists = [new Playlist("pl_1", "List", [.. items], repeats, null)] };
+            _sources = new EngineSources(Media, work: _worker.Add, closeWait: TimeSpan.Zero);
+            _project = Project.CreateDefault() with { Media = [Clip("md_old"), Clip("md_new"), Clip("md_last")], Playlists = [new Playlist("pl_1", "List", [.. items], repeats, null)] };
             _lanes.Reconcile(_project);
             _lanes.Follow(_project, 0);
             Assert.True(_lanes.Go(_project.Playlists[0], 0, 0).Ok);
@@ -425,12 +504,18 @@ public sealed class ListFollowTests
                 _sources.BeginFrame(new EngineSnapshot(new ProjectSnapshot(_project, 1, ""), _lanes.Snapshot, AirState.Initial), ++_frame);
                 _sources.Route(SourceRef.Playlist("pl_1"), _at);
                 _sources.Acquire(SourceRef.Playlist("pl_1"), _at)?.Dispose();
-                while (_opens.TryDequeue(out var open))
-                    open();
+                _worker.Run();
             }
         }
 
-        public void Dispose() => _sources.Dispose();
+        /// <summary>Goes to a title now.</summary>
+        public void Go(int index) => Assert.True(_lanes.Go(_project.Playlists[0], index, _at).Ok);
+
+        public void Dispose()
+        {
+            _sources.Dispose();
+            _worker.Dispose();
+        }
 
         private static MediaItem Clip(string id) => new(id, id, MediaKind.Video, "/clips/" + id + ".mp4", "", 0, MediaInfo.Unknown with { DurationNs = Length }, []);
     }
@@ -438,6 +523,9 @@ public sealed class ListFollowTests
     private sealed class CountedMedia : IMediaBackend
     {
         public List<string> Opened { get; } = [];
+
+        /// <summary>What was closed, by item: once for every time it was opened when nothing is left open.</summary>
+        public List<string> Closed { get; } = [];
 
         /// <summary>The positions its sources' play heads were moved to.</summary>
         public List<long> Prepared { get; } = [];
@@ -447,7 +535,7 @@ public sealed class ListFollowTests
         public IVideoSource? Open(MediaItem item)
         {
             Opened.Add(item.Id);
-            return new Dark(item.Id, Prepared);
+            return new Dark(item.Id, Prepared, Closed);
         }
 
         public MediaReadiness Readiness(MediaItem item) => new(true, true, true, true, "ready");
@@ -455,7 +543,7 @@ public sealed class ListFollowTests
         public string? PathForHash(string contentHash) => null;
     }
 
-    private sealed class Dark(string key, List<long> prepared) : IVideoSource
+    private sealed class Dark(string key, List<long> prepared, List<string> closed) : IVideoSource
     {
         public string Key => key;
         public MediaInfo Info => MediaInfo.Unknown;
@@ -465,9 +553,6 @@ public sealed class ListFollowTests
 
         public void Prepare(long mediaNs, bool playing, double rate) => prepared.Add(mediaNs);
 
-        public void Dispose()
-        {
-            // It holds nothing.
-        }
+        public void Dispose() => closed.Add(key);
     }
 }

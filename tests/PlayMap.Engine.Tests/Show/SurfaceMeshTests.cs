@@ -78,7 +78,7 @@ public sealed class SurfaceMeshTests
         }
         finally
         {
-            folder.Delete(true);
+            folder.DeleteClosed();
         }
     }
 
@@ -120,7 +120,7 @@ public sealed class SurfaceMeshTests
         }
         finally
         {
-            folder.Delete(true);
+            folder.DeleteClosed();
         }
     }
 
@@ -150,7 +150,7 @@ public sealed class SurfaceMeshTests
         }
         finally
         {
-            folder.Delete(true);
+            folder.DeleteClosed();
         }
     }
 
@@ -219,7 +219,7 @@ public sealed class SurfaceMeshOnTheAirTests
         }
         finally
         {
-            folder.Delete(true);
+            folder.DeleteClosed();
         }
     }
 
@@ -251,7 +251,7 @@ public sealed class SurfaceMeshOnTheAirTests
         }
         finally
         {
-            folder.Delete(true);
+            folder.DeleteClosed();
         }
     }
 
@@ -293,7 +293,7 @@ public sealed class SurfaceMeshOnTheAirTests
         }
         finally
         {
-            folder.Delete(true);
+            folder.DeleteClosed();
         }
     }
 }
