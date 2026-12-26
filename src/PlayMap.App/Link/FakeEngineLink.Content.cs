@@ -77,9 +77,10 @@ public sealed partial class FakeEngineLink
             return Err("MOD BIND <entity> <param> <source> [AMOUNT …]");
         var entity = line.Word(2);
         var param = line.Word(3);
-        if (ModTargets.Find(_store.Project, entity) is not { Kind: ModEntityKind.Generator } generator)
+        var project = (_lineStore ?? _store).Project;
+        if (ModTargets.Find(project, entity) is not { Kind: ModEntityKind.Generator } generator)
             return Err($"no generator {entity}");
-        if (!ModTargets.TryParam(_store.Project, generator, param, null, out _, out var name, out var why))
+        if (!ModTargets.TryParam(project, generator, param, null, out _, out var name, out var why))
             return Err(why);
         if (!ModSource.TryParse(line.Word(4), out var source, out why))
             return Err(why);
@@ -87,8 +88,7 @@ public sealed partial class FakeEngineLink
         var existing = generator.Bindings.FirstOrDefault(b => b.Param.Equals(name, StringComparison.OrdinalIgnoreCase));
         if (existing == binding)
             return Err($"{generator.Name} {name} is already bound to {binding.Source} with these settings");
-        Bindings(generator, existing is null ? generator.Bindings.Add(binding) : generator.Bindings.Replace(existing, binding));
-        return Ok("bound");
+        return Bindings(generator, existing is null ? generator.Bindings.Add(binding) : generator.Bindings.Replace(existing, binding), "bound");
     }
 
     private WireReply ModUnbind(WireLine line)
@@ -96,7 +96,7 @@ public sealed partial class FakeEngineLink
         if (line.Count < 4)
             return Err("MOD UNBIND <entity> <param>|ALL");
         var entity = line.Word(2);
-        if (ModTargets.Find(_store.Project, entity) is not { Kind: ModEntityKind.Generator } generator)
+        if (ModTargets.Find((_lineStore ?? _store).Project, entity) is not { Kind: ModEntityKind.Generator } generator)
             return Err($"no generator {entity}");
         if (generator.Bindings.IsEmpty)
             return Err($"{generator.Name} has no modulation");
@@ -104,16 +104,17 @@ public sealed partial class FakeEngineLink
         var left = generator.Bindings.RemoveAll(b => all || b.Param.Equals(line.Word(3), StringComparison.OrdinalIgnoreCase));
         if (left.Length == generator.Bindings.Length)
             return Err($"{line.Word(3)} is not bound");
-        Bindings(generator, left);
-        return Ok("unbound");
+        return Bindings(generator, left, "unbound");
     }
 
-    /// <summary>The generator's bindings are the show's, as on a node: its project says them, and STATE.modulation counts them.</summary>
-    private void Bindings(ModEntity generator, ImmutableArray<ParamBinding> bindings)
+    /// <summary>The generator's bindings are the project's, as on a node: the draft's for the blind draft's owner, else the show's, which
+    /// STATE.modulation counts.</summary>
+    private WireReply Bindings(ModEntity generator, ImmutableArray<ParamBinding> bindings, string done)
     {
-        _store.Apply("modulate " + generator.Name, p => ModTargets.WithBindings(p, generator, bindings));
+        var reply = Edit("modulate " + generator.Name, p => ModTargets.WithBindings(p, generator, bindings), okText: done);
         Section("modulation")["bindings"] = _store.Project.Generators.Sum(g => g.Bindings.Length);
         Moved();
+        return reply;
     }
 
     private WireReply BindLearn(WireLine line)

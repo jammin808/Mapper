@@ -449,6 +449,37 @@ public partial class NodeMenuTests
 
     private static string FirstNumber() => GeneratorCatalog.Find("particles.field")!.Params.First(p => p.Type == ParamType.Number).Name;
 
+    /// <summary>The demo binds and unbinds a number where a node does: in the draft of the desk that holds one, and the show is as it was.</summary>
+    [AvaloniaFact]
+    public async Task TheDemosBindingsGoToTheDraftOfTheDeskThatHoldsIt()
+    {
+        await using var desk = new DeskHarness();
+        async Task Ok(string line)
+        {
+            var reply = await desk.Session.SendAsync(line, Ct);
+            Assert.True(reply.Ok, $"{line} → {reply.Text}");
+        }
+        ParamBinding[] Live() => [.. desk.Link.CurrentProject.FindGenerator("snow")!.Bindings];
+        await Ok("ADD generator {\"id\":\"snow\",\"name\":\"Snow\",\"kind\":\"particles.field\"}");
+        await Ok($"MOD BIND snow {FirstNumber()} beat");
+        var live = Live();
+        Assert.Single(live);
+
+        await Ok("BLIND ON");
+        await Ok($"MOD BIND snow {FirstNumber()} bar");
+        Assert.Equal(live, Live());
+        await Ok("MOD UNBIND snow ALL");
+        Assert.Equal(live, Live());
+        Assert.False((await desk.Session.SendAsync("MOD UNBIND snow ALL", Ct)).Ok);
+        await Ok("BLIND DISCARD");
+        Assert.Equal(live, Live());
+
+        await Ok("BLIND ON");
+        await Ok("MOD UNBIND snow ALL");
+        await Ok("BLIND COMMIT NOW");
+        Assert.Empty(Live());
+    }
+
     [AvaloniaFact]
     public async Task AnArmedShowHoldsAnObjectByWhatItIsHoweverItsIdIsSpelled()
     {
