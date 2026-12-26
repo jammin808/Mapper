@@ -880,6 +880,14 @@ public sealed class ListFollowEdgeTests
         Assert.Equal("already at that anchor", await member.Refused("PLAYLIST ANCHOR pl_show " + leader.Engine.AnchorJson("pl_show")));
     }
 
+    /// <summary>The leader's anchor said to a node that may already be at it: an edit of the leader's list alone moves nothing.</summary>
+    private static async Task HearAgainAsync(ShowRig leader, ShowRig other, bool mirrors)
+    {
+        var anchor = leader.Engine.AnchorJson("pl_show")!;
+        var said = mirrors ? await other.Engine.AdoptMirrorAnchorAsync("pl_show", anchor) : await other.Run("PLAYLIST ANCHOR pl_show " + anchor);
+        Assert.True(said.Ok || said.Payload == "already at that anchor", said.Payload);
+    }
+
     /// <summary>The leader's anchor taken by a member, or by the backup that mirrors it.</summary>
     private static async Task TakeAsync(ShowRig leader, ShowRig other, bool mirrors)
     {
@@ -968,7 +976,8 @@ public sealed class ListFollowEdgeTests
         Assert.Equal(("it_d", "own_d"), (Lane(leader).ItemId, Lane(member).ItemId));
     }
 
-    /// <summary>A title added on each node has an id of its own on each: it is followed by its place, and goes on being so.</summary>
+    /// <summary>A title added on each node has an id of its own on each: it is followed by its place, and goes on being so through
+    /// an edit the member does not have.</summary>
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -981,12 +990,87 @@ public sealed class ListFollowEdgeTests
             await rig.Ok("PLAYLIST ADD pl_show color:#FF0000");
         string Added(ShowRig rig) => rig.Engine.Store.Project.FindPlaylist("pl_show")!.Items[^1].Id;
         Assert.NotEqual(Added(leader), Added(member));
-        foreach (var line in new[] { "PLAYLIST GO pl_show " + Added(leader), "VIDEO PAUSE" })
+        foreach (var line in new[] { "PLAYLIST GO pl_show " + Added(leader), "PLAYLIST REMOVE pl_show it_a", "VIDEO PAUSE" })
         {
             await leader.Ok(line);
-            await TakeAsync(leader, member, mirrors);
+            await HearAgainAsync(leader, member, mirrors);
             Assert.Equal((Added(member), RedRef, Lane(leader).Clip.State), (Lane(member).ItemId, Lane(member).Source, Lane(member).Clip.State));
         }
+    }
+
+    /// <summary>A title followed by its place stays on the member's air through any edit of the leader's list, or of its own, and the
+    /// leader's next verb: no transport was given to another one.</summary>
+    [Theory]
+    [InlineData(false, "it_a 4", null)]
+    [InlineData(false, "it_c 0", null)]
+    [InlineData(true, "it_e 0", null)]
+    [InlineData(false, "it_a", null)]
+    [InlineData(true, "it_a", null)]
+    [InlineData(false, "it_c", "own_c")]
+    [InlineData(true, "it_a", "own_c")]
+    public async Task AnEditOfTheLeadersListMovesNoTitleFollowedByItsPlace(bool mirrors, string edit, string? dropped)
+    {
+        await using var leader = Five();
+        await using var member = Five(i => i with { Id = "own" + i.Id[2..], Source = i.Id == "it_c" ? RedRef : i.Source });
+        foreach (var rig in new[] { leader, member })
+            await rig.Ok("PLAYLIST SYNC pl_show g1");
+        await leader.Ok("PLAYLIST GO pl_show it_c");
+        await TakeAsync(leader, member, mirrors);
+        Assert.Equal("own_c", Lane(member).ItemId);
+        if (dropped is not null)
+            await member.Ok("PLAYLIST REMOVE pl_show " + dropped);
+        await member.Ok("BLIND ON");
+        await Red(member, "own_e");
+        await member.Ok("BLIND COMMIT ON GO pl_show");
+
+        await leader.Ok($"PLAYLIST {(edit.Contains(' ', StringComparison.Ordinal) ? "MOVE" : "REMOVE")} pl_show {edit}");
+        await HearAgainAsync(leader, member, mirrors);
+        await At(member, member.Now + S / 10);
+        Assert.Equal(("own_c", RedRef), (Lane(member).ItemId, Lane(member).Source));
+        Assert.NotEqual(RedRef, Item(member, "own_e").Source);
+
+        await leader.Ok("VIDEO PAUSE");
+        await HearAgainAsync(leader, member, mirrors);
+        Assert.Equal(("own_c", RedRef, Lane(leader).Clip), (Lane(member).ItemId, Lane(member).Source, Lane(member).Clip));
+    }
+
+    /// <summary>What a leader says between two titles, or of one the lane plays though no list ever dropped it, is no other title's
+    /// place.</summary>
+    [Fact]
+    public void ANamelessTitleAndOneTheLanePlaysAreNoOthersPlace()
+    {
+        PlaylistItem Card(string id) => PlaylistItem.For(id, RedRef, id) with { DurationNs = 10 * S };
+        Project With(string show, params string[] ids) => Project.CreateDefault() with { Id = show, Playlists = [new Playlist("pl_1", "List", [.. ids.Select(Card)], false, "g1")] };
+        var lanes = new PlaybackLanes(_ => 0);
+        lanes.Reconcile(With("prj_1", "it_1", "it_2", "it_3"));
+        lanes.Follow(With("prj_1", "it_1", "it_2", "it_3"), 0);
+        Assert.True(lanes.Go(With("prj_1", "it_1", "it_2", "it_3").Playlists[0], 0, 0).Ok);
+        Assert.Equal((-1, false), Place(With("prj_1", "it_1", "it_2", "it_3"), null, 1));
+
+        // The show is opened again as another one, made apart, under the title on the air and the one made ready behind it.
+        var apart = With("prj_2", "own_1", "own_2", "own_3");
+        lanes.Follow(apart, 9 * S);
+        Assert.Equal(("it_1", "it_2"), (lanes.Lane("pl_1")!.ItemId, lanes.Lane("pl_1")!.NextItemId));
+        Assert.Equal(((-1, false), (-1, false)), (Place(apart, "it_1", 0), Place(apart, "it_2", 1)));
+        Assert.Equal((2, true), Place(apart, "it_3", 2));
+
+        (int, bool) Place(Project p, string? id, int index) => (lanes.PlaceOf(p.Playlists[0], id, index, out var byPlace), byPlace);
+    }
+
+    /// <summary>The titles a list dropped are that show's: in another show made apart, one of the same id is followed by its place.</summary>
+    [Fact]
+    public void ATitleAnotherShowDroppedIsFollowedByItsPlace()
+    {
+        PlaylistItem Card(string id) => PlaylistItem.For(id, RedRef, id) with { DurationNs = 10 * S };
+        Project With(string show, params string[] ids) => Project.CreateDefault() with { Id = show, Playlists = [new Playlist("pl_1", "List", [.. ids.Select(Card)], false, "g1")] };
+        var lanes = new PlaybackLanes(_ => 0);
+        lanes.Reconcile(With("prj_1", "it_1", "it_2"));
+        lanes.Follow(With("prj_1", "it_1", "it_2"), 0);
+        lanes.Follow(With("prj_1", "it_1"), 0);
+        Assert.Equal(-1, lanes.PlaceOf(With("prj_1", "it_1").Playlists[0], "it_2", 0, out _));
+        var apart = With("prj_2", "own_1", "own_2");
+        lanes.Follow(apart, 0);
+        Assert.Equal((0, 1), (lanes.PlaceOf(apart.Playlists[0], "it_1", 0, out _), lanes.PlaceOf(apart.Playlists[0], "it_2", 1, out _)));
     }
 
     /// <summary>A title only a member's waiting commit has is not taken for the one in its place: the leader's GO lands the commit and

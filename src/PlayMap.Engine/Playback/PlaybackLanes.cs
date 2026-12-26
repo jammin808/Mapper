@@ -185,8 +185,9 @@ public sealed class PlaybackLanes
     }
 
     /// <summary>The place here of the item another node names, at <paramref name="index"/> in its own list: the item of that id, else, in
-    /// a list that never had that id (made apart, or the title added on each node), the one in the same place. Negative for an item that
-    /// left this list or that only the list a waiting commit makes has: it is no other item's place.</summary>
+    /// a list that never had that id (made apart, or the title added on each node), the one in the same place, and then that one for as
+    /// long as it is on the air, wherever an edit on either node puts it. Negative for an item that is not in this list: one that left it,
+    /// or that only the list a waiting commit makes has, is no other item's place.</summary>
     /// <param name="byPlace">The item was found by its place alone: it is another record than the one named.</param>
     public int PlaceOf(Playlist list, string? itemId, int index, out bool byPlace)
     {
@@ -194,12 +195,18 @@ public sealed class PlaybackLanes
         byPlace = false;
         if (list.Items.IndexOfId(itemId) is var named and >= 0)
             return named;
-        if (itemId is null || Lane(list.Id) is { } lane && (lane.ItemId == itemId || lane.NextItemId == itemId)
+        var lane = Lane(list.Id);
+        if (itemId is null || lane is not null && (lane.ItemId == itemId || lane.NextItemId == itemId)
             || (_left.TryGetValue(list.Id, out var left) && left.Contains(itemId)))
             return -1;
         byPlace = true;
-        return index;
+        return lane is not null && Plays(lane, itemId) ? list.Items.IndexOfId(lane.ItemId) : index;
     }
+
+    /// <summary>Whether a lane's current item is the one an id names: its own, or the one another node named when this lane took its
+    /// transport (the clip's <see cref="ClipTransport.Key"/>).</summary>
+    private static bool Plays(PlaylistPlayback lane, string id) =>
+        string.Equals(lane.ItemId, id, StringComparison.Ordinal) || string.Equals(lane.Clip.Key, id, StringComparison.Ordinal);
 
     /// <summary>The list a waiting commit makes of one playlist at its next step (null: none waits): the item that comes next is
     /// taken from it, so the step the commit names shows the committed item. A commit that no longer lands gives the live list's next
@@ -549,9 +556,9 @@ public sealed class PlaybackLanes
         var on = lane.NextItemId is not null && nowLeaderNs >= lane.SwitchAtLeaderNs ? Promote(lane) : lane;
         if (index < 0)
         {
-            if (!string.Equals(on.ItemId, clip.Key, StringComparison.Ordinal) && string.Equals(on.NextItemId, clip.Key, StringComparison.Ordinal))
+            if (!Plays(on, clip.Key) && string.Equals(on.NextItemId, clip.Key, StringComparison.Ordinal))
                 on = Promote(on);
-            if (!string.Equals(on.ItemId, clip.Key, StringComparison.Ordinal))
+            if (!Plays(on, clip.Key))
                 return (false, $"{list.Name} has no item {clip.Key}");
             on = on with { Source = shows ?? on.Source };
         }

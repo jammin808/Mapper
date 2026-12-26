@@ -230,7 +230,9 @@ commit on its instant and pins a `NEXT` commit to the switch it makes, as on the
 leader shows (`source`), and a member shows that one, whatever its own list has by now; one whose library does not have it keeps its
 own. An anchor names its item by id: one that left the list is followed while the member still has it on the air or next, and never
 taken for the item now in its place. An id the member's list never had (the shows were made apart, or the title was added on each
-node) is followed by its place in the list, with the member's own picture: keep such lists in the same order.
+node) is followed by its place in the list, with the member's own picture: keep such lists in the same order. A title followed so stays
+that title for as long as it is on the air, through any edit of either list. What left a list is known for as long as the engine runs,
+the last 256 of each list: on a member restarted since, a title that had left is an id it never had, followed by its place.
 
 The commit is published as (root, leader instant) in the engine's snapshot, so the render thread draws the new root **from the
 boundary's frame on** — the same frame on every node holding it — and the lane promotes it on the tick that reaches it. A step of
