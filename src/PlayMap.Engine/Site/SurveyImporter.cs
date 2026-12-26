@@ -14,9 +14,8 @@ namespace PlayMap.Engine.Site;
 internal sealed record SurveyRequest(string Id, string Name, string Path, SurveyFormat Format, double UnitScale, bool ZUp, string Crs,
     double VoxelM, int Decimate, double MaxErrorM, SiteFrame SiteAtStart, string ProjectFolder, string ProjectId)
 {
-    /// <summary>What a model is held to, whatever its format: as many triangles as the build machine thins in minutes, in memory a node
-    /// can find (docs/FACADE.md has the measurement).</summary>
-    public ModelImportRules Rules { get; init; } = new(10_000_000);
+    /// <summary>What a model is held to, whatever its format.</summary>
+    public ModelImportRules Rules { get; init; } = SurveyImporter.Most;
 }
 
 /// <summary>What an import made: the mesh (stage coordinates) and its file, the thinned cloud's file (grid coordinates), the counts
@@ -36,6 +35,10 @@ internal sealed record SurveyProduct(MeshAsset? Mesh, string CloudPath, long Sou
 internal static class SurveyImporter
 {
     private const int Chunk = 1 << 20;
+
+    /// <summary>The most any model brings to a node, an import's and a show's own mesh alike: as many triangles as the build machine thins in
+    /// minutes, in memory a node can find (docs/FACADE.md has the measurement).</summary>
+    public static readonly ModelImportRules Most = new(10_000_000);
 
     public static SurveyProduct Run(SurveyRequest r, IProgress<double> progress, CancellationToken ct)
     {

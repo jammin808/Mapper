@@ -201,19 +201,48 @@ public sealed class DrawingAcceptTests(ITestOutputHelper log)
     [Theory]
     [InlineData("drawing.placed", "null")]
     [InlineData("drawing.file", "null")]
-    [InlineData("drawing.drawn", """{"x":"NaN","y":0,"z":0}""")]
+    [InlineData("Drawing.Drawn", """{"x":"NaN","y":0,"z":0}""")]
     [InlineData("drawing", """{"uuid":"22222222-0000-4000-8000-000000000003","file":"a"}""")]
-    public async Task ARecordALineLeavesIncompleteIsNoneAndStateAndTheSiteGoOn(string field, string value)
+    [InlineData("DRAWING", "7")]
+    public async Task ALineThatWouldLeaveARecordIncompleteIsRefusedAndTheRecordStands(string field, string value)
+    {
+        await using var rig = new SiteRig();
+        var plain = await rig.Ok("ADD surface {\"name\":\"Plain\",\"drawing\":null}");
+        await Read(rig);
+        await Accept(rig, "ROWS 1");
+        var project = rig.Engine.Store.Project;
+        var surface = project.Stage.Surfaces[^1];
+        Assert.StartsWith("a surface's drawing record is whole or none: ", await rig.Refused($"SET {surface.Id} {field} {value}"), StringComparison.Ordinal);
+        Assert.StartsWith("a surface's drawing record is whole or none: ", await rig.Refused($"SET {plain} drawing {{\"file\":\"a\"}}"), StringComparison.Ordinal);
+        Assert.StartsWith("a surface's drawing record is whole or none: ",
+            await rig.Refused("ADD surface {\"name\":\"Half\",\"DRAWING\":{\"uuid\":\"22222222-0000-4000-8000-000000000003\"}}"), StringComparison.Ordinal);
+        Assert.Same(project, rig.Engine.Store.Project);
+
+        // Taking it away whole is a line's to do.
+        await rig.Ok($"SET {surface.Id} drawing null");
+        Assert.Null(rig.Engine.Store.Project.FindSurface(surface.Id)!.Drawing);
+    }
+
+    [Theory]
+    [InlineData("\"placed\"", "\"was\"")]
+    [InlineData("\"triangles\": 12", "\"triangles\": 1.5")]
+    [InlineData("\"middle\": {", "\"middle\": null, \"was\": {")]
+    public async Task ASavedProjectThatHoldsAnIncompleteRecordOpensAndStateAndTheSiteGoOn(string field, string broken)
     {
         await using var rig = new SiteRig();
         await Read(rig);
         await Accept(rig, "ROWS 1");
         var id = Stage(rig).Surfaces[^1].Id;
-        await rig.Ok($"SET {id} {field} {value}");
-        var added = await rig.Ok("ADD surface {\"name\":\"Half\",\"drawing\":{\"uuid\":\"22222222-0000-4000-8000-000000000003\"}}");
+        var show = rig.File("show.playmap");
+        await rig.Ok($"PROJECT SAVE {WireGrammar.Quote(show)}");
+        var saved = await File.ReadAllTextAsync(show);
+        var at = saved.IndexOf(field, saved.IndexOf("\"drawing\": {", StringComparison.Ordinal), StringComparison.Ordinal);
+        Assert.True(at > 0);
+        await File.WriteAllTextAsync(show, saved[..at] + broken + saved[(at + field.Length)..]);
+        await rig.Ok($"PROJECT OPEN {WireGrammar.Quote(show)}");
 
         Assert.Null(rig.Engine.Store.Project.FindSurface(id)!.Drawing);
-        Assert.Null(rig.Engine.Store.Project.FindSurface(added)!.Drawing);
+        await Read(rig);
         Assert.Equal("new", SiteRig.Json(await rig.Ok("DRAWING LIST")).GetProperty("rows")[0].GetProperty("state").GetString());
         Assert.Equal("ready", rig.State().GetProperty("stage").GetProperty("drawing").GetProperty("state").GetString());
         await rig.Ok("SITE ORIGIN 1 2 3");

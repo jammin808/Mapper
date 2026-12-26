@@ -68,8 +68,9 @@ reach an assistant as STATE's data only.
 A surface taken in carries `"drawing": {"uuid", "file", "triangles", "size", "areaM2", "middle", "drawn", "placed", "pieces"}`: the piece
 it came from, what it measured, where the drawing had it, where that put it here, and for a layer taken as one the identifiers of the pieces
 that went into it (about 40 bytes each). `DRAWING ACCEPT` writes it once; `SITE ORIGIN` moves `placed` with the stage. A record that is not
-whole (no piece, no file, no `placed`, or a number that is none) is no record: a project that holds one, and a `SET` or `ADD` that leaves
-one, gives `null`, and the surface is then one that came from no drawing. A surface that came from no drawing carries `null`, and a project
+whole (no piece, no file, no `placed`, or a number that is none) is no record: a project that holds one opens
+with `null` in its place, and the surface is then one that came from no drawing. A `SET` or `ADD` that would leave one is refused with the
+reason; `SET <surface> drawing null` takes a record away. A surface that came from no drawing carries `null`, and a project
 from before reads as it did.
 
 ## Context, preflight, hello

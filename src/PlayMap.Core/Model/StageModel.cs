@@ -1,4 +1,7 @@
 using System.Collections.Immutable;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
 using PlayMap.Core.Numerics;
 
 namespace PlayMap.Core.Model;
@@ -160,7 +163,29 @@ public sealed record Surface(
 
     /// <summary>Set: the surface was brought in from a stage drawing, and what a later one is told against. A record that is not whole,
     /// as a line or a file may leave one, is none.</summary>
+    [JsonConverter(typeof(RecordOrNone<DrawnFrom>))]
     public DrawnFrom? Drawing { get; init => field = value is { IsWhole: true } ? value : null; }
+}
+
+/// <summary>Reads a record as a file has it, and none where what stands there is no such record: what a show remembers of a drawing never keeps
+/// it from opening.</summary>
+internal sealed class RecordOrNone<T> : JsonConverter<T> where T : class
+{
+    public override T? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) => Of(JsonNode.Parse(ref reader), options);
+
+    public static T? Of(JsonNode? node, JsonSerializerOptions options)
+    {
+        try
+        {
+            return node.Deserialize<T>(options);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    public override void Write(Utf8JsonWriter writer, T value, JsonSerializerOptions options) => JsonSerializer.Serialize(writer, value, options);
 }
 
 /// <summary>What a surface remembers of the stage drawing (MVR) it was brought in from. Metres, in the stage's axes.</summary>
