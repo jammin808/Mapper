@@ -3,7 +3,10 @@ using System.Text.Json;
 using PlayMap.Core.Media;
 using PlayMap.Core.Model;
 using PlayMap.Core.Playback;
+using PlayMap.Core.Wire;
 using PlayMap.Engine.Playback;
+using PlayMap.Engine.Rendering;
+using PlayMap.Render.Engine;
 
 namespace PlayMap.Engine.Tests.Show;
 
@@ -673,6 +676,128 @@ public sealed class ListFollowEdgeTests
         Assert.Equal(("it_c", TransportState.Playing, "it_d"), (Lane(rig).ItemId, Lane(rig).Clip.State, Lane(rig).NextItemId));
     }
 
+    /// <summary>A goto whose target has left the list goes on in the list's order, whether the item that names it plays or comes next.</summary>
+    [Theory]
+    [InlineData("it_b")]
+    [InlineData("it_a")]
+    public async Task AGotoWhoseTargetLeftTheListGoesOnInItsOrder(string names)
+    {
+        await using var rig = Five(i => i.Id == names ? i with { End = EndAction.Goto, GotoItemId = "it_e" } : i);
+        await rig.Ok("PLAYLIST GO pl_show it_a");
+        await At(rig, rig.Now + S);
+        await rig.Ok("PLAYLIST REMOVE pl_show it_e");
+        await PlaysWhatStateSays(rig, "it_b");
+        await PlaysWhatStateSays(rig, "it_c");
+        Assert.Equal(TransportState.Playing, Lane(rig).Clip.State);
+    }
+
+    /// <summary>The last item's goto with no target left ends the list, or starts it again when the list loops.</summary>
+    [Theory]
+    [InlineData(false, null)]
+    [InlineData(true, "it_a")]
+    public async Task TheLastItemsGotoWithNoTargetEndsTheListAsItsLoopSays(bool loop, string? next)
+    {
+        await using var rig = Five(i => i.Id == "it_e" ? i with { End = EndAction.Goto, GotoItemId = "it_c" } : i);
+        if (loop)
+            await rig.Ok("PLAYLIST LOOP pl_show ON");
+        await rig.Ok("PLAYLIST GO pl_show it_e");
+        await rig.Ok("PLAYLIST REMOVE pl_show it_c");
+        Assert.Equal((next, next), (Lane(rig).NextItemId, StateNext(rig)));
+    }
+
+    /// <summary>A title taken out while it plays keeps the effects it has on the air, as they were last edited.</summary>
+    [Fact]
+    public async Task ATitleTakenOutKeepsItsEffectsOnTheAir()
+    {
+        await using var rig = Five();
+        await rig.Ok("PLAYLIST GO pl_show");
+        await rig.Ok("FX ADD it_a fx.invert");
+        var had = OnAir(rig);
+        Assert.Single(had!.Value.Item.Fx.Slots);
+        await rig.Ok("PLAYLIST REMOVE pl_show it_a");
+        Assert.Equal(had, OnAir(rig));
+
+        static ItemOnAir? OnAir(ShowRig rig)
+        {
+            using var sources = new EngineSources(null);
+            sources.BeginFrame(rig.Engine.Snapshot, 1);
+            return sources.Item(SourceRef.Playlist("pl_show"), rig.Now);
+        }
+    }
+
+    // ---- a commit and the GOs around it ------------------------------------------------------------------------
+
+    /// <summary>A step given for before a commit's instant is made in the live list, and shows its version of the title.</summary>
+    [Theory]
+    [InlineData("PLAYLIST NEXT pl_show", 0)]
+    [InlineData("PLAYLIST NEXT pl_show AT +3000", 3)]
+    [InlineData("PLAYLIST GO pl_show", 0)]
+    [InlineData("PLAYLIST GO pl_show AT +3000", 3)]
+    public async Task AStepBeforeTheCommitsInstantPlaysTheLiveVersion(string second, int aheadSeconds)
+    {
+        await using var rig = Five();
+        await rig.Ok("PLAYLIST GO pl_show it_a");
+        await At(rig, rig.Now + S);
+        await rig.Ok("BLIND ON");
+        foreach (var item in new[] { "it_b", "it_c" })
+            await Red(rig, item);
+        await rig.Ok("BLIND COMMIT ON GO pl_show");
+        await rig.Ok("PLAYLIST NEXT pl_show AT +5000");
+        await At(rig, rig.Now + S / 2);
+        var given = rig.Now;
+        await rig.Ok(second);
+        await At(rig, given + aheadSeconds * S + S / 10);
+        var shown = Lane(rig).At(rig.Now);
+        Assert.NotEqual(RedRef, Item(rig, shown.ItemId!).Source);
+        Assert.Equal(Item(rig, shown.ItemId!).Source, shown.Source);
+        await rig.Ok("BLIND DISCARD");
+        await At(rig, given + 6 * S);
+        Assert.NotEqual(RedRef, Lane(rig).At(rig.Now).Source);
+    }
+
+    /// <summary>A step given for the commit's instant or after it is made in the list the commit makes.</summary>
+    [Theory]
+    [InlineData(5)]
+    [InlineData(7)]
+    public async Task AStepFromTheCommitsInstantOnPlaysTheCommittedVersion(int aheadSeconds)
+    {
+        await using var rig = Five();
+        await rig.Ok("PLAYLIST GO pl_show it_a");
+        await At(rig, rig.Now + S);
+        await rig.Ok("BLIND ON");
+        await Red(rig, "it_c");
+        await rig.Ok("BLIND COMMIT ON GO pl_show");
+        var given = rig.Now;
+        await rig.Ok("PLAYLIST GO pl_show it_b AT +5000");
+        await rig.Ok($"PLAYLIST GO pl_show it_c AT +{aheadSeconds}000");
+        await At(rig, given + 5 * S);
+        await At(rig, given + aheadSeconds * S);
+        Assert.Equal(("it_c", RedRef, RedRef), (Lane(rig).ItemId, Lane(rig).At(rig.Now).Source, Item(rig, "it_c").Source));
+    }
+
+    /// <summary>A draft discarded right behind the timed GO its commit waited for is not shown at the GO's instant.</summary>
+    [Fact]
+    public async Task ADraftDiscardedRightBehindItsTimedGoIsNotShown()
+    {
+        await using var rig = Five();
+        await rig.Ok("PLAYLIST GO pl_show it_a");
+        await At(rig, rig.Now + S);
+        var live = Item(rig, "it_b").Source;
+        await rig.Ok("BLIND ON");
+        await Red(rig, "it_b");
+        await rig.Ok("BLIND COMMIT ON GO pl_show");
+        // The two lines run in one turn of the lane: no tick is between them.
+        Assert.True(WireGrammar.TryParse("PLAYLIST GO pl_show it_b AT +5000", out var go, out _));
+        Assert.True(WireGrammar.TryParse("BLIND DISCARD", out var discard, out _));
+        var at = rig.Now + 5 * S;
+        var (first, then) = await rig.Engine.Lane.RunAsync(() => (rig.Engine.HandleAsync(go, ShowRig.Desk, CancellationToken.None).AsTask(),
+            rig.Engine.HandleAsync(discard, ShowRig.Desk, CancellationToken.None).AsTask()));
+        Assert.True((await first).Ok);
+        Assert.True((await then).Ok);
+        await At(rig, at + S / 10);
+        Assert.Equal(("it_b", live), (Lane(rig).At(rig.Now).ItemId, Lane(rig).At(rig.Now).Source));
+    }
+
     // ---- a sync group ----------------------------------------------------------------------------------------
 
     private static async Task<(ShowRig Leader, ShowRig Member)> GroupAsync()
@@ -816,6 +941,72 @@ public sealed class ListFollowEdgeTests
         var anchor = leader.Engine.AnchorJson("pl_show")!;
         Assert.Equal("Show has no item it_b", mirrors ? (await other.Engine.AdoptMirrorAnchorAsync("pl_show", anchor)).Payload : await other.Refused("PLAYLIST ANCHOR pl_show " + anchor));
         Assert.Equal("it_d", Lane(other).ItemId);
+    }
+
+    /// <summary>Shows made apart have titles of other ids: the leader's GO, pause and next title are followed by their place, each
+    /// node with its own picture.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ShowsMadeApartFollowByPlace(bool mirrors)
+    {
+        await using var leader = Five();
+        await using var member = Five(i => i with { Id = "own" + i.Id[2..], Source = i.Id == "it_c" ? RedRef : i.Source });
+        foreach (var rig in new[] { leader, member })
+            await rig.Ok("PLAYLIST SYNC pl_show g1");
+        foreach (var line in new[] { "PLAYLIST GO pl_show", "PLAYLIST GO pl_show it_c", "VIDEO PAUSE", "VIDEO PLAY" })
+        {
+            await leader.Ok(line);
+            await TakeAsync(leader, member, mirrors);
+            var at = Lane(leader).Index;
+            Assert.Equal(("own" + Lane(leader).ItemId![2..], at, Lane(leader).Clip.State, Lane(leader).Clip.Anchor), (Lane(member).ItemId, Lane(member).Index, Lane(member).Clip.State, Lane(member).Clip.Anchor));
+        }
+        Assert.Equal((RedRef, "own_d"), (Lane(member).Source, Lane(member).NextItemId));
+        await At(member, Lane(member).SwitchAtLeaderNs);
+        await At(leader, member.Now);
+        await TakeAsync(leader, member, mirrors);
+        Assert.Equal(("it_d", "own_d"), (Lane(leader).ItemId, Lane(member).ItemId));
+    }
+
+    /// <summary>A title added on each node has an id of its own on each: it is followed by its place, and goes on being so.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ATitleAddedOnEachNodeIsFollowedByItsPlace(bool mirrors)
+    {
+        var (leader, member) = await GroupAsync();
+        await using var first = leader;
+        await using var second = member;
+        foreach (var rig in new[] { leader, member })
+            await rig.Ok("PLAYLIST ADD pl_show color:#FF0000");
+        string Added(ShowRig rig) => rig.Engine.Store.Project.FindPlaylist("pl_show")!.Items[^1].Id;
+        Assert.NotEqual(Added(leader), Added(member));
+        foreach (var line in new[] { "PLAYLIST GO pl_show " + Added(leader), "VIDEO PAUSE" })
+        {
+            await leader.Ok(line);
+            await TakeAsync(leader, member, mirrors);
+            Assert.Equal((Added(member), RedRef, Lane(leader).Clip.State), (Lane(member).ItemId, Lane(member).Source, Lane(member).Clip.State));
+        }
+    }
+
+    /// <summary>A title only a member's waiting commit has is not taken for the one in its place: the leader's GO lands the commit and
+    /// plays it.</summary>
+    [Fact]
+    public async Task ATitleOnlyAWaitingCommitHasIsNotTakenForAnother()
+    {
+        await using var member = Five();
+        await member.Ok("PLAYLIST SYNC pl_show g1");
+        await member.Ok("PLAYLIST GO pl_show");
+        await member.Ok("BLIND ON");
+        var added = await member.Ok("PLAYLIST ADD pl_show color:#FF0000");
+        await member.Ok("BLIND COMMIT ON GO pl_show");
+        var project = member.Engine.Store.Project;
+        var list = project.FindPlaylist("pl_show")!;
+        await using var leader = new ShowRig(project with { Playlists = [list with { Items = list.Items.Insert(1, PlaylistItem.For(added, RedRef, "New") with { DurationNs = 10 * S }) }] });
+        await leader.Ok("PLAYLIST GO pl_show " + added);
+        await HearAsync(leader, member);
+        await At(member, member.Now + S);
+        Assert.Equal((added, RedRef, 5), (Lane(member).ItemId, Lane(member).Source, Lane(member).Index));
     }
 
     /// <summary>The leader's anchor said again under a later number leaves what is being made ready as it is.</summary>

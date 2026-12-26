@@ -234,8 +234,8 @@ internal sealed class EngineSources : ISourceProvider, IDisposable
         return new SourceMix(SideOf(lane.PlaylistId, lane.ItemId, lane.Source), SideOf(lane.PlaylistId, lane.NextItemId, lane.NextSource),
             mix.Kind, mix.Progress)
         {
-            FromItem = OnAir(lane.PlaylistId, lane.ItemId, lane.Clip, leaderNs),
-            ToItem = OnAir(lane.PlaylistId, lane.NextItemId, lane.NextClip, leaderNs),
+            FromItem = OnAir(lane, lane.ItemId, lane.Clip, leaderNs),
+            ToItem = OnAir(lane, lane.NextItemId, lane.NextClip, leaderNs),
         };
     }
 
@@ -247,15 +247,16 @@ internal sealed class EngineSources : ISourceProvider, IDisposable
             || lane.IsIdle)
             return null;
         var (_, clip, itemId) = lane.At(leaderNs);
-        return OnAir(lane.PlaylistId, itemId, clip, leaderNs);
+        return OnAir(lane, itemId, clip, leaderNs);
     }
 
     /// <summary>An item on the air with the leader instant it started: the instant its in point plays on its clip's anchor (the
     /// same on every node; a seek, a pause or a rate change moves it with the item's own picture), or the frame's own instant while
-    /// the item is cued and has not started.</summary>
-    private ItemOnAir? OnAir(string playlistId, string? itemId, Core.Playback.ClipTransport clip, long leaderNs)
+    /// the item is cued and has not started. One that left its list is as the lane keeps it.</summary>
+    private ItemOnAir? OnAir(PlaylistPlayback lane, string? itemId, Core.Playback.ClipTransport clip, long leaderNs)
     {
-        if (itemId is null || _project.FindPlaylist(playlistId)?.Items.Find(itemId) is not { } item)
+        if (itemId is null || (_project.FindPlaylist(lane.PlaylistId)?.Items.Find(itemId)
+            ?? (string.Equals(itemId, lane.NextItem?.Id, StringComparison.Ordinal) ? lane.NextItem : lane.Item)) is not { } item)
             return null;
         var a = clip.Anchor;
         var start = clip.State == Core.Playback.TransportState.Cued ? leaderNs

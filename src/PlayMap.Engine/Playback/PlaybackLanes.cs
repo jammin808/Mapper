@@ -75,6 +75,11 @@ public sealed class PlaybackLanes
     private readonly Dictionary<string, PlaylistPlayback> _lanes = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _guards = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Playlist> _followed = new(StringComparer.Ordinal);
+
+    /// <summary>The items that left each list of this show, the last <see cref="MaxLeft"/> of them, by id.</summary>
+    private readonly Dictionary<string, Queue<string>> _left = new(StringComparer.Ordinal);
+    private const int MaxLeft = 256;
+    private string? _showId;
     private ImmutableArray<MediaItem> _measured = [];
     private Playlist? _coming;
     private string? _focused;
@@ -106,6 +111,7 @@ public sealed class PlaybackLanes
                 _lanes.Remove(id);
                 _guards.Remove(id);
                 _followed.Remove(id);
+                _left.Remove(id);
                 changed = true;
             }
         }
@@ -141,16 +147,58 @@ public sealed class PlaybackLanes
         var changed = false;
         var library = project.Media != _measured;
         _measured = project.Media;
+        var another = !string.Equals(_showId, project.Id, StringComparison.Ordinal);
+        _showId = project.Id;
+        if (another)
+            _left.Clear();
         foreach (var list in project.Playlists)
         {
             var was = _followed.GetValueOrDefault(list.Id);
             if (!library && ReferenceEquals(was, list))
                 continue;
             _followed[list.Id] = list;
+            if (was is not null && !another)
+                NoteLeft(was, list);
             changed |= Refresh(list, nowLeaderNs, withdrawn: false, was);
         }
         if (changed)
             Publish();
+    }
+
+    private void NoteLeft(Playlist was, Playlist list)
+    {
+        if (was.Items == list.Items)
+            return;
+        var here = list.Items.Select(i => i.Id).ToHashSet(StringComparer.Ordinal);
+        foreach (var item in was.Items)
+        {
+            if (here.Contains(item.Id))
+                continue;
+            if (!_left.TryGetValue(list.Id, out var left))
+                _left[list.Id] = left = new Queue<string>();
+            if (left.Contains(item.Id))
+                continue;
+            if (left.Count == MaxLeft)
+                left.Dequeue();
+            left.Enqueue(item.Id);
+        }
+    }
+
+    /// <summary>The place here of the item another node names, at <paramref name="index"/> in its own list: the item of that id, else, in
+    /// a list that never had that id (made apart, or the title added on each node), the one in the same place. Negative for an item that
+    /// left this list or that only the list a waiting commit makes has: it is no other item's place.</summary>
+    /// <param name="byPlace">The item was found by its place alone: it is another record than the one named.</param>
+    public int PlaceOf(Playlist list, string? itemId, int index, out bool byPlace)
+    {
+        ArgumentNullException.ThrowIfNull(list);
+        byPlace = false;
+        if (list.Items.IndexOfId(itemId) is var named and >= 0)
+            return named;
+        if (itemId is null || Lane(list.Id) is { } lane && (lane.ItemId == itemId || lane.NextItemId == itemId)
+            || (_left.TryGetValue(list.Id, out var left) && left.Contains(itemId)))
+            return -1;
+        byPlace = true;
+        return index;
     }
 
     /// <summary>The list a waiting commit makes of one playlist at its next step (null: none waits): the item that comes next is
@@ -197,6 +245,7 @@ public sealed class PlaybackLanes
             return false;
         var from = Coming(list.Id) ?? list;
         var next = Measured(lane);
+        var left = false;
         if (from.Items.IndexOfId(lane.NextItemId) is var follows and >= 0)
             next = next with { NextIndex = follows, NextItem = from.Items[follows] };
         if (list.Items.IndexOfId(lane.ItemId) is var at and >= 0)
@@ -208,6 +257,7 @@ public sealed class PlaybackLanes
         else if (was is not null && lane.ItemId is not null)
         {
             next = next with { Index = PlaceIn(list, was, lane) };
+            left = was.Items.IndexOfId(lane.ItemId) >= 0;
         }
         var ready = nowLeaderNs + EngineSources.PrepareAheadNs;
         var leave = withdrawn ? nowLeaderNs : ready;
@@ -221,8 +271,9 @@ public sealed class PlaybackLanes
             next = Schedule(list, next, nowLeaderNs, leave, lane.NextItemId is null ? ready : long.MinValue);
         }
         _lanes[list.Id] = next;
-        // What an item's record says beside what plays is the lane's own to keep: no reader is woken for it.
-        return next with { Item = lane.Item, NextItem = lane.NextItem } != lane;
+        // What an item's record says beside what plays is the lane's own to keep: no reader is woken for it until the item leaves the
+        // list, and the lane's record is all there is of it.
+        return left || next with { Item = lane.Item, NextItem = lane.NextItem } != lane;
     }
 
     /// <summary>The lane once the GO it waits for is no more: what is on the air goes on in the list's order.</summary>

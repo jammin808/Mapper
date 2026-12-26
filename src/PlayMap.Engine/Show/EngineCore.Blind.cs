@@ -385,11 +385,16 @@ public sealed partial class EngineCore
         return commit;
     }
 
-    /// <summary>The list and place a GO plays: when the GO took a waiting commit's instant (<paramref name="moved"/>), the same item as
-    /// the commit has it, so the item and the draft land together. An item the draft takes out plays as the live list has it.</summary>
-    private (Playlist List, int Index) AsCommitted(Playlist list, int index, BlindCommit? moved)
+    /// <summary>The list a step from an instant is made in: the one a commit that has landed by then, or lands with it, makes, as STATE
+    /// names it, else the live one.</summary>
+    private Playlist SteppedIn(Playlist list, long atLeaderNs) =>
+        Playback.Coming(list.Id) is { } coming && !(_blind?.Commit is { Boundary: CommitBoundary.OnGo } waits && atLeaderNs < waits.EffectiveLeaderNs) ? coming : list;
+
+    /// <summary>The list and place a GO plays: when a waiting commit lands with the GO, or before it (<paramref name="lands"/>), the same
+    /// item as the commit has it, so the item and the draft land together. An item the draft takes out plays as the live list has it.</summary>
+    private (Playlist List, int Index) AsCommitted(Playlist list, int index, bool lands)
     {
-        if (moved is null || _blind is not { Commit: { } commit } b || !Lands(b, commit) || commit.Root.FindPlaylist(list.Id) is not { } committed)
+        if (!lands || _blind is not { Commit: { } commit } b || !Lands(b, commit) || commit.Root.FindPlaylist(list.Id) is not { } committed)
             return (list, index);
         if (index < 0)
             return (committed, index);

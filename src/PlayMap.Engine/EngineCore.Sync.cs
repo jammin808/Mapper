@@ -63,7 +63,10 @@ public sealed partial class EngineCore
             using var doc = JsonDocument.Parse(line.RestAfter(3));
             var r = doc.RootElement;
             var itemId = r.GetProperty("itemId").GetString();
-            var index = list.Items.IndexOfId(itemId);
+            var index = Playback.PlaceOf(list, itemId, r.GetProperty("index").GetInt32(), out var byPlace);
+            // An item only the commit adds is found in the list the commit makes.
+            if (byPlace && _blind?.Commit?.Root.FindPlaylist(list.Id)?.Items.Find(itemId) is not null)
+                (index, byPlace) = (-1, false);
             if (!Enum.TryParse<TransportState>(r.GetProperty("state").GetString(), out var state))
                 return CommandReply.Fail("an anchor's state is Cued, Playing, Paused or Ended");
             var anchor = new TimelineAnchor(r.GetProperty("mediaNs").GetInt64(), r.GetProperty("leaderNs").GetInt64(),
@@ -71,13 +74,15 @@ public sealed partial class EngineCore
             var clip = new ClipTransport(itemId ?? "", state, anchor, r.GetProperty("inNs").GetInt64(), r.GetProperty("outNs").GetInt64(),
                 r.GetProperty("loop").GetBoolean(), r.GetProperty("seq").GetInt64());
             var moved = IsAdoptedGo(list, Playback.Lane(list.Id), index, clip, out var switches) ? BlindOnGo(list.Id, anchor.LeaderNs, switches) : null;
-            // An item only the commit adds is found in the list the commit makes.
-            var from = AsCommitted(list, index, moved).List;
+            var (from, at) = AsCommitted(list, index, moved is not null);
+            at = byPlace ? at : from.Items.IndexOfId(itemId);
             var now = LeaderNowNs;
-            var (ok, words) = Playback.Adopt(from, from.Items.IndexOfId(itemId), clip, now, AnchorSource(r), go: switches && moved is not null,
+            var (ok, words) = Playback.Adopt(from, at, clip, now, byPlace ? null : AnchorSource(r), go: switches && moved is not null,
                 until: moved is not null && anchor.LeaderNs > now ? list : null);
             if (!ok)
                 BlindGoRefused(moved);
+            else
+                AimPlayback(now);
             return ok ? CommandReply.Success(effect: words) : CommandReply.Fail(words);
         }
         catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException or FormatException)

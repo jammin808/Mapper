@@ -188,6 +188,20 @@ public class TimeAndPlaybackTests
         Assert.Equal(TransportState.Cued, cursor.Clip.State);
     }
 
+    [Theory]
+    [InlineData(0, false, 1)]
+    [InlineData(1, false, -1)]
+    [InlineData(1, true, 0)]
+    public void AnItemThatNamesOneItsListDoesNotHaveGoesOnInTheListsOrder(int at, bool loop, int next)
+    {
+        var list = new Playlist("pl1", "Show",
+        [
+            PlaylistItem.For("a", SourceRef.Media("m1"), "A") with { End = EndAction.Goto, GotoItemId = "gone" },
+            PlaylistItem.For("b", SourceRef.Media("m2"), "B") with { End = EndAction.Goto, GotoItemId = "gone" },
+        ], Loop: loop, SyncGroup: null);
+        Assert.Equal(next, PlaylistCursor.NextIndex(list, at));
+    }
+
     [Fact]
     public void ATransitionWindowIsCutToWhatBothItemsCanGiveAndADipPassesThroughBlack()
     {
