@@ -37,7 +37,7 @@ public sealed class MediaBackend : IMediaBackend, IMediaStore, IAsyncDisposable
     public const string Checking = "checking";
 
     /// <summary>The words of a sequence whose folder changed and is not read yet: the rest of what is said of it is of the folder as it was.</summary>
-    internal const string FolderChanged = "its folder changed since it was checked: it is read again once nothing plays or moves on an output";
+    internal const string FolderChanged = "its folder changed since it was checked: it is read again once it has settled and nothing plays or moves on an output";
 
     /// <summary>How often the library's files are looked at again (present, changed) and the index revalidated.</summary>
     public static readonly TimeSpan SweepEvery = TimeSpan.FromSeconds(3);
@@ -572,7 +572,8 @@ public sealed class MediaBackend : IMediaBackend, IMediaStore, IAsyncDisposable
                     if (ShowHasTheDrive() || (ContentHasher.IsValid(item.ContentHash)
                         && ((!same && seen != settled) || !await ReadAgainAsync(path, pictures, w => unread = w, ct))))
                     {
-                        Checked(item, new Check(key, last.Found with { Words = FolderChanged }, path, stat, Pending: false, last.Pictures, seen, last.Found));
+                        Checked(item, new Check(key, last.Found with { Words = FolderChanged }, path, stat, Pending: false, last.Pictures, seen, last.Found,
+                            Elsewhere: !string.Equals(path, last.Path, StringComparison.Ordinal)));
                         return;
                     }
                 }
@@ -724,7 +725,7 @@ public sealed class MediaBackend : IMediaBackend, IMediaStore, IAsyncDisposable
     private bool Look(MediaItem item, Check check, Func<bool> moves)
     {
         var now = LookAt(check.Path!);
-        if (now == check.Pictures)
+        if (now == check.Pictures && !check.Elsewhere)
         {
             // As it was checked: what the check found stands.
             return check.Seen is not null && _checks.TryUpdate(item.Id, check with { Seen = null, Found = null, Readiness = check.Found ?? check.Readiness }, check)
@@ -940,8 +941,10 @@ public sealed class MediaBackend : IMediaBackend, IMediaStore, IAsyncDisposable
     /// <param name="Pictures">A sequence's folder as it was just before the pictures were read.</param>
     /// <param name="Seen">What the last look found, when that is not what was checked.</param>
     /// <param name="Found">What the check found, while <paramref name="Readiness"/> says that the folder changed since.</param>
+    /// <param name="Elsewhere">The pictures that were checked lay in another place than <paramref name="Path"/>: names, sizes and times alike
+    /// are then no proof that these are the pictures that were read.</param>
     private sealed record Check(string Key, MediaReadiness Readiness, string? Path, FileStat? Stat, bool Pending,
-        PicturesStamp? Pictures = null, Seen? Seen = null, MediaReadiness? Found = null);
+        PicturesStamp? Pictures = null, Seen? Seen = null, MediaReadiness? Found = null, bool Elsewhere = false);
 
     /// <summary>A sequence as it was last checked: where its pictures were, what its folder looked like and what was found.</summary>
     private sealed record LastCheck(string Key, string Path, PicturesStamp Pictures, MediaReadiness Found);
