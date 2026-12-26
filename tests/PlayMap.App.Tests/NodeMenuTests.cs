@@ -1,5 +1,7 @@
+using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Globalization;
+using System.IO.Compression;
 using System.Reflection;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -11,6 +13,7 @@ using PlayMap.App.ViewModels;
 using PlayMap.Core.Bus;
 using PlayMap.Core.Content;
 using PlayMap.Core.Mapping;
+using PlayMap.Core.Media.Optimise;
 using PlayMap.Core.Model;
 using PlayMap.Core.Modulation;
 using PlayMap.Core.Numerics;
@@ -337,7 +340,7 @@ public partial class NodeMenuTests
         var refused = new List<string>();
         foreach (var target in Targets(main))
         {
-            foreach (var entry in Flat(main.ExtrasFor(target)).Where(a => a.IsAvailable && !a.HasChildren))
+            foreach (var entry in Flat(main.ExtrasFor(target)).Where(a => a.IsAvailable && !a.HasChildren).ToList())
             {
                 if (!tried.Add(entry.Verb))
                     continue;
@@ -361,6 +364,121 @@ public partial class NodeMenuTests
         // Bind follows from an object's own actions; every other entry from its kind.
         Assert.Equal(["generator gen.mod", "item show.lock", "output gen.fx", "output show.lock", "playlist show.lock", "projector show.lock",
             "surface gen.fx", "surface gen.input", "surface show.lock"], shown.Where(s => !s.EndsWith(" gen.bind", StringComparison.Ordinal)));
+    }
+
+    /// <summary>What a target's Bind ▸ would learn: the lines of its own actions, as they are now.</summary>
+    private static IEnumerable<string> Own(IMenuTarget target) => target.MenuActions
+        .Where(a => !a.HasChildren && a.Verb.Length > 0 && !a.Verb.StartsWith("BIND ", StringComparison.Ordinal)).Select(a => "BIND LEARN " + a.Verb);
+
+    private static IEnumerable<string> Learnt(MainViewModel main, IMenuTarget target) =>
+        main.ExtrasFor(target).SingleOrDefault(a => a.Id == "gen.bind")?.Children.Where(c => c.Id != "gen.bind.off").Select(c => c.Verb) ?? [];
+
+    [AvaloniaFact]
+    public async Task BindLearnsTheActionsOfTheRowOrInspectorItIsOpenedOnWhicheverAskedBefore()
+    {
+        await using var desk = DeskOn(DemoProject.Create());
+        var main = desk.Main;
+        var several = Targets(main).GroupBy(t => (t.Id, t.Kind)).Where(g => g.Count() > 1).Select(g => g.ToList()).ToList();
+        Assert.Contains(several, g => g.Any(t => t is OutlinerNode) && g.Any(t => t is PlayMap.App.ViewModels.Map.ScoreCardViewModel));
+        Assert.Contains(several, g => g.Any(t => t is OutlinerNode) && g.Any(t => t is PlanTile));
+        foreach (var group in several)
+        {
+            foreach (var target in group.Concat(Enumerable.Reverse(group)))
+                Assert.Equal(Own(target), Learnt(main, target));
+        }
+
+        // An output's inspector is opened and let go, and the output is closed: the row's Bind follows the output, not the inspector.
+        var output = desk.Link.CurrentProject.Outputs.First(o => o.Enabled);
+        var other = desk.Link.CurrentProject.Stage.Surfaces[0];
+        OutlinerNode Row(string id) => main.Map.Outliner.SelectMany(g => g.Nodes).Single(n => n.Id == id);
+        main.Map.Select("output", output.Id);
+        DeskHarness.Pump();
+        Assert.Contains($"BIND LEARN OUTPUT ENABLE {output.Id} OFF", Learnt(main, main.Map.Inspector.Current!));
+        main.Map.Select("surface", other.Id);
+        Assert.True((await desk.Session.SendAsync($"OUTPUT ENABLE {output.Id} OFF", Ct)).Ok);
+        DeskHarness.Pump();
+        Assert.Contains($"BIND LEARN OUTPUT ENABLE {output.Id} ON", Learnt(main, Row(output.Id)));
+        Assert.Equal(Row(output.Id).EyeAction!.Label, main.ExtrasFor(Row(output.Id)).Single(a => a.Id == "gen.bind").Children.Single(c => c.Verb.EndsWith(" ON", StringComparison.Ordinal)).Label);
+        // The same instances on every ask of the same row.
+        Assert.Equal(main.ExtrasFor(Row(output.Id)).SelectMany(a => a.Children), main.ExtrasFor(Row(output.Id)).SelectMany(a => a.Children));
+    }
+
+    [AvaloniaFact]
+    public async Task AGeneratorsHoldAndUnbindAreGreyedWithTheNodesWordsUntilANumberOfItIsBound()
+    {
+        await using var node = new Node();
+        var id = await node.Ok("ADD generator {\"name\":\"Snow\",\"kind\":\"particles.field\"}");
+        await Node.Until(() => node.Main.Play.Generators.Any(g => g.Id == id), "the generator");
+        DeskAction Entry(string entry) => Flat(node.Main.ExtrasFor(node.Main.Play.Generators.Single(g => g.Id == id))).Single(a => a.Id == entry);
+        foreach (var entry in new[] { "gen.mod.hold", "gen.mod.none" })
+        {
+            Assert.False(Entry(entry).IsEnabled);
+            var no = await node.Link.SendAsync(Entry(entry).Verb, Ct);
+            Assert.False(no.Ok);
+            Assert.EndsWith("\n" + no.Text, Entry(entry).Tip, StringComparison.Ordinal);
+        }
+
+        var number = ModTargets.Find(node.Engine.Store.Project, id) is { } entity
+            ? GeneratorCatalog.Find("particles.field")!.Params.First(p => ModTargets.TryParam(node.Engine.Store.Project, entity, p.Name, null, out _, out _, out _)).Name : "";
+        await node.Ok($"MOD BIND {id} {number} beat");
+        await Node.Until(() => Entry("gen.mod.hold").IsEnabled, "the binding");
+        Assert.True((await node.Press(Entry("gen.mod.hold"))).Ok);
+        Assert.True((await node.Press(Entry("gen.mod.none"))).Ok);
+        await Node.Until(() => !Entry("gen.mod.hold").IsEnabled && !Entry("gen.mod.none").IsEnabled, "the binding's end");
+    }
+
+    [AvaloniaFact]
+    public async Task TheDemoRefusesTheBindingsTheEngineRefusesAndItsShowKeepsTheOthers()
+    {
+        await using var desk = new DeskHarness();
+        await using var node = new Node();
+        const string Add = "ADD generator {\"id\":\"snow\",\"name\":\"Snow\",\"kind\":\"particles.field\"}";
+        await node.Ok(Add);
+        Assert.True((await desk.Session.SendAsync(Add, Ct)).Ok);
+        foreach (var line in new[] { "MOD UNBIND snow ALL", "MOD BIND snow count beat", "MOD BIND snow none beat" })
+        {
+            var no = await node.Link.SendAsync(line, Ct);
+            var demo = await desk.Link.SendAsync(line, Ct);
+            Assert.False(no.Ok);
+            Assert.False(demo.Ok);
+            Assert.Equal(no.Text, demo.Text);
+        }
+        var number = GeneratorCatalog.Find("particles.field")!.Params.First(p => p.Type == ParamType.Number).Name;
+        Assert.True((await desk.Link.SendAsync($"MOD BIND snow {number} beat", Ct)).Ok);
+        Assert.Equal(number, Assert.Single(desk.Link.CurrentProject.FindGenerator("snow")!.Bindings).Param);
+        Assert.True((await desk.Link.SendAsync("MOD UNBIND snow ALL", Ct)).Ok);
+        Assert.Empty(desk.Link.CurrentProject.FindGenerator("snow")!.Bindings);
+    }
+
+    [AvaloniaFact]
+    public async Task WhatTheOptimiserTakesIsOfferedOnAClipAndASequenceOnlyAndACodecItIsInIsGreyed()
+    {
+        static MediaItem Item(string id, MediaKind kind, MediaInfo info) =>
+            new(id, id, kind, "media/" + id, "sha256:" + new string('a', 64), 1, info, []);
+        var demo = DemoProject.Create();
+        await using var desk = DeskOn(demo with
+        {
+            Media = [.. demo.Media, Item("still", MediaKind.Image, MediaInfo.Unknown), Item("sound", MediaKind.Audio, MediaInfo.Unknown),
+                Item("hap", MediaKind.Video, MediaInfo.Unknown with { VideoCodec = "hap_q" }),
+                Item("titles", MediaKind.ImageSequence, MediaInfo.Unknown with { HasAlpha = true, FrameRate = "25" })],
+        });
+        List<DeskAction> Entries(string id, string menu) =>
+            [.. desk.Main.ExtrasFor(desk.Main.Play.Media.Single(m => m.Id == id)).Where(a => a.Id == menu).SelectMany(a => a.Children)];
+        foreach (var id in new[] { "still", "sound" })
+            Assert.All(new[] { "gen.optimise", "gen.rate" }, menu => Assert.Empty(Entries(id, menu)));
+
+        // Its own codec is the one line of the four the node answers with "already".
+        var codecs = Entries("hap", "gen.optimise").Where(a => a.Verb.Contains(" TO ", StringComparison.Ordinal)).ToList();
+        Assert.Equal(["hap", "hap-alpha", "hap-q-alpha"], codecs.Where(a => a.IsEnabled).Select(a => a.Verb.Split(' ')[^1]));
+        var asked = OptimisePlanner.Forced(ProbeFacts.From(desk.Link.CurrentProject.FindMedia("hap")!), "hap-q", EncodeQuality.Show);
+        Assert.Equal(Decision.Keep, asked.Decision);
+        Assert.EndsWith("\n" + asked.Words,
+            codecs.Single(a => !a.IsEnabled).Tip, StringComparison.Ordinal);
+
+        // An alpha channel is all the import knows: a codec without one is said to take opaque pictures, and is not withheld.
+        Assert.Equal(["As the rules say", "HAP (opaque pictures only)", "HAP Alpha", "HAP Q (opaque pictures only)", "HAP Q Alpha", "Versions"],
+            Entries("titles", "gen.optimise").Select(a => a.Label));
+        Assert.All(Entries("titles", "gen.optimise"), a => Assert.True(a.IsEnabled));
     }
 
     [AvaloniaFact]
@@ -419,5 +537,75 @@ public partial class NodeMenuTests
         {
             folder.Delete(recursive: true);
         }
+    }
+
+    /// <summary>A sequence's pictures may have an alpha channel and be opaque all over, which only their pixels tell: a codec without alpha says
+    /// that it takes opaque pictures only, and the node takes those and refuses the others with its words.</summary>
+    [AvaloniaTheory]
+    [InlineData(255, true)]
+    [InlineData(120, false)]
+    public async Task ASequenceWithAnAlphaChannelSaysWhichCodecsTakeOpaquePicturesOnly(byte alpha, bool taken)
+    {
+        Assert.SkipUnless(MediaBackend.FfmpegReady(out var why), why);
+        var folder = Directory.CreateTempSubdirectory("playmap-menus-");
+        try
+        {
+            var pictures = Directory.CreateDirectory(Path.Combine(folder.FullName, "titles")).FullName;
+            for (var i = 0; i < 4; i++)
+                await File.WriteAllBytesAsync(Path.Combine(pictures, $"t_{i}.png"), Rgba(32, 18, alpha), Ct);
+            var home = new NodeHome(Path.Combine(folder.FullName, "node"));
+            await using var media = new MediaBackend(home, NullLogger.Instance);
+            await using var optimise = new OptimiseService(home, OptimiseNodeSettings.Default with { Role = "never", MinFreeGb = 0 }, NullLogger.Instance);
+            await using var node = new Node(EngineServices.ForTests(new ManualClock(5_000_000_000)) with { Media = media, Optimise = optimise, ProjectFolder = folder.FullName });
+            media.Attach(node.Engine);
+            optimise.Attach(node.Engine);
+            await node.Ok($"MEDIA IMPORT {WireGrammar.Quote(pictures)} Titles");
+            await Node.Until(() => node.Main.Play.Media.Any(m => m.Name == "Titles" && Has(node.Main, m, "gen.rate")), "the import");
+            IMenuTarget row = node.Main.Play.Media.Single(m => m.Name == "Titles");
+            DeskAction Codec(string to) => node.Main.ExtrasFor(row).Single(a => a.Id == "gen.optimise").Children.Single(a => a.Id == "gen.optimise." + to);
+            await Node.Until(() => Codec("hap").Label.EndsWith("(opaque pictures only)", StringComparison.Ordinal), "the pictures' alpha channel");
+            Assert.EndsWith("(opaque pictures only)", Codec("hap-q").Label, StringComparison.Ordinal);
+            Assert.DoesNotContain("opaque", Codec("hap-q-alpha").Label, StringComparison.Ordinal);
+            await node.Ok($"MEDIA RATE {row.Id} 25");
+            var reply = await node.Press(Codec("hap"));
+            Assert.True(taken == reply.Ok, reply.Text);
+            Assert.Equal(!taken, reply.Text.Contains("alpha", StringComparison.OrdinalIgnoreCase));
+        }
+        finally
+        {
+            folder.Delete(recursive: true);
+        }
+    }
+
+    /// <summary>A PNG of one grey with an alpha channel, the same all over.</summary>
+    private static byte[] Rgba(int width, int height, byte alpha)
+    {
+        var rows = new byte[height * (width * 4 + 1)];
+        for (var y = 0; y < height; y++)
+        {
+            for (var x = 0; x < width * 4; x++)
+                rows[y * (width * 4 + 1) + 1 + x] = x % 4 == 3 ? alpha : (byte)90;
+        }
+        var header = new byte[13];
+        BinaryPrimitives.WriteInt32BigEndian(header, width);
+        BinaryPrimitives.WriteInt32BigEndian(header.AsSpan(4), height);
+        (header[8], header[9]) = (8, 6);
+        using var packed = new MemoryStream();
+        using (var z = new ZLibStream(packed, CompressionLevel.Fastest, true))
+            z.Write(rows);
+        using var file = new MemoryStream();
+        file.Write([0x89, (byte)'P', (byte)'N', (byte)'G', 0x0D, 0x0A, 0x1A, 0x0A]);
+        var number = new byte[4];
+        foreach (var (type, data) in new[] { ("IHDR", header), ("IDAT", packed.ToArray()), ("IEND", []) })
+        {
+            var name = System.Text.Encoding.ASCII.GetBytes(type);
+            BinaryPrimitives.WriteInt32BigEndian(number, data.Length);
+            file.Write(number);
+            file.Write(name);
+            file.Write(data);
+            BinaryPrimitives.WriteUInt32BigEndian(number, PngWriter.Crc32(PngWriter.Crc32(0xFFFFFFFFu, name), data) ^ 0xFFFFFFFFu);
+            file.Write(number);
+        }
+        return file.ToArray();
     }
 }

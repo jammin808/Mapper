@@ -1,8 +1,11 @@
 using System.Collections.Immutable;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using PlayMap.App.Link;
 using PlayMap.App.State;
 using PlayMap.Core.Content;
+using PlayMap.Core.Media.Hap;
+using PlayMap.Core.Media.Optimise;
 using PlayMap.Core.Model;
 
 namespace PlayMap.App.ViewModels.Generated;
@@ -11,9 +14,10 @@ namespace PlayMap.App.ViewModels.Generated;
 /// Add effect ▸ (FX KINDS) on outputs, surfaces, layers and canvases; Modulate ▸ (a generator's continuous numbers ×
 /// MOD SOURCES); Bind ▸ (BIND LEARN for each of the object's own actions); Optimise ▸ on a clip and an image sequence, the latter by the
 /// show's rules first, which keep its alpha; Rate ▸ on an image sequence, whose pictures carry none; Use input ▸ (STATE.videoio.inputs) on surfaces.
-/// Each is a catalogue verb line; an entry whose verb the node does not run hides. The same instances sit on the object's inspector
-/// toolbar, so the menu and the toolbar never disagree. The lists are asked quietly once the node's verbs are known, and the entries
-/// follow them.</summary>
+/// Each is a catalogue verb line; an entry whose verb the node does not run hides, and one the object as it is would have refused is
+/// greyed with the node's words. The same instances sit on the object's inspector toolbar, so the menu and the toolbar never disagree;
+/// Bind ▸ holds the actions of whichever asked last, a row or an inspector, for only those follow the show. The lists are asked quietly
+/// once the node's verbs are known, and the entries follow them.</summary>
 public sealed class ObjectMenusModule : DeskModule
 {
     /// <summary>The sources Modulate ▸ offers first (the beat clock and an LFO: pure, the same on every node); the node's
@@ -21,7 +25,7 @@ public sealed class ObjectMenusModule : DeskModule
     private static readonly ImmutableArray<(string Source, string Words)> PureSources =
         [("beat", "the beat's phase"), ("bar", "the bar's phase"), ("beat:pulse", "a pulse on each beat"), ("lfo:sine/4", "a sine every 4 s")];
 
-    private static readonly ImmutableArray<(string Target, string Words)> OptimiseTargets =
+    private static readonly ImmutableArray<(string Target, string Words)> Codecs =
         [("hap", "HAP"), ("hap-alpha", "HAP Alpha"), ("hap-q", "HAP Q"), ("hap-q-alpha", "HAP Q Alpha")];
 
     /// <summary>The rates Rate ▸ offers, as MEDIA RATE takes them; any other goes over the wire.</summary>
@@ -29,15 +33,20 @@ public sealed class ObjectMenusModule : DeskModule
         [("24", "24"), ("25", "25"), ("30", "30"), ("50", "50"), ("60", "60"),
             ("24000/1001", "23.976 (24000/1001)"), ("30000/1001", "29.97 (30000/1001)"), ("60000/1001", "59.94 (60000/1001)")];
 
-    /// <summary>An object's entries and what they were made from beyond the node's lists and its kind's own actions: a generator's
-    /// kind (its numbers follow from it), and a library item's kind, an image sequence that can be given a rate told apart.</summary>
-    private sealed record Entries(string? MadeFor, List<DeskAction> List);
+    /// <summary>An object's entries and what they were made from beyond the node's lists: a generator's kind (its numbers follow from
+    /// it), and a library item's kind, an image sequence that can be given a rate told apart. The last is Bind ▸ while the one that asks
+    /// has actions of its own.</summary>
+    private sealed record Entries(string? MadeFor, List<DeskAction> List, DeskAction Bind);
+
+    /// <summary>The Bind ▸ entries of one row or inspector, and the actions of its own they learn.</summary>
+    private sealed record Learns(List<DeskAction> Own, List<DeskAction> Entries);
 
     /// <summary>Objects whose entries are kept at most; past it they are made again as they are asked for.</summary>
     private const int MaxKept = 512;
 
     private readonly DeskSession _session;
     private readonly Dictionary<string, Entries> _entries = new(StringComparer.Ordinal);
+    private readonly ConditionalWeakTable<IMenuTarget, Learns> _learns = [];
     private ImmutableArray<(string Id, string Name)> _fxKinds = [];
     private ImmutableArray<(string Source, string Words)> _sources = PureSources;
     private ImmutableArray<(string Id, string Name)> _inputs = [];
@@ -171,19 +180,44 @@ public sealed class ObjectMenusModule : DeskModule
     }
 
     /// <summary>The object's entries: the same instances on every ask, from every row and inspector that shows the object, while
-    /// what they are made from stays (the node's lists, a generator's kind).</summary>
+    /// what they are made from stays (the node's lists, a generator's kind). What Bind ▸ learns is the asker's own: an inspector let go
+    /// follows the show no more, and a row that asks after it has its own lines there.</summary>
     public override IEnumerable<DeskAction> MenuExtras(IMenuTarget target)
     {
         ArgumentNullException.ThrowIfNull(target);
         var key = target.Id + "|" + target.Kind;
         var made = MadeFor(_project, target.Id, target.Kind);
-        if (_entries.TryGetValue(key, out var kept) && kept.MadeFor == made)
+        if (!_entries.TryGetValue(key, out var kept) || kept.MadeFor != made)
+        {
+            if (_entries.Count >= MaxKept)
+                _entries.Clear();
+            _entries[key] = kept = new Entries(made, Build(target), Menu("gen.bind", "Bind", "bind"));
+        }
+        var learns = LearnsOf(target);
+        if (learns.Count == 0)
             return kept.List;
-        if (_entries.Count >= MaxKept)
-            _entries.Clear();
-        var list = Build(target);
-        _entries[key] = new Entries(made, list);
-        return list;
+        if (!kept.Bind.Children.SequenceEqual(learns))
+        {
+            kept.Bind.Children.Clear();
+            foreach (var entry in learns)
+                kept.Bind.Children.Add(entry);
+        }
+        return [.. kept.List, kept.Bind];
+    }
+
+    /// <summary>What Bind ▸ holds for one row or inspector: BIND LEARN of each of its own actions that sends a line, the same instances
+    /// while it has the same actions.</summary>
+    private List<DeskAction> LearnsOf(IMenuTarget target)
+    {
+        var own = target.MenuActions.Where(a => !a.HasChildren && a.Verb.Length > 0 && !a.Verb.StartsWith("BIND ", StringComparison.Ordinal)).ToList();
+        if (own.Count == 0)
+            return [];
+        if (_learns.TryGetValue(target, out var kept) && kept.Own.SequenceEqual(own))
+            return kept.Entries;
+        var entries = own.ConvertAll(a => Entry("gen.bind." + a.Id, a.Label, () => a.Verb.Length > 0 ? "BIND LEARN " + a.Verb : null, words: () => a.Label));
+        entries.Add(Entry("gen.bind.off", "Stop learning", () => "BIND LEARN OFF").Look(separator: true));
+        _learns.AddOrUpdate(target, new Learns(own, entries));
+        return entries;
     }
 
     private List<DeskAction> Build(IMenuTarget target)
@@ -210,8 +244,11 @@ public sealed class ObjectMenusModule : DeskModule
                         () => $"MOD BIND {id} {p.Name} {source}"));
                 mod.Children.Add(param);
             }
-            mod.Children.Add(Entry("gen.mod.hold", "Hold its numbers", () => $"MOD BYPASS TOGGLE {id}").Look(separator: true));
-            mod.Children.Add(Entry("gen.mod.none", "Unbind every number", () => $"MOD UNBIND {id} ALL"));
+            bool Bound() => _project?.FindGenerator(id) is { Bindings.IsEmpty: false };
+            string Named(string has) => (_project?.FindGenerator(id)?.Name ?? id) + has;
+            mod.Children.Add(Entry("gen.mod.hold", "Hold its numbers", () => $"MOD BYPASS TOGGLE {id}", Bound,
+                () => Named(" has no modulation to hold")).Look(separator: true));
+            mod.Children.Add(Entry("gen.mod.none", "Unbind every number", () => $"MOD UNBIND {id} ALL", Bound, () => Named(" has no modulation")));
             list.Add(mod);
         }
         // What the optimiser makes a version of: a clip or an image sequence, never a still, a sound or a live input.
@@ -227,8 +264,9 @@ public sealed class ObjectMenusModule : DeskModule
             var opt = Menu("gen.optimise", "Optimise", "optimise");
             if (IsRated(item))
                 opt.Children.Add(Entry("gen.optimise.rules", "As the rules say", () => $"MEDIA OPTIMISE {id}"));
-            foreach (var (to, words) in OptimiseTargets)
-                opt.Children.Add(Entry("gen.optimise." + to, words, () => $"MEDIA OPTIMISE {id} TO {to}"));
+            foreach (var (to, words) in Codecs)
+                opt.Children.Add(Entry("gen.optimise." + to, words, () => $"MEDIA OPTIMISE {id} TO {to}", () => !Is(id, to),
+                    () => $"it is {words} already", () => TakesOpaqueOnly(id, to) ? words + " (opaque pictures only)" : words));
             opt.Children.Add(Entry("gen.optimise.versions", "Versions", () => $"MEDIA VERSIONS {id}").Look(separator: true));
             list.Add(opt);
         }
@@ -239,17 +277,17 @@ public sealed class ObjectMenusModule : DeskModule
                 use.Children.Add(Entry("gen.input." + input, name, () => $"SURFACE SOURCE {id} live:{input}"));
             list.Add(use);
         }
-        var own = target.MenuActions.Where(a => !a.HasChildren && a.Verb.Length > 0 && !a.Verb.StartsWith("BIND ", StringComparison.Ordinal)).ToList();
-        if (own.Count > 0)
-        {
-            var bind = Menu("gen.bind", "Bind", "bind");
-            foreach (var a in own)
-                bind.Children.Add(Entry("gen.bind." + a.Id, a.Label, () => a.Verb.Length > 0 ? "BIND LEARN " + a.Verb : null));
-            bind.Children.Add(Entry("gen.bind.off", "Stop learning", () => "BIND LEARN OFF").Look(separator: true));
-            list.Add(bind);
-        }
         return list;
     }
+
+    /// <summary>The item is in this codec already, and the node makes no version of it in the same.</summary>
+    private bool Is(string id, string to) => OptimiseTargets.TryCodec(to, out var codec)
+        && HapCodecs.TryFromName(_project?.FindMedia(id)?.Info.VideoCodec, out var have) && have == codec;
+
+    /// <summary>A sequence whose pictures have an alpha channel, and a codec without one: the node takes them while each is opaque all over,
+    /// which only their pixels tell, so the entry says it and is not greyed.</summary>
+    private bool TakesOpaqueOnly(string id, string to) => _project?.FindMedia(id) is { Kind: MediaKind.ImageSequence, Info.HasAlpha: true }
+        && OptimiseTargets.TryCodec(to, out var codec) && codec is not (HapCodec.HapAlpha or HapCodec.HapQAlpha);
 
     /// <summary>Esc while a learn waits (STATE.control.learning): BIND LEARN OFF, before the overlays and PANIC; a stop the gate
     /// would refuse (armed) is not sent, and Esc goes on down the ladder.</summary>
@@ -267,7 +305,8 @@ public sealed class ObjectMenusModule : DeskModule
 
     /// <summary>A generated entry sending its line (held to confirm, as every action is, when the line's row presses hold: Use input's
     /// SURFACE SOURCE).</summary>
-    private DeskAction Entry(string id, string label, Func<string?> line) => DeskAction.Send(_session, id, label, line);
+    private DeskAction Entry(string id, string label, Func<string?> line, Func<bool>? isEnabled = null, Func<string?>? whyNot = null, Func<string>? words = null) =>
+        DeskAction.Send(_session, id, label, line, words, isEnabled: isEnabled, whyNot: whyNot);
 
     private static string Words(string name) => ParamEditor.Words(name);
 }

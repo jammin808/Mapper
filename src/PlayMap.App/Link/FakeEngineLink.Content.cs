@@ -1,8 +1,10 @@
+using System.Collections.Immutable;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using PlayMap.Core.Content;
 using PlayMap.Core.Control;
+using PlayMap.Core.Model;
 using PlayMap.Core.Modulation;
 using PlayMap.Core.Wire;
 
@@ -25,7 +27,6 @@ public sealed partial class FakeEngineLink
     ];
 
     private int _fxSlots;
-    private readonly Dictionary<string, HashSet<string>> _bound = new(StringComparer.Ordinal);
 
     partial void TryContentVerbs(WireLine line, ref WireReply? reply)
     {
@@ -78,18 +79,15 @@ public sealed partial class FakeEngineLink
         var param = line.Word(3);
         if (ModTargets.Find(_store.Project, entity) is not { Kind: ModEntityKind.Generator } generator)
             return Err($"no generator {entity}");
-        if (!ModTargets.TryParam(_store.Project, generator, param, null, out _, out _, out var why))
+        if (!ModTargets.TryParam(_store.Project, generator, param, null, out _, out var name, out var why))
             return Err(why);
         if (!ModSource.TryParse(line.Word(4), out var source, out why))
             return Err(why);
-        if (!_bound.TryGetValue(entity, out var set))
-        {
-            set = new HashSet<string>(StringComparer.Ordinal);
-            _bound[entity] = set;
-        }
-        if (!set.Add(param + "=" + source.Canonical))
-            return Err($"{param} is bound to {source.Canonical} already");
-        PublishModulation();
+        var binding = new ParamBinding(name, source.Canonical, 0.5, 0, BindingCurve.Linear, 0);
+        var existing = generator.Bindings.FirstOrDefault(b => b.Param.Equals(name, StringComparison.OrdinalIgnoreCase));
+        if (existing == binding)
+            return Err($"{generator.Name} {name} is already bound to {binding.Source} with these settings");
+        Bindings(generator, existing is null ? generator.Bindings.Add(binding) : generator.Bindings.Replace(existing, binding));
         return Ok("bound");
     }
 
@@ -98,19 +96,23 @@ public sealed partial class FakeEngineLink
         if (line.Count < 4)
             return Err("MOD UNBIND <entity> <param>|ALL");
         var entity = line.Word(2);
-        if (!_bound.TryGetValue(entity, out var set) || set.Count == 0)
-            return Err($"nothing on '{entity}' is bound");
+        if (ModTargets.Find(_store.Project, entity) is not { Kind: ModEntityKind.Generator } generator)
+            return Err($"no generator {entity}");
+        if (generator.Bindings.IsEmpty)
+            return Err($"{generator.Name} has no modulation");
         var all = line.WordUpper(3) == "ALL";
-        var removed = set.RemoveWhere(b => all || b.StartsWith(line.Word(3) + "=", StringComparison.Ordinal));
-        if (removed == 0)
+        var left = generator.Bindings.RemoveAll(b => all || b.Param.Equals(line.Word(3), StringComparison.OrdinalIgnoreCase));
+        if (left.Length == generator.Bindings.Length)
             return Err($"{line.Word(3)} is not bound");
-        PublishModulation();
+        Bindings(generator, left);
         return Ok("unbound");
     }
 
-    private void PublishModulation()
+    /// <summary>The generator's bindings are the show's, as on a node: its project says them, and STATE.modulation counts them.</summary>
+    private void Bindings(ModEntity generator, ImmutableArray<ParamBinding> bindings)
     {
-        Section("modulation")["bindings"] = _bound.Values.Sum(s => s.Count);
+        _store.Apply("modulate " + generator.Name, p => ModTargets.WithBindings(p, generator, bindings));
+        Section("modulation")["bindings"] = _store.Project.Generators.Sum(g => g.Bindings.Length);
         Moved();
     }
 
