@@ -55,6 +55,7 @@ public static partial class MeshIO
             }
             else if (head is "f" && n >= 4)
             {
+                options.Import?.Hold(corners.Count / 3 + n - 3);
                 polygon.Clear();
                 for (var k = 1; k < n; k++)
                     polygon.Add(Corner(span[tok[k]], pos.Count, tex.Count, nor.Count));

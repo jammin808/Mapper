@@ -58,6 +58,9 @@ public sealed partial class EngineCore
 
     private const double SurveyProgressStep = 0.02;
 
+    /// <summary>The most characters of a failed import's reason.</summary>
+    private const int SurveyWordsMax = 400;
+
     private SurveyJobView? _survey;
     private Task? _surveyTask;
     private double _surveyShown;
@@ -394,6 +397,7 @@ public sealed partial class EngineCore
     /// the project removed — nothing references them.</summary>
     private void FailSurvey(SurveyRequest request, SurveyProduct? product, string why, SessionInfo session)
     {
+        why = Sayable(why, request);
         foreach (var relative in product?.Files ?? [])
         {
             try
@@ -402,13 +406,27 @@ public sealed partial class EngineCore
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                why += $" ({relative} is left beside the project: {ex.Message})";
+                why += Sayable($" ({relative} is left beside the project: {ex.Message})", request);
             }
         }
         var words = $"{request.Name} was not imported: {why}";
         if (!Stopping)
             Journal.Add("refused", words, session.ClientName, "SURVEY IMPORT " + WireGrammar.Quote(request.Path), false);
         SetSurvey(v => v with { State = "failed", Words = words }, shown: true);
+    }
+
+    /// <summary>A failure's reason as STATE, the journal and the desk may carry it, whichever reader or system call gave it: without the
+    /// folders of this machine (the survey's and the project's, which only SURVEY LIST tells), on one line, and at most
+    /// <see cref="SurveyWordsMax"/> characters, since a reader may quote the file it read.</summary>
+    private static string Sayable(string why, SurveyRequest request)
+    {
+        foreach (var folder in new[] { Path.GetDirectoryName(Path.GetFullPath(request.Path)), Path.GetFullPath(request.ProjectFolder) })
+        {
+            if (!string.IsNullOrEmpty(folder) && folder != Path.GetPathRoot(folder))
+                why = why.Replace(Path.TrimEndingDirectorySeparator(folder) + Path.DirectorySeparatorChar, "", StringComparison.Ordinal);
+        }
+        var cut = why.Length <= SurveyWordsMax ? why : why[..SurveyWordsMax] + "…";
+        return string.Concat(cut.Select(c => char.IsControl(c) ? ' ' : c));
     }
 
     /// <summary>The worker's progress: kept for STATE (its revision moved every <see cref="SurveyProgressStep"/>); a node that has
