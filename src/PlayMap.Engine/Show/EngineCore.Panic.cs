@@ -16,14 +16,15 @@ namespace PlayMap.Engine;
 /// frame heals and every node fades on the same frames; the render thread reads <see cref="AirLevels"/>, built on the lane once
 /// per change. A panic's transport outcome (pause, rewind, next) lands at its fade's end, at that instant on the show clock, and
 /// holds whatever drives the playlist (a timecode chase lets go first); a second PANIC while a fade runs is the hard stop. PANIC is
-/// never refused for a paired person.</summary>
+/// never refused for a paired person. While a line that makes the room safe waits for its turn behind a slow one, the air is held for it
+/// (<see cref="MakeSafe"/>): the levels say so, and nothing that decides what a line does reads it.</summary>
 public sealed partial class EngineCore
 {
     private const long NsPerMs = 1_000_000;
     private ImmutableArray<AirReturn> _returns = [];
     private readonly List<PanicStep> _panicSteps = [];
     private readonly ConcurrentDictionary<string, string> _panicLines = new(StringComparer.Ordinal);
-    private volatile AirLevels? _levels;
+    private volatile IAirLevels? _levels;
     private bool _airSettledNoted = true;
     private long _panicSeq;
     private long _showTickedNs = long.MinValue;
@@ -620,6 +621,7 @@ public sealed partial class EngineCore
     /// STATE move when every fade has settled (levels move without revisions while they fade).</summary>
     private void TickPanic(long now)
     {
+        TickHolds(now);
         if (_panicSteps.Count > 0)
             RunDueSteps(now, null, null);
         for (var i = 0; i < _panicLinesDue.Count;)
@@ -678,9 +680,10 @@ public sealed partial class EngineCore
     {
         var air = _air;
         var gains = Services.OutputGains;
-        _levels = air.Master == AirFade.Full && air.Panic is null && _returns.IsEmpty && gains is null
+        IAirLevels? levels = air.Master == AirFade.Full && air.Panic is null && _returns.IsEmpty && gains is null
             ? null
             : new AirLevels(air.Master, air.Panic, _returns, gains);
+        _levels = _holds.Count == 0 && _freshFrames.Count == 0 ? levels : new HeldLevels(levels, air.Frozen, HoldsNow(), [.. _freshFrames.Values]);
         _airSettledNoted = false;
     }
 
@@ -820,4 +823,643 @@ public sealed partial class EngineCore
     private static AirFade Fade(float from, float to, long now, long ns) => ns <= 0 ? new AirFade(to, to, now, 0) : new AirFade(from, to, now, ns);
 
     private static string Plural(int n, string word) => string.Create(CultureInfo.InvariantCulture, $"{n} {word}{(n == 1 ? "" : "s")}");
+
+    // ---- Holds: the air made safe while a make-safe line waits for its turn ------------------------------------------------------
+
+    /// <summary>The make-safe lines heard, for the lane's next tick, each with when it was heard on the node's own clock.</summary>
+    private readonly ConcurrentQueue<(HeldLine Ticket, long MonoNs)> _heardLines = new();
+
+    /// <summary>The lines taken in that no hold is laid for yet.</summary>
+    private readonly List<HeldWait> _heldWaiting = [];
+
+    /// <summary>The lines the air is, or is still, held for.</summary>
+    private readonly List<HeldAir> _holds = [];
+
+    /// <summary>The outputs a hold covers whose picture a freeze has not taken: a freeze that begins under a hold takes one fresh frame once
+    /// the hold is gone, or it would keep what the hold made of the picture.</summary>
+    private readonly Dictionary<string, FreshFrame> _freshFrames = new(StringComparer.Ordinal);
+
+    /// <summary>The covered outputs the air held before any hold lay on them: they keep the picture they have.</summary>
+    private readonly HashSet<string> _frozenBefore = new(StringComparer.Ordinal);
+
+    private readonly record struct HeldWait(HeldLine Ticket, long HeardLeaderNs);
+
+    /// <summary>What a hold waits for once its line's turn is over: the air's own level, a panic's projectors, one projector asked by its
+    /// own line, or a panic's effects.</summary>
+    private enum HeldFor
+    {
+        Air,
+        PanicShutters,
+        Shutter,
+        Effects,
+    }
+
+    /// <summary>A part of a hold: outputs that come down, and back, together. Once let go every part covers one output.</summary>
+    private sealed class HeldPart(AirHold hold, HeldFor waitsFor)
+    {
+        public AirHold Hold { get; set; } = hold;
+
+        public HeldFor WaitsFor { get; } = waitsFor;
+
+        /// <summary>From when on the projectors' or the effects' answers no longer hold it, once they have all come.</summary>
+        public long? AnsweredNs { get; set; }
+    }
+
+    /// <summary>A line the air is held for. <see cref="Named"/> are the outputs a PANIC takes, which the next press makes black with its own;
+    /// a PANIC whose outputs are all at its outcome already has no part and waits like any other.</summary>
+    private sealed class HeldAir(HeldLine ticket, bool isPanic, ImmutableArray<string> named, bool every, List<HeldPart> parts, long laidMonoNs)
+    {
+        public HeldLine Ticket { get; } = ticket;
+
+        public bool IsPanic { get; } = isPanic;
+
+        public ImmutableArray<string> Named { get; } = named;
+
+        public bool Every { get; } = every;
+
+        public List<HeldPart> Parts { get; set; } = parts;
+
+        public long LaidMonoNs { get; } = laidMonoNs;
+
+        /// <summary>When its line's turn was seen over; null while the line waits or runs.</summary>
+        public long? OverNs { get; set; }
+    }
+
+    public void Hear(HeldLine line)
+    {
+        ArgumentNullException.ThrowIfNull(line);
+        if (!Stopping)
+            _heardLines.Enqueue((line, Services.Mono.NowNs));
+    }
+
+    /// <summary>The holds' work each tick: the lines whose turn is over let go, those heard taken in, those that have waited long enough
+    /// laid (let go first, so none is laid for a line that is over), and what is let go brought back up.</summary>
+    private void TickHolds(long now)
+    {
+        if (_holds.Count == 0 && _heldWaiting.Count == 0 && _freshFrames.Count == 0 && _heardLines.IsEmpty)
+            return;
+        var changed = false;
+        foreach (var h in _holds)
+        {
+            if (h.OverNs is null && h.Ticket.IsOver)
+            {
+                LetGo(h, now);
+                changed = true;
+            }
+        }
+        while (_heardLines.TryDequeue(out var heard))
+            _heldWaiting.Add(new HeldWait(heard.Ticket, now - Math.Max(0, Services.Mono.NowNs - heard.MonoNs)));
+        for (var i = 0; i < _heldWaiting.Count;)
+        {
+            var w = _heldWaiting[i];
+            var due = w.HeardLeaderNs + MakeSafe.TurnWaitMs * NsPerMs;
+            if (w.Ticket.IsWaiting && now < due)
+            {
+                i++;
+                continue;
+            }
+            _heldWaiting.RemoveAt(i);
+            if (w.Ticket.IsWaiting && HoldFor(w.Ticket, w.HeardLeaderNs, now) is { } hold && w.Ticket.TryLay())
+            {
+                _holds.Add(hold);
+                changed = true;
+                if (hold.Parts.Count > 0)
+                    Journal.Add("hold", $"{HoldWords(hold)}: {ShownLine(hold)} by {w.Ticket.Session.ClientName} waits for its turn");
+            }
+        }
+        changed |= BringBack(now);
+        changed |= NoteFreezes(now);
+        if (!changed)
+            return;
+        RebuildLevels();
+        FactsChanged();
+    }
+
+    private static string ShownLine(HeldAir h) => VerbCatalog.Redacted(h.Ticket.Line);
+
+    private static string HoldWords(HeldAir h) => h.Parts.All(p => p.Hold.Still) ? "held still" : "held dark";
+
+    private AirHold[] HoldsNow() => [.. _holds.SelectMany(h => h.Parts).Select(p => p.Hold)];
+
+    /// <summary>What the air is held at for a line, read as the hold is laid; null for a line that would not run as the show stands (not
+    /// paired, a node that mirrors another, refused or sent to a person by Show Mode) or that its own words refuse.</summary>
+    private HeldAir? HoldFor(HeldLine ticket, long heard, long now)
+    {
+        var line = ticket.Line;
+        if (Stopping || !MakeSafe.Holds(line) || VerbCatalog.Match(line) is not { } m || !WouldRun(m.Spec, line, m.Words, ticket.Session))
+            return null;
+        var args = line.Words.Skip(m.Words).ToList();
+        var start = Math.Max(heard + MakeSafe.TurnWaitMs * NsPerMs, now);
+        switch (m.Spec.Name)
+        {
+            case "PANIC":
+                return HoldForPanic(ticket, args, heard, start, now);
+            case "BLACKOUT":
+                return MakeSafe.IsToggle(args[0]) && _air.Blackout ? null
+                    : Of(new HeldPart(AirHold.Dark([], true, start, 0, silent: false, black: true), HeldFor.Air));
+            case "FREEZE":
+                return MakeSafe.IsToggle(args[0]) && _air.Frozen ? null : Of(new HeldPart(AirHold.Kept([], true, start), HeldFor.Air));
+            case "MASTER":
+                return MasterFadeMs(args) is not { } ms ? null
+                    : Of(new HeldPart(AirHold.Dark([], true, start, ms * NsPerMs, silent: true), HeldFor.Air));
+            case "DEVICE SHUTTER" when ResolveDevice(args[0]) is { } device:
+                var p = Store.Project;
+                ImmutableArray<string> shown = [.. p.Outputs.Where(o => LinkedDevices(p, o).Any(d => d.Id == device.Id)).Select(o => o.Id)];
+                return shown.IsEmpty ? null : Of(new HeldPart(AirHold.Dark(shown, false, start, 0, silent: false), HeldFor.Shutter));
+            default:
+                return null;
+        }
+
+        HeldAir Of(HeldPart part) => new(ticket, false, [], true, [part], Services.Mono.NowNs);
+    }
+
+    /// <summary>The door and the gates a line meets, asked without running it: true when it would run now.</summary>
+    private bool WouldRun(VerbSpec spec, WireLine line, int verbWords, SessionInfo session)
+    {
+        if (Admission(spec, line, verbWords, session) is not null || !IsAvailable(spec))
+            return false;
+        CommandReply? refused = null;
+        GateFleet(spec, line, session, ref refused);
+        return refused is null && DecideShow(spec, line, session).Verdict == ShowVerdict.Allow;
+    }
+
+    /// <summary>MASTER's fade in ms, or null when the line's words refuse it.</summary>
+    private static int? MasterFadeMs(List<string> a)
+    {
+        var ms = 0;
+        for (var i = 1; i < a.Count; i++)
+        {
+            if (a[i].Equals("FADE", StringComparison.OrdinalIgnoreCase) && i + 1 < a.Count
+                && int.TryParse(a[i + 1], NumberStyles.Integer, CultureInfo.InvariantCulture, out var f) && f is >= 0 and <= 60_000)
+            {
+                ms = f;
+                i++;
+            }
+            else if (!a[i].Equals("HERE", StringComparison.OrdinalIgnoreCase))
+            {
+                return null;
+            }
+        }
+        return ms;
+    }
+
+    /// <summary>A PANIC's hold: each output it takes at its outcome's darkness or stillness, over the panic's own fade. A press while
+    /// another PANIC waits, or while the panic on the air still fades, is the second press: black at once on the outputs of all of them. A
+    /// name the show does not have may be one a waiting line is about to make, so it holds every output.</summary>
+    private HeldAir? HoldForPanic(HeldLine ticket, List<string> args, long heard, long start, long now)
+    {
+        var p = Store.Project;
+        var relative = args.FindIndex(w => w.Equals("AT", StringComparison.OrdinalIgnoreCase)) is var i and >= 0 && i + 1 < args.Count ? args[i + 1].StartsWith('+') : true;
+        var (at, atError) = TakeAt(args);
+        if (atError is not null)
+            return null;
+        var every = NamesFrom(args) < 0;
+        if (ReadPanicWords(args, p, true, out var outcome, out var targets, out var fadeMs) is not null)
+        {
+            var (bare, names) = WithoutNames(args);
+            if ((ReadPanicWords(bare, p, true, out outcome, out targets, out fadeMs) is not null && !p.Outputs.IsEmpty) || (names == 0 && !p.Outputs.IsEmpty))
+                return null;
+            every = true;
+        }
+        ImmutableArray<string> named = [.. targets.Select(o => o.Id)];
+        var laid = Services.Mono.NowNs;
+        var before = _holds.Where(h => h.IsPanic && !h.Ticket.IsOver).ToList();
+        var fading = _air.Panic is { } current && !PanicSettled(current, now) ? current.Outputs : [];
+        if (before.Count > 0 || !fading.IsEmpty)
+        {
+            every |= before.Any(h => h.Every);
+            named = [.. named.Concat(before.SelectMany(h => h.Named)).Concat(fading.Select(o => o.OutputId)).Distinct(StringComparer.Ordinal)];
+            var all = AirHold.Dark(every ? [] : named, every, start, 0, silent: true);
+            return new HeldAir(ticket, true, named, every, [new HeldPart(all, HeldFor.Air)], laid);
+        }
+
+        var rules = p.Show.Rules;
+        var lead = ticket.Session.Transport == LeaderTransport ? 0 : rules.PanicLeadMs;
+        var instant = Math.Max(start, (relative ? at!.Value - now + heard : at!.Value) + lead * NsPerMs);
+        var parts = new List<HeldPart>();
+        foreach (var o in targets)
+        {
+            var plan = p.Show.Panic.FirstOrDefault(x => x.OutputId == o.Id);
+            var oc = outcome ?? plan?.Outcome ?? rules.DefaultOutcome;
+            if (oc == PanicOutcome.Safe && plan?.SafeLook is not { IsNone: false })
+                oc = PanicOutcome.Black;
+            if (_air.Panic?.Outputs.Any(x => x.OutputId == o.Id && x.Outcome == oc) == true)
+                continue;
+            if (oc == PanicOutcome.Shutter && !LinkedDevices(p, o).Any())
+                continue;
+            if (PanicPart([o.Id], false, oc, fadeMs ?? plan?.FadeMs ?? rules.DefaultFadeMs, instant) is { } part)
+                parts.Add(part);
+        }
+        // An output added while the line waits is taken at the default outcome: with no look planned black for SAFE, and with no projector
+        // linked nothing for SHUTTER.
+        if (every && PanicPart(named, true, (outcome ?? rules.DefaultOutcome) switch
+            {
+                PanicOutcome.Safe => PanicOutcome.Black,
+                PanicOutcome.Shutter => null,
+                var oc => oc,
+            }, fadeMs ?? rules.DefaultFadeMs, instant) is { } others)
+            parts.Add(others);
+        return new HeldAir(ticket, true, named, every, parts, laid);
+    }
+
+    /// <summary>An outcome's hold over some outputs: dark over the panic's fade (SAFE over the half its dip takes, never its look), still
+    /// for the outcomes that leave the light on.</summary>
+    private static HeldPart? PanicPart(ImmutableArray<string> outputs, bool others, PanicOutcome? outcome, int fadeMs, long start)
+    {
+        var ns = Math.Clamp(fadeMs, 0, 10_000) * NsPerMs;
+        return outcome switch
+        {
+            null => null,
+            PanicOutcome.Freeze => new HeldPart(AirHold.Kept(outputs, others, start), HeldFor.Air),
+            PanicOutcome.FxOff => new HeldPart(AirHold.Kept(outputs, others, start), HeldFor.Effects),
+            PanicOutcome.Shutter => new HeldPart(AirHold.Dark(outputs, others, start, ns, silent: false), HeldFor.PanicShutters),
+            PanicOutcome.Safe => new HeldPart(AirHold.Dark(outputs, others, start, ns / 2, silent: true), HeldFor.Air),
+            PanicOutcome.Hard => new HeldPart(AirHold.Dark(outputs, others, start, 0, silent: true), HeldFor.Air),
+            _ => new HeldPart(AirHold.Dark(outputs, others, start, ns, silent: true), HeldFor.Air),
+        };
+    }
+
+    /// <summary>Where a PANIC's words begin to name outputs (its ON), or -1 when it takes every one: a later ALL takes the names back.</summary>
+    private static int NamesFrom(List<string> args)
+    {
+        var on = args.FindLastIndex(w => w.Equals("ON", StringComparison.OrdinalIgnoreCase));
+        return on > args.FindLastIndex(w => w.Equals("ALL", StringComparison.OrdinalIgnoreCase)) ? on : -1;
+    }
+
+    /// <summary>A PANIC's words without the outputs they name, and how many names they had.</summary>
+    private static (List<string> Bare, int Names) WithoutNames(List<string> args)
+    {
+        var bare = new List<string>();
+        var names = 0;
+        for (var i = 0; i < args.Count; i++)
+        {
+            if (!args[i].Equals("ON", StringComparison.OrdinalIgnoreCase))
+            {
+                bare.Add(args[i]);
+                continue;
+            }
+            while (i + 1 < args.Count && args[i + 1].ToUpperInvariant() is not ("FADE" or "HERE" or "ALL"))
+            {
+                i++;
+                names++;
+            }
+        }
+        return (bare, names);
+    }
+
+    /// <summary>A hold whose line's turn is over: from here each output it covers comes back on its own, once the air itself is dark or
+    /// still there. A part that never came down goes at once.</summary>
+    private void LetGo(HeldAir h, long now)
+    {
+        h.OverNs = now;
+        var parts = new List<HeldPart>();
+        foreach (var part in h.Parts.Where(x => now > x.Hold.Down.StartLeaderNs))
+        {
+            foreach (var o in Store.Project.Outputs.Where(o => part.Hold.Covers(o.Id)))
+                parts.Add(new HeldPart(part.Hold with { Outputs = [o.Id], Others = false }, part.WaitsFor));
+        }
+        if (h.Parts.Count > 0)
+        {
+            var ms = (Services.Mono.NowNs - h.LaidMonoNs) / NsPerMs;
+            Journal.Add("hold", string.Create(CultureInfo.InvariantCulture, $"let go after {ms} ms: {ShownLine(h)} by {h.Ticket.Session.ClientName}"));
+        }
+        h.Parts = parts;
+    }
+
+    /// <summary>Moves every part let go towards the air's own picture. When its light comes back is read again on every tick until it
+    /// begins to, so a way back that runs meanwhile ends the wait, and a second press lengthens it.</summary>
+    private bool BringBack(long now)
+    {
+        var changed = false;
+        for (var i = 0; i < _holds.Count;)
+        {
+            var h = _holds[i];
+            if (h.OverNs is { } over)
+            {
+                for (var j = 0; j < h.Parts.Count;)
+                {
+                    if (BringBack(h.Parts[j], over, now, ref changed))
+                        h.Parts.RemoveAt(j);
+                    else
+                        j++;
+                }
+                if (h.Parts.Count == 0)
+                {
+                    _holds.RemoveAt(i);
+                    changed = true;
+                    continue;
+                }
+            }
+            i++;
+        }
+        return changed;
+    }
+
+    /// <summary>True when the part has nothing left to hold.</summary>
+    private bool BringBack(HeldPart part, long over, long now, ref bool changed)
+    {
+        var hold = part.Hold;
+        if (hold.IsUp(now))
+            return true;
+        var from = AirHoldsFrom(part, over, now);
+        if (hold.Still)
+            return from is null || now >= from;
+        var ahead = DrawnAheadNs();
+        if (hold.Up is { } up && now + ahead >= up.StartLeaderNs)
+            return false;
+        if (from == long.MaxValue)
+            return false;
+        var after = MakeSafe.ReturnAfterMs * NsPerMs + ahead;
+        var soonest = now + after;
+        var wanted = from is { } f ? Math.Max(soonest, f + after) : soonest;
+        if (hold.Up is { } set && set.StartLeaderNs <= wanted && (from is null || set.StartLeaderNs >= from + after))
+            return false;
+        part.Hold = hold with { Up = new AirFade(hold.Down.At(wanted), 1, wanted, MakeSafe.ReturnMs * NsPerMs) };
+        changed = true;
+        return false;
+    }
+
+    /// <summary>How far ahead of the lane a frame may be drawn: the most latency an output names.</summary>
+    private long DrawnAheadNs()
+    {
+        var ms = 0.0;
+        foreach (var o in Store.Project.Outputs)
+            ms = Math.Max(ms, o.LatencyMs);
+        return (long)(Math.Clamp(ms, 0, 1000) * NsPerMs);
+    }
+
+    /// <summary>The instant from which the air itself holds the part's output as the part does: null when it is so already or nothing on
+    /// the air will make it so (a line refused, a way back behind it), <see cref="long.MaxValue"/> while an answer is waited for.</summary>
+    private long? AirHoldsFrom(HeldPart part, long over, long now)
+    {
+        if (part.WaitsFor == HeldFor.Shutter)
+            return over + MakeSafe.ShutterBladesMs * NsPerMs;
+        var id = part.Hold.Outputs[0];
+        OutputPanicAir? air = null;
+        foreach (var o in _air.Panic?.Outputs ?? [])
+        {
+            if (o.OutputId == id)
+                air = o;
+        }
+        if (part.Hold.Still)
+        {
+            return air?.Outcome switch
+            {
+                PanicOutcome.Freeze => air.Level.StartLeaderNs,
+                PanicOutcome.FxOff when part.WaitsFor == HeldFor.Effects => AnsweredFrom(part, [FxLineKey], air, over, now),
+                _ => null,
+            };
+        }
+        if (_air.EffectiveBlackout)
+            return null;
+        long? from = air switch
+        {
+            { Outcome: PanicOutcome.Safe, Safe: not null } => air.SafeFromLeaderNs,
+            { Outcome: PanicOutcome.Shutter } when part.WaitsFor == HeldFor.PanicShutters && Store.Project.FindOutput(id) is { } o =>
+                AnsweredFrom(part, [.. LinkedDevices(Store.Project, o).Select(d => d.Id)], air, over, now),
+            not null when PanicMath.Darkens(air.Outcome) => air.Level.StartLeaderNs + air.Level.DurationNs,
+            _ => null,
+        };
+        if (_air.Master is { To: 0 } master)
+            from = Math.Min(from ?? long.MaxValue, master.StartLeaderNs + master.DurationNs);
+        return from;
+    }
+
+    /// <summary>From when on a panic's projectors, or its effects, have answered: a shutter that was taken closes a moment after its
+    /// answer, one refused or not sent holds nothing. No answer is waited for longer than <see cref="MakeSafe.AnswerMs"/> past the panic's
+    /// instant.</summary>
+    private long AnsweredFrom(HeldPart part, string[] keys, OutputPanicAir air, long over, long now)
+    {
+        if (part.AnsweredNs is null && !keys.Any(k => _panicLines.TryGetValue(k, out var stage) && stage is "scheduled" or "sent"))
+        {
+            var taken = part.WaitsFor == HeldFor.PanicShutters && keys.Any(k => _panicLines.TryGetValue(k, out var stage) && stage is "applied" or "accepted");
+            part.AnsweredNs = taken ? now + MakeSafe.ShutterBladesMs * NsPerMs : now;
+        }
+        return Math.Min(part.AnsweredNs ?? long.MaxValue, Math.Max(over, air.Level.StartLeaderNs) + MakeSafe.AnswerMs * NsPerMs);
+    }
+
+    /// <summary>Keeps which covered outputs' next freeze waits for a fresh frame (<see cref="HeldLevels.Waits"/>). An output the air held
+    /// before a hold lay on it keeps its picture until that freeze ends; one still owed its fresh frame as another hold is laid is owed it
+    /// still. An output no hold covers any more is let go once its frame is drawn, or after a second (a node that draws nothing).</summary>
+    private bool NoteFreezes(long now)
+    {
+        if (_holds.Count == 0 && _freshFrames.Count == 0)
+            return false;
+        var changed = false;
+        var soon = now + MakeSafe.ReturnAfterMs * NsPerMs;
+        foreach (var o in Store.Project.Outputs)
+        {
+            var fresh = _freshFrames.GetValueOrDefault(o.Id);
+            if (IsCovered(o.Id, now, soon))
+            {
+                var frozen = IsAirFrozen(o.Id, now);
+                if (fresh is { IsDrawn: false })
+                {
+                    fresh.UncoveredNs = null;
+                }
+                else if (frozen && (fresh is not null || !_frozenBefore.Contains(o.Id)))
+                {
+                    _frozenBefore.Add(o.Id);
+                    changed |= _freshFrames.Remove(o.Id);
+                }
+                else if (!frozen)
+                {
+                    _frozenBefore.Remove(o.Id);
+                    _freshFrames[o.Id] = new FreshFrame(o.Id);
+                    changed = true;
+                }
+                continue;
+            }
+            _frozenBefore.Remove(o.Id);
+            if (fresh is null)
+                continue;
+            fresh.UncoveredNs ??= now;
+            if (fresh.IsDrawn || now - fresh.UncoveredNs > 1000 * NsPerMs)
+            {
+                _freshFrames.Remove(o.Id);
+                changed = true;
+            }
+        }
+        foreach (var gone in _freshFrames.Keys.Where(id => Store.Project.FindOutput(id) is null).ToList())
+            changed |= _freshFrames.Remove(gone);
+        return changed;
+    }
+
+    private bool IsCovered(string outputId, long now, long soon)
+    {
+        foreach (var h in _holds)
+        {
+            foreach (var part in h.Parts)
+            {
+                if (part.Hold.Covers(outputId) && soon > part.Hold.Down.StartLeaderNs && !part.Hold.IsUp(now))
+                    return true;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>The air holds the output's picture itself: FREEZE, or a panic's.</summary>
+    private bool IsAirFrozen(string outputId, long now)
+    {
+        if (_air.Frozen)
+            return true;
+        foreach (var o in _air.Panic?.Outputs ?? [])
+        {
+            if (o.OutputId == outputId)
+                return o.Outcome == PanicOutcome.Freeze && now >= o.Level.StartLeaderNs;
+        }
+        return false;
+    }
+
+    /// <summary>The freeze moved while the air is held: what waits for it, and the levels that say so, before the snapshot that carries
+    /// it.</summary>
+    private void FreezeMoved()
+    {
+        if (_holds.Count == 0 && _freshFrames.Count == 0)
+            return;
+        NoteFreezes(LeaderNowNs);
+        RebuildLevels();
+    }
+
+    /// <summary>The holds' leader instants by a step of the show clock.</summary>
+    private void RebaseHolds(long delta)
+    {
+        for (var i = 0; i < _heldWaiting.Count; i++)
+            _heldWaiting[i] = _heldWaiting[i] with { HeardLeaderNs = _heldWaiting[i].HeardLeaderNs + delta };
+        foreach (var h in _holds)
+        {
+            h.OverNs += delta;
+            foreach (var part in h.Parts)
+            {
+                part.Hold = part.Hold.Stepped(delta);
+                part.AnsweredNs += delta;
+            }
+        }
+        foreach (var fresh in _freshFrames.Values)
+            fresh.UncoveredNs += delta;
+    }
+}
+
+/// <summary>An output owed a fresh frame: the first frame no hold lies on, by its leader instant. The render thread alone writes it; every
+/// <see cref="HeldLevels"/> built meanwhile shares it, so a change of the air loses nothing.</summary>
+internal sealed class FreshFrame(string outputId)
+{
+    private long _firstNs = long.MinValue;
+
+    public string OutputId { get; } = outputId;
+
+    /// <summary>The lane's: since when no hold covers the output.</summary>
+    public long? UncoveredNs { get; set; }
+
+    public bool IsDrawn => Volatile.Read(ref _firstNs) != long.MinValue;
+
+    /// <summary>True on the first frame it is asked on, however often that frame asks.</summary>
+    public bool IsFirst(long leaderNs)
+    {
+        if (_firstNs == long.MinValue)
+            Volatile.Write(ref _firstNs, leaderNs);
+        return _firstNs == leaderNs;
+    }
+}
+
+/// <summary>The air's levels with the holds laid over them (null when the air is untouched), for what draws and sounds the air: the light
+/// is the air's times the lowest hold's, so it is never lighter than either and moves without a step; the sound the same; the picture is
+/// still where either holds it. Built on the lane at each change, read by plain loops that allocate nothing.</summary>
+public sealed class HeldLevels : IAirLevels
+{
+    private readonly IAirLevels? _air;
+    private readonly bool _frozen;
+    private readonly AirHold[] _holds;
+    private readonly FreshFrame[] _fresh;
+
+    internal HeldLevels(IAirLevels? air, bool frozen, AirHold[] holds, FreshFrame[] fresh) => (_air, _frozen, _holds, _fresh) = (air, frozen, holds, fresh);
+
+    public float Gain(string outputId, long leaderNs)
+    {
+        var level = 1f;
+        foreach (ref readonly var h in _holds.AsSpan())
+        {
+            if (!h.Still && h.Covers(outputId))
+                level = Math.Min(level, h.Level(leaderNs));
+        }
+        return level * (_air?.Gain(outputId, leaderNs) ?? 1f);
+    }
+
+    public SourceRef? Override(string outputId, long leaderNs) => _air?.Override(outputId, leaderNs);
+
+    /// <summary>A hold for stillness gives way while another keeps the output black: a send repeats the frame it sent last while its
+    /// picture is held, and that one was lit.</summary>
+    public bool Hold(string outputId, long leaderNs)
+    {
+        foreach (ref readonly var h in _holds.AsSpan())
+        {
+            if (h.Still && h.Lies(leaderNs) && h.Covers(outputId) && !IsDark(outputId, leaderNs))
+                return true;
+        }
+        return (_frozen || (_air?.Hold(outputId, leaderNs) ?? false)) && !Waits(outputId, leaderNs);
+    }
+
+    public float AudioGain(long leaderNs)
+    {
+        var level = 1f;
+        foreach (ref readonly var h in _holds.AsSpan())
+        {
+            if (h.Silent)
+                level = Math.Min(level, h.Level(leaderNs));
+        }
+        return level * (_air?.AudioGain(leaderNs) ?? 1f);
+    }
+
+    /// <summary>True while a freeze of the output's picture waits: it began under a hold, which lies on it still or has just gone. The
+    /// frame it waits for is the first with no hold on it. Render thread.</summary>
+    public bool Waits(string outputId, long leaderNs)
+    {
+        foreach (var f in _fresh)
+        {
+            if (string.Equals(f.OutputId, outputId, StringComparison.Ordinal))
+                return Waits(f, leaderNs);
+        }
+        return false;
+    }
+
+    /// <summary>True when any output's freeze waits: the air's one freeze is then answered output by output (<see cref="Hold"/>). Asked once
+    /// a frame, frozen or not, for it marks the frame the outputs are drawn afresh on. Render thread.</summary>
+    public bool AnyWaits(long leaderNs)
+    {
+        var any = false;
+        foreach (var f in _fresh)
+            any |= Waits(f, leaderNs);
+        return any;
+    }
+
+    /// <summary>True while a hold for a blackout lies: the identify card, drawn over the picture past its gain, stays out.</summary>
+    public bool IsBlack(long leaderNs)
+    {
+        foreach (ref readonly var h in _holds.AsSpan())
+        {
+            if (h.Black && h.Lies(leaderNs))
+                return true;
+        }
+        return false;
+    }
+
+    private bool IsDark(string outputId, long leaderNs)
+    {
+        foreach (ref readonly var h in _holds.AsSpan())
+        {
+            if (!h.Still && h.Covers(outputId) && h.Level(leaderNs) <= 0)
+                return true;
+        }
+        return false;
+    }
+
+    private bool Waits(FreshFrame f, long leaderNs)
+    {
+        foreach (ref readonly var h in _holds.AsSpan())
+        {
+            if (!h.IsUp(leaderNs) && h.Covers(f.OutputId))
+                return true;
+        }
+        return f.IsFirst(leaderNs);
+    }
 }

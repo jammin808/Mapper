@@ -547,6 +547,7 @@ public sealed partial class EngineCore
             _panicSteps[i] = _panicSteps[i] with { AtLeaderNs = At(_panicSteps[i].AtLeaderNs, delta) };
         for (var i = 0; i < _panicLinesDue.Count; i++)
             _panicLinesDue[i] = _panicLinesDue[i] with { AtLeaderNs = At(_panicLinesDue[i].AtLeaderNs, delta) };
+        RebaseHolds(delta);
         Services.StackGains?.Rebase(delta);
         RebuildLevels();
     }
