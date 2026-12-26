@@ -62,11 +62,13 @@ public sealed class StageMeshes
             return _entries.TryGetValue(asset.Id, out var e) && e.Asset == asset && e.Load.IsValueCreated ? e.Load.Value.Mesh : null;
     }
 
-    /// <summary>Why a mesh could not be loaded, or null.</summary>
-    public string? Problem(string meshId)
+    /// <summary>Why the asset's mesh could not be loaded, or null: what an earlier record of it (another file) failed with is not this
+    /// one's.</summary>
+    public string? Problem(MeshAsset asset)
     {
+        ArgumentNullException.ThrowIfNull(asset);
         lock (_gate)
-            return _entries.TryGetValue(meshId, out var e) && e.Load.IsValueCreated ? e.Load.Value.Problem : null;
+            return _entries.TryGetValue(asset.Id, out var e) && e.Asset == asset && e.Load.IsValueCreated ? e.Load.Value.Problem : null;
     }
 
     /// <summary>A lookup by mesh id over a stage for the solvers: loads what is missing on the caller's thread.</summary>

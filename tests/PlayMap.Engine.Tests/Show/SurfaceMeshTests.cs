@@ -101,10 +101,91 @@ public sealed class SurfaceMeshTests
         Assert.Equal(PlayMap.Core.Storage.DurableFile.ReadAllText(path).ReplaceLineEndings("\n"), fixture);
     }
 
-    private static (string, string, string)[] Unloaded(ShowRig rig)
+    /// <summary>A mesh named by a path beside a show with no folder of its own yet: saving the show gives it one, and the mesh is read from
+    /// there. Until then no word asks for a file that may be where it should.</summary>
+    [Fact]
+    public async Task AMeshBesideAShowIsReadOnceTheShowIsSaved()
     {
-        var stage = rig.State().GetProperty("stage");
+        var folder = Directory.CreateTempSubdirectory("playmap-meshes-");
+        try
+        {
+            PlayMap.Core.Storage.DurableFile.WriteAllText(Path.Combine(folder.FullName, "statue.obj"), "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n");
+            await using var rig = new ShowRig(WithSurfaces("statue.obj"));
+            Assert.Equal("Statue's file statue.obj is relative and the project has no folder yet — save the project first, or give the surface another mesh",
+                Assert.Single(await Rows(rig), r => r.Item == "The statue").Note);
+            await rig.Ok("PROJECT SAVE " + Path.Combine(folder.FullName, "show.playmap.json"));
+            Assert.Empty(Unloaded(rig));
+            Assert.DoesNotContain(await Rows(rig), r => r.Section == "surfaces" && r.Light != Light.Green);
+            Assert.Empty(Unloaded(rig));
+        }
+        finally
+        {
+            folder.Delete(true);
+        }
+    }
+
+    internal static (string, string, string)[] Unloaded(ShowRig rig) => Unloaded(rig.State());
+
+    internal static (string, string, string)[] Unloaded(System.Text.Json.JsonElement state)
+    {
+        var stage = state.GetProperty("stage");
         return [.. stage.GetProperty("unloaded").EnumerateArray()
             .Select(m => (m.GetProperty("mesh").GetString()!, m.GetProperty("name").GetString()!, m.GetProperty("words").GetString()!))];
+    }
+}
+
+/// <summary>A mesh that did not load is drawn as soon as its file can be read, by what a person does about it, with no preflight run.</summary>
+[Collection("render host")]
+public sealed class SurfaceMeshOnTheAirTests
+{
+    private const string Obj = "v -1 -1 0.5\nv 1 -1 0.5\nv 1 1 0.5\nv -1 1 0.5\nf 1 2 3\nf 1 3 4\n";
+
+    [Theory]
+    [InlineData("SET path")]
+    [InlineData("PROJECT SAVE")]
+    [InlineData("PROJECT OPEN")]
+    public async Task AMeshThatDidNotLoadIsDrawnOnceItsFileIsThere(string by)
+    {
+        var folder = Directory.CreateTempSubdirectory("playmap-meshes-");
+        try
+        {
+            var show = Path.Combine(folder.FullName, "show.playmap.json");
+            var statue = Path.Combine(folder.FullName, "statue.obj");
+            PlayMap.Core.Storage.DurableFile.WriteAllText(statue, Obj);
+            var named = by == "PROJECT SAVE" ? "statue.obj" : Path.Combine(folder.FullName, "gone.obj");
+            await using var rig = Rendering.HostRig.Start(SurfaceMeshTests.WithSurfaces(named));
+            async Task<bool> DrawnAsync()
+            {
+                await rig.Host.Stage!.WhenSettledAsync(rig.Engine.Store.Current.Revision).WaitAsync(Rendering.HostRig.Patience);
+                await rig.Read("op_1");
+                return rig.Host.Stage.Mesh("ms_statue") is not null;
+            }
+            (string, string, string)[] Told() =>
+                SurfaceMeshTests.Unloaded(System.Text.Json.JsonDocument.Parse(rig.Engine.State().Json).RootElement);
+
+            await rig.Read("op_1");
+            Assert.False(await DrawnAsync());
+            Assert.Equal("ms_statue", Assert.Single(Told()).Item1);
+            switch (by)
+            {
+                case "SET path":
+                    await rig.Ok("SET ms_statue path " + System.Text.Json.JsonSerializer.Serialize(statue));
+                    break;
+                case "PROJECT SAVE":
+                    await rig.Ok("PROJECT SAVE " + show);
+                    break;
+                default:
+                    await rig.Ok("PROJECT SAVE " + show);
+                    PlayMap.Core.Storage.DurableFile.WriteAllText(named, Obj);
+                    await rig.Ok("PROJECT OPEN " + show);
+                    break;
+            }
+            Assert.True(await Host.Eventually.TrueAsync(DrawnAsync), "the mesh was never drawn");
+            Assert.Empty(Told());
+        }
+        finally
+        {
+            folder.Delete(true);
+        }
     }
 }

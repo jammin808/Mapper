@@ -134,7 +134,7 @@ public sealed partial class EngineCore
         w.WriteStartArray("unloaded");
         foreach (var mesh in Store.Project.Stage.Meshes)
         {
-            if (Meshes.Problem(mesh.Id) is not { } why)
+            if (Meshes.Problem(mesh) is not { } why)
                 continue;
             w.WriteStartObject();
             w.WriteString("mesh", mesh.Id);

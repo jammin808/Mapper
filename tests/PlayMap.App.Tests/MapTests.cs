@@ -45,13 +45,18 @@ public class MapTests
 
         const string words = "Cube's file cube.obj is missing";
         map.Select("surface", surface.Id);
-        map.OnState(PlayMap.App.State.StateSnapshot.Parse("{\"stage\":{\"unloaded\":[{\"mesh\":\"ms_cube\",\"name\":\"Cube\",\"words\":\"" + words + "\"}]}}"));
+        var unloaded = PlayMap.App.State.StateSnapshot.Parse("{\"stage\":{\"unloaded\":[{\"mesh\":\"ms_cube\",\"name\":\"Cube\",\"words\":\"" + words + "\"}]}}");
+        map.OnState(unloaded);
         Assert.Equal((true, "not drawn: " + words), (surface.HasFault, surface.Detail));
         Assert.Equal((true, "not drawn: " + words), (mesh.HasFault, mesh.Detail));
         Assert.False(other.HasFault);
         Assert.Contains(words, map.Inspector.Current?.Subtitle, StringComparison.Ordinal);
+        map.Select("mesh", mesh.Id);
+        map.OnState(unloaded);
+        Assert.Equal("Not loaded: " + words, map.Inspector.Current?.Subtitle);
 
         map.OnState(PlayMap.App.State.StateSnapshot.Parse("{\"stage\":{\"unloaded\":[]}}"));
+        Assert.Equal("Primitive · box", map.Inspector.Current?.Subtitle);
         Assert.Equal((false, was), (surface.HasFault, surface.Detail));
         Assert.Equal((false, meshWas), (mesh.HasFault, mesh.Detail));
     }

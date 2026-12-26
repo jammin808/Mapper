@@ -680,8 +680,16 @@ public sealed partial class EngineCore
             var temp = full + ".saving";
             File.WriteAllText(temp, ProjectFile.Serialize(Store.Project));
             DurableFile.MoveIntoPlace(temp, full);
+            var folder = MeshFolder();
             _projectPath = full;
             _dirty = false;
+            if (!string.Equals(folder, MeshFolder(), StringComparison.Ordinal))
+            {
+                // The files the show names by where they lie beside it are looked for in another folder now: a mesh that was not found is
+                // read there, and drawn.
+                Meshes.ForgetFailed();
+                (Services.Outputs as Rendering.RenderHost)?.Stage?.Rebuild();
+            }
             FactsChanged();
             return CommandReply.Success(full, $"saved {Path.GetFileName(full)}");
         }

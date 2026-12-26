@@ -186,7 +186,7 @@ public sealed class StageResourcesTests
         await Settle(resources, store.Current);
         Assert.NotNull(resources.Mesh("ms_wall"));
         Assert.Null(resources.Mesh("ms_scan"));
-        Assert.Contains("is missing", meshes.Problem("ms_scan"), StringComparison.Ordinal);
+        Assert.Contains("is missing", meshes.Problem(project.Stage.Meshes.Find("ms_scan")!), StringComparison.Ordinal);
     }
 }
 

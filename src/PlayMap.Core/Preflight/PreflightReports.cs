@@ -14,7 +14,7 @@ public static class PreflightReports
     [
         ("outputs", ["outputs", "machine"]),
         ("media", ["media", "disk"]),
-        ("mapping", ["mapping", "calibration", "devices"]),
+        ("mapping", ["mapping", "calibration", "surfaces", "devices"]),
         ("sync and backup", ["sync", "clock", "fleet", "links"]),
         ("safety", ["safety"]),
     ];

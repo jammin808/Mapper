@@ -86,7 +86,7 @@ public sealed class SurfacesCheck : IPreflightCheck
             }
             rows.Add(new PreflightRow("surface:" + sf.Id, node, Section, sf.Name, Light.Red, "not drawn", mesh is null
                 ? $"{sf.Name} is on a mesh the show does not hold — give it another"
-                : $"{e.Meshes.Problem(mesh.Id) ?? mesh.Name + " cannot be loaded"} — put the file back and open the show again, or give the surface another mesh", null));
+                : $"{e.Meshes.Problem(mesh) ?? mesh.Name + " cannot be loaded"}{(e.ProjectFolderForFiles is null && !Path.IsPathRooted(mesh.Path) ? "" : " — put the file back and open the show again")}, or give the surface another mesh", null));
         }
         if (stood > 0)
             rows.Add(new PreflightRow("surfaces:drawn", node, Section, "Surfaces", Light.Green, stood.ToString(CultureInfo.InvariantCulture),

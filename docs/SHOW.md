@@ -324,7 +324,7 @@ is in the row's note (" — on FOH-B: SHOW SET MINGO 300") and never a line this
 one section per node (`nodes`). The journal keeps one row per receipt, never the report it carries. Refused "no fleet fan-out on
 this node" while the node fans out to none.
 
-**Show-ready** counts five steps — outputs, media, mapping,
+**Show-ready** counts five steps — outputs, media, mapping (mapping, calibration, surfaces, devices),
 sync and backup (sync, clock, fleet, links), safety — a step done when none of its rows is red or amber and every check of it finished (a check past its
 budget leaves its step open: what was not checked is not known to be ready); a step with no rows does not apply and counts as done.
 `STATE.show.preflight` carries the sums and "4/5"; the context's `preflight` item its light and words.

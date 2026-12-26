@@ -297,7 +297,7 @@ public sealed class StageResources : IStageResources, IAsyncDisposable
             var mesh = loadMeshes ? _meshes.Get(asset) : _meshes.Peek(asset);
             if (mesh is not null)
                 meshes[asset.Id] = mesh;
-            else if (!loadMeshes && _meshes.Problem(asset.Id) is null)
+            else if (!loadMeshes && _meshes.Problem(asset) is null)
                 missing = true;
         }
         var next = new Tables(project, revision, settled: !missing, meshes);
