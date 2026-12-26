@@ -76,6 +76,25 @@ with facts and no hash, from an older project, plays if its pictures are one seq
 sequence, stamped with the names, sizes and times of its pictures, so a check of one that has not changed reads no picture.
 A symbolic link counts as the file it leads to, in the stamp, the import's size and Patterns' list.
 
+**A folder that changes after its check.** The node looks at each sequence's folder again every few seconds, by its listing alone:
+names, sizes and times, no picture opened. It looks at the item's own pictures: what else lies in the folder, another sequence
+too, is no change to one named by a pattern. A picture put in, taken away or changed has the sequence checked again, in the
+background, once two looks in a row have found the same: a copy still under way is not read at each look. A check of a folder that
+changed reads every picture of it, so it waits while anything the node puts out moves, as the optimiser judges it (below; a sequence
+straight on an output too), whichever way the folder changed, away and back again included: `MEDIA LIST`, the desk and preflight
+(amber) say that the folder changed, and it is read once nothing moves. A reading under way gives way between two pictures when a show
+starts, and is made again from the first picture. Only a sequence the node has not checked since it started, or since the item was
+given another location, is read while a show plays. A folder that is gone is said at once and one with none of the pictures left at
+the second look, moving or not; pictures that come back as they were are ready again and not read. The looks take at most a fiftieth
+of the time (after folders that took 2 s to list, the next look is 100 s on, by the shorter of the last two), whatever the drive and
+however many the pictures.
+
+**A picture that cannot be read while it plays** is held over by the one before it, and the journal says it once, in a row of kind
+`decode`: "Titles: s_0002.png cannot be read — the picture before it is held in its place"; not again as its turn comes round, nor
+when the sequence is opened again, until its folder changes. One open source names four such pictures at most. A cue, a jump or a
+loop's first picture that lands on one shows the nearest that can be read of the eight before it, never one before the loop's in
+point; when none of them can, the next one after it that can.
+
 **The rate.** Pictures carry none. A sequence plays at 25 pictures a second until its rate is given, and says so in
 `MEDIA LIST`, on the desk's card and in preflight. It is given in one of two ways:
 
@@ -182,7 +201,10 @@ runs at a time, oldest first, through the worker:
   its first frame. A clip that stops the worker `MaxAttempts` (3) times fails with "the worker stopped (exit code …) 3 times on
   this clip — it is not optimised". A node that restarts mid-job queues the job again with its words.
 - **Verify.** After the trailer the worker reads its file back: every packet must parse as a HAP frame of the codec, and the first,
-  middle and last frames, decoded by FFmpeg's own HAP decoder, are compared with the source's in PSNR over RGB (and over alpha, for HAP Alpha and HAP Q Alpha: the lower counts). A read error is an error, never the end of
+  middle and last frames, decoded by FFmpeg's own HAP decoder, are compared with the source's in PSNR over RGB (for HAP Alpha and HAP Q Alpha
+  over the RGB of what is not clear, and over alpha: the lower counts; laid over something, the colour under a clear pixel adds
+  nothing. A clip with alpha put straight on an output or a surface, with nothing under it, is drawn without its alpha and does show
+  that colour, which the version keeps only roughly and the number says nothing of: put such a clip on a canvas). A read error is an error, never the end of
   the file, and a version shorter than the container's own frame count fails. The engine then
   refuses a version whose lowest PSNR is below `MinPsnr` (30 dB) with "lowest 28.4 dB at 1.2 s is below this node's floor of 30
   dB — the version is not kept", hashes the file, probes it, moves it into the node's media store by its hash and records the
@@ -212,8 +234,15 @@ sender's dropped and skipped frames and its late nodes); its thresholds are `Nod
 |---|---|---|---|
 | waiting | the show is armed | holds between frames; nothing starts | optimise waits: the show is armed |
 | paused | an output or the LED sender dropped a frame, or a source or an LED node was late, while a job ran, for `PauseAfterDropS` (60 s) after the last | holds | paused for 60 s: 1 frame dropped while it ran |
-| trickle | something plays, and until 10 s after it stopped | a rest after each frame so the frame's whole cost (demux, decode, encode, mux) is `TrickleGpuDuty` (15 %) of the time; a job started at trickle also decodes in software on one thread | a show plays: one stream, GPU ≤ 15 % |
+| trickle | something moves (below), and until 10 s after it stopped | a rest after each frame so the frame's whole cost (demux, decode, encode, mux) is `TrickleGpuDuty` (15 %) of the time; a job started at trickle also decodes in software on one thread | a show plays: one stream, GPU ≤ 15 % |
 | run | idle | no rest; a job started at run decodes on every core but one, hardware decode allowed | |
+
+What moves is judged from what the node puts out, not from its playlists alone: a playlist that plays, and on an output that is on, a
+send that is on, a panic's safe look or the LEDs this machine sends, a live input, a clip, a sequence, a stream or a timer; a
+generator that moves (one with `animate` when it is on), as a playlist's item while it is paused, cued or held at its end too, for it is
+drawn from the show's time; an effect that reads the show's time, live sound or the frame before; and
+a parameter an LFO or sound drives. Stills, colours and static patterns do not move, and what is hidden, transparent or on an
+output that is off does not count.
 
 A job's decoder threads and hardware decode are fixed when it starts; the rest, the hold and the pause apply to a running job from
 its next frame, which the worker acknowledges with a `held` line (on, at the frame it held at; off, when it goes on). The read-back after the trailer decodes only the three sampled frames.

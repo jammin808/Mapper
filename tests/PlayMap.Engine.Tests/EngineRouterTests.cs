@@ -86,7 +86,10 @@ public sealed class EngineRouterTests
         Assert.True((await rig.Run("LIVE 0")).Silent);
         Assert.True((await rig.Run("DECK 3 12")).Silent);
         Assert.True(rig.State().GetProperty("air").GetProperty("blackout").GetBoolean());
+        // The node's own switch is not what holds this black: the refusal says who does.
+        Assert.Equal("Patterns holds the black — it is let go on the desk, or by LINK PATTERNS FOLLOW-BLACKOUT OFF", (await rig.Run("BLACKOUT OFF")).Payload);
         Assert.True((await rig.Run("BLACKOUT 0")).Silent);
+        Assert.Equal("not blacked out", (await rig.Run("BLACKOUT OFF")).Payload);
         Assert.False(rig.Engine.Air.EffectiveBlackout);
     }
 

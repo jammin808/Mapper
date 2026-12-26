@@ -143,6 +143,7 @@ public sealed partial class EngineCore
         w.WriteBoolean("geometry", k.Traits.GeometryAware);
         w.WriteBoolean("native", k.Traits.NativeCode);
         w.WriteBoolean("mayFlash", k.Traits.MayFlash);
+        w.WriteBoolean("wallClock", k.Traits.ReadsWallClock);
         w.WriteEndObject();
         w.WriteEndObject();
     }

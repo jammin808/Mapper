@@ -31,6 +31,8 @@ public sealed class MachineCardViewModel : ObservableObject, IMenuTarget
     /// <summary>The machine's node id ("" for this node before STATE names it).</summary>
     public string Id { get; }
 
+    public string Kind => "machine";
+
     /// <summary>True for the card of the node the desk is attached to.</summary>
     public bool IsSelf { get; }
 

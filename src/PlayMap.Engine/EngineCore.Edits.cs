@@ -680,8 +680,16 @@ public sealed partial class EngineCore
             var temp = full + ".saving";
             File.WriteAllText(temp, ProjectFile.Serialize(Store.Project));
             DurableFile.MoveIntoPlace(temp, full);
+            var folder = MeshFolder();
             _projectPath = full;
             _dirty = false;
+            if (!string.Equals(folder, MeshFolder(), StringComparison.Ordinal))
+            {
+                // The files the show names by where they lie beside it are looked for in another folder now: a mesh that was not found is
+                // read there, and drawn.
+                Meshes.ForgetFailed();
+                (Services.Outputs as Rendering.RenderHost)?.Stage?.Rebuild();
+            }
             FactsChanged();
             return CommandReply.Success(full, $"saved {Path.GetFileName(full)}");
         }
@@ -707,8 +715,10 @@ public sealed partial class EngineCore
         }
         var project = read.Project;
         var opened = read.Note.Length > 0 ? $"opened {project.Name} — {read.Note}" : $"opened {project.Name}";
-        Store.Replace(project, opened);
+        // Before the show is in: its files are read from its own folder, and one that was missing may be there now.
         _projectPath = Path.GetFullPath(path);
+        Meshes.ForgetFailed();
+        Store.Replace(project, opened);
         _dirty = false;
         return CommandReply.Success(effect: opened);
     }

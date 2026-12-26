@@ -24,6 +24,8 @@ public sealed class PlanTile : ObservableObject, IMenuTarget
 
     public string Id { get; }
 
+    public string Kind => "output";
+
     public string Name
     {
         get => _name;

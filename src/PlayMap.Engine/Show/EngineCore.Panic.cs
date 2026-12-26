@@ -6,6 +6,7 @@ using PlayMap.Core.Model;
 using PlayMap.Core.Playback;
 using PlayMap.Core.Show;
 using PlayMap.Core.Wire;
+using PlayMap.Engine.Playback;
 using PlayMap.Engine.Show;
 using PlayMap.Render.Engine;
 
@@ -477,7 +478,7 @@ public sealed partial class EngineCore
         (bool Ok, string Words) done = s.Outcome switch
         {
             PanicOutcome.Rewind when index >= 0 => Playback.Cue(list, index, s.AtLeaderNs),
-            PanicOutcome.Next when index >= 0 && PlaylistCursor.StepIndex(list, index, 1) is var next && next >= 0 => Playback.Cue(list, next, s.AtLeaderNs),
+            PanicOutcome.Next when PlaybackLanes.StepTarget(list, lane, 1, s.AtLeaderNs) is var next and >= 0 => Playback.Cue(list, next, s.AtLeaderNs),
             _ when clip.State == TransportState.Playing => Playback.Transport(list, t => t.Pause(s.AtLeaderNs), s.AtLeaderNs),
             _ => (false, ""),
         };

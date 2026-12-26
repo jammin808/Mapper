@@ -1,3 +1,4 @@
+using PlayMap.Core.Model;
 using PlayMap.Core.Show;
 using PlayMap.Core.Wire;
 using PlayMap.Tests;
@@ -6,7 +7,7 @@ namespace PlayMap.Core.Tests.Show;
 
 /// <summary>Show Mode's table: every class × role × armed/rehearsal cell decides as docs/SHOW.md says; every catalogue row has a
 /// decision for every role; a refusal names the rule and the way out; the role comes from the transport, never from words; a
-/// generic edit is classed by the id it names; an allowed line allocates nothing.</summary>
+/// generic edit is classed by what it names in the show, by its id's prefix where the show holds nothing of that id; an allowed line allocates nothing.</summary>
 public sealed class ShowPolicyTests
 {
     private static readonly ShowRole[] Roles = [ShowRole.Operator, ShowRole.Remote, ShowRole.Assistant, ShowRole.Approved, ShowRole.Peer, ShowRole.System];
@@ -307,6 +308,40 @@ public sealed class ShowPolicyTests
         }
     }
 
+    /// <summary>A show written by hand spells its ids as it likes: "fxshow" is a playlist, "plate1" a generator and "snow1" a canvas's layer where
+    /// the show says so, and an armed node answers as it does for its own ids.</summary>
+    [Fact]
+    public void AGenericEditIsClassedByWhatItNamesHoweverTheIdIsSpelled()
+    {
+        var p = Project.CreateDefault("One");
+        var list = new Playlist("fxshow", "Show", [], false, null);
+        var layer = new Layer("mdlayer", "L", SourceRef.None, new RectD(0, 0, 1, 1), 1, LayerBlend.Normal, true);
+        p = p with
+        {
+            Id = "myshow",
+            Playlists = [list],
+            Generators = [new Generator("plate1", "Snow", "particles.field", ParamSet.Empty)],
+            Canvases = [new Canvas("opcanvas", "C", 64, 36, "#000000", [layer])],
+            Media = [new MediaItem("item1", "Clip", MediaKind.Video, "a.mp4", "", 0, MediaInfo.Unknown, [])],
+        };
+        (string Id, ShowClass Class, string Node)[] objects =
+        [
+            ("fxshow", ShowClass.Playlists, "pl_show"), ("plate1", ShowClass.Content, "gn_snow"), ("opcanvas", ShowClass.Content, "cv_main"),
+            ("mdlayer", ShowClass.Content, "ly_one"), ("item1", ShowClass.Media, "md_clip"), ("myshow", ShowClass.Project, "pr_show"),
+        ];
+        foreach (var (id, cls, node) in objects)
+        {
+            Assert.Equal(cls, ShowPolicy.OfTarget(id, p));
+            Assert.Equal(cls, ShowPolicy.OfTarget(node, p));
+            foreach (var role in Roles)
+                Assert.Equal(Decide($"SET {node} name \"New\"", role, true).Verdict,
+                    Decide($"SET {id} name \"New\"", role, new ShowFacts(true, false, false, false, "paired") { Project = p }).Verdict);
+        }
+        // An id the show does not hold is none of its objects: its prefix says what a node would have made, and mapping is the cautious rest.
+        Assert.Equal(ShowClass.Playlists, ShowPolicy.OfTarget("plate2", p));
+        Assert.Equal(ShowClass.Mapping, ShowPolicy.OfTarget("snow1", p));
+    }
+
     [Fact]
     public void AnAllowedLineAllocatesNothing()
     {
@@ -314,7 +349,7 @@ public sealed class ShowPolicyTests
         var set = Line("SET op_1 name \"Left\"");
         var spec = VerbCatalog.Match(line)!.Value.Spec;
         var setSpec = VerbCatalog.Match(set)!.Value.Spec;
-        var facts = new ShowFacts(true, false, false, false, "paired");
+        var facts = new ShowFacts(true, false, false, false, "paired") { Project = Project.CreateDefault("One") };
         ShowPolicy.Decide(spec, line, ShowRole.Operator, in facts);
         ShowPolicy.Decide(setSpec, set, ShowRole.Peer, in facts);
         var allowed = 0;

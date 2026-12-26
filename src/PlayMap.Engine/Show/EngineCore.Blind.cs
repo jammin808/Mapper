@@ -2,8 +2,10 @@ using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text.Json;
 using PlayMap.Core.Model;
+using PlayMap.Core.Playback;
 using PlayMap.Core.Show;
 using PlayMap.Core.Wire;
+using PlayMap.Engine.Rendering;
 using PlayMap.Engine.Show;
 
 namespace PlayMap.Engine;
@@ -19,6 +21,12 @@ namespace PlayMap.Engine;
 public sealed partial class EngineCore
 {
     private volatile BlindDraft? _blind;
+
+    /// <summary>What <see cref="Lands"/> was last asked about, and its answer (lane).</summary>
+    private Project? _landsRoot;
+    private Project? _landsLive;
+    private bool _landsArmed;
+    private bool _lands;
     private bool _promoting;
 
     /// <summary>What the show's gate decided for each session's last off-lane line while a draft was open: the draft it sends the
@@ -256,6 +264,7 @@ public sealed partial class EngineCore
     {
         // The gate's decisions stay: a line decided for this draft whose edit arrives after it ended is refused, not written live.
         _blind = null;
+        AimPlayback(LeaderNowNs);
         TouchShow();
         RaiseEvent("show.blind", LeaderNowNs, w => w.WriteBoolean("on", false));
     }
@@ -338,11 +347,15 @@ public sealed partial class EngineCore
         var root = patch.ApplyTo(live);
         if (LockGuard.Check(live, root, armed: false) is { } locked)
             return CommandReply.Fail(locked);
+        if (boundary == CommitBoundary.Next && live.FindPlaylist(playlist) is { } plays && root.FindPlaylist(playlist) is { } committed
+            && Playback.TooLateFor(plays, committed, now))
+            return CommandReply.Fail($"too late to change what {plays.Name} plays next — it is made ready {EngineSources.PrepareAheadNs / 1_000_000_000} s ahead and comes in {(effective - now) / 1_000_000} ms; the next one, ON GO or AT");
         var commit = new BlindCommit(patch, boundary, playlist, effective, c.Session.ClientName, force, root, live)
         {
             ByOperator = ShowRoleOf(c.Session) is ShowRole.Operator or ShowRole.System,
         };
         b.Commit = commit;
+        AimPlayback(now);
         TouchShow();
         return new CommandReply(true, JsonOut(w => WriteCommit(w, commit)),
             $"blind draft ({patch.Changes.Count} {(patch.Changes.Count == 1 ? "change" : "changes")}) lands {When(commit)}{(force ? " (forced over " + conflicts.Count + " conflict" + (conflicts.Count == 1 ? ")" : "s)") : "")}",
@@ -370,6 +383,58 @@ public sealed partial class EngineCore
         else
             return null;
         return commit;
+    }
+
+    /// <summary>The list a step from an instant is made in: the one a commit that has landed by then, or lands with it, makes, as STATE
+    /// names it, else the live one. The lane is aimed first: what has kept the commit from landing since the last tick keeps it from
+    /// being stepped into.</summary>
+    private Playlist SteppedIn(Playlist list, long atLeaderNs)
+    {
+        AimPlayback(LeaderNowNs);
+        return Playback.Coming(list.Id) is { } coming && !(_blind?.Commit is { Boundary: CommitBoundary.OnGo } waits && atLeaderNs < waits.EffectiveLeaderNs) ? coming : list;
+    }
+
+    /// <summary>The list and place a GO plays: when a waiting commit lands with the GO, or before it (<paramref name="lands"/>), the same
+    /// item as the commit has it, so the item and the draft land together. An item the draft takes out plays as the live list has it.</summary>
+    private (Playlist List, int Index) AsCommitted(Playlist list, int index, bool lands)
+    {
+        if (!lands || _blind is not { Commit: { } commit } b || !Lands(b, commit) || commit.Root.FindPlaylist(list.Id) is not { } committed)
+            return (list, index);
+        if (index < 0)
+            return (committed, index);
+        var there = index < list.Items.Length ? committed.Items.IndexOfId(list.Items[index].Id) : -1;
+        return there >= 0 ? (committed, there) : (list, index);
+    }
+
+    /// <summary>Whether the air would keep a waiting commit: an armed show lands only an operator's, a lock refuses what it holds, and
+    /// a commit is for the show it was made in. Asked again only when the commit, the live show or the arming moved (lane).</summary>
+    private bool Lands(BlindDraft b, BlindCommit commit)
+    {
+        var live = Store.Project;
+        var armed = _showMode.Armed;
+        if (!ReferenceEquals(_landsRoot, commit.Root) || !ReferenceEquals(_landsLive, live) || _landsArmed != armed)
+        {
+            (_landsRoot, _landsLive, _landsArmed) = (commit.Root, live, armed);
+            _lands = b.Base.Project.Id == live.Id && (commit.ByOperator || !armed) && LockGuard.Check(live, commit.Root, armed: false) is null;
+        }
+        return _lands;
+    }
+
+    /// <summary>On the lane, before the playlists' tick and when a commit is scheduled or dropped: a commit that lands at a playlist's
+    /// next step (or on a GO given there) lends the lane its list, so what comes next is made ready and shown as committed; one the
+    /// air would not keep lends nothing.</summary>
+    private void AimPlayback(long leaderNs)
+    {
+        var live = Store.Project;
+        Playlist? coming = null;
+        if (_blind is { Commit: { PlaylistId: { } id } commit } b
+            && (commit.Boundary == CommitBoundary.Next || commit is { Boundary: CommitBoundary.OnGo, EffectiveLeaderNs: < long.MaxValue }))
+        {
+            // Its root is over the live project of now: every edit republishes the snapshot, which carries the commit over it.
+            if (Lands(b, commit) && commit.Root.FindPlaylist(id) is { } list && !ReferenceEquals(list, live.FindPlaylist(id)))
+                coming = list;
+        }
+        Playback.ComesNext(coming, live, leaderNs);
     }
 
     /// <summary>The GO a commit was moved for did not happen: the commit waits as it did.</summary>
@@ -409,6 +474,7 @@ public sealed partial class EngineCore
     private void LandCommit(BlindDraft b, BlindCommit commit)
     {
         var root = commit.Patch.ApplyTo(Store.Project);
+        Playback.Landed();
         EditResult r;
         _promoting = true;
         try

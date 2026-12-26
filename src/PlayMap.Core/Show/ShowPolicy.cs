@@ -5,7 +5,7 @@ using PlayMap.Core.Wire;
 namespace PlayMap.Core.Show;
 
 /// <summary>Show Mode's table: who a session is (from its transport, never from its words), what a line does to the show (its
-/// row's class; a generic edit by the id or kind it names), and what an armed or rehearsing node makes of that line from that
+/// row's class; a generic edit by what it names), and what an armed or rehearsing node makes of that line from that
 /// role. Pure: an Allow allocates nothing; a refusal's words name the rule ("Not while armed") and the way out.</summary>
 public static class ShowPolicy
 {
@@ -77,22 +77,26 @@ public static class ShowPolicy
         return a.Equals(b);
     }
 
-    /// <summary>The line's class: the row's own, or for a generic edit (SET, ADD, REMOVE, MOVE, NUDGE) the class of the id it
-    /// names (ADD: of the kind it adds). An unknown id prefix or kind is classed as mapping, the cautious side.</summary>
-    public static ShowClass ClassOf(VerbSpec spec, WireLine line)
+    /// <summary>The line's class: the row's own, or for a generic edit (SET, ADD, REMOVE, MOVE, NUDGE) the class of the object it
+    /// names in <paramref name="project"/> (ADD: of the kind it adds). An unknown object or kind is classed as mapping, the cautious
+    /// side.</summary>
+    public static ShowClass ClassOf(VerbSpec spec, WireLine line, Project? project = null)
     {
         ArgumentNullException.ThrowIfNull(spec);
         ArgumentNullException.ThrowIfNull(line);
         if (spec.Show != ShowClass.Target)
             return spec.Show;
         var first = line.Word(VerbWords(spec));
-        return string.Equals(spec.Name, "ADD", StringComparison.Ordinal) ? OfKind(first) : OfTarget(first);
+        return string.Equals(spec.Name, "ADD", StringComparison.Ordinal) ? OfKind(first) : OfTarget(first, project);
     }
 
-    /// <summary>The class of an entity by its id's prefix.</summary>
-    public static ShowClass OfTarget(string id)
+    /// <summary>The class of an entity by what it is in the show, for a show written by hand spells an id as it likes; by its id's
+    /// prefix where the show holds nothing of that id (or is not given).</summary>
+    public static ShowClass OfTarget(string id, Project? project = null)
     {
         ArgumentNullException.ThrowIfNull(id);
+        if (project is not null && ClassIn(project, id) is { } held)
+            return held;
         if (id.Length < 2)
             return ShowClass.Mapping;
         return id.AsSpan(0, 2) switch
@@ -106,6 +110,68 @@ public static class ShowPolicy
             Ids.ControlSurface or Ids.ControlBinding or Ids.TimecodeSource => ShowClass.Setup,
             _ => ShowClass.Mapping,
         };
+    }
+
+    /// <summary>The class of the show's entity of this id, or null where it has none; the lists in the order a generic edit looks for it.</summary>
+    private static ShowClass? ClassIn(Project p, string id)
+    {
+        if (p.FindMedia(id) is not null)
+            return ShowClass.Media;
+        if (p.FindPlaylist(id) is not null)
+            return ShowClass.Playlists;
+        if (p.FindGenerator(id) is not null || p.FindCanvas(id) is not null)
+            return ShowClass.Content;
+        if (p.FindOutput(id) is not null)
+            return ShowClass.Layout;
+        if (p.FindSurface(id) is not null || p.FindMesh(id) is not null || p.FindProjector(id) is not null || p.Stage.Cameras.Find(id) is not null
+            || p.Stage.Viewpoints.Find(id) is not null || p.Stage.Scans.Find(id) is not null)
+            return ShowClass.Mapping;
+        if (p.FindDevice(id) is not null)
+            return ShowClass.DeviceSafe;
+        if (p.FindSend(id) is not null)
+            return ShowClass.Content;
+        if (p.FindControlSurface(id) is not null || p.FindBinding(id) is not null || p.FindTimecodeSource(id) is not null)
+            return ShowClass.Setup;
+        if (p.FxAssets.Find(id) is not null || p.FindGeneratorPreset(id) is not null)
+            return ShowClass.Content;
+        if (p.Leds.Nodes.Find(id) is not null || p.Leds.Types.Find(id) is not null || p.Leds.Fixtures.Find(id) is not null)
+            return ShowClass.Layout;
+        if (p.Stage.Controls.Find(id) is not null || p.Stage.Surveys.Find(id) is not null || p.FindStack(id) is not null || p.FindAlign(id) is not null
+            || p.FindCalibration(id) is not null || p.Fleet.Members.Find(id) is not null)
+            return ShowClass.Mapping;
+        if (p.FindFx(id) is not null)
+            return ShowClass.Content;
+        foreach (var m in p.Media)
+        {
+            if (m.Versions.Find(id) is not null)
+                return ShowClass.Media;
+        }
+        foreach (var list in p.Playlists)
+        {
+            if (list.Items.Find(id) is not null)
+                return ShowClass.Playlists;
+        }
+        foreach (var canvas in p.Canvases)
+        {
+            if (canvas.Layers.Find(id) is not null)
+                return ShowClass.Content;
+        }
+        foreach (var pj in p.Stage.Projectors)
+        {
+            if (pj.Pins.Find(id) is not null)
+                return ShowClass.Mapping;
+        }
+        foreach (var o in p.Outputs)
+        {
+            if (o.Masks.Find(id) is not null)
+                return ShowClass.Mapping;
+        }
+        foreach (var sf in p.Stage.Surfaces)
+        {
+            if (sf.Masks.Find(id) is not null)
+                return ShowClass.Mapping;
+        }
+        return id == p.Id ? ShowClass.Project : null;
     }
 
     /// <summary>The class of what ADD makes, by its kind word.</summary>
@@ -141,7 +207,7 @@ public static class ShowPolicy
     {
         ArgumentNullException.ThrowIfNull(spec);
         ArgumentNullException.ThrowIfNull(line);
-        var cls = ClassOf(spec, line);
+        var cls = ClassOf(spec, line, facts.Project);
         if (cls == ShowClass.Query)
             return Allowed;
         if (IsStop(spec) && role is ShowRole.Operator or ShowRole.Remote or ShowRole.Observer or ShowRole.Approved or ShowRole.Peer or ShowRole.System)

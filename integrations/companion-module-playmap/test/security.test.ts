@@ -422,7 +422,7 @@ void test('a press answered after destroy touches nothing of the host', async ()
 	try {
 		node.handlers.set('BLACKOUT', () => null) // never answered
 		const press = m.press('blackout_toggle', {}, 'key-bo')
-		await node.heard(/BLACKOUT TOGGLE$/u)
+		await node.heard(/BLACKOUT ON$/u)
 		await m.stop()
 		const calls = m.host.variableCalls
 		const r = (await press) as { ok: boolean; stage: string; error: string }

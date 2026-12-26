@@ -227,7 +227,9 @@ public sealed partial class EngineCore
         else if (!TryOnOff(args[0], out on))
             return CommandReply.Fail("BLACKOUT ON|OFF|TOGGLE");
         if (_air.Blackout == on)
-            return CommandReply.Fail(on ? "already blacked out" : "not blacked out");
+            return CommandReply.Fail(on ? "already blacked out"
+                : _air.EffectiveBlackout ? "Patterns holds the black — it is let go on the desk, or by LINK PATTERNS FOLLOW-BLACKOUT OFF"
+                : "not blacked out");
         SetAir(a => a with { Blackout = on });
         return CommandReply.Success(effect: on ? "every output to black" : "out of blackout");
     }

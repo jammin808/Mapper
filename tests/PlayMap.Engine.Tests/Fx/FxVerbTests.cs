@@ -325,6 +325,36 @@ public sealed class FxVerbTests
         Assert.Contains(services.PreflightChecks, c => c is FxPreflight && c.Section == "effects");
     }
 
+    /// <summary>An effect that reads the time of day (DATE) draws by each node's wall clock and not by the show's time: it is marked as every
+    /// effect whose picture is not the show's time alone, with its own reason.</summary>
+    [Fact]
+    public async Task AnEffectThatReadsTheTimeOfDayIsNotFrameExact()
+    {
+        const string clock = """
+            /*{ "ISFVSN": "2", "INPUTS": [ { "NAME": "inputImage", "TYPE": "image" } ] }*/
+            // TIME alone is the show's.
+            void main() { gl_FragColor = IMG_THIS_PIXEL(inputImage) * fract(DATE.w); }
+            """;
+        const string named = """
+            /*{ "ISFVSN": "2", "INPUTS": [ { "NAME": "inputImage", "TYPE": "image" } ] }*/
+            // DATE is not read here, nor by a name that begins with it.
+            void main() { float DATES = fract(TIME); gl_FragColor = IMG_THIS_PIXEL(inputImage) * DATES; }
+            """;
+        await using var engine = new EngineCore(EngineServices.ForTests(), Project.CreateDefault("Clocks"));
+        await Ok(engine, ImportLine("Clock", clock));
+        await Ok(engine, ImportLine("Named", named));
+        var reads = await Ok(engine, "FX ADD op_1 Clock");
+        var plain = await Ok(engine, "FX ADD op_1 Named");
+
+        var slot = Slot(engine, reads);
+        Assert.Equal((false, false), (slot.GetProperty("deterministic").GetBoolean(), slot.GetProperty("history").GetBoolean()));
+        Assert.True(Slot(engine, plain).GetProperty("deterministic").GetBoolean());
+        using var kinds = JsonDocument.Parse(await Ok(engine, "FX KINDS isf"));
+        bool WallClock(string name) => kinds.RootElement.EnumerateArray().Single(k => k.GetProperty("name").GetString() == name)
+            .GetProperty("traits").GetProperty("wallClock").GetBoolean();
+        Assert.Equal((true, false), (WallClock("Clock"), WallClock("Named")));
+    }
+
     [Fact]
     public async Task TheIndexSectionAndTheContextItemComeFromTheSameViews()
     {

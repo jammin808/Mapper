@@ -967,6 +967,39 @@ void test('learn reads the greeting STATE of a node that asks no token', async (
 	}
 })
 
+void test('the BLACKOUT and FREEZE keys ask for what their light does not show, a second press before it moves for the same again', async () => {
+	const node = await new FakeNode({ token: TOKEN }).start()
+	node.handlers.set('BLACKOUT', () => 'OK')
+	node.handlers.set('FREEZE', () => 'OK')
+	const m = await boot(configOf(node), SECRETS)
+	try {
+		await ready(m)
+		for (const [actionId, verb] of [
+			['blackout_toggle', 'BLACKOUT'],
+			['freeze_toggle', 'FREEZE'],
+		] as const) {
+			await m.press(actionId, {}, 'key-air')
+			await m.press(actionId, {}, 'key-air')
+			assert.deepEqual(
+				node.sent().filter((l) => l.startsWith(verb)),
+				[`${verb} ON`, `${verb} ON`],
+			)
+		}
+		const state = copy(fixture('state.json')) as { seq: number; air: { blackout: boolean; frozen: boolean } }
+		state.seq += 1
+		Object.assign(state.air, { blackout: true, frozen: true })
+		node.pushState(state)
+		await m.host.until(() => m.host.variables.get('blackout') === true, 'the node is black')
+		await m.press('blackout_toggle', {}, 'key-air')
+		await m.press('freeze_toggle', {}, 'key-air')
+		assert.equal(lastOf(node, 'BLACKOUT'), 'BLACKOUT OFF')
+		assert.equal(lastOf(node, 'FREEZE'), 'FREEZE OFF')
+	} finally {
+		await m.stop()
+		await node.stop()
+	}
+})
+
 void test('every press answers ok, stage, effect and error: applied, accepted, refused, not sent', async () => {
 	const node = await new FakeNode({ token: TOKEN }).start()
 	node.handlers.set('BLACKOUT', () => 'OK blackout on — every output black')
@@ -1017,7 +1050,7 @@ void test('every press answers ok, stage, effect and error: applied, accepted, r
 		assert.ok(typeof notSent.error === 'string' && notSent.error.length > 0)
 		const smart = fields(await m.press('blackout_toggle', {}, 'key-r'))
 		assert.equal(smart.stage, 'applied')
-		assert.equal(lastOf(node, 'BLACKOUT'), 'BLACKOUT TOGGLE')
+		assert.equal(lastOf(node, 'BLACKOUT'), 'BLACKOUT ON')
 		const panic = fields(await m.press('panic', { outcome: 'SAFE' }, 'key-r'))
 		assert.equal(panic.ok, true)
 		assert.equal(lastOf(node, 'PANIC'), 'PANIC SAFE')

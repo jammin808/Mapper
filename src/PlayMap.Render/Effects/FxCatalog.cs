@@ -124,7 +124,7 @@ public sealed class FxCatalog
         {
             var id = AssetKindId(a.Id);
             var doc = IsfParser.Parse(a.Source);
-            kinds.Add(FxKinds.FromIsf(id, FxFormat.Isf, a.Name, "isf", doc.Description, doc));
+            kinds.Add(FxKinds.FromIsf(id, FxFormat.Isf, a.Name, "isf", doc.Description, doc, a.VertexSource));
             sources[id] = new FxSource(a.Source, a.VertexSource.Length > 0 ? a.VertexSource : null, a.Images);
         }
         return new FxCatalog(assets, kinds.ToImmutable(), sources, builtin.BuiltinCount);

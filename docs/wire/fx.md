@@ -7,7 +7,7 @@ playlist item (id or name). A `<slot>` is an effect's id (`fx…`) or `<target>#
 
 | Verb | Syntax | Answers | Risk | Changes the show |
 |---|---|---|---|---|
-| `FX KINDS` | `FX KINDS [<family>\|<search>]` | JSON: each kind's `id`, `format`, `name`, `family`, `categories`, `role`, `words`, `params` (as `GENERATOR KINDS`), `images`, `traits` `{history, audio, geometry, native, mayFlash}` | low | no |
+| `FX KINDS` | `FX KINDS [<family>\|<search>]` | JSON: each kind's `id`, `format`, `name`, `family`, `categories`, `role`, `words`, `params` (as `GENERATOR KINDS`), `images`, `traits` `{history, audio, geometry, native, mayFlash, wallClock}` | low | no |
 | `FX LIST` | `FX LIST <target>\|ALL` | JSON: `[{owner, ownerKind, name, slots:[…as STATE…]}]` | low | no |
 | `FX ADD` | `FX ADD <target> <kind> [AT <position>] [<name>]` | the slot id; the effect words say "compiling" (an output's chain), "compiling when its layer\|surface\|item is on the air", or, on a canvas, that its chain is kept, not drawn; an item's slot counts its time from the item's start (origin 0), any other's from the instant it was added | review | yes |
 | `FX REMOVE` | `FX REMOVE <slot>` | effect words | review | yes |
@@ -70,7 +70,7 @@ surface-aware effect the stage draws itself", "not drawn: its playlist is not sh
 canvas's layers' chains, not the canvas's own", "no renderer on this node". A held picture (freeze) keeps the slot's last state.
 A layer's, surface's or item's chain takes the air's words when an output that would show it is off the show (an item: the one
 its playlist was showing when the air took it), else it is out of the picture. A slot the air keeps off keeps its program and
-buffers, so it draws on the first frame back (`docs/EFFECTS.md`, *Where a chain runs*). A history effect is `"deterministic": false` with the words "integrates frame to frame: not frame-exact across nodes".
+buffers, so it draws on the first frame back (`docs/EFFECTS.md`, *Where a chain runs*). A history effect is `"deterministic": false` with the words "integrates frame to frame: not frame-exact across nodes"; one that reads live sound, or the time of day (ISF's `DATE`), is `false` with "reads live sound: …" or "reads the time of day (DATE): …".
 The fixture is `tests/fixtures/state/fx.json`; the desk's cards are `fx.cards.json`.
 
 ## Context

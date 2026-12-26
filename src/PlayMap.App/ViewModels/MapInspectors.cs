@@ -43,6 +43,8 @@ public sealed class SurfaceInspector : InspectorViewModel
         ];
     }
 
+    public override string Kind => "surface";
+
     public override string Icon => "surface";
 
     public DeskAction AddMask { get; }
@@ -305,7 +307,8 @@ public sealed class SurfaceInspector : InspectorViewModel
         }
         else
         {
-            Subtitle = "Surface on " + (p.FindMesh(sf.MeshId)?.Name ?? sf.MeshId);
+            var why = ViewModels.Map.UnloadedMeshes.Of(s).Why(sf.MeshId);
+            Subtitle = why.Length > 0 ? "Not drawn: " + why : "Surface on " + (p.FindMesh(sf.MeshId)?.Name ?? sf.MeshId);
             Corners.Clear();
         }
         if (Settled("name"))
@@ -582,6 +585,8 @@ public sealed class ProjectorInspector : InspectorViewModel
             DeskAction.Send(session, "remove", "Remove projector", () => "REMOVE " + Id).Look("trash", danger: true),
         ];
     }
+
+    public override string Kind => "projector";
 
     public override string Icon => "projector";
 
@@ -1007,6 +1012,8 @@ public sealed class OutputInspector : InspectorViewModel
         ];
     }
 
+    public override string Kind => "output";
+
     public override string Icon => "outputs";
 
     public IReadOnlyList<OutputMode> Modes { get; } = Enum.GetValues<OutputMode>();
@@ -1331,6 +1338,8 @@ public sealed class MeshInspector : InspectorViewModel
         Actions = [DeskAction.Send(session, "remove", "Remove mesh", () => "REMOVE " + Id).Look("trash", danger: true)];
     }
 
+    public override string Kind => "mesh";
+
     public override string Icon => "mesh";
 
     public ObservableCollection<MeshParamRow> Params { get; } = [];
@@ -1357,7 +1366,8 @@ public sealed class MeshInspector : InspectorViewModel
         if (m is null)
             return false;
         Title = m.Name;
-        Subtitle = m.Origin == MeshOrigin.Primitive ? "Primitive · " + m.Primitive : m.Origin + " mesh";
+        var why = ViewModels.Map.UnloadedMeshes.Of(s).Why(Id);
+        Subtitle = why.Length > 0 ? "Not loaded: " + why : m.Origin == MeshOrigin.Primitive ? "Primitive · " + m.Primitive : m.Origin + " mesh";
         if (Settled("name"))
             Name = m.Name;
         Facts = m.Origin == MeshOrigin.Primitive
@@ -1426,6 +1436,8 @@ public sealed class StageItemInspector : InspectorViewModel
         list.Add(DeskAction.Send(session, "remove", "Remove", () => "REMOVE " + Id).Look("trash", danger: true));
         Actions = list;
     }
+
+    public override string Kind => _kind;
 
     public override string Icon => _kind;
 
