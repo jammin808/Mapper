@@ -43,9 +43,11 @@ only — a HELLO name is a claim, never a role. MCP and the assistant are the **
 approval of an assistant's line is **approved**; fleet and sync peers are **peers**; the node itself (recovery, a panic's own
 lines) is the **system**; an unpaired client only observes.
 
-**Classes** come from the catalogue (`VerbSpec.Show`); a generic edit (`SET`, `ADD`, `REMOVE`, `MOVE`, `NUDGE`) is classed by the
-id it names (`op` layout; `sf pj ms cm sc mk pn vp cp sv` mapping; `cv ly gn fx sd` content; `pl it` playlists; `md` media; `dv` device;
-an unknown prefix counts as mapping, the cautious side).
+**Classes** come from the catalogue (`VerbSpec.Show`); a generic edit (`SET`, `ADD`, `REMOVE`, `MOVE`, `NUDGE`) is classed by what
+the object it names is in the show, however its id is spelled: an output or an LED fixture layout; a surface, projector, mesh, camera, scan, mask,
+pin or viewpoint mapping; a canvas, layer, generator, effect or send content; a playlist or its item playlists; a library item media; a device
+device. An id the show does not hold is classed by its first two letters as the node spells them (`op` layout, `cv ly gn fx sd` content, `pl it`
+playlists, `md` media, `dv` device), any other as mapping, the cautious side.
 
 **The armed table** (A runs, R refused with words, P waits for a person):
 

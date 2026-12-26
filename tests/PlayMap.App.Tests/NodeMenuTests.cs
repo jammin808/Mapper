@@ -428,6 +428,26 @@ public partial class NodeMenuTests
     }
 
     [AvaloniaFact]
+    public async Task AnArmedShowHoldsAnObjectByWhatItIsHoweverItsIdIsSpelled()
+    {
+        foreach (var (generator, playlist) in new[] { ("gn_snow", "pl_show"), ("plate1", "fxshow"), ("snow1", "main") })
+        {
+            await using var node = new Node();
+            await node.Ok($"ADD generator {{\"id\":\"{generator}\",\"name\":\"Snow\",\"kind\":\"particles.field\"}}");
+            await node.Ok($"ADD playlist {{\"id\":\"{playlist}\",\"name\":\"Show\"}}");
+            await node.Ok("SHOW ARM");
+            await Node.Until(() => node.Main.Play.Generators.Any(g => g.Id == generator) && node.Main.Session.GateWords($"SET {playlist} loop true") is not null, "the armed show");
+            // Content is the operator's to change while armed and a playlist is held, at the node and on the desk alike.
+            Assert.Null(node.Main.Session.GateWords($"SET {generator} name \"New\""));
+            await node.Ok($"SET {generator} name \"New\"");
+            var held = await node.Link.SendAsync($"SET {playlist} loop true", Ct);
+            Assert.False(held.Ok);
+            Assert.Equal(node.Main.Session.GateWords($"SET {playlist} loop true"), held.Text);
+            Assert.StartsWith("Not while armed", held.Text, StringComparison.Ordinal);
+        }
+    }
+
+    [AvaloniaFact]
     public async Task TheDemoRefusesTheBindingsTheEngineRefusesAndItsShowKeepsTheOthers()
     {
         await using var desk = new DeskHarness();

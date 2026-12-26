@@ -64,7 +64,10 @@ public sealed partial class EngineCore : IShowDecisions
         ArgumentNullException.ThrowIfNull(session);
         var rules = Store.Project.Show.Rules;
         var air = _snapshot.Air;
-        var facts = new ShowFacts(_showMode.Armed, OwnsDraft(session), air.EffectiveBlackout, rules.RemoteViewOnlyWhenArmed, rules.DisarmFrom);
+        var facts = new ShowFacts(_showMode.Armed, OwnsDraft(session), air.EffectiveBlackout, rules.RemoteViewOnlyWhenArmed, rules.DisarmFrom)
+        {
+            Project = (DraftStoreFor(session) ?? Store).Project,
+        };
         return ShowPolicy.Decide(spec, line, ShowRoleOf(session), in facts);
     }
 

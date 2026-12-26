@@ -383,7 +383,7 @@ public sealed class ShowStripModule : DeskModule
             if (_show.Blind is { } open && BlindWords.OpensAnotherShow(spec))
                 return new GateRefusal(BlindWords.DraftOpen(open.Owner, open.Changes), "blind draft");
             var role = Enum.TryParse<ShowRole>(_session.Role, ignoreCase: true, out var r) ? r : ShowRole.Remote;
-            var facts = new ShowFacts(_show.Armed, OwnsDraft, _airDark, _show.RemoteViewOnly, _show.DisarmFrom);
+            var facts = new ShowFacts(_show.Armed, OwnsDraft, _airDark, _show.RemoteViewOnly, _show.DisarmFrom) { Project = _project };
             var decision = ShowPolicy.Decide(spec, line, role, facts);
             switch (decision.Verdict)
             {
@@ -425,7 +425,7 @@ public sealed class ShowStripModule : DeskModule
             if (Edited(before, spec, line) is { } after)
                 return LockGuard.Check(before, after, armed);
         }
-        if (AreaOf(ShowPolicy.ClassOf(spec, line)) is not { } area)
+        if (AreaOf(ShowPolicy.ClassOf(spec, line, _project)) is not { } area)
             return null;
         if (locks.FirstOrDefault(l => l.Kind == LockKind.Area && l.Target == area) is { } al)
             return LockGuard.AreaWords(al);
