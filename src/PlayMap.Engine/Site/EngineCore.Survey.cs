@@ -211,15 +211,22 @@ public sealed partial class EngineCore
         return CommandReply.Success(payload, words) with { Applied = false };
     }
 
-    /// <summary>The node is being disposed: the running import is stopped at its next read or step.</summary>
-    private void CancelSurvey() => _surveyStop.Cancel();
+    /// <summary>The node is being disposed: the running import is stopped at its next read or step, and a drawing being read or taken
+    /// in with it.</summary>
+    private void CancelSurvey()
+    {
+        _surveyStop.Cancel();
+        CancelDrawing();
+    }
 
     /// <summary>Once the lane has stopped: the running import has ended (failed with the stop's words, its files removed) before
-    /// disposal goes on, so no import outlives the node or writes beside the project after it.</summary>
+    /// disposal goes on, so no import outlives the node or writes beside the project after it; a drawing's work likewise.</summary>
     private async Task EndSurveyAsync()
     {
         await WhenSurveyed.ConfigureAwait(false);
         _surveyStop.Dispose();
+        await WhenDrawn.ConfigureAwait(false);
+        _drawingRun?.Dispose();
     }
 
     /// <summary>A lane slice's start by its measures. The collections' pause total is read first and the stopwatch before the
@@ -232,16 +239,22 @@ public sealed partial class EngineCore
             var timestamp = Stopwatch.GetTimestamp();
             return new LaneSlice(paused, timestamp, Core.Time.ThreadTime.NowNs());
         }
+
+        /// <summary>The slice until now: the thread's own time, the stopwatch's and the collections' pauses. A stopwatch read is the tick
+        /// it falls in, so a span is taken one tick longer than its reads, never shorter than it lasted.</summary>
+        public (double ThreadMs, double WallMs, double PauseMs) Read()
+        {
+            var threadMs = (Core.Time.ThreadTime.NowNs() - ThreadNs) / 1e6;
+            var wallMs = (Stopwatch.GetTimestamp() - Timestamp + 1) * 1e3 / Stopwatch.Frequency;
+            return (threadMs, wallMs, (GC.GetTotalPauseDuration() - Paused).TotalMilliseconds);
+        }
     }
 
     /// <summary>The slice that began at <paramref name="start"/> has ended, as the lane's last act in it: its readings folded into
-    /// the import's view (<see cref="SurveyJobView.WithSlice"/>). A stopwatch read is the tick it falls in, so a span is taken one
-    /// tick longer than its reads, never shorter than it lasted.</summary>
+    /// the import's view (<see cref="SurveyJobView.WithSlice"/>).</summary>
     private void NoteSurveySlice(LaneSlice start)
     {
-        var threadMs = (Core.Time.ThreadTime.NowNs() - start.ThreadNs) / 1e6;
-        var wallMs = (Stopwatch.GetTimestamp() - start.Timestamp + 1) * 1e3 / Stopwatch.Frequency;
-        var pauseMs = (GC.GetTotalPauseDuration() - start.Paused).TotalMilliseconds;
+        var (threadMs, wallMs, pauseMs) = start.Read();
         lock (_surveyGate)
         {
             if (Volatile.Read(ref _survey) is { } v)
@@ -418,9 +431,13 @@ public sealed partial class EngineCore
     /// <summary>A failure's reason as STATE, the journal and the desk may carry it, whichever reader or system call gave it: without the
     /// folders of this machine (the survey's and the project's, which only SURVEY LIST tells), on one line, and at most
     /// <see cref="SurveyWordsMax"/> characters, since a reader may quote the file it read.</summary>
-    private static string Sayable(string why, SurveyRequest request)
+    private static string Sayable(string why, SurveyRequest request) => Sayable(why, request.Path, request.ProjectFolder);
+
+    /// <summary>The same for the reason a file at <paramref name="path"/> gave, the project's folder known or not.</summary>
+    private static string Sayable(string why, string path, string? projectFolder = null)
     {
-        foreach (var folder in new[] { Path.GetDirectoryName(Path.GetFullPath(request.Path)), Path.GetFullPath(request.ProjectFolder) })
+        // The longer first: one folder may lie in the other, and what is left of it would keep a name.
+        foreach (var folder in new[] { Path.GetDirectoryName(Path.GetFullPath(path)), projectFolder is null ? null : Path.GetFullPath(projectFolder) }.OrderByDescending(f => f?.Length))
         {
             if (!string.IsNullOrEmpty(folder) && folder != Path.GetPathRoot(folder))
                 why = why.Replace(Path.TrimEndingDirectorySeparator(folder) + Path.DirectorySeparatorChar, "", StringComparison.Ordinal);

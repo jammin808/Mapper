@@ -22,6 +22,7 @@ public sealed partial class EngineCore
         routes.Lane("PROJECTOR PRIOR", c => ProjectorPrior(c.Args));
         routes.Lane("SITE GUIDE", SiteGuideQuery);
         RouteStacks(routes);
+        RouteDrawing(routes);
     }
 
     partial void StageSite(Utf8JsonWriter w)
@@ -57,6 +58,7 @@ public sealed partial class EngineCore
         WriteSurveyRows(w, stage, provenance: false);
         w.WritePropertyName("stacks");
         WriteStacks(w, Store.Project, list: false);
+        WriteDrawing(w);
     }
 
     partial void ProjectorSite(Utf8JsonWriter w, Projector pj)
