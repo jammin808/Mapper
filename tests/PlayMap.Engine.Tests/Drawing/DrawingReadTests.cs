@@ -238,6 +238,8 @@ public sealed class DrawingReadTests(ITestOutputHelper log)
         await rig.Ok("DRAWING READ " + WireGrammar.Quote(Venue().Write(rig.File("venue.mvr"))));
         await held.Reached;
         var gone = rig.DisposeAsync().AsTask();
+        // The node's end waits for the read's, so nothing reads or writes beside the project after it.
+        Assert.NotSame(gone, await Task.WhenAny(gone, Task.Delay(TimeSpan.FromSeconds(2))));
         Assert.False(rig.Engine.WhenDrawn.IsCompleted);
         held.Go();
         await gone.WaitAsync(TimeSpan.FromMinutes(1));
