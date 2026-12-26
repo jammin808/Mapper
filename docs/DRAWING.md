@@ -84,6 +84,7 @@ by row:
 | here, moved by hand by 0.30 m | a person moved, turned or stretched it here | nothing: the hand's place stays |
 | here more than once | it was copied here | nothing: which of them is the drawing's cannot be told |
 | here with the whole of its layer, or of the layer it was in | it went into a layer's one surface, whatever layer the drawing has it in now, and as a screen too | nothing: it is not taken a second time |
+| on the stage, and in this drawing as a truss (or with no shape, as a fixture, …) | the drawing still has it, and nothing of it that is taken in here | nothing is deleted |
 | on the stage, and not in this drawing | the drawing no longer has it | nothing is deleted |
 
 What can be told this way has limits:

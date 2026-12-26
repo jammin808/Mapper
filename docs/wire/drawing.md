@@ -9,7 +9,7 @@ read. Lengths are metres on the stage's axes.
 | Verb | Syntax | Answers | Risk | Changes the show |
 |---|---|---|---|---|
 | `DRAWING READ` | `DRAWING READ <path>` | accepted at once: JSON `{stage:"accepted", file, effect}`. A worker below the lane's priority hashes the file, reads its scene and measures each shape; the proposal lands in `STATE.stage.drawing`. The project is not touched | review | yes |
-| `DRAWING LIST` | `DRAWING LIST [LAYER <n>] [FROM <row>]` | JSON `{mark, file, words, total, layers:[…], rows:[…], next?, gone?}`: at most 100 rows, in STATE's shape; `next` is the row to ask `FROM` for more, and the last page carries `gone`, what is on the stage from this drawing's file and is not in it now | low | no |
+| `DRAWING LIST` | `DRAWING LIST [LAYER <n>] [FROM <row>]` | JSON `{mark, file, words, total, layers:[…], rows:[…], next?, gone?}`: at most 100 rows, in STATE's shape; `next` is the row to ask `FROM` for more, and the last page carries `gone`, what is on the stage from this drawing's file and has no row in it now: `gone`, or `changed` for a piece the drawing still has with nothing to take in | low | no |
 | `DRAWING ACCEPT` | `DRAWING ACCEPT <mark> ALL`, `… SCREENS`, `… LAYER <n>`, `… ROWS <row>…` | accepted at once: JSON `{stage:"accepted", file, surfaces, effect}`. A worker makes a mesh of each piece (`meshes/<mark>-<row>-<name>.ply`, a layer's `meshes/<mark>-layer-<first row>-<name>.ply`); the lane adds a mesh and a surface each as one edit, which one UNDO takes back. `ALL` is every new screen, every new layer as one surface, and each new object of a layer that is here by itself; `ROWS` each named row as its own. At most 200 surfaces | review | yes |
 | `DRAWING DISCARD` | `DRAWING DISCARD` | drops the proposal, or stops the read or the taking in that runs, which then leaves nothing | low | yes |
 
@@ -52,11 +52,12 @@ of it.
 `counts` is empty until the drawing is read. `layers` and `rows` hold 64 at most, the rows the screens and projectors first, then what
 differs from the stage, what is gone from the drawing and what is not offered; `more` counts the rows that are not shown, which
 `DRAWING LIST` has. A row's or a layer's `state` is `new`, `here`, `changed`, `moved`, `byHand`, `copied`, `inLayer` (a row
-that is here in a layer taken as one), `place` (a projector), `gone` (a surface no longer in the drawing) or `notOffered`. `take` is what ACCEPT takes it by, null where ACCEPT would refuse
-it; `to` the place this drawing has for a surface it moved, as JSON text, and `line` the whole line; `note` why there is
-neither, so each layer and row has exactly one of `take`, `line` and `note`, and one card that offers only what the node would do. `file` is the file's name alone: no
-folder of the machine is in STATE, in a reply or in a row of the journal that these verbs write. (The journal's row of the line as it was
-sent holds the path as typed, as `SURVEY IMPORT`'s does.)
+that is here in a layer taken as one), `place` (a projector), `gone` (a surface no longer in the drawing; one that is still in it with no
+shape, or as a truss, a fixture and the like, is `changed`, counted in `differ`) or `notOffered`. `take` is what ACCEPT takes it by, null
+where ACCEPT would refuse it; `to` the place this drawing has for a surface it moved, as JSON text, and `line` the whole line; `note` why
+there is neither, so each layer and row has exactly one of `take`, `line` and `note`, and one card that offers only what the node would do.
+`file` is the file's name alone: no folder of the machine is in STATE, in a reply or in a row of the journal that these verbs write. (The
+journal's row of the line as it was sent holds the path as typed, as `SURVEY IMPORT`'s does.)
 
 Names in a drawing are its author's words. They are shown on one line of at most 80 characters, without control or format characters, and
 reach an assistant as STATE's data only.

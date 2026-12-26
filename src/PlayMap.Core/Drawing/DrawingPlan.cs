@@ -63,8 +63,12 @@ public sealed record PlannedLayer(DrawnLayer Layer, DrawnState State, string Sur
     public string Line => PlannedRow.Move(SurfaceId, To);
 }
 
-/// <summary>A surface an earlier drawing put here that this one does not have.</summary>
-public sealed record GonePiece(string SurfaceId, string Name, string Words);
+/// <summary>A surface an earlier drawing put here that this one has no row for: it does not have it, or has it with nothing to take in.</summary>
+public sealed record GonePiece(string SurfaceId, string Name, string Words)
+{
+    /// <summary><see cref="DrawnState.Gone"/>, or <see cref="DrawnState.Changed"/> for one that is still in the drawing.</summary>
+    public DrawnState State { get; init; } = DrawnState.Gone;
+}
 
 /// <summary>A proposal told against a stage. A piece is known by its UUID and never by its name. Its shape is compared before its place: the
 /// pivot is the middle of the box, so a wall drawn longer at one end has another pivot without having moved. Where a drawing's zero stands
@@ -124,6 +128,8 @@ public sealed class DrawingPlan
             ? "nothing of this drawing is here, and the project does not say whether it was taken in before, so its zero is put at the stage's zero as it is now, which SITE ORIGIN may have moved since" : "";
         foreach (var row in Rows)
             _counts[(int)row.State]++;
+        foreach (var piece in Gone)
+            _counts[(int)piece.State]++;
         Words = WordsOf();
     }
 
@@ -187,8 +193,11 @@ public sealed class DrawingPlan
         on.Add(s);
     }
 
+    /// <summary>True for what this drawing has, with something of it to take in or not.</summary>
+    private bool Has(string uuid) => _drawn.ContainsKey(uuid) || Proposal.Bare.ContainsKey(uuid);
+
     /// <summary>True for a surface that came from something this drawing has.</summary>
-    private bool IsOfThis(Surface s) => s.Drawing is { } d && (_drawn.ContainsKey(d.Uuid) || d.Pieces.Any(_drawn.ContainsKey));
+    private bool IsOfThis(Surface s) => s.Drawing is { } d && (Has(d.Uuid) || d.Pieces.Any(Has));
 
     /// <summary>The stage's record of this drawing: the one that shares most with it, of equal ones the last taken from.</summary>
     private DrawingZero? KeptOf()
@@ -197,7 +206,7 @@ public sealed class DrawingPlan
         var most = 1;
         foreach (var d in _project.Stage.Drawings ?? [])
         {
-            var shared = d.Uuids.Count(_drawn.ContainsKey);
+            var shared = d.Uuids.Count(Has);
             if (shared >= most)
                 (kept, most) = (d, shared);
         }
@@ -340,7 +349,7 @@ public sealed class DrawingPlan
         if (rows.IsEmpty)
         {
             var here = alone == 0 ? "here with another layer" : elsewhere == 0 ? "here by itself" : "here already";
-            return As(DrawnState.NotOffered, "", alone + elsewhere > 0 ? (bad > 0 ? "what can be read of it is " : "every object of it is ") + here
+            return As(DrawnState.NotOffered, "", alone + elsewhere > 0 ? (bad > 0 ? "what can be read of it is " : "every object of it with a shape is ") + here
                 : bad > 0 ? "no object of it can be read" : "no object in it but screens and what is not taken in");
         }
         var triangles = rows.Sum(r => (long)r.Facts!.Triangles);
@@ -406,7 +415,7 @@ public sealed class DrawingPlan
 
     private static string Named(List<Surface> on) => Say.Some([.. on.Select(s => $"'{s.Name}' ({s.Id})")]);
 
-    /// <summary>What drawings of the same names put here that this one does not have; nothing, unless something else of them is in it.</summary>
+    /// <summary>What drawings of the same names put here that this one has no row for; nothing, unless something else of them is in it.</summary>
     private IEnumerable<GonePiece> GoneOf()
     {
         var files = _project.Stage.Surfaces.Where(IsOfThis).Select(s => s.Drawing!.File).ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -414,7 +423,12 @@ public sealed class DrawingPlan
         {
             if (s.Drawing is not { } d || _drawn.ContainsKey(d.Uuid) || !files.Contains(d.File))
                 continue;
-            var still = d.Pieces.Count(_drawn.ContainsKey);
+            if (Proposal.Bare.TryGetValue(d.Uuid, out var how))
+            {
+                yield return new GonePiece(s.Id, s.Name, $"on the stage from {DrawingWords.Shown(d.File)}, and in this drawing {how}: there is nothing of it to take in, nor to compare it with") { State = DrawnState.Changed };
+                continue;
+            }
+            var still = d.Pieces.Count(Has);
             yield return new GonePiece(s.Id, s.Name, $"on the stage from {DrawingWords.Shown(d.File)}, and "
                 + (still > 0 ? $"its layer is not in this drawing, which has {Say.N(still)} of its {Say.Count(d.Pieces.Length, "piece", "pieces")}" : "not in this drawing"));
         }
@@ -452,15 +466,17 @@ public sealed class DrawingPlan
         }
         Add(CountOf(DrawnState.Here) + CountOf(DrawnState.InLayer), "here already");
         Add(CountOf(DrawnState.Moved), "moved in the drawing");
-        Add(CountOf(DrawnState.Changed), "with another shape than here");
+        var bare = Gone.Count(g => g.State == DrawnState.Changed);
+        Add(CountOf(DrawnState.Changed) - bare, "with another shape than here");
         Add(CountOf(DrawnState.ByHand), "moved by hand");
         Add(CountOf(DrawnState.Copied), "here more than once");
-        Add(Gone.Length, "here and not in this drawing");
+        Add(bare, "here and in this drawing with nothing to take in");
+        Add(CountOf(DrawnState.Gone), "here and not in this drawing");
         Add(CountOf(DrawnState.NotOffered), "not offered");
         parts.AddRange(Proposal.LeftOut);
         return string.Join("; ", parts);
     }
 
-    /// <summary>How many rows stand so.</summary>
+    /// <summary>How many rows, and surfaces this drawing has no row for, stand so.</summary>
     public int CountOf(DrawnState state) => _counts[(int)state];
 }

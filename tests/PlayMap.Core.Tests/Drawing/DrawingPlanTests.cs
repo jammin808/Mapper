@@ -254,7 +254,7 @@ public sealed class DrawingPlanTests
         Assert.Equal(["A InLayer", "C New", "B InLayer"], States(plan));
         Assert.Equal("here with the whole of the layer it was in, on 'Set' (sf_set)", plan.Rows[2].Words);
         Assert.Equal((DrawnState.Here, 2, "here, as drawn; 1 object drawn in it is not in that surface"), (plan.Layers[0].State, plan.Layers[0].Rows.Length, plan.Layers[0].Words));
-        Assert.Equal((DrawnState.NotOffered, "every object of it is here with another layer"), (plan.Layers[1].State, plan.Layers[1].Words));
+        Assert.Equal((DrawnState.NotOffered, "every object of it with a shape is here with another layer"), (plan.Layers[1].State, plan.Layers[1].Words));
 
         // One of them moved, or gone, is another shape of the whole.
         Assert.Equal(DrawnState.Changed, Told(Set(left: 300).Box(2, "B", (500, 4000, 250), (2000, -7000, 100))).Layers[0].State);

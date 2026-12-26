@@ -48,6 +48,9 @@ public sealed record MvrScene(string Version, string Provider, IReadOnlyList<Dra
     /// <summary>How many nodes of each name are in the scene and not offered.</summary>
     public IReadOnlyDictionary<string, int> NotOffered { get; init; } = new Dictionary<string, int>();
 
+    /// <summary>What is in the scene and gives nothing to take in, by its UUID, each with how it stands there in words.</summary>
+    public IReadOnlyDictionary<string, string> Bare { get; init; } = new Dictionary<string, string>();
+
     public int ScreensWithNoShape { get; init; }
 
     public int ObjectsWithNoShape { get; init; }
@@ -370,6 +373,7 @@ public sealed record MvrScene(string Version, string Provider, IReadOnlyList<Dra
         private readonly List<DrawnPiece> _pieces = [];
         private readonly List<DrawnProjector> _projectors = [];
         private readonly Dictionary<string, int> _uses = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, string> _bare = new(StringComparer.OrdinalIgnoreCase);
         private readonly List<string> _open = [];
         private int _screens;
         private int _objects;
@@ -390,6 +394,7 @@ public sealed record MvrScene(string Version, string Provider, IReadOnlyList<Dra
                 [.. _pieces.Select(p => p with { Fault = Once(p.Uuid, p.Fault) })], [.. _projectors.Select(p => p with { Fault = Once(p.Uuid, p.Fault) })])
             {
                 NotOffered = read.NotOffered,
+                Bare = _bare,
                 ScreensWithNoShape = _screens,
                 ObjectsWithNoShape = _objects,
             };
@@ -415,8 +420,23 @@ public sealed record MvrScene(string Version, string Provider, IReadOnlyList<Dra
             }
         }
 
+        /// <summary>How a node with nothing to take in stands in the drawing; "" for one that may have something.</summary>
+        private static string BareAs(Node node) => node.Kind switch
+        {
+            Object when node.Shapes.Count == 0 => "with no shape",
+            Screen when node.Shapes.Count == 0 => "as a screen with no shape",
+            "Truss" => "as a truss",
+            "Support" => "as a support",
+            "Fixture" => "as a fixture",
+            "FocusPoint" => "as a focus point",
+            Projector => "as a projector",
+            _ => "",
+        };
+
         private void Offer(Node node, DrawnMatrix at, string group, string lost)
         {
+            if (BareAs(node) is { Length: > 0 } how && Uuid(node.Uuid, out var none) is var known && none.Length == 0)
+                _bare.TryAdd(known, how);
             if (node.Kind is not (Object or Screen or Projector))
                 return;
             var uuid = Known(node, out var unknown);

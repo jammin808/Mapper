@@ -106,7 +106,7 @@ public sealed partial class EngineCore
             w.WriteNumber("new", plan.CountOf(DrawnState.New));
             w.WriteNumber("here", plan.CountOf(DrawnState.Here) + plan.CountOf(DrawnState.InLayer));
             w.WriteNumber("differ", plan.CountOf(DrawnState.Changed) + plan.CountOf(DrawnState.Moved) + plan.CountOf(DrawnState.ByHand) + plan.CountOf(DrawnState.Copied));
-            w.WriteNumber("gone", plan.Gone.Length);
+            w.WriteNumber("gone", plan.CountOf(DrawnState.Gone));
             w.WriteNumber("notOffered", plan.CountOf(DrawnState.NotOffered));
         }
         w.WriteEndObject();
@@ -225,7 +225,7 @@ public sealed partial class EngineCore
         w.WriteNull("size");
         w.WriteNumber("triangles", 0);
         w.WriteNull("source");
-        w.WriteString("state", StateWord(DrawnState.Gone));
+        w.WriteString("state", StateWord(g.State));
         w.WriteString("here", g.SurfaceId);
         w.WriteString("words", g.Words);
         WriteOffer(w, null, null, "", g.Words);

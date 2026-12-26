@@ -47,6 +47,9 @@ public sealed record DrawingProposal(string Hash, string File, ImmutableArray<Dr
     /// <summary>What it has that is not offered, a sentence's part each.</summary>
     public ImmutableArray<string> LeftOut { get; init; } = [];
 
+    /// <summary>What it has and gives nothing of to take in, by UUID, each with how it stands there in words (<see cref="MvrScene.Bare"/>).</summary>
+    public IReadOnlyDictionary<string, string> Bare { get; init; } = new Dictionary<string, string>();
+
     /// <summary>What a line that takes something in names the proposal by, so that it can only mean this one.</summary>
     public string Mark => Hash[..MarkLetters];
 
@@ -122,6 +125,7 @@ public sealed record DrawingProposal(string Hash, string File, ImmutableArray<Dr
             [.. scene.Layers.Select(l => l with { Name = l.Name.Trim().Length > 0 ? DrawingWords.Shown(l.Name.Trim()) : "Layer " + Say.N(l.Number) })])
         {
             LeftOut = [.. LeftOutOf(scene, archive.InFolders)],
+            Bare = scene.Bare,
         };
     }
 
