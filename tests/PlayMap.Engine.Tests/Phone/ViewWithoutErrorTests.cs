@@ -117,6 +117,8 @@ public sealed class ViewWithoutErrorTests
             Assert.All(loaded.Solution.Projectors, p => Assert.True(!p.Solved && p.RmsPx == 0, p.ToString()));
             Assert.All(loaded.Captured, v => Assert.True(double.IsFinite(v.RmsPx) && double.IsFinite(v.Baseline)));
             Assert.Equal(0, loaded.WorstResidualPx);
+            // Not solved, the scan as a whole has no error either.
+            Assert.False(views.TryGetProperty("rmsPx", out _));
             rig.Scanner.Show(loaded, "read");
             if (which == "view")
                 await ReadsAsync(rig, "v2");
@@ -127,6 +129,104 @@ public sealed class ViewWithoutErrorTests
             Assert.False(applied.Ok);
             Assert.Contains("SCAN SOLVE", applied.Payload, StringComparison.Ordinal);
             Assert.Equal(before, rig.Engine.Store.Project.Stage.Projectors.ToArray());
+        }
+        finally
+        {
+            await rig.DisposeAsync();
+            rig.DeleteFolder();
+        }
+    }
+
+    /// <summary>The scan's rows as STATE and SCAN VIEWS give them.</summary>
+    private static async Task<JsonElement[][]> RowsAsync(OpsRig rig) =>
+    [
+        [.. rig.State().GetProperty("scan").GetProperty("views").EnumerateArray()],
+        [.. JsonDocument.Parse(await rig.Ok("SCAN VIEWS " + Scan)).RootElement.GetProperty("views").EnumerateArray()],
+    ];
+
+    /// <summary>A view with no error of its own has none once it is dropped, and one that had an error keeps it.</summary>
+    [Fact]
+    public async Task AFailedViewHasNoErrorOnceItIsDropped()
+    {
+        var kit = TwoPlaces("flat", 0.05);
+        var rig = new OpsRig(project: kit.Project);
+        try
+        {
+            rig.Scanner.Remember(kit.Taken());
+            await rig.Ok("SCAN SOLVE " + Scan);
+            var dropped = JsonDocument.Parse(await rig.Ok($"SCAN DROP {Scan} v2")).RootElement;
+            Assert.True(dropped.TryGetProperty("rmsPx", out _));
+            foreach (var rows in await RowsAsync(rig))
+            {
+                Assert.Equal([("v1", "done", true), ("v2", "dropped", false)],
+                    rows.Select(v => (v.GetProperty("id").GetString()!, v.GetProperty("state").GetString()!, v.TryGetProperty("rmsPx", out _))));
+            }
+        }
+        finally
+        {
+            await rig.DisposeAsync();
+            rig.DeleteFolder();
+        }
+    }
+
+    /// <summary>The same of a scan whose folder kept the error of the dropped view as no number.</summary>
+    [Theory]
+    [InlineData(double.NaN, false)]
+    [InlineData(double.PositiveInfinity, false)]
+    [InlineData(0.3, true)]
+    public async Task ADroppedViewIsReadBackWithTheErrorItHadOrNone(double error, bool had)
+    {
+        var kit = TwoPlaces("flat", 0.15);
+        var spoilt = Spoilt(kit.Taken(), "view", error);
+        var rig = new OpsRig(project: kit.Project);
+        try
+        {
+            ScanArchive.Save(rig.Folder, spoilt with
+            {
+                Multi = null,
+                Captured = [.. spoilt.Captured.Select(v => v.Id == "v2" ? v with { State = "dropped", Words = "dropped by SCAN DROP" } : v)],
+            });
+            await rig.Ok("SCAN VIEWS " + Scan);
+            rig.Scanner.Show(rig.Scanner.Find(Scan)!, "read");
+            foreach (var rows in await RowsAsync(rig))
+            {
+                var v2 = rows.Single(v => v.GetProperty("id").GetString() == "v2");
+                Assert.Equal(("dropped", had), (v2.GetProperty("state").GetString(), v2.TryGetProperty("rmsPx", out _)));
+                Assert.True(rows.Single(v => v.GetProperty("id").GetString() == "v1").TryGetProperty("rmsPx", out _));
+            }
+        }
+        finally
+        {
+            await rig.DisposeAsync();
+            rig.DeleteFolder();
+        }
+    }
+
+    /// <summary>A scan that solved no projector has no error, nor has any view of it: 0 is the error of a scan that fits.</summary>
+    [Fact]
+    public async Task AScanThatNeverSolvedHasNoError()
+    {
+        var kit = TwoPlaces("flat", 0.15);
+        var taken = kit.Taken();
+        var rig = new OpsRig(project: kit.Project);
+        try
+        {
+            var never = taken with
+            {
+                Solution = taken.Solution with { Projectors = [.. taken.Solution.Projectors.Select(p => p with { Solved = false, RmsPx = 0 })] },
+                Captured = [.. taken.Captured.Select(v => v with { Baseline = 0, RmsPx = 0, Tracks = 0 })],
+            };
+            rig.Scanner.Remember(never);
+            rig.Scanner.Show(never, "read");
+            Assert.False(JsonDocument.Parse(await rig.Ok("SCAN VIEWS " + Scan)).RootElement.TryGetProperty("rmsPx", out _));
+            foreach (var rows in await RowsAsync(rig))
+            {
+                Assert.Equal(2, rows.Length);
+                Assert.All(rows, v => Assert.False(v.TryGetProperty("rmsPx", out _)));
+            }
+
+            rig.Scanner.Remember(taken);
+            Assert.True(JsonDocument.Parse(await rig.Ok("SCAN VIEWS " + Scan)).RootElement.GetProperty("rmsPx").GetDouble() >= 0);
         }
         finally
         {

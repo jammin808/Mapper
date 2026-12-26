@@ -137,7 +137,9 @@ public sealed partial class EngineCore
             w.WriteEndObject();
         }
         w.WriteEndArray();
-        w.WriteNumber("rmsPx", Math.Round(outcome.Multi?.Result.RmsPx ?? outcome.WorstResidualPx, 4));
+        // A scan none of whose projectors is solved has no error: 0 would say that it fits.
+        if (outcome.Solution.Projectors.Any(p => p.Solved) && (outcome.Multi?.Result.RmsPx ?? outcome.WorstResidualPx) is var rms && double.IsFinite(rms))
+            w.WriteNumber("rmsPx", Math.Round(rms, 4));
         w.WriteStartArray("held");
         foreach (var h in outcome.Multi?.Held ?? [])
             w.WriteStringValue(h);

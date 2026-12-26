@@ -593,7 +593,7 @@ public sealed partial class ScanRunner
         w.WriteEndArray();
         w.WriteString("state", x.State);
         // A view with no error has no such field: 0 would say it fits.
-        if (double.IsFinite(x.RmsPx) && x.State != "left out")
+        if (x.HasError)
             w.WriteNumber("rmsPx", Math.Round(x.RmsPx, 3));
         w.WriteNumber("tracks", x.Tracks);
         w.WriteString("pairing", x.Pairing);

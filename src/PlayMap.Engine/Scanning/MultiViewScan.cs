@@ -58,6 +58,11 @@ public sealed record ScanViewData(
     [JsonIgnore]
     public bool Solvable => State is not ("dropped" or "unreadable");
 
+    /// <summary>Whether <see cref="RmsPx"/> is this view's error in a solve: 0 is one only of a view whose tracks a solve kept. A dropped
+    /// view keeps the error it had, or none.</summary>
+    [JsonIgnore]
+    public bool HasError => State != "left out" && double.IsFinite(RmsPx) && (RmsPx > 0 || Tracks > 0);
+
     public string Words { get; init; } = "";
 
     /// <summary>The site frame the stage was in when the solve that placed this view ran: <see cref="Pose"/> is in it (null for a view
@@ -272,10 +277,12 @@ public static class MultiViewScan
         ScanViewData View(ScanViewData v)
         {
             var gone = v.State == "done" && (bad.Contains(v.Id) || !double.IsFinite(v.RmsPx));
+            // Whatever became of the view since, an error that is no number was none, and the points it was of fit nothing.
+            var none = gone || !double.IsFinite(v.RmsPx);
             return v with
             {
-                RmsPx = gone || !double.IsFinite(v.RmsPx) ? 0 : v.RmsPx,
-                Tracks = gone ? 0 : v.Tracks,
+                RmsPx = none ? 0 : v.RmsPx,
+                Tracks = none ? 0 : v.Tracks,
                 // Where a view that failed was put is no place to solve from again; where the scan's first stood is what the stage was put by.
                 Baseline = double.IsFinite(v.Baseline) && (!gone || v.Id == scan.Captured[0].Id) ? v.Baseline : 0,
                 Pose = v.Pose is { } at && IsFinite(at) ? at : null,
