@@ -86,7 +86,9 @@ however many the pictures.
 
 **A picture that cannot be read while it plays** is held over by the one before it, and the journal says it once, in a row of kind
 `decode`: "Titles: s_0002.png cannot be read — the picture before it is held in its place"; not again as its turn comes round, nor
-when the sequence is opened again, until its folder changes. One open source names four such pictures at most.
+when the sequence is opened again, until its folder changes. One open source names four such pictures at most. A cue, a jump or a
+loop's first picture that lands on one shows the nearest that can be read of the eight before it, never one before the loop's in
+point; when none of them can, the next one after it that can.
 
 **The rate.** Pictures carry none. A sequence plays at 25 pictures a second until its rate is given, and says so in
 `MEDIA LIST`, on the desk's card and in preflight. It is given in one of two ways:

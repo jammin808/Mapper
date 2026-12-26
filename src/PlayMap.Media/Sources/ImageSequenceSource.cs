@@ -67,7 +67,16 @@ public sealed unsafe class ImageSequenceSource : IVideoSource
     /// whole at each of its pictures.</summary>
     private const int HoldFrom = 8;
 
+    /// <summary>The wait before a loop of which no picture could be read is tried again.</summary>
+    private const long RestNs = 1_000_000_000;
+
     private bool _gap;
+
+    // Where the next picture that can be read starts, when nothing before the one asked for could be.
+    private long? _standsFrom;
+
+    // The pictures of a loop tried since one was read.
+    private long _unreadRun;
     private readonly HashSet<int> _unread = [];
     private long _generation;
 
@@ -218,6 +227,7 @@ public sealed unsafe class ImageSequenceSource : IVideoSource
                 _next = Math.Clamp(_rate.FrameAt(file), 0, _files.Count - 1);
                 _atEnd = false;
                 _gap = false;
+                _standsFrom = null;
                 continue;
             }
             if (_atEnd || !_queue.WantMore())
@@ -259,22 +269,47 @@ public sealed unsafe class ImageSequenceSource : IVideoSource
                 _wake.Wait(100);
                 continue;
             }
-            if (!DecodeAndPublish((int)_next, t, dur) && (_gap || _queue.Count == 0))
-                HoldBefore((int)_next, (int)inIndex, control);
+            var from = _standsFrom ?? t;
+            if (DecodeAndPublish((int)_next, from, t + dur - from))
+            {
+                _standsFrom = null;
+                _unreadRun = 0;
+            }
+            else
+            {
+                if (_standsFrom is null && (_gap || _queue.Count == 0) && !HoldBefore((int)_next, (int)inIndex, control))
+                    _standsFrom = t;
+                if (control.Loop && ++_unreadRun >= outIndex - inIndex)
+                    Rest();
+            }
             _next++;
         }
     }
 
-    // After a seek, or pictures skipped to catch up, nothing stands right before the picture asked for: when that one cannot be read, the nearest one before it that can is what
-    // holds in its place, as it would have had the sequence played up to it.
-    private void HoldBefore(int index, int inIndex, in QueueControl control)
+    // A loop goes round for ever: one of which nothing can be read (its folder went) is not opened again and again without a pause.
+    private void Rest()
+    {
+        _unreadRun = 0;
+        var until = MonoClock.Instance.NowNs + RestNs;
+        while (!_stop && !_queue.SeekPending && MonoClock.Instance.NowNs < until)
+        {
+            _wake.Wait(50);
+            _wake.Reset();
+        }
+    }
+
+    // After a seek, or pictures skipped to catch up, nothing stands right before the picture asked for: when that one cannot be read, the
+    // nearest one before it that can is what holds in its place, as it would have had the sequence played up to it. False when there is none
+    // to hold: the next one that can be read then stands from here.
+    private bool HoldBefore(int index, int inIndex, in QueueControl control)
     {
         for (var i = index - 1; i >= Math.Max(inIndex, index - HoldFrom) && !_stop && !_queue.SeekPending; i--)
         {
             var t = _rate.TimeOf(i) + (control.Loop ? _iteration * control.LoopLengthNs : 0);
             if (DecodeAndPublish(i, t, _rate.TimeOf(i + 1) - _rate.TimeOf(i)))
-                return;
+                return true;
         }
+        return false;
     }
 
     // False when the picture cannot be read.
