@@ -35,8 +35,8 @@ backslash is refused as every path verb's is (`docs/WIRE.md`).
 
 ## STATE
 
-`stage.drawing`, last in `stage`, is written only while a drawing is being read, is read, or was refused; a node that reads none says nothing
-of it.
+`stage.drawing`, after `stacks` and before `unloaded`, is written only while a drawing is being read, is read, or was refused; a node that
+reads none says nothing of it.
 
 ```json
 "drawing": {"mark": "5c0e91ab"|null, "file": "venue.mvr", "state": "reading|ready|accepting|refused", "progress": 0.42, "words": "…",
