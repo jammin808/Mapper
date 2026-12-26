@@ -190,6 +190,19 @@ public enum FocalLockSource
     Lens,
 }
 
+/// <summary>What the model keeps of a solve's numbers: a solve can come to none, and a project file can spell one ("NaN", "Infinity"), but
+/// STATE and the context cannot.</summary>
+internal static class SolveNumbers
+{
+    /// <summary>An error as it is, or 0 (never solved) where it is no number or less than nothing.</summary>
+    public static double Error(double value) => double.IsFinite(value) && value > 0 ? value : 0;
+
+    /// <summary>An uncertainty all of whose values are numbers, or null.</summary>
+    public static SolveUncertainty? Whole(SolveUncertainty? value) =>
+        value is { } u && double.IsFinite(u.WallPx) && double.IsFinite(u.ProudPx) && double.IsFinite(u.FocalPct) && double.IsFinite(u.AxisM)
+        && double.IsFinite(u.LateralM) && double.IsFinite(u.Condition) ? u : null;
+}
+
 /// <summary>A projector in the stage: optics and pose. Which output drives it is the output's to say.</summary>
 public sealed record Projector(
     string Id,
@@ -206,11 +219,16 @@ public sealed record Projector(
     /// <summary>The last solve's reprojection RMS in pixels (0 = never solved).</summary>
     double SolveResidualPx) : IEntity
 {
+    /// <summary>Always a number: an error that is none (<see cref="SolveNumbers.Error"/>) is 0, never solved, wherever it comes from (a
+    /// file, a line, a solve), so every reader may write it.</summary>
+    public double SolveResidualPx { get; init => field = SolveNumbers.Error(value); } = SolveNumbers.Error(SolveResidualPx);
+
     /// <summary>What a solve may assume about the lens and the position (wp2-facade).</summary>
     public SolvePriors Priors { get; init; } = SolvePriors.None;
 
-    /// <summary>The last solve's uncertainty on the wall and along the axis (wp2-facade); null before a solve.</summary>
-    public SolveUncertainty? Uncertainty { get; init; }
+    /// <summary>The last solve's uncertainty on the wall and along the axis (wp2-facade); null before a solve, and for one with a number
+    /// missing, which says nothing.</summary>
+    public SolveUncertainty? Uncertainty { get; init => field = SolveNumbers.Whole(value); }
 
     /// <summary>Who put the focal lock in <see cref="Locks"/> (meaningful while it holds the focal). A file without it holds the lock
     /// as the operator's: a lock is never let go on a guess.</summary>
@@ -299,7 +317,11 @@ public sealed record ScanRecord(
     /// RMS in metres (LiDAR).</summary>
     double Residual,
     int Points,
-    string Notes) : IEntity;
+    string Notes) : IEntity
+{
+    /// <summary>Always a number: an error that is none is 0.</summary>
+    public double Residual { get; init => field = SolveNumbers.Error(value); } = SolveNumbers.Error(Residual);
+}
 
 /// <summary>The 3D world: what is lit, what lights it, what looked at it.</summary>
 public sealed record Stage(
