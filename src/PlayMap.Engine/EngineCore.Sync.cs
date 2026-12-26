@@ -66,8 +66,9 @@ public sealed partial class EngineCore
                 r.GetProperty("rate").GetDouble(), r.GetProperty("running").GetBoolean());
             var clip = new ClipTransport(itemId ?? "", state, anchor, r.GetProperty("inNs").GetInt64(), r.GetProperty("outNs").GetInt64(),
                 r.GetProperty("loop").GetBoolean(), r.GetProperty("seq").GetInt64());
-            var moved = IsAdoptedGo(Playback.Lane(list.Id), index, clip, out var switches) ? BlindOnGo(list.Id, anchor.LeaderNs, switches) : null;
-            var (ok, words) = Playback.Adopt(list, index, clip, LeaderNowNs);
+            var moved = IsAdoptedGo(list, Playback.Lane(list.Id), index, clip, out var switches) ? BlindOnGo(list.Id, anchor.LeaderNs, switches) : null;
+            var (from, at) = AsCommitted(list, index, moved);
+            var (ok, words) = Playback.Adopt(from, at, clip, LeaderNowNs);
             if (!ok)
                 BlindGoRefused(moved);
             return ok ? CommandReply.Success(effect: words) : CommandReply.Fail(words);
@@ -83,7 +84,7 @@ public sealed partial class EngineCore
     /// on the same item that was not playing here then (a PLAY that resumes it). The leader's own GO lands a blind commit waiting for
     /// a GO, or for the playlist's next switch, on that instant; its anchor does the same on a member, whose desk gives no GO there.
     /// A scheduled switch the member's own playlist makes too is no GO: the item it brings is already the one on the air here.</summary>
-    private static bool IsAdoptedGo(PlaylistPlayback? lane, int index, ClipTransport clip, out bool switches)
+    private static bool IsAdoptedGo(Playlist list, PlaylistPlayback? lane, int index, ClipTransport clip, out bool switches)
     {
         switches = false;
         if (clip.State != TransportState.Playing || !clip.Anchor.Running)
@@ -94,7 +95,7 @@ public sealed partial class EngineCore
             return true;
         }
         var at = clip.Anchor.LeaderNs;
-        switches = PlaybackLanes.OnAirIndex(lane, at) != index;
+        switches = PlaybackLanes.OnAirIndex(list, lane, at) != index;
         return switches || lane.At(at).Clip.State != TransportState.Playing;
     }
 

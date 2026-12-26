@@ -616,6 +616,7 @@ public sealed partial class EngineCore : IWireEndpoint, IAsyncDisposable
         // Runs on whichever thread applied the edit — always the lane, the store's only caller.
         _dirty = true;
         Playback.Reconcile(snap.Project);
+        Playback.Follow(snap.Project, LeaderNowNs);
         Republish();
         ProjectChanged?.Invoke(snap.Revision);
     }
@@ -642,6 +643,7 @@ public sealed partial class EngineCore : IWireEndpoint, IAsyncDisposable
     private void Tick()
     {
         var now = LeaderNowNs;
+        AimPlayback(now);
         Playback.Tick(Store.Project, now);
         if (_air.IdentifyUntilLeaderNs != 0 && now >= _air.IdentifyUntilLeaderNs)
             SetAir(a => a with { IdentifyUntilLeaderNs = 0 });
@@ -649,7 +651,7 @@ public sealed partial class EngineCore : IWireEndpoint, IAsyncDisposable
         TickModules(now);
     }
 
-    private long MediaDurationNs(string mediaId) => Store.Project.FindMedia(mediaId)?.Info.DurationNs ?? 0;
+    private long MediaDurationNs(string mediaId) => (Store.Project.FindMedia(mediaId) ?? _blind?.Commit?.Root.FindMedia(mediaId))?.Info.DurationNs ?? 0;
 
     public async ValueTask DisposeAsync()
     {

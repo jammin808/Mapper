@@ -54,7 +54,7 @@ public sealed partial class EngineCore
                 _ => $"{verb} is not a clip verb",
             });
         var moved = isGo ? BlindOnGo(list.Id, now, switches: false) : null;
-        var (ok, words) = Playback.Transport(list, op, now);
+        var (ok, words) = Playback.Transport(AsCommitted(list, -1, moved).List, op, now);
         if (ok && isGo)
             NoteGo(list, session);
         else
@@ -206,7 +206,7 @@ public sealed partial class EngineCore
         else
         {
             var lane = Playback.Lane(list.Id);
-            var onAir = lane is null ? -1 : PlaybackLanes.OnAirIndex(lane, at!.Value);
+            var onAir = lane is null ? -1 : PlaybackLanes.OnAirIndex(list, lane, at!.Value);
             index = lane is null || lane.IsIdle ? 0
                 : lane.Clip.State is TransportState.Cued && onAir == lane.Index ? lane.Index
                 : PlaylistCursor.StepIndex(list, onAir, 1);
@@ -216,7 +216,8 @@ public sealed partial class EngineCore
         if (GoFence(list, expect, index, "next item") is { } fenced)
             return CommandReply.Fail(fenced);
         var moved = BlindOnGo(list.Id, at!.Value, switches: true);
-        var (ok, words) = Playback.Go(list, index, at.Value);
+        var (from, there) = AsCommitted(list, index, moved);
+        var (ok, words) = Playback.Go(from, there, at.Value);
         if (ok)
             NoteGo(list, session);
         else
@@ -248,11 +249,12 @@ public sealed partial class EngineCore
         if (list is null)
             return CommandReply.Fail(args.Count > 0 ? $"no playlist {args[0]}" : "no playlist is focused");
         var lane = Playback.Lane(list.Id);
-        var target = lane is null || lane.IsIdle ? (step > 0 ? 0 : -1) : PlaylistCursor.StepIndex(list, PlaybackLanes.OnAirIndex(lane, at!.Value), step);
+        var target = lane is null || lane.IsIdle ? (step > 0 ? 0 : -1) : PlaylistCursor.StepIndex(list, PlaybackLanes.OnAirIndex(list, lane, at!.Value), step);
         if (GoFence(list, expect, target, step > 0 ? "next item" : "previous item") is { } fenced)
             return CommandReply.Fail(fenced);
         var moved = target >= 0 ? BlindOnGo(list.Id, at!.Value, switches: true) : null;
-        var (ok, words) = Playback.Step(list, step, at!.Value);
+        var (from, there) = AsCommitted(list, target, moved);
+        var (ok, words) = moved is null ? Playback.Step(list, step, at!.Value) : Playback.Go(from, there, at!.Value);
         if (ok)
             NoteGo(list, session);
         else

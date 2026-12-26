@@ -206,6 +206,14 @@ that also changed live since `BLIND ON`.
 | `NEXT [<pl>]` | the playlist's next switch (the focused playlist when none is named), read again until it lands: a GO on the playlist pins it to the GO's own switch, a clip verb moves it with the lane; refused "nothing ends on Show — use ON GO or AT" |
 | `ON GO [<pl>]` | the next accepted GO, NEXT, PREV, VIDEO PLAY or RESTART (on that playlist): its own start instant |
 
+**What a playing list shows next** is read from the list as it is now: an edit of the next item (its source, in and out, transition),
+of the order, or of what an item's end does reaches the next step, and an item added after the last one is followed to. The item on
+the air stays as it was loaded. A step due within 2 s is already being made ready and stays too, as does one a GO chose and a list a
+timecode drives; an item that follows itself keeps the picture it loaded until it is loaded again. A draft waiting on `NEXT`, or on a
+GO already given, brings its version of the next item at that very step. `BLIND COMMIT NEXT` is refused when the draft changes the
+next item less than 2 s before the step ("too late to change what Show plays next — it is made ready 2 s ahead and comes in 1500 ms;
+the next one, ON GO or AT"). A clip that is only in the draft's library is opened as the commit lands, so its first frame may be late.
+
 On a sync group's member, the leader's GO on a playlist of the group reaches it as that playlist's anchor: an anchor that sets it
 playing on another item than the one on the air here at its instant, or from a standstill, is a GO here — it lands an `ON GO`
 commit on its instant and pins a `NEXT` commit to the switch it makes, as on the leader.
