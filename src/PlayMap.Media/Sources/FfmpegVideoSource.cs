@@ -83,10 +83,12 @@ public sealed unsafe class FfmpegVideoSource : IVideoSource
     private long _candidateNs;
     private long _candidateDur;
     private bool _hasCandidate;
+    private bool _candidateGap;
     private FrameLayout? _reserved;
     private readonly nint[] _pendingFrames = new nint[2];
     private readonly long[] _pendingNs = new long[2];
     private readonly long[] _pendingDur = new long[2];
+    private readonly bool[] _pendingGap = new bool[2];
     private int _pendingCount;
     private bool _holdPacket;
     private bool _draining;
@@ -441,8 +443,12 @@ public sealed unsafe class FfmpegVideoSource : IVideoSource
             : control.HasConsumer && t + dur <= control.ConsumerNs;
         if (stale)
         {
-            if (_hasCandidate && !_discarding && control.Playing)
-                _stats.FrameDropped();
+            if (_hasCandidate && !_discarding)
+            {
+                if (control.Playing)
+                    _stats.FrameDropped();
+                _candidateGap = true;
+            }
             ffmpeg.av_frame_unref(_candidate);
             ffmpeg.av_frame_move_ref(_candidate, _frame);
             _candidateNs = t;
@@ -459,7 +465,7 @@ public sealed unsafe class FfmpegVideoSource : IVideoSource
             return;
         }
         ReleaseCandidateInto();
-        EnqueuePending(_frame, t, dur);
+        EnqueuePending(_frame, t, dur, false);
         _discarding = false;
     }
 
@@ -546,16 +552,18 @@ public sealed unsafe class FfmpegVideoSource : IVideoSource
         if (!_hasCandidate)
             return;
         _hasCandidate = false;
-        EnqueuePending(_candidate, _candidateNs, _candidateDur);
+        EnqueuePending(_candidate, _candidateNs, _candidateDur, _candidateGap);
+        _candidateGap = false;
     }
 
-    private void EnqueuePending(AVFrame* frame, long t, long dur)
+    private void EnqueuePending(AVFrame* frame, long t, long dur, bool afterGap)
     {
         var dst = (AVFrame*)_pendingFrames[_pendingCount];
         ffmpeg.av_frame_unref(dst);
         ffmpeg.av_frame_move_ref(dst, frame);
         _pendingNs[_pendingCount] = t;
         _pendingDur[_pendingCount] = dur;
+        _pendingGap[_pendingCount] = afterGap;
         _pendingCount++;
     }
 
@@ -567,6 +575,7 @@ public sealed unsafe class FfmpegVideoSource : IVideoSource
         _pendingCount = 0;
         ffmpeg.av_frame_unref(_candidate);
         _hasCandidate = false;
+        _candidateGap = false;
     }
 
     // Publishes held frames in order; false when the pool has no free buffer (wait for a release).
@@ -641,7 +650,7 @@ public sealed unsafe class FfmpegVideoSource : IVideoSource
             _busyTicks += Stopwatch.GetTimestamp() - t0;
             _stats.DecodeTime(Stopwatch.GetElapsedTime(0, _busyTicks).TotalMilliseconds);
             _busyTicks = 0;
-            _queue.Publish(slot);
+            _queue.Publish(slot, _pendingGap[0]);
             ShiftPending();
             Interlocked.Exchange(ref _threadAllocated, GC.GetAllocatedBytesForCurrentThread());
         }
@@ -734,7 +743,7 @@ public sealed unsafe class FfmpegVideoSource : IVideoSource
         _busyTicks += Stopwatch.GetTimestamp() - t0;
         _stats.DecodeTime(Stopwatch.GetElapsedTime(0, _busyTicks).TotalMilliseconds);
         _busyTicks = 0;
-        _queue.Publish(slot);
+        _queue.Publish(slot, _pendingGap[0]);
         ShiftPending();
         Interlocked.Exchange(ref _threadAllocated, GC.GetAllocatedBytesForCurrentThread());
         return SurfaceOutcome.Published;
@@ -765,6 +774,7 @@ public sealed unsafe class FfmpegVideoSource : IVideoSource
         _pendingFrames[0] = _pendingFrames[1];
         _pendingNs[0] = _pendingNs[1];
         _pendingDur[0] = _pendingDur[1];
+        _pendingGap[0] = _pendingGap[1];
         _pendingFrames[1] = first;
         _pendingCount--;
     }

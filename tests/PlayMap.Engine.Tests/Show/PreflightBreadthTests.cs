@@ -379,9 +379,10 @@ public sealed class PreflightBreadthTests
     {
         await using var rig = new ShowRig();
         var sections = rig.Engine.PreflightChecks.Select(c => c.Section).ToHashSet();
-        Assert.Superset(new HashSet<string> { "mapping", "clock", "links", "safety" }, sections);
+        Assert.Superset(new HashSet<string> { "mapping", "surfaces", "clock", "links", "safety" }, sections);
         var steps = PreflightReports.Steps.ToDictionary(s => s.Step, s => s.Sections);
         Assert.Contains("mapping", steps["mapping"]);
+        Assert.Contains("surfaces", steps["mapping"]);
         Assert.Contains("clock", steps["sync and backup"]);
         Assert.Contains("links", steps["sync and backup"]);
     }

@@ -560,7 +560,7 @@ public sealed class OptimiseService : IAsyncDisposable
         bool working;
         lock (_gate)
             working = _running is not null;
-        var knobs = _governor.Step(new GovernorInputs(engine.Services.ShowGate.Armed, engine.IsAnimating, dropped, late, working, now));
+        var knobs = _governor.Step(new GovernorInputs(engine.Services.ShowGate.Armed, OutputPicture.AnyMoves(engine), dropped, late, working, now));
         if (knobs.State != _lastState)
         {
             if (knobs.State == GovernorState.Paused)

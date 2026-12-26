@@ -187,6 +187,9 @@ public sealed class MediaCheck : IPreflightCheck
             rows.Add(!r.Present && SequenceHere.Is(m) ? new PreflightRow("media:" + m.Id, node, Section, m.Name, Light.Red, "missing",
                     $"{m.Name} is an image sequence, and its pictures are not on this machine — {SequenceHere.Ways(media, m)}", SequenceHere.Fix(media, m))
                 : !r.Present ? new PreflightRow("media:" + m.Id, node, Section, m.Name, Light.Red, "missing", $"{m.Name} is not on this machine", $"MEDIA FETCH {m.Id}")
+                : r.Words == Host.MediaBackend.Checking ? new PreflightRow("media:" + m.Id, node, Section, m.Name, Light.Amber, "checking",
+                    "it is being read now: run the preflight again in a moment", null)
+                : r.Words == Host.MediaBackend.FolderChanged ? new PreflightRow("media:" + m.Id, node, Section, m.Name, Light.Amber, "changed", r.Words, null)
                 : !r.Decodable ? new PreflightRow("media:" + m.Id, node, Section, m.Name, Light.Red, "unreadable", r.Words.Length > 0 ? r.Words : "it does not decode", null)
                 : !r.Verified ? new PreflightRow("media:" + m.Id, node, Section, m.Name, Light.Amber, "unverified", "present but its hash is not checked yet", null)
                 : new PreflightRow("media:" + m.Id, node, Section, m.Name, Light.Green, "ready", "present and readable", null));

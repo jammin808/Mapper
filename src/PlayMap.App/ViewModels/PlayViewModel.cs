@@ -273,6 +273,8 @@ public sealed class MediaItemViewModel : ObservableObject, IMenuTarget
 {
     IReadOnlyList<DeskAction> IMenuTarget.MenuActions => Actions;
 
+    public string Kind => "media";
+
     private readonly DeskSession _session;
     private readonly PlayViewModel _play;
     private string _name = "";
@@ -424,6 +426,8 @@ public sealed class GeneratorItemViewModel : ObservableObject, IMenuTarget
 {
     IReadOnlyList<DeskAction> IMenuTarget.MenuActions => Actions;
 
+    public string Kind => "generator";
+
     private readonly DeskSession _session;
     private string _name = "";
     private string _kindName = "";
@@ -477,6 +481,8 @@ public sealed class GeneratorItemViewModel : ObservableObject, IMenuTarget
 public sealed class OutputPreviewViewModel : ObservableObject, IMenuTarget
 {
     IReadOnlyList<DeskAction> IMenuTarget.MenuActions => Actions;
+
+    public string Kind => "output";
 
     private string _name = "";
     private string _light = "grey";

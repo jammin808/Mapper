@@ -552,7 +552,7 @@ public sealed class SurveyImportTests(ITestOutputHelper log)
         await rig.Ok($"PROJECT OPEN {WireGrammar.Quote(saver.File("show.playmap"))}");
         var asset = Assert.Single(rig.Engine.Store.Project.Stage.Meshes);
         var mesh = rig.Engine.Meshes.Get(asset);
-        Assert.Null(rig.Engine.Meshes.Problem(asset.Id));
+        Assert.Null(rig.Engine.Meshes.Problem(asset));
         Assert.Equal([0f, 0, 0, 2, 0, 0, 0, 1, 0], mesh!.Positions);
     }
 
@@ -582,7 +582,7 @@ public sealed class SurveyImportTests(ITestOutputHelper log)
         await using var rig = new SiteRig();
         await rig.Ok($"PROJECT OPEN {WireGrammar.Quote(saver.File("show.playmap"))}");
         Assert.Null(rig.Engine.Meshes.Get(rig.Engine.Store.Project.FindMesh("ms00000001")!));
-        Assert.NotNull(rig.Engine.Meshes.Problem("ms00000001"));
+        Assert.NotNull(rig.Engine.Meshes.Problem(rig.Engine.Store.Project.FindMesh("ms00000001")!));
         Assert.Equal([0f, 0, 0, 2, 0, 0, 0, 1, 0], rig.Engine.Meshes.Get(rig.Engine.Store.Project.FindMesh("ms00000002")!)!.Positions);
     }
 

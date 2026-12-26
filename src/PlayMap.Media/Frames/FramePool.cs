@@ -195,6 +195,9 @@ internal sealed unsafe class FrameSlot : IGpuSurfaceOwner
     /// <summary>A HAP HDR frame's factor to SDR reference white (1 for everything else).</summary>
     public double HdrScale = 1;
 
+    /// <summary>The producer skipped frames between the one queued before this and this one.</summary>
+    public bool AfterGap;
+
     /// <summary>Acquired by a consumer at least once (a frame trimmed unseen while playing was dropped).</summary>
     public bool Shown;
 

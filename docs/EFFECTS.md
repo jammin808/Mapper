@@ -100,8 +100,8 @@ show (another file imported, another slot changed) never restarts a slot on the 
 
 An effect's time is a pure function of the leader's show time: `TIME = (leader − origin) / 1e9` with the origin stamped on the
 slot by `FX ADD`, `FRAMEINDEX = floor(TIME × rate)`, `TIMEDELTA` the show's frame time (0 on frame 0), never a measured delta. Two
-nodes at the same leader instant hand an effect the same numbers, so every effect without persistent buffers draws the same
-frame on every node.
+nodes at the same leader instant hand an effect the same numbers, so every effect without persistent buffers, live
+sound or the time of day draws the same frame on every node.
 
 A playlist item's effects count from the **item's start**: `FX ADD` on an item leaves the slot's origin 0 (the owner's), and the
 item's origin is the leader instant its in point plays on its clip's anchor — the same on every node, so `TIME` is 0 when the
@@ -111,7 +111,11 @@ started, its `TIME` is 0.
 An effect with **persistent buffers** (a feedback trail, an echo) integrates from frame to frame: two renderers that start
 together at the same instants draw the same frames, but a renderer that starts later does not catch up. Such a slot says so in
 STATE and FX LIST: `"deterministic": false, "history": true` with the words "integrates frame to frame: not frame-exact across
-nodes", and the context lists it under "breaks mirror backup".
+nodes", and the context lists it under "breaks mirror backup". An effect that reads live sound is `"deterministic": false` too
+("reads live sound: not frame-exact across nodes"), and so is one that reads the **time of day**, ISF's `DATE`: it is each node's
+own wall clock at the frame's instant, and never the show's time, so the same show drawn at another hour, or on a node whose clock
+stands elsewhere, is another picture. Its slot says "reads the time of day (DATE): not frame-exact across nodes" and its kind's
+traits `"wallClock": true`. An effect counts as reading it when its fragment or its vertex source names `DATE` outside a comment.
 
 When `TIME` leaves the range a float holds to a millisecond (past 65 536 s, or before the origin) a drawing slot's words say so.
 

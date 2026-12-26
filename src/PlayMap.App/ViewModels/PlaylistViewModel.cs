@@ -13,6 +13,8 @@ public sealed class PlaylistViewModel : ObservableObject, IMenuTarget
 {
     IReadOnlyList<DeskAction> IMenuTarget.MenuActions => Actions;
 
+    public string Kind => "playlist";
+
     private readonly DeskSession _session;
     private readonly PlayViewModel _play;
     private PlaylistState? _state;
@@ -159,6 +161,8 @@ public sealed class PlaylistViewModel : ObservableObject, IMenuTarget
 public sealed class PlaylistItemViewModel : ObservableObject, IMenuTarget
 {
     IReadOnlyList<DeskAction> IMenuTarget.MenuActions => Actions;
+
+    public string Kind => "item";
 
     private string _label = "";
     private string _detail = "";

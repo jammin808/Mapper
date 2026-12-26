@@ -55,11 +55,14 @@ EPSG system to another; a pin bound to a control point that is not there or not 
 "controls": 14,
 "surveys": [{"id": "sv…", "name": "North front", "format": "ply", "state": "importing 42 %|ready|failed: …", "points": 1002001,
              "triangles": 2000000, "mesh": "ms…"|null}],
-"stacks": [ … ]   (docs/wire/stacks.md)
+"stacks": [ … ]   (docs/wire/stacks.md),
+"unloaded": [{"mesh": "ms…", "name": "Statue", "words": "Statue's file statue.obj is missing"}]
 ```
 
 `name` is the system's name as EPSG gives it ("ETRS89 / UTM zone 32N"; "" for LOCAL or a system PlayMap does not know); `next` is
-the facade guide's next step (docs/wire/stacks.md).
+the facade guide's next step (docs/wire/stacks.md). `unloaded` is each mesh this node could not load, and why, the file by its name
+without its folder: its surfaces are not drawn, and preflight's `surfaces` rows are red. A file put back is read when the show is
+opened again.
 
 `stage.projectors[]` (before the wall's keys): `"uncertainty": null | {"wallPx": 0.78, "axisM": 0.02, "focalPct": 0, "weak": ""}` (the
 calibration score's, which is the solve's: the pins' information with the projector's priors, a locked zoom held),
