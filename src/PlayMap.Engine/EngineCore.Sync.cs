@@ -39,9 +39,15 @@ public sealed partial class EngineCore
             w.WriteNumber("outNs", c.OutNs);
             w.WriteBoolean("loop", c.Loop);
             w.WriteNumber("seq", c.Seq);
+            w.WriteString("source", lane.Source.ToString());
             w.WriteEndObject();
         });
     }
+
+    /// <summary>The picture an anchor's sender shows, or null when it does not say one this node has.</summary>
+    private SourceRef? AnchorSource(JsonElement anchor) =>
+        anchor.TryGetProperty("source", out var said) && said.ValueKind == JsonValueKind.String && SourceRef.TryParse(said.GetString(), out var source)
+        && ResolveSourceProblem(source) is null ? source : null;
 
     private CommandReply PlaylistAnchor(List<string> args, WireLine line)
     {
@@ -57,19 +63,26 @@ public sealed partial class EngineCore
             using var doc = JsonDocument.Parse(line.RestAfter(3));
             var r = doc.RootElement;
             var itemId = r.GetProperty("itemId").GetString();
-            var index = list.Items.IndexOfId(itemId);
-            if (index < 0)
-                index = r.GetProperty("index").GetInt32();
+            var index = Playback.PlaceOf(list, itemId, r.GetProperty("index").GetInt32(), out var byPlace);
+            // An item only the commit adds is found in the list the commit makes.
+            if (byPlace && _blind?.Commit?.Root.FindPlaylist(list.Id)?.Items.Find(itemId) is not null)
+                (index, byPlace) = (-1, false);
             if (!Enum.TryParse<TransportState>(r.GetProperty("state").GetString(), out var state))
                 return CommandReply.Fail("an anchor's state is Cued, Playing, Paused or Ended");
             var anchor = new TimelineAnchor(r.GetProperty("mediaNs").GetInt64(), r.GetProperty("leaderNs").GetInt64(),
                 r.GetProperty("rate").GetDouble(), r.GetProperty("running").GetBoolean());
             var clip = new ClipTransport(itemId ?? "", state, anchor, r.GetProperty("inNs").GetInt64(), r.GetProperty("outNs").GetInt64(),
                 r.GetProperty("loop").GetBoolean(), r.GetProperty("seq").GetInt64());
-            var moved = IsAdoptedGo(Playback.Lane(list.Id), index, clip, out var switches) ? BlindOnGo(list.Id, anchor.LeaderNs, switches) : null;
-            var (ok, words) = Playback.Adopt(list, index, clip, LeaderNowNs);
+            var moved = IsAdoptedGo(list, Playback.Lane(list.Id), index, clip, out var switches) ? BlindOnGo(list.Id, anchor.LeaderNs, switches) : null;
+            var (from, at) = AsCommitted(list, index, moved is not null);
+            at = byPlace ? at : from.Items.IndexOfId(itemId);
+            var now = LeaderNowNs;
+            var (ok, words) = Playback.Adopt(from, at, clip, now, byPlace ? null : AnchorSource(r), go: switches && moved is not null,
+                until: moved is not null && anchor.LeaderNs > now ? list : null);
             if (!ok)
                 BlindGoRefused(moved);
+            else
+                AimPlayback(now);
             return ok ? CommandReply.Success(effect: words) : CommandReply.Fail(words);
         }
         catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException or FormatException)
@@ -83,7 +96,7 @@ public sealed partial class EngineCore
     /// on the same item that was not playing here then (a PLAY that resumes it). The leader's own GO lands a blind commit waiting for
     /// a GO, or for the playlist's next switch, on that instant; its anchor does the same on a member, whose desk gives no GO there.
     /// A scheduled switch the member's own playlist makes too is no GO: the item it brings is already the one on the air here.</summary>
-    private static bool IsAdoptedGo(PlaylistPlayback? lane, int index, ClipTransport clip, out bool switches)
+    private static bool IsAdoptedGo(Playlist list, PlaylistPlayback? lane, int index, ClipTransport clip, out bool switches)
     {
         switches = false;
         if (clip.State != TransportState.Playing || !clip.Anchor.Running)
@@ -94,7 +107,7 @@ public sealed partial class EngineCore
             return true;
         }
         var at = clip.Anchor.LeaderNs;
-        switches = PlaybackLanes.OnAirIndex(lane, at) != index;
+        switches = PlaybackLanes.OnAirIndex(list, lane, at) != index;
         return switches || lane.At(at).Clip.State != TransportState.Playing;
     }
 

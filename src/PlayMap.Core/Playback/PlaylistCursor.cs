@@ -10,7 +10,8 @@ public sealed record PlaylistCursor(string PlaylistId, int Index, string? ItemId
 
     public bool IsIdle => Index < 0;
 
-    /// <summary>The item index the end of the current item leads to: -1 = stop, same index = loop/hold.</summary>
+    /// <summary>The item index the end of the current item leads to: -1 = stop, same index = loop/hold. An item that names one its list
+    /// does not have goes on in the list's order.</summary>
     public static int NextIndex(Playlist list, int index)
     {
         ArgumentNullException.ThrowIfNull(list);
@@ -21,7 +22,7 @@ public sealed record PlaylistCursor(string PlaylistId, int Index, string? ItemId
         {
             EndAction.Loop or EndAction.Hold => index,
             EndAction.Stop => -1,
-            EndAction.Goto => list.Items.IndexOfId(item.GotoItemId) is var g and >= 0 ? g : -1,
+            EndAction.Goto when list.Items.IndexOfId(item.GotoItemId) is var named and >= 0 => named,
             _ => index + 1 < list.Items.Length ? index + 1 : list.Loop ? 0 : -1,
         };
     }

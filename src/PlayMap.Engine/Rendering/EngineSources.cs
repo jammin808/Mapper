@@ -49,6 +49,10 @@ internal sealed class EngineSources : ISourceProvider, IDisposable
 
     private static long s_epochs;
 
+    /// <summary>What a decoder is for: a playlist item's picture (one for each picture while an item goes from one to another), a
+    /// library item shown directly, or a live input.</summary>
+    private readonly record struct SlotKey(string Id, string MediaId);
+
     private sealed class Slot
     {
         /// <summary>The item as last seen; a newer record that differs only in its versions or use replaces it once (wp2-optimise).</summary>
@@ -68,16 +72,17 @@ internal sealed class EngineSources : ISourceProvider, IDisposable
     private readonly ScanFrames? _scan;
     private readonly TimerView? _timer;
     private readonly RemappedLeasePool _leases = new();
-    private readonly Dictionary<string, Slot> _itemSlots = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, Slot> _mediaSlots = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, Slot> _liveSlots = new(StringComparer.Ordinal);
+    private readonly Dictionary<SlotKey, Slot> _itemSlots = [];
+    private readonly Dictionary<SlotKey, Slot> _mediaSlots = [];
+    private readonly Dictionary<SlotKey, Slot> _liveSlots = [];
     private readonly Dictionary<string, (CameraRig Rig, MediaItem Item)> _rigItems = new(StringComparer.Ordinal);
-    private readonly List<string> _stale = [];
+    private readonly List<SlotKey> _stale = [];
+    private readonly List<string> _staleRefs = [];
     private readonly Dictionary<string, SourceRef> _itemRefs = new(StringComparer.Ordinal);
     private readonly Dictionary<string, (string PlaylistId, string ItemId)> _itemRefOwners = new(StringComparer.Ordinal);
-    private readonly Func<string, Slot, bool> _itemGone;
-    private readonly Func<string, Slot, bool> _mediaGone;
-    private readonly Func<string, Slot, bool> _liveGone;
+    private readonly Func<SlotKey, Slot, bool> _itemGone;
+    private readonly Func<SlotKey, Slot, bool> _mediaGone;
+    private readonly Func<SlotKey, Slot, bool> _liveGone;
     private Project _project = Project.CreateDefault();
     private PlaybackSnapshot _playback = PlaybackSnapshot.Empty;
     private long _frame;
@@ -142,7 +147,8 @@ internal sealed class EngineSources : ISourceProvider, IDisposable
 
     /// <summary>Why a library item could not be opened, or null.</summary>
     public string? Problem(string mediaOrItemId) =>
-        (_itemSlots.GetValueOrDefault(mediaOrItemId) ?? _mediaSlots.GetValueOrDefault(mediaOrItemId) ?? _liveSlots.GetValueOrDefault(mediaOrItemId))?.Problem;
+        (_itemSlots.FirstOrDefault(s => s.Key.Id == mediaOrItemId).Value ?? _mediaSlots.GetValueOrDefault(new(mediaOrItemId, mediaOrItemId))
+            ?? _liveSlots.GetValueOrDefault(new(mediaOrItemId, mediaOrItemId)))?.Problem;
 
     /// <summary>Once a frame on the render thread, before the renderer asks for anything.</summary>
     public void BeginFrame(EngineSnapshot snapshot, long frame)
@@ -212,7 +218,7 @@ internal sealed class EngineSources : ISourceProvider, IDisposable
     /// feed is read again the frame the policy lets go. Allocation-free.</summary>
     private SourceRef? LossOf(string id)
     {
-        if (!_liveSlots.TryGetValue(id, out var slot) || Volatile.Read(ref slot.Source) is not VideoIo.LiveHandle handle || handle.LossRoute is not { } route)
+        if (!_liveSlots.TryGetValue(new(id, id), out var slot) || Volatile.Read(ref slot.Source) is not VideoIo.LiveHandle handle || handle.LossRoute is not { } route)
             return null;
         slot.LastUsed = _frame;
         return route;
@@ -228,8 +234,8 @@ internal sealed class EngineSources : ISourceProvider, IDisposable
         return new SourceMix(SideOf(lane.PlaylistId, lane.ItemId, lane.Source), SideOf(lane.PlaylistId, lane.NextItemId, lane.NextSource),
             mix.Kind, mix.Progress)
         {
-            FromItem = OnAir(lane.PlaylistId, lane.ItemId, lane.Clip, leaderNs),
-            ToItem = OnAir(lane.PlaylistId, lane.NextItemId, lane.NextClip, leaderNs),
+            FromItem = OnAir(lane, lane.ItemId, lane.Clip, leaderNs),
+            ToItem = OnAir(lane, lane.NextItemId, lane.NextClip, leaderNs),
         };
     }
 
@@ -241,15 +247,16 @@ internal sealed class EngineSources : ISourceProvider, IDisposable
             || lane.IsIdle)
             return null;
         var (_, clip, itemId) = lane.At(leaderNs);
-        return OnAir(lane.PlaylistId, itemId, clip, leaderNs);
+        return OnAir(lane, itemId, clip, leaderNs);
     }
 
     /// <summary>An item on the air with the leader instant it started: the instant its in point plays on its clip's anchor (the
     /// same on every node; a seek, a pause or a rate change moves it with the item's own picture), or the frame's own instant while
-    /// the item is cued and has not started.</summary>
-    private ItemOnAir? OnAir(string playlistId, string? itemId, Core.Playback.ClipTransport clip, long leaderNs)
+    /// the item is cued and has not started. One that left its list is as the lane keeps it.</summary>
+    private ItemOnAir? OnAir(PlaylistPlayback lane, string? itemId, Core.Playback.ClipTransport clip, long leaderNs)
     {
-        if (itemId is null || _project.FindPlaylist(playlistId)?.Items.Find(itemId) is not { } item)
+        if (itemId is null || (_project.FindPlaylist(lane.PlaylistId)?.Items.Find(itemId)
+            ?? (string.Equals(itemId, lane.NextItem?.Id, StringComparison.Ordinal) ? lane.NextItem : lane.Item)) is not { } item)
             return null;
         var a = clip.Anchor;
         var start = clip.State == Core.Playback.TransportState.Cued ? leaderNs
@@ -282,7 +289,7 @@ internal sealed class EngineSources : ISourceProvider, IDisposable
         if (!_playback.Playlists.TryGetValue(playlistId, out var lane) || lane.IsIdle)
             return null;
         if (string.Equals(lane.ItemId, itemId, StringComparison.Ordinal))
-            return ItemFrame(lane.Source, lane.Clip, itemId, leaderNs);
+            return ItemFrame(lane.Source, lane.Clip, itemId, leaderNs, Repeats(lane));
         if (string.Equals(lane.NextItemId, itemId, StringComparison.Ordinal))
             return ItemFrame(lane.NextSource, lane.NextClip, itemId, leaderNs);
         return null;
@@ -295,11 +302,15 @@ internal sealed class EngineSources : ISourceProvider, IDisposable
         if (!_playback.Playlists.TryGetValue(playlistId, out var lane) || lane.IsIdle)
             return null;
         var (source, clip, itemId) = lane.At(leaderNs);
-        return itemId is null ? null : ItemFrame(source, clip, itemId, leaderNs);
+        return itemId is null ? null : ItemFrame(source, clip, itemId, leaderNs, Repeats(lane));
     }
 
+    /// <summary>The item on the air follows itself with the same picture, so its decoder goes round as a looping item's does.</summary>
+    private static bool Repeats(PlaylistPlayback lane) =>
+        lane.NextItemId is not null && string.Equals(lane.NextItemId, lane.ItemId, StringComparison.Ordinal) && lane.NextSource == lane.Source;
+
     /// <summary>An item's frame at a leader instant on its own clip, from the item's own decoder.</summary>
-    private VideoFrameLease? ItemFrame(SourceRef source, Core.Playback.ClipTransport clip, string itemId, long leaderNs)
+    private VideoFrameLease? ItemFrame(SourceRef source, Core.Playback.ClipTransport clip, string itemId, long leaderNs, bool repeats = false)
     {
         if (source.Kind == SourceKind.Live)
             return LiveFor(source.Id) is { } liveItem ? Live(source.Id, liveItem) : null;
@@ -307,28 +318,33 @@ internal sealed class EngineSources : ISourceProvider, IDisposable
             return null;
         if (item.Kind == MediaKind.Stream)
             return Live(item.Id, item);
-        var slot = SlotFor(_itemSlots, itemId, item);
+        var slot = SlotFor(_itemSlots, new(itemId, item.Id), item);
         var src = slot is null ? null : Volatile.Read(ref slot.Source);
         if (slot is null || src is null)
             return null;
         if (slot.PreparedSeq != clip.Seq)
         {
             // A discontinuity (load, seek, pause, play, rate, loop): the decoder's play head and loop move once.
-            SetLoop(slot, src, clip.Loop, clip.InNs, clip.OutNs);
+            SetLoop(slot, src, clip.Loop || repeats, clip.InNs, clip.OutNs);
             src.Prepare(clip.PositionAt(leaderNs), clip.State == Core.Playback.TransportState.Playing, clip.Anchor.Rate);
             slot.PreparedSeq = clip.Seq;
         }
-        return _leases.Wrap(src.Acquire(clip.PositionAt(leaderNs)), slot.Epoch);
+        var at = clip.PositionAt(leaderNs);
+        // At the out point a decoder that goes round is at the next pass's first frame, not at the last one of this.
+        if (slot.Loop.On && !clip.Loop && !repeats && clip.HasLength)
+            at = Math.Min(at, clip.OutNs - 1);
+        return _leases.Wrap(src.Acquire(at), slot.Epoch);
     }
 
     /// <summary>Opens and prerolls the item a playlist switches to next, once the instant it first shows (its
-    /// transition window's opening, or the switch) is near; it prerolls at its first frame.</summary>
+    /// transition window's opening, or the switch) is near; it prerolls at its first frame. An item that follows itself with the same
+    /// picture has the one decoder, which plays on to the switch.</summary>
     private void PrepareNext(PlaylistPlayback lane, long leaderNs)
     {
-        if (lane.NextItemId is null || leaderNs >= lane.SwitchAtLeaderNs || lane.NextShowsAtNs - leaderNs > PrepareAheadNs
+        if (lane.NextItemId is null || Repeats(lane) || leaderNs >= lane.SwitchAtLeaderNs || lane.NextShowsAtNs - leaderNs > PrepareAheadNs
             || lane.NextSource.Kind != SourceKind.Media || _project.FindMedia(lane.NextSource.Id) is not { } item || item.Kind == MediaKind.Stream)
             return;
-        var slot = SlotFor(_itemSlots, lane.NextItemId, item);
+        var slot = SlotFor(_itemSlots, new(lane.NextItemId, item.Id), item);
         var src = slot is null ? null : Volatile.Read(ref slot.Source);
         if (slot is null || src is null || slot.PreparedSeq == lane.NextClip.Seq)
             return;
@@ -338,10 +354,11 @@ internal sealed class EngineSources : ISourceProvider, IDisposable
         slot.PreparedSeq = clip.Seq;
     }
 
-    /// <summary>Sets a decoder's loop when it changes (setting it refills the decoder's queue, so never per seek).</summary>
+    /// <summary>Sets a decoder's loop when it changes (setting it refills the decoder's queue, so never per seek). One that goes round the
+    /// same stretch serves a clip that does not as it is: the clip stops short of its out point.</summary>
     private static void SetLoop(Slot slot, IVideoSource src, bool loop, long inNs, long outNs)
     {
-        if (src is not FfmpegVideoSource video || slot.Loop == (loop, inNs, outNs) || (!loop && !slot.Loop.On))
+        if (src is not FfmpegVideoSource video || slot.Loop == (loop, inNs, outNs) || (!loop && (!slot.Loop.On || slot.Loop == (true, inNs, outNs))))
             return;
         video.SetLoop(loop, inNs, outNs);
         slot.Loop = (loop, inNs, outNs);
@@ -355,7 +372,7 @@ internal sealed class EngineSources : ISourceProvider, IDisposable
     {
         if (item.Kind == MediaKind.Stream)
             return Live(item.Id, item);
-        var slot = SlotFor(_mediaSlots, item.Id, item);
+        var slot = SlotFor(_mediaSlots, new(item.Id, item.Id), item);
         var src = slot is null ? null : Volatile.Read(ref slot.Source);
         if (slot is null || src is null)
             return null;
@@ -393,7 +410,7 @@ internal sealed class EngineSources : ISourceProvider, IDisposable
 
     private VideoFrameLease? Live(string id, MediaItem item)
     {
-        var slot = SlotFor(_liveSlots, id, item);
+        var slot = SlotFor(_liveSlots, new(id, id), item);
         var src = slot is null ? null : Volatile.Read(ref slot.Source);
         if (src is VideoIo.LiveHandle handle)
             handle.ForAir = _air;
@@ -403,7 +420,7 @@ internal sealed class EngineSources : ISourceProvider, IDisposable
 
     // ---- decoders -------------------------------------------------------------------------------------
 
-    private Slot? SlotFor(Dictionary<string, Slot> slots, string key, MediaItem item)
+    private Slot? SlotFor(Dictionary<SlotKey, Slot> slots, SlotKey key, MediaItem item)
     {
         if (slots.TryGetValue(key, out var slot))
         {
@@ -531,14 +548,18 @@ internal sealed class EngineSources : ISourceProvider, IDisposable
 #pragma warning restore VSTHRD002
     }
 
-    private bool ItemGone(string itemId, Slot slot) => _project.FindMedia(slot.Item.Id) is null || !ProjectHasItem(itemId);
+    private bool ItemGone(SlotKey key, Slot slot) => _project.FindMedia(slot.Item.Id) is null || !HasItem(key.Id);
 
-    private bool MediaGone(string mediaId, Slot slot) => _project.FindMedia(mediaId) is null;
+    private bool MediaGone(SlotKey key, Slot slot) => _project.FindMedia(key.Id) is null;
 
-    private bool LiveGone(string id, Slot slot) => _project.FindMedia(id) is null && _project.Stage.Cameras.Find(id) is null;
+    private bool LiveGone(SlotKey key, Slot slot) => _project.FindMedia(key.Id) is null && _project.Stage.Cameras.Find(key.Id) is null;
 
-    private bool ProjectHasItem(string itemId)
+    /// <summary>An item is in a list, or a playlist still plays it or has it next.</summary>
+    private bool HasItem(string itemId)
     {
+        foreach (var (_, lane) in _playback.Playlists)
+            if (string.Equals(lane.ItemId, itemId, StringComparison.Ordinal) || string.Equals(lane.NextItemId, itemId, StringComparison.Ordinal))
+                return true;
         foreach (var list in _project.Playlists)
             foreach (var it in list.Items)
                 if (string.Equals(it.Id, itemId, StringComparison.Ordinal))
@@ -546,7 +567,7 @@ internal sealed class EngineSources : ISourceProvider, IDisposable
         return false;
     }
 
-    private void Sweep(Dictionary<string, Slot> slots, Func<string, Slot, bool> gone)
+    private void Sweep(Dictionary<SlotKey, Slot> slots, Func<SlotKey, Slot, bool> gone)
     {
         if (ReferenceEquals(slots, _itemSlots))
             SweepItemRefs();
@@ -561,18 +582,18 @@ internal sealed class EngineSources : ISourceProvider, IDisposable
         _stale.Clear();
     }
 
-    /// <summary>Forgets the refs made for items that left the project.</summary>
+    /// <summary>Forgets the refs made for items that are gone.</summary>
     private void SweepItemRefs()
     {
         foreach (var (itemId, made) in _itemRefs)
-            if (!ProjectHasItem(itemId))
+            if (!HasItem(itemId))
             {
-                _stale.Add(itemId);
+                _staleRefs.Add(itemId);
                 _itemRefOwners.Remove(made.Id);
             }
-        foreach (var itemId in _stale)
+        foreach (var itemId in _staleRefs)
             _itemRefs.Remove(itemId);
-        _stale.Clear();
+        _staleRefs.Clear();
     }
 
     /// <summary>Hands every source to a worker to close and returns at once; nothing opens after it. Render thread.</summary>
