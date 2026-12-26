@@ -521,4 +521,17 @@ public sealed class SequenceSweepTests : IAsyncLifetime, IAsyncDisposable
         Assert.NotEqual(before, PicturesStamp.Of(_folder));
         Assert.Null(PicturesStamp.Of(Path.Combine(_dir.FullName, "nowhere")));
     }
+
+    /// <summary>Two sequences in one folder: a picture of the one is nothing to the other, which its pattern tells apart.</summary>
+    [Fact]
+    public void APictureOfAnotherSequenceInTheFolderIsNoChange()
+    {
+        var pattern = Path.Combine(_folder, "s_%04d.png");
+        var before = PicturesStamp.Of(pattern);
+        SequenceClips.Picture(Path.Combine(_folder, "b_0001.png"), 90);
+        Assert.Equal(before, PicturesStamp.Of(pattern));
+        Assert.Equal(1, PicturesStamp.Of(Path.Combine(_folder, "b_%04d.png"))!.Value.Pictures);
+        SequenceClips.Picture(Path.Combine(_folder, "s_0005.png"), 90);
+        Assert.Equal(Pictures.Length + 1, PicturesStamp.Of(pattern)!.Value.Pictures);
+    }
 }

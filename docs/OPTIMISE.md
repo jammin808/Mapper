@@ -77,7 +77,8 @@ sequence, stamped with the names, sizes and times of its pictures, so a check of
 A symbolic link counts as the file it leads to, in the stamp, the import's size and Patterns' list.
 
 **A folder that changes after its check.** The node looks at each sequence's folder again every few seconds, by its listing alone:
-names, sizes and times, no picture opened. A picture put in, taken away or changed has the sequence checked again, in the
+names, sizes and times, no picture opened. It looks at the item's own pictures: what else lies in the folder, another sequence
+too, is no change to one named by a pattern. A picture put in, taken away or changed has the sequence checked again, in the
 background, once two looks in a row have found the same: a copy still under way is not read at each look. A check of a folder that
 changed reads every picture of it, so it waits while anything the node puts out moves, as the optimiser judges it (below; a sequence
 straight on an output too), whichever way the folder changed, away and back again included: `MEDIA LIST`, the desk and preflight

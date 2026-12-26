@@ -11,8 +11,9 @@ public readonly record struct PicturesStamp(int Pictures, ulong Marks)
     /// <summary>Whether the folder a sequence's pictures are in is there. Lists nothing.</summary>
     public static bool IsThere(string location) => ImageSequence.FolderOf(location) is not null;
 
-    /// <summary>The folder a sequence's pictures are in as it is now; null when it is not there or cannot be listed. Every picture in the
-    /// folder counts, those a pattern leaves out too. Reads the disk.</summary>
+    /// <summary>The folder a sequence's pictures are in as it is now; null when it is not there or cannot be listed. Only the pictures the
+    /// location names count: every one in a folder, and by a pattern the ones that match it, whatever else lies beside them. Reads the
+    /// disk.</summary>
     public static PicturesStamp? Of(string location)
     {
         try
@@ -20,7 +21,11 @@ public readonly record struct PicturesStamp(int Pictures, ulong Marks)
             if (ImageSequence.FolderOf(location) is not { } folder)
                 return null;
             var (pictures, marks) = (0, 0UL);
-            foreach (var mark in new FileSystemEnumerable<ulong>(folder, Mark, Plain) { ShouldIncludePredicate = IsPicture })
+            var pattern = Directory.Exists(location) ? null : SequenceFrames.Placeholder(Path.GetFileName(location));
+            bool IsOne(ref FileSystemEntry entry) => pattern is { } named
+                ? !entry.IsDirectory && SequenceFrames.NumberIn(entry.FileName.ToString(), named, OperatingSystem.IsWindows()) is not null
+                : IsPicture(ref entry);
+            foreach (var mark in new FileSystemEnumerable<ulong>(folder, Mark, Plain) { ShouldIncludePredicate = IsOne })
             {
                 pictures++;
                 marks = unchecked(marks + mark);
