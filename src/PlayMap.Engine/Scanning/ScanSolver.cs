@@ -172,9 +172,10 @@ public static class ScanSolver
             });
         }
         var solvedCount = projectors.Count(p => p.Solved);
-        string[] noShift = [.. captures.Where((c, j) => projectors[j].Solved && c.Prior.Cx == c.Prior.Width / 2.0 && c.Prior.Cy == c.Prior.Height / 2.0).Select(c => c.Projector.Name)];
+        var held = captures.Where((_, j) => devices[j] is { Solved: true, ShiftHeld: true }).ToList();
+        string[] noShift = [.. held.Where(c => c.Prior.Cx == c.Prior.Width / 2.0 && c.Prior.Cy == c.Prior.Height / 2.0).Select(c => c.Projector.Name)];
         if (solvedCount > 0)
-            words += "; " + ScanDoubt.Given(bridged, Guessed(camera), noShift);
+            words += "; " + ScanDoubt.Given(bridged, Guessed(camera), held.Count > 0, noShift);
         var summary = string.Create(CultureInfo.InvariantCulture,
             $"{solvedCount} of {projectors.Count} projector{(projectors.Count == 1 ? "" : "s")} solved ({(bridged ? "bridged into the stage's model" : "self-calibrated")}); {valid:N0} points, {mesh?.TriangleCount ?? 0:N0} triangles, {planes.Count} plane{(planes.Count == 1 ? "" : "s")}; {words}")
             + (ScanDoubt.WordsOfEach(projectors.Select(p => (p.Name, p.Doubt))) is { Length: > 0 } inDoubt ? "; " + inDoubt : "");
@@ -186,6 +187,9 @@ public static class ScanSolver
     private sealed record SolvedDevice(bool Solved, Intrinsics Intrinsics, LensDistortion Lens, Pose Pose, double RmsPx, int Inliers, string Words)
     {
         public DeviceView View => new(Intrinsics, Lens, Pose);
+
+        /// <summary>The solve kept the lens shift it was given: alone it always does, and into the model where one plane cannot tell it.</summary>
+        public bool ShiftHeld { get; init; } = true;
 
         /// <summary>What the solve was judged to be worth; null when it did not solve.</summary>
         public ScanJudgement? Judgement { get; init; }
@@ -305,10 +309,12 @@ public static class ScanSolver
             var solved = inliers >= 8 && double.IsFinite(s.RmsPx);
             // A lens shift the solve held comes back exactly as it was given. The zoom it always looks for: one that comes back as it was
             // given is one nothing in the pairs moved, and that is a doubt and not a lock.
-            var held = s.Intrinsics.Cx == c.Prior.Cx && s.Intrinsics.Cy == c.Prior.Cy ? SolveLocks.Shift : SolveLocks.None;
+            var held = s.Intrinsics.Cx == c.Prior.Cx && s.Intrinsics.Cy == c.Prior.Cy;
             devices[j] = new SolvedDevice(solved, s.Intrinsics, s.Lens, s.Pose, s.RmsPx, inliers, r.Words)
             {
-                Judgement = solved ? ScanDoubt.IntoModel(Guessed(camera), camera.View, new DeviceView(s.Intrinsics, s.Lens, s.Pose), held, r.Pairs) : null,
+                ShiftHeld = held,
+                Judgement = solved ? ScanDoubt.IntoModel(Guessed(camera), camera.View, new DeviceView(s.Intrinsics, s.Lens, s.Pose),
+                    held ? SolveLocks.Shift : SolveLocks.None, r.Pairs, s.Inliers) : null,
             };
         }
         return (camera, devices, 1, true, "in the stage model's frame and scale");

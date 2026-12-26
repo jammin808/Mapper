@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json.Nodes;
 using PlayMap.Core.Calibration;
+using PlayMap.Core.Calibration.Scoring;
 using PlayMap.Core.Geometry;
 using PlayMap.Core.Model;
 using PlayMap.Core.Numerics;
@@ -118,6 +119,10 @@ public sealed class ScanDoubtTests(TruthFixture scans, ITestOutputHelper output)
     /// <summary>The projector as the project has it: no lens shift, and a zoom 7 % from its own.</summary>
     private static ComputedDevice Typed(DeviceView projector) => new(projector, projector with { Intrinsics = Intrinsics.FromThrowRatio(256, 160, 1.278) });
 
+    /// <summary>A camera told a zoom that is not its own.</summary>
+    private static ComputedDevice Zoomed(DeviceView camera, double by) =>
+        new(camera, camera with { Intrinsics = camera.Intrinsics with { Fx = camera.Intrinsics.Fx * by, Fy = camera.Intrinsics.Fy * by } });
+
     private static DeviceView Moved(DeviceView device, double x, double y) => device with { Pose = device.Pose with { Position = device.Pose.Position + new Vec3d(x, y, 0) } };
 
     private string[] DoubtOf(ComputedScan of, out TruthVerdict verdict)
@@ -132,16 +137,17 @@ public sealed class ScanDoubtTests(TruthFixture scans, ITestOutputHelper output)
     }
 
     public static TheoryData<string> Unseen => ["shift up, camera above", "shift sideways, camera beside", "projector knocked, camera beside", "projector knocked, camera above, into the model",
-        "camera above lifted, into the model", "camera beside lifted", "camera not where the stage has it", "camera's zoom 2 % off"];
+        "camera above lifted, into the model", "camera beside lifted", "camera not where the stage has it", "camera's zoom 2 % off",
+        "shift on a wall, into the wall", "camera's zoom 2 % off, into a curved wall", "camera above's zoom 5 % off, into a curved wall"];
 
-    /// <summary>What a scan from one place cannot see, each on the photographed box and each past the half pixel: the answer is wrong, the
+    /// <summary>What a scan from one place cannot see, most on the photographed box and each past the half pixel: the answer is wrong, the
     /// fit is as good as a right one's and there is no doubt. docs/MAPPING.md names every one of them; one that starts to be seen moves
     /// there. What a person can check, the scan says it took as given.</summary>
     [Theory]
     [MemberData(nameof(Unseen))]
     public void WhatNoScanCanSeeIsNamedInThePapersAndNotInTheDoubt(string what)
     {
-        var box = ComputedScan.Photographed("box");
+        MeshData box = ComputedScan.Photographed("box"), wall = ComputedScan.Photographed("flat"), curve = ComputedScan.Curved(3.5, 3);
         ComputedDevice above = new(Above, Above), beside = new(Beside, Beside), projector = Typed(Lens);
         var scan = what switch
         {
@@ -152,10 +158,92 @@ public sealed class ScanDoubtTests(TruthFixture scans, ITestOutputHelper output)
             "camera above lifted, into the model" => new ComputedScan(box, above with { ForRows = Moved(Above, 0, 0.04) }, projector) { Model = box },
             "camera beside lifted" => new ComputedScan(box, beside with { ForRows = Moved(Beside, 0, 0.04) }, projector),
             "camera not where the stage has it" => new ComputedScan(box, new(Beside, Moved(Beside, 0, 0.04)), projector) { Model = box },
-            _ => new ComputedScan(box, new(Beside, Beside with { Intrinsics = Beside.Intrinsics with { Fx = Beside.Intrinsics.Fx * 1.02, Fy = Beside.Intrinsics.Fy * 1.02 } }), projector),
+            "shift on a wall, into the wall" => new ComputedScan(wall, beside, Typed(Projector(0, 0.1, 4.4, shiftY: 0.1))) { Model = wall },
+            "camera's zoom 2 % off, into a curved wall" => new ComputedScan(curve, Zoomed(Beside, 1.02), projector) { Model = curve },
+            "camera above's zoom 5 % off, into a curved wall" => new ComputedScan(curve, Zoomed(Above, 1.05), projector) { Model = curve },
+            _ => new ComputedScan(box, Zoomed(Beside, 1.02), projector),
         };
         Assert.Empty(DoubtOf(scan, out var verdict));
         Assert.False(verdict.Right, verdict.ToString());
+    }
+
+    /// <summary>A shift the solve held is named by every scan that held it, one into the model as well, and by none that found it.</summary>
+    [Theory]
+    [InlineData("flat", 0, "where the camera stands and aims, no lens shift for P0, as none is typed — ")]
+    [InlineData("flat", 0.1, "where the camera stands and aims, the lens shift as the project holds it — ")]
+    [InlineData("box", 0, "where the camera stands and aims — ")]
+    public void AScanIntoTheModelNamesTheLensShiftItHeld(string set, double held, string given)
+    {
+        var surface = ComputedScan.Photographed(set);
+        var told = Projector(0.3, 1.1, 4.4, shiftY: held);
+        var scan = new ComputedScan(surface, new(Beside, Beside), new ComputedDevice(told, told)) { Model = surface }.Solve();
+        Assert.Contains(given, ScanDoubt.GivenIn(scan.Words), StringComparison.Ordinal);
+    }
+
+    /// <summary>The noise makes relief of its own in the depths a scan finds, and no draw of it makes a flat wall tell its zoom.</summary>
+    [Theory]
+    [InlineData(0.1)]
+    [InlineData(0.5)]
+    public void NoDrawOfTheNoiseMakesAFlatWallTellItsZoom(double noise)
+    {
+        var wall = ComputedScan.Photographed("flat");
+        var camera = Camera(0.4, 1.45, 4.3, 80);
+        for (var draw = 1UL; draw <= 12; draw++)
+        {
+            var scan = new ComputedScan(wall, new(camera, camera), Typed(Projector(0.2, 2.7, 4.3))) { Noise = noise, Seed = draw };
+            Assert.Equal([ScanDoubt.Zoom], DoubtOf(scan, out _));
+        }
+    }
+
+    /// <summary>A sound scan is not doubted for being read roughly, for each pair's own noise is no error they share; and what the noise
+    /// carries past the mark unsaid is no more than half as far again.</summary>
+    [Theory]
+    [InlineData("box")]
+    [InlineData("curve")]
+    public void ASoundScanReadToHalfAPixelIsNotDoubted(string set)
+    {
+        var surface = ComputedScan.Photographed(set);
+        for (var draw = 1UL; draw <= 6; draw++)
+        {
+            var scan = new ComputedScan(surface, new(Beside, Beside), Typed(Lens)) { Model = surface, Noise = 0.5, Seed = draw };
+            var doubt = DoubtOf(scan, out var verdict);
+            // Its points are as rough as the reading; the picture they place is not.
+            var sound = verdict.PictureP95 <= TruthVerdict.PictureMark && verdict.NearerP95 <= TruthVerdict.NearerMark;
+            var near = verdict.PictureP95 <= 1.5 * TruthVerdict.PictureMark && verdict.NearerP95 <= 1.5 * TruthVerdict.NearerMark;
+            var words = $"draw {draw}: [{string.Join(", ", doubt)}], {verdict}";
+            Assert.False(sound && doubt.Length > 0, words);
+            Assert.True(near || doubt.Length > 0, words);
+        }
+    }
+
+    /// <summary>A loose zoom on a wall that is bent is not blamed on a flat one, nor called a picture that fits, and it costs the grade.</summary>
+    [Fact]
+    public void ALooseZoomOnACurvedWallIsNotBlamedOnAFlatOne()
+    {
+        var curve = ComputedScan.Curved(3.5, 3);
+        var scan = new ComputedScan(curve, Zoomed(Beside, 1.05), Typed(Lens)) { Model = curve };
+        var doubt = Assert.Single(scan.Solve().Projectors[0].Doubt!);
+        output.WriteLine(doubt.Words);
+        Assert.Equal(ScanDoubt.Zoom, doubt.Reason);
+        Assert.False(scan.Judge().Judge(scan.Solve(), true).Right);
+        Assert.StartsWith("zoom and distance are not known well enough", doubt.Words, StringComparison.Ordinal);
+        Assert.DoesNotContain("flat", doubt.Words, StringComparison.Ordinal);
+        Assert.DoesNotContain("fits", doubt.Words, StringComparison.Ordinal);
+        var asked = new ScanScoreInputs("pj_0", 0.1, 20000, 1, 1);
+        Assert.Equal(("A", "C"), (CalibrationScoring.ForScan(asked).Grade, CalibrationScoring.ForScan(asked with { Doubt = [doubt] }).Grade));
+    }
+
+    /// <summary>What stands on the stage and not in its model is a doubt that says where to look, and names it before the devices, for the
+    /// answer may be as good as ever.</summary>
+    [Fact]
+    public void ALecternTheModelHasNotIsADoubtThatSaysWhereToLook()
+    {
+        var box = ComputedScan.Photographed("box");
+        var scan = new ComputedScan(ComputedScan.With(box, new Vec3d(-0.75, -1, 1.2), new Vec3d(-0.25, 1.3, 1.6)), new(Beside, Beside), Typed(Lens)) { Model = box };
+        Assert.Equal([ScanDoubt.Disagrees], DoubtOf(scan, out var verdict));
+        Assert.True(verdict.PictureP95 <= TruthVerdict.PictureMark && verdict.NearerP95 <= TruthVerdict.NearerMark, verdict.ToString());
+        Assert.Contains("P0 — the picture's bottom, as the camera sees it, disagrees with the rest: something there is not in the stage's model, or else",
+            scan.Solve().Words, StringComparison.Ordinal);
     }
 
     /// <summary>A flat wall a wide camera sees small tells its zoom no better than one that fills the picture.</summary>

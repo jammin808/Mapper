@@ -128,6 +128,95 @@ public static class SolveUncertaintyAnalysis
         return moved.Count == 0 ? null : SolverMath.Quantile([.. moved], 0.95);
     }
 
+    /// <summary>What the solve left undone: how far one more step of it, over all the pairs given and with the lens as it was found, would
+    /// move the light at any point of the stage (null where the projector does not see it). A solve made from some of the pairs, or stopped when its error hardly fell, is that
+    /// far from the answer all of them give. Null when too few points can be seen to say.</summary>
+    internal static Func<Vec3d, Vec2d?>? LeftUndone(DeviceView solved, SolveLocks locks, IEnumerable<(Vec3d Point, Vec2d Residual)> pairs)
+    {
+        var free = Free(locks);
+        var model = new Model(solved.Intrinsics, solved.Lens, solved.Pose);
+        var info = new DenseMatrix(free.Count, free.Count);
+        var pull = new double[9];
+        Span<double> row = stackalloc double[2 * 9];
+        var seen = 0;
+        foreach (var (point, residual) in pairs)
+        {
+            if (!model.Derivatives(point, row, out _))
+                continue;
+            seen++;
+            for (var r = 0; r < free.Count; r++)
+            {
+                pull[free[r]] += row[free[r]] * residual.X + row[9 + free[r]] * residual.Y;
+                for (var c = 0; c < free.Count; c++)
+                    info[r, c] += row[free[r]] * row[free[c]] + row[9 + free[r]] * row[9 + free[c]];
+            }
+        }
+        if (2 * seen <= free.Count)
+            return null;
+        var (inverse, _, _) = Covariance(info, free, 1);
+        var step = new double[9];
+        for (var r = 0; r < 9; r++)
+            for (var c = 0; c < 9; c++)
+                step[r] += inverse[r, c] * pull[c];
+        return point =>
+        {
+            Span<double> at = stackalloc double[2 * 9];
+            if (!model.Derivatives(point, at, out _))
+                return null;
+            double x = 0, y = 0;
+            for (var i = 0; i < 9; i++)
+            {
+                x += at[i] * step[i];
+                y += at[9 + i] * step[i];
+            }
+            return new Vec2d(x, y);
+        };
+    }
+
+    /// <summary>How far one pixel of an error the pairs share can take the zoom, as a share of it, for a projector solved from what a camera
+    /// at <paramref name="camera"/> saw of points whose depths the same solve found. Each pair then says one thing, how far off it is across
+    /// the line its ray draws in the picture, and how far the projector stands from the camera is not asked, which such a pair cannot tell.
+    /// No number when too few points can be seen.</summary>
+    internal static double ZoomReach(DeviceView solved, Vec3d camera, IReadOnlyList<Vec3d> points)
+    {
+        var free = Free(SolveLocks.Shift);
+        var model = new Model(solved.Intrinsics, solved.Lens, solved.Pose);
+        var info = new DenseMatrix(free.Count, free.Count);
+        Span<double> row = stackalloc double[2 * 9];
+        var seen = 0;
+        var moves = 0.0;
+        foreach (var point in points)
+        {
+            if (AcrossTheRay(solved, camera, point) is not { } across || !model.Derivatives(point, row, out _))
+                continue;
+            seen++;
+            for (var r = 0; r < free.Count; r++)
+                for (var c = 0; c < free.Count; c++)
+                    info[r, c] += (row[r] * across.X + row[9 + r] * across.Y) * (row[c] * across.X + row[9 + c] * across.Y);
+        }
+        if (seen <= free.Count)
+            return double.NaN;
+        // The way to the camera is held by a weight as large as the other ways have together.
+        for (var t = 3; t < 6; t++)
+            moves += info[t, t];
+        var toCamera = solved.Pose.WorldToCamera(camera).Normalized();
+        double[] way = [toCamera.X, toCamera.Y, toCamera.Z];
+        for (var r = 0; r < 3; r++)
+            for (var c = 0; c < 3; c++)
+                info[3 + r, 3 + c] += moves * way[r] * way[c];
+        return Math.Sqrt(Covariance(info, free, seen).Cov[F, F]) / solved.Intrinsics.Fx;
+    }
+
+    /// <summary>The way, in the projector's picture, across the line the ray from <paramref name="camera"/> through a point draws there; null
+    /// where the projector does not see the ray.</summary>
+    internal static Vec2d? AcrossTheRay(DeviceView projector, Vec3d camera, Vec3d point)
+    {
+        if (projector.Project(point) is not { } at || projector.Project(point + (point - camera) * 0.01) is not { } beyond)
+            return null;
+        var along = (beyond - at).Normalized();
+        return along with { X = -along.Y, Y = along.X };
+    }
+
     /// <summary>The parameters a solve was free to move.</summary>
     private static List<int> Free(SolveLocks locks)
     {

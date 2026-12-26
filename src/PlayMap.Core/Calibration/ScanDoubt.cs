@@ -24,9 +24,10 @@ internal readonly record struct ScanPair(Vec2d Camera, Vec3d Point, Vec2d Residu
 /// tells zoom from distance no better than chance is fitted as well as any other.
 ///
 /// Noise differs from one pair to the next and averages away; an error that neighbours share does not. So what the camera sees of the
-/// projector's picture is cut into tiles, each gives the middle of its pairs' residuals, and the root mean square of those is the error the
-/// pairs share. The solve's own Jacobian says how far an error of that size can carry the picture, on the surface and half a metre nearer.
-/// Past half a pixel, where a seam between two pictures begins to show, the answer is in doubt, and there is no other threshold.
+/// projector's picture is cut into tiles, each gives the middle of its pairs' residuals, and the root mean square of those, less what the
+/// noise leaves in them, is the error the pairs share. The solve's own Jacobian says how far an error of that size can carry the picture, on
+/// the surface and half a metre nearer. Past half a pixel, where a seam between two pictures begins to show, the answer is in doubt, and
+/// there is no other threshold.
 ///
 /// What no scan can see from its own pairs is not caught: an error that looks just like another depth or another place of the projector.
 /// The projector knocked sideways between two pictures, or the camera, most ways; a lens shift nobody typed that runs along the line from
@@ -41,7 +42,7 @@ public static class ScanDoubt
     /// <summary>Some of the picture disagrees with the rest, already on the surface.</summary>
     public const string Disagrees = "disagrees";
 
-    /// <summary>The picture fits the surface, and zoom cannot be told from distance.</summary>
+    /// <summary>Zoom cannot be told from distance well enough.</summary>
     public const string Zoom = "zoom";
 
     /// <summary>The projector's distance was not tied to the first projector's.</summary>
@@ -63,10 +64,14 @@ public static class ScanDoubt
     private const int TilesAcross = 6, MostSolved = 2000, MostPlaces = 400;
     private const double NearerMetres = 0.5;
 
-    private static readonly ScanDoubtReason CameraGuessed = new(Camera, "the camera is not calibrated: zoom and distance are a guess");
+    /// <summary>What the middle of the deviations is short of the standard deviation of pure noise.</summary>
+    private const double GaussianSpread = 1.4826;
+
+    /// <summary>Of a scan nothing judged, too: its camera's zoom is still a guess.</summary>
+    public static readonly ScanDoubtReason CameraGuessed = new(Camera, "the camera is not calibrated: zoom and distance are a guess");
 
     private static readonly ScanDoubtReason NotTied = new(Distance,
-        "its distance is not tied to the first projector's: their pictures share too little of what the camera sees. Give the stage's model, or let the pictures overlap");
+        "its distance is not tied to the first projector's: their pictures share too little of what the camera sees. Give the stage's model, or let its picture overlap the first one's");
 
     private static readonly ScanDoubtReason TooLittle = new(Little,
         "too little of the picture was read to judge the answer by: let the projector's picture fill more of what the camera sees");
@@ -74,8 +79,18 @@ public static class ScanDoubt
     private static readonly ScanDoubtReason PartDisagrees = new(Disagrees,
         "part of the picture disagrees with the rest: the camera or projector moved, or the lens or lens shift is not as typed");
 
+    private static readonly ScanDoubtReason PartDisagreesWithTheModel = new(Disagrees,
+        "part of the picture disagrees with the rest: the camera or projector moved, the lens or lens shift is not as typed, or something is not as the stage's model has it");
+
+    /// <summary>The solve threw one part of the picture out, and the rest agrees with the model.</summary>
+    private static ScanDoubtReason PartIsStrange(string where) => new(Disagrees,
+        $"the picture's {where}, as the camera sees it, disagrees with the rest: something there is not in the stage's model, or else the camera or projector moved, or the lens or lens shift is not as typed");
+
     private static readonly ScanDoubtReason FlatWall = new(Zoom,
         "the wall is flat, or nearly: the picture fits it, but zoom and distance are not known. Give the stage's model, with the camera where it really stands, or scan something that stands out from the wall");
+
+    private static readonly ScanDoubtReason ZoomLoose = new(Zoom,
+        "zoom and distance are not known well enough: the picture is small in the camera or read too roughly, or a lens shift, the camera's zoom or its place is not as typed. Measure the projector's distance or its zoom");
 
     private static readonly ScanDoubtReason SquareWall = new(Zoom,
         "the wall is flat, or nearly: the picture fits it, but zoom and distance are not known. The projector meets the wall too squarely: measure its distance or its zoom");
@@ -83,7 +98,7 @@ public static class ScanDoubt
     /// <summary>Judges a projector solved from a camera and its own pairs alone.</summary>
     /// <param name="cameraGuessed">Nobody measured the camera's optics.</param>
     /// <param name="solved">The projector in the camera's frame.</param>
-    /// <param name="pairsUsed">How many pairs the solve moved the zoom by.</param>
+    /// <param name="pairsUsed">How many pairs the solve was made from.</param>
     /// <param name="metres">The scan is in metres, or as near as the project says; else its unit is whatever the solve chose.</param>
     public static ScanJudgement Alone(bool cameraGuessed, ProjectorCalibration solved, int pairsUsed, bool metres)
     {
@@ -93,104 +108,190 @@ public static class ScanDoubt
         {
             // The point lies on the camera's ray, so the pair's one free error is across the line the ray draws in the projector's picture.
             var point = solved.Points[i];
-            if (!PointCloud.IsValid(point) || solved.View.Project(point) is not { } at || solved.View.Project(point * 1.01) is not { } beyond)
-                continue;
-            var along = (beyond - at).Normalized();
-            var across = along with { X = -along.Y, Y = along.X };
-            pairs.Add(new ScanPair(solved.CameraPixels[i], point, new Vec2d(Vec2d.Dot(solved.ProjectorPixels[i] - at, across), 0), solved.Inliers[i]));
+            if (PointCloud.IsValid(point) && solved.View.Project(point) is { } at && SolveUncertaintyAnalysis.AcrossTheRay(solved.View, Vec3d.Zero, point) is { } across)
+                pairs.Add(new ScanPair(solved.CameraPixels[i], point, new Vec2d(Vec2d.Dot(solved.ProjectorPixels[i] - at, across), 0), solved.Inliers[i]));
         }
-        var locks = SolveLocks.Shift | (double.IsNaN(solved.FocalUncertainty) ? SolveLocks.Focal : SolveLocks.None);
-        var perPixel = double.IsNaN(solved.FocalUncertainty) ? 0 : solved.FocalUncertainty * Math.Sqrt(pairsUsed) / Math.Max(solved.RmsPx, 1e-9);
-        return Judge(cameraGuessed, solved.ScaleLinked, solved.View, locks, pairs, perPixel, metres, FlatWall);
+        var tiles = Tiles(pairs);
+        var stage = Smoothed(tiles);
+        var locked = double.IsNaN(solved.FocalUncertainty);
+        return Judge(cameraGuessed, solved.ScaleLinked, solved.View, locked ? SolveLocks.Shift | SolveLocks.Focal : SolveLocks.Shift, tiles, stage, pairsUsed,
+            locked ? 0 : SolveUncertaintyAnalysis.ZoomReach(solved.View, Vec3d.Zero, Every(stage, MostSolved)), metres, intoModel: false);
     }
 
     /// <summary>Judges a projector solved into the stage's model through a camera that stands in it.</summary>
     /// <param name="held">What the solve kept as it was given: a wall's lens shift, say, which one plane cannot tell.</param>
-    public static ScanJudgement IntoModel(bool cameraGuessed, DeviceView camera, DeviceView solved, SolveLocks held, IReadOnlyList<Correspondence> pairs)
+    /// <param name="fits">Which of the pairs the solve kept.</param>
+    public static ScanJudgement IntoModel(bool cameraGuessed, DeviceView camera, DeviceView solved, SolveLocks held, IReadOnlyList<Correspondence> pairs,
+        IReadOnlyList<bool> fits)
     {
         ArgumentNullException.ThrowIfNull(camera);
         ArgumentNullException.ThrowIfNull(solved);
         ArgumentNullException.ThrowIfNull(pairs);
+        ArgumentNullException.ThrowIfNull(fits);
         var read = new List<ScanPair>(pairs.Count);
-        foreach (var pair in pairs)
+        for (var i = 0; i < pairs.Count; i++)
         {
-            if (camera.Project(pair.World) is { } seen && solved.Project(pair.World) is { } at)
-                read.Add(new ScanPair(seen, pair.World, pair.Pixel - at, true));
+            if (camera.Project(pairs[i].World) is { } seen && solved.Project(pairs[i].World) is { } at)
+                read.Add(new ScanPair(seen, pairs[i].World, pairs[i].Pixel - at, fits[i]));
         }
-        return Judge(cameraGuessed, true, solved, held, read, 0, true, SquareWall);
+        // The solve was made from some of the pairs. How far that left it from what all of them say is known, so it is counted as it is, and
+        // only what no step of the solve would take out is an error that may lie any way.
+        var left = SolveUncertaintyAnalysis.LeftUndone(solved, held, read.Where(p => p.Fits).Select(p => (p.Point, p.Residual)));
+        if (left is not null)
+            read = [.. read.Select(p => p with { Residual = p.Residual - (left(p.Point) ?? Vec2d.Zero) })];
+        return Judge(cameraGuessed, true, solved, held, Tiles(read), [.. read.Where(p => p.Fits).Select(p => p.Point)], read.Count(p => p.Fits), 0,
+            metres: true, intoModel: true, left);
     }
 
-    private static ScanJudgement Judge(bool cameraGuessed, bool tied, DeviceView solved, SolveLocks held, List<ScanPair> pairs, double zoomPerPixel, bool metres,
-        ScanDoubtReason flat)
+    private static ScanJudgement Judge(bool cameraGuessed, bool tied, DeviceView solved, SolveLocks held, List<List<ScanPair>> tiles, List<Vec3d> stage,
+        int pairsUsed, double zoomReach, bool metres, bool intoModel, Func<Vec3d, Vec2d?>? left = null)
     {
         var reasons = new List<ScanDoubtReason>();
         if (cameraGuessed)
             reasons.Add(CameraGuessed);
         if (!tied)
             reasons.Add(NotTied);
-        ScanJudgement Unknown(int tiles) => new([.. reasons, TooLittle], double.NaN, double.NaN, double.NaN, double.NaN, tiles);
+        ScanJudgement Unknown() => new([.. reasons, TooLittle], double.NaN, double.NaN, double.NaN, double.NaN, tiles.Count);
 
-        var middles = Tiles(pairs);
-        if (middles.Count < LeastTiles)
-            return Unknown(middles.Count);
-        var shared = Math.Sqrt(middles.Sum(m => m.LengthSquared) / middles.Count);
-
-        var stage = pairs.Where(p => p.Fits).Select(p => p.Point).ToList();
-        if (stage.Count == 0)
-            return Unknown(middles.Count);
+        if (tiles.Count < LeastTiles || stage.Count == 0)
+            return Unknown();
+        var shared = Shared(tiles, pairsUsed);
         var forward = solved.Pose.CameraToWorld * Vec3d.UnitZ;
         var depth = SolverMath.Median([.. stage.Select(p => solved.Pose.WorldToCamera(p).Z)]);
         // Half a metre, and never past a quarter of the way; without a scale, an eighth of the way: the half metre at four.
         var step = metres ? Math.Min(NearerMetres, depth / 4) : depth / 8;
         var solvedBy = Every(stage, MostSolved);
         var places = Every(stage, MostPlaces);
+        List<Vec3d> before = [.. places.Select(p => p - forward * step)];
         if (SolveUncertaintyAnalysis.Reach(solved, held, solvedBy, places) is not { } wall
-            || SolveUncertaintyAnalysis.Reach(solved, held, solvedBy, [.. places.Select(p => p - forward * step)]) is not { } nearer)
-            return Unknown(middles.Count);
-        var wallPx = wall * shared;
-        var nearerPx = nearer * shared;
+            || SolveUncertaintyAnalysis.Reach(solved, held, solvedBy, before) is not { } nearer)
+            return Unknown();
+        double Left(List<Vec3d> at) => left is null ? 0 : SolverMath.Quantile([.. at.Select(p => left(p)?.Length ?? 0)], 0.95);
+        var wallPx = Math.Sqrt(Math.Pow(wall * shared, 2) + Math.Pow(Left(places), 2));
+        var nearerPx = Math.Sqrt(Math.Pow(nearer * shared, 2) + Math.Pow(Left(before), 2));
         // A zoom wrong by a share, met by the distance that hides it, spreads the picture by that share of its half width a step nearer.
         var k = solved.Intrinsics;
         var spread = SolverMath.Quantile([.. places.Select(p => solved.Project(p) is { } at ? Vec2d.Distance(at, new Vec2d(k.Cx, k.Cy)) : 0)], 0.95);
-        var zoomPx = zoomPerPixel == 0 ? 0 : spread * zoomPerPixel * shared * step / (depth - step);
+        var zoomPx = zoomReach == 0 ? 0 : spread * zoomReach * shared * step / (depth - step);
 
         if (!(wallPx <= LimitPx))
-            reasons.Add(PartDisagrees);
-        else if (!(Math.Max(nearerPx, zoomPx) <= LimitPx) && (!cameraGuessed || IsFlat(stage, depth)))
-            reasons.Add(flat);
-        return new ScanJudgement(reasons, shared, wallPx, nearerPx, zoomPx, middles.Count);
+            reasons.Add(!intoModel ? PartDisagrees : Stranger(tiles, pairsUsed, wall) is { } where ? PartIsStrange(where) : PartDisagreesWithTheModel);
+        else if (!(Math.Max(nearerPx, zoomPx) <= LimitPx))
+        {
+            // Behind a guessed camera the zoom is loose on any surface, which that reason says already.
+            if (IsFlat(solvedBy, depth))
+                reasons.Add(intoModel ? SquareWall : FlatWall);
+            else if (!cameraGuessed)
+                reasons.Add(ZoomLoose);
+        }
+        return new ScanJudgement(reasons, shared, wallPx, nearerPx, zoomPx, tiles.Count);
+    }
+
+    /// <summary>
+    /// The error the pairs share: the root mean square of the tiles' middle residuals, each tile counted by its pairs as the solve counts
+    /// them, less what each pair's own noise leaves in a middle, π/2 of its variance over the tile's pairs. What the same noise leaves in the whole answer is no error of a tile, and is put back:
+    /// twice its deviation over the root of the pairs the answer rests on. On a flat wall that alone can carry the zoom far.
+    /// </summary>
+    private static double Shared(IReadOnlyCollection<List<ScanPair>> tiles, int pairsUsed)
+    {
+        double middles = 0, left = 0, own = 0, pairs = 0;
+        foreach (var tile in tiles)
+        {
+            foreach (var axis in (ReadOnlySpan<Func<ScanPair, double>>)[p => p.Residual.X, p => p.Residual.Y])
+            {
+                double[] residuals = [.. tile.Select(axis)];
+                var middle = SolverMath.Median(residuals);
+                var spread = GaussianSpread * SolverMath.Median([.. residuals.Select(r => Math.Abs(r - middle))]);
+                middles += tile.Count * middle * middle;
+                left += Math.PI / 2 * spread * spread;
+                own += tile.Count * spread * spread;
+            }
+            pairs += tile.Count;
+        }
+        return Math.Sqrt((Math.Max(0, middles - left) + 4 * own / Math.Max(1, pairsUsed)) / pairs);
+    }
+
+    /// <summary>Where in the picture something disagrees that the rest knows nothing of: the solve threw out most of every tile there, they
+    /// are no more than a third of the tiles, and without them the rest agrees. Null when it is not so.</summary>
+    private static string? Stranger(List<List<ScanPair>> tiles, int pairsUsed, double wall)
+    {
+        var rest = tiles.Where(t => 2 * t.Count(p => p.Fits) > t.Count).ToList();
+        var strange = tiles.Except(rest).SelectMany(t => t).ToList();
+        if (strange.Count == 0 || rest.Count < LeastTiles || 3 * (tiles.Count - rest.Count) > tiles.Count || !(wall * Shared(rest, pairsUsed) <= LimitPx))
+            return null;
+        var all = tiles.SelectMany(t => t).ToList();
+        string Third(Func<ScanPair, double> axis, string low, string high)
+        {
+            double from = all.Min(axis), across = (strange.Average(axis) - from) / Math.Max(1e-9, all.Max(axis) - from);
+            return across < 1 / 3.0 ? low : across > 2 / 3.0 ? high : "";
+        }
+        var place = (Third(p => p.Camera.Y, "top", "bottom") + " " + Third(p => p.Camera.X, "left", "right")).Trim();
+        return place.Length > 0 ? place : "middle";
     }
 
     /// <summary>Whether the surface is a flat wall, or nearly: 95 % of it within a hundredth of the projector's distance of one plane. It
-    /// raises no doubt and hides none. Behind a guessed camera the zoom is loose on any surface, which that reason says already, and a
-    /// box is not to be called a wall.</summary>
-    private static bool IsFlat(List<Vec3d> stage, double depth)
+    /// raises no doubt and hides none; it says which words a loose zoom is told in.</summary>
+    private static bool IsFlat(List<Vec3d> points, double depth)
     {
-        var points = Every(stage, MostSolved);
         var (centre, normal, _, _, _) = SolverMath.FitPlane([.. points]);
         return SolverMath.Quantile([.. points.Select(p => Math.Abs(Vec3d.Dot(p - centre, normal)))], 0.95) <= depth / 100;
     }
 
-    /// <summary>The middle residual of each tile that has pairs enough to have one. A tile is a sixth of the picture as the camera sees
-    /// it, or as much more as it takes to hold twice the pairs it needs, so a small picture is judged as a large one is. The picture's size
-    /// leaves out the outermost hundredth of the pairs each way, which may be strays.</summary>
-    private static List<Vec2d> Tiles(List<ScanPair> pairs)
+    /// <summary>
+    /// The points the solve kept, each moved along its ray onto the plane its tile lies nearest. A solved depth carries its pair's noise, and
+    /// a flat wall roughened by noise looks like one with relief to tell the zoom by, which it has not. One over the depth of a plane is
+    /// linear across the camera's picture, so a plane comes back exact, and a surface with relief from tile to tile keeps it.
+    /// </summary>
+    private static List<Vec3d> Smoothed(List<List<ScanPair>> tiles)
+    {
+        var smooth = new List<Vec3d>();
+        foreach (var tile in tiles)
+        {
+            var kept = tile.Where(p => p.Fits).ToList();
+            if (kept.Count < 3)
+                continue;
+            double x0 = kept.Average(p => p.Camera.X), y0 = kept.Average(p => p.Camera.Y), near0 = kept.Average(p => 1 / p.Point.Z);
+            double xx = 0, xy = 0, yy = 0, xn = 0, yn = 0;
+            foreach (var p in kept)
+            {
+                double x = p.Camera.X - x0, y = p.Camera.Y - y0, near = 1 / p.Point.Z - near0;
+                xx += x * x;
+                xy += x * y;
+                yy += y * y;
+                xn += x * near;
+                yn += y * near;
+            }
+            var det = xx * yy - xy * xy;
+            var (byX, byY) = det > 1e-6 * xx * yy ? ((yy * xn - xy * yn) / det, (xx * yn - xy * xn) / det) : (0, 0);
+            foreach (var p in kept)
+            {
+                var near = near0 + byX * (p.Camera.X - x0) + byY * (p.Camera.Y - y0);
+                if (near > 0)
+                    smooth.Add(p.Point * (1 / (near * p.Point.Z)));
+            }
+        }
+        return smooth;
+    }
+
+    /// <summary>The pairs in tiles across the picture, those with pairs enough to have a middle. A tile is a sixth of the picture as the
+    /// camera sees it, or as much more as it takes to hold twice the pairs it needs, so a small picture is judged as a large one is. The
+    /// picture's size leaves out the outermost hundredth of the pairs each way, which may be strays.</summary>
+    private static List<List<ScanPair>> Tiles(List<ScanPair> pairs)
     {
         if (pairs.Count == 0)
             return [];
         double Across(double[] at) => SolverMath.Quantile(at, 0.99) - SolverMath.Quantile(at, 0.01);
         double wide = Across([.. pairs.Select(p => p.Camera.X)]), high = Across([.. pairs.Select(p => p.Camera.Y)]);
         var side = Math.Max(1, Math.Max(Math.Max(wide, high) / TilesAcross, Math.Sqrt(2.0 * PairsPerTile * wide * high / pairs.Count)));
-        var tiles = new Dictionary<(int X, int Y), List<Vec2d>>();
+        var tiles = new Dictionary<(int X, int Y), List<ScanPair>>();
         foreach (var p in pairs)
         {
             var key = ((int)Math.Floor(p.Camera.X / side), (int)Math.Floor(p.Camera.Y / side));
             if (!tiles.TryGetValue(key, out var tile))
                 tiles[key] = tile = [];
-            tile.Add(p.Residual);
+            tile.Add(p);
         }
-        return [.. tiles.Values.Where(t => t.Count >= PairsPerTile)
-            .Select(t => new Vec2d(SolverMath.Median([.. t.Select(r => r.X)]), SolverMath.Median([.. t.Select(r => r.Y)])))];
+        return [.. tiles.Values.Where(t => t.Count >= PairsPerTile)];
     }
 
     /// <summary>At most so many of the points, evenly through them.</summary>
@@ -215,14 +316,21 @@ public static class ScanDoubt
     /// <summary>What a solve took as it was told, for a person to check: a mistake there can fit the pictures as well as the truth does, so
     /// it is no doubt the scan can raise.</summary>
     /// <param name="cameraGuessed">The camera's optics are a guess, which is a doubt of its own.</param>
-    /// <param name="noShift">The projectors with no lens shift typed.</param>
-    public static string Given(bool intoModel, bool cameraGuessed, IReadOnlyList<string> noShift)
+    /// <param name="shiftHeld">Some projector's lens shift was kept as the project holds it, and not found from the pictures.</param>
+    /// <param name="noShift">Those of them the project holds no lens shift for.</param>
+    public static string Given(bool intoModel, bool cameraGuessed, bool shiftHeld, IReadOnlyList<string> noShift)
     {
         ArgumentNullException.ThrowIfNull(noShift);
-        var optics = cameraGuessed ? "" : "the camera's zoom and lens, ";
-        return GivenMarker + (intoModel ? $"the model, {optics}and where the camera stands and aims"
-            : optics + (noShift.Count == 0 ? "the lens shift as typed" : "no lens shift for " + string.Join(", ", noShift) + ", as none is typed"))
-            + " — a mistake there may not show";
+        var given = new List<string>();
+        if (intoModel)
+            given.Add("the model");
+        if (!cameraGuessed)
+            given.Add("the camera's zoom and lens");
+        if (intoModel)
+            given.Add("where the camera stands and aims");
+        if (shiftHeld)
+            given.Add(noShift.Count == 0 ? "the lens shift as the project holds it" : "no lens shift for " + string.Join(", ", noShift) + ", as none is typed");
+        return GivenMarker + string.Join(", ", given) + " — a mistake there may not show";
     }
 
     /// <summary>The doubt in a finished scan's words, from its first word to the end ("" when they have none).</summary>

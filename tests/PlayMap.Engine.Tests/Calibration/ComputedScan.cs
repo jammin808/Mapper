@@ -24,7 +24,13 @@ internal sealed record ComputedDevice(DeviceView True, DeviceView Told)
 /// </summary>
 internal sealed record ComputedScan(MeshData Surface, ComputedDevice Camera, params ComputedDevice[] Projectors)
 {
-    private const double Noise = 0.1, Nearer = 0.5;
+    private const double Nearer = 0.5;
+
+    /// <summary>What each pair is off by on its own, each way (projector pixels, one standard deviation).</summary>
+    public double Noise { get; init; } = 0.1;
+
+    /// <summary>Which noise is drawn.</summary>
+    public ulong Seed { get; init; } = 1;
 
     public bool Calibrated { get; init; } = true;
 
@@ -34,7 +40,7 @@ internal sealed record ComputedScan(MeshData Surface, ComputedDevice Camera, par
     public ScanSolution Solve()
     {
         var caster = new MeshRaycaster(Surface);
-        var noise = new Pcg32(1);
+        var noise = new Pcg32(Seed);
         var captures = Projectors.Select((p, j) =>
         {
             var map = Pairs(caster, p, noise);
@@ -106,6 +112,15 @@ internal sealed record ComputedScan(MeshData Surface, ComputedDevice Camera, par
     {
         using var given = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(TruthFiles.Folder, "given", set + ".json")));
         return TruthFixture.Mesh(given.RootElement.GetProperty("model"));
+    }
+
+    /// <summary>A surface with an upright box standing before it.</summary>
+    public static MeshData With(MeshData surface, Vec3d low, Vec3d high)
+    {
+        var at = (uint)(surface.Positions.Length / 3);
+        float[] corners = [.. Enumerable.Range(0, 8).SelectMany(i => new[] { (float)(i % 2 == 0 ? low.X : high.X), (float)(i / 2 % 2 == 0 ? low.Y : high.Y), (float)(i / 4 == 0 ? low.Z : high.Z) })];
+        uint[] sides = [0, 1, 3, 0, 3, 2, 4, 5, 7, 4, 7, 6, 0, 1, 5, 0, 5, 4, 2, 3, 7, 2, 7, 6, 0, 2, 6, 0, 6, 4, 1, 3, 7, 1, 7, 5];
+        return new MeshData([.. surface.Positions, .. corners], [], [], [.. surface.Indices, .. sides.Select(i => at + i)]);
     }
 
     /// <summary>The inside of an upright cylinder that touches z = 0 at x = 0.</summary>
