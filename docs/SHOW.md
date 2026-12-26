@@ -43,9 +43,11 @@ only — a HELLO name is a claim, never a role. MCP and the assistant are the **
 approval of an assistant's line is **approved**; fleet and sync peers are **peers**; the node itself (recovery, a panic's own
 lines) is the **system**; an unpaired client only observes.
 
-**Classes** come from the catalogue (`VerbSpec.Show`); a generic edit (`SET`, `ADD`, `REMOVE`, `MOVE`, `NUDGE`) is classed by the
-id it names (`op` layout; `sf pj ms cm sc mk pn vp cp sv` mapping; `cv ly gn fx sd` content; `pl it` playlists; `md` media; `dv` device;
-an unknown prefix counts as mapping, the cautious side).
+**Classes** come from the catalogue (`VerbSpec.Show`); a generic edit (`SET`, `ADD`, `REMOVE`, `MOVE`, `NUDGE`) is classed by what
+the object it names is in the show, however its id is spelled: an output or an LED fixture layout; a surface, projector, mesh, camera, scan, mask,
+pin or viewpoint mapping; a canvas, layer, generator, effect or send content; a playlist or its item playlists; a library item media; a device
+device. An id the show does not hold is classed by its first two letters as the node spells them (`op` layout, `cv ly gn fx sd` content, `pl it`
+playlists, `md` media, `dv` device), any other as mapping, the cautious side.
 
 **The armed table** (A runs, R refused with words, P waits for a person):
 
@@ -292,6 +294,7 @@ The node's own checks:
 | disk | free space on the media volume | red under twice the largest file, amber under 10 GB | — |
 | safety | armed; every SAFE plan's look in the show; the default plan; double-GO protection on; no panic in force; no plan for an output the show lost; no blind draft left open | grey in rehearsal (amber with EXPECT-ARMED), red a missing look or a panic in force, amber MinGo off, a stray plan or an open draft | `SHOW ARM`, `PANIC SET <op> BLACK`, `SHOW SET MINGO 300`, `PANIC CLEAR` |
 | mapping | each projector an enabled output shows, through the calibration ledger: its grade and a fallback | red not solved or failed, amber C or no fallback | `PROJECTOR SOLVE <pj>`, `CALIBRATION FALLBACK <pj>`, `CALIBRATION ACCEPT <pj>` |
+| surfaces | each surface an enabled projector output shows, on a mesh: the mesh is in the show and loads | red when it does not: the surface is not drawn, nor in the blend, and the note says which file | — |
 | clock | the show clock: role and, following, the uncertainty of the leader's time (on a follower with the sync part, its own `sync` rows judge it: one light per report) | green < 1 ms, amber < 4 ms, red beyond; amber when a playlist names a sync group this node leads or follows none | `SYNC FOLLOW <group> <leader>`, `SYNC LEAD <group>` |
 | links | Patterns and Stagewatch: heard and paired | grey not linked, red linked but not heard, amber heard but not paired (its token is a secret: no line) | `LINK PATTERNS <host>`, `LINK STAGEWATCH <host>` |
 
@@ -321,7 +324,7 @@ is in the row's note (" — on FOH-B: SHOW SET MINGO 300") and never a line this
 one section per node (`nodes`). The journal keeps one row per receipt, never the report it carries. Refused "no fleet fan-out on
 this node" while the node fans out to none.
 
-**Show-ready** counts five steps — outputs, media, mapping,
+**Show-ready** counts five steps — outputs, media, mapping (mapping, calibration, surfaces, devices),
 sync and backup (sync, clock, fleet, links), safety — a step done when none of its rows is red or amber and every check of it finished (a check past its
 budget leaves its step open: what was not checked is not known to be ready); a step with no rows does not apply and counts as done.
 `STATE.show.preflight` carries the sums and "4/5"; the context's `preflight` item its light and words.

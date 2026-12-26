@@ -41,7 +41,10 @@
                                   <ui:BadgeStrip DockPanel.Dock="Right" Margin="4,0,0,0" />
                                   <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
                                 </DockPanel>
-                                <TextBlock Classes="faint" Text="{Binding Detail}" TextTrimming="CharacterEllipsis" />
+                                <DockPanel>
+                                  <ui:StatusMark Compact="True" Light="red" IsVisible="{Binding HasFault}" Margin="0,0,4,0" />
+                                  <TextBlock Classes="faint" Text="{Binding Detail}" ToolTip.Tip="{Binding Detail}" TextTrimming="CharacterEllipsis" />
+                                </DockPanel>
                               </StackPanel>
                             </Grid>
                           </Button>

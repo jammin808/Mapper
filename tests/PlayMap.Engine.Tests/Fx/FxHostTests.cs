@@ -108,6 +108,33 @@ public sealed class FxHostTests
         Assert.Equal("bypassed", SlotIn(rig.Engine, id).GetProperty("state").GetString());
     }
 
+    /// <summary>A drawing effect that is not the show's time alone says why, in its slot's words and in preflight's row: the time of day, or
+    /// what it kept of the frame before.</summary>
+    [Fact]
+    public async Task ADrawingEffectSaysWhyItIsNotFrameExact()
+    {
+        const string clock = """
+            /*{ "ISFVSN": "2", "INPUTS": [ { "NAME": "inputImage", "TYPE": "image" } ] }*/
+            void main() { gl_FragColor = IMG_THIS_PIXEL(inputImage) * step(0.0, DATE.w); }
+            """;
+        await using var rig = HostRig.Start(HostRig.WithOutputs(HostRig.Screen("op_t", SourceRef.Solid("#284664"), 64, 36)));
+        await rig.Host.FramesAsync(2).WaitAsync(HostRig.Patience);
+        await rig.Ok(FxVerbTests.ImportLine("Clock", clock));
+        foreach (var (kind, words) in new[]
+        {
+            ("Clock", "reads the time of day (DATE): not frame-exact across nodes"),
+            ("fx.feedback", "integrates frame to frame: not frame-exact across nodes"),
+        })
+        {
+            var add = await rig.Run("FX ADD op_t " + kind);
+            Assert.True(add.Ok, add.Payload);
+            var slot = await Settled(rig, add.Payload!);
+            Assert.Equal(("ok", false, words), (slot.GetProperty("state").GetString(), slot.GetProperty("deterministic").GetBoolean(), slot.GetProperty("words").GetString()));
+            var rows = await new FxPreflight().RunAsync(new PreflightContext(rig.Engine, PreflightDepth.Quick, false), CancellationToken.None);
+            Assert.Equal("compiled and drawing; " + words, rows.Single(r => r.Id == "fx:" + add.Payload).Note);
+        }
+    }
+
     [Fact]
     public async Task AFileThatDoesNotCompileIsFaultedAtItsLineAndTheOutputShowsItsInput()
     {
@@ -323,7 +350,7 @@ public sealed class FxHostTests
             Assert.Equal(("bypassed", "faulted", "idle"), (slots["fx00000002"].GetProperty("state").GetString(), slots["fx00000004"].GetProperty("state").GetString(),
                 slots["fx00000005"].GetProperty("state").GetString()));
             Assert.False(slots["fx00000003"].GetProperty("deterministic").GetBoolean());
-            Assert.Equal(FxBoard.HistoryWords, slots["fx00000003"].GetProperty("words").GetString());
+            Assert.Equal("integrates frame to frame: not frame-exact across nodes", slots["fx00000003"].GetProperty("words").GetString());
             Assert.Equal("amber", doc.RootElement.GetProperty("outputs")[0].GetProperty("fx").GetProperty("light").GetString());
         }
         var cards = Cards().ToJsonString(FixtureJson.Indented) + "\n";

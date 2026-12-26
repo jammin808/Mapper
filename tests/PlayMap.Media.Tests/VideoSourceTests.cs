@@ -42,6 +42,51 @@ public class VideoSourceTests
             Assert.Equal(rate.FrameAt(t), IndexAt(source, t));
     }
 
+    /// <summary>A jump forward decodes past the frames before the play head without keeping them. A step back into them is not ready with
+    /// the frame before them: it is ready once its own frame is decoded.</summary>
+    [Fact]
+    public async Task AStepBackIntoASkippedStretchWaitsForItsOwnFrame()
+    {
+        var rate = FrameRate.Fps25;
+        using var source = new FfmpegVideoSource(TestMedia.Clip("h264_25.mp4"),
+            new VideoSourceOptions { Queue = QueueSettings.Default with { LookaheadNs = rate.FrameDurationNs } });
+        Assert.True(await source.Opened, source.Health.Status);
+        Assert.Equal([0, 1, 20, 8, 20, 9], new long[] { 0, 1, 20, 8, 20, 9 }.Select(n => IndexAt(source, rate.TimeOf(n))));
+    }
+
+    /// <summary>A playing clip that skipped frames to catch up answers a request just before the frame it caught up to (an output with a
+    /// longer latency) with the frame it has, and does not go back to the disk for it.</summary>
+    [Fact]
+    public void ARequestJustBeforeTheFrameCaughtUpToSeeksNothing()
+    {
+        const long ms = 1_000_000;
+        var layout = FrameLayout.For(PixelLayout.Bgra8, 16, 16);
+        using var pool = new FramePool(6, () => { });
+        pool.Reserve(layout);
+        using var queue = new FrameQueue(QueueSettings.Default, new SourceStats(), () => { });
+        void Publish(long t, bool gap)
+        {
+            var slot = pool.TryRent(layout)!;
+            (slot.PtsNs, slot.DurationNs) = (t, 40 * ms);
+            Assert.True(queue.Publish(slot, gap));
+        }
+        Publish(0, false);
+        queue.Prepare(400 * ms, true, 1);
+        Publish(400 * ms, true);
+        Assert.True(queue.IsReadyAt(400 * ms));
+        Assert.False(queue.IsReadyAt(360 * ms));
+        using (var held = queue.Acquire(360 * ms))
+            Assert.Equal(0, held!.PtsNs);
+        Assert.False(queue.SeekPending);
+
+        // Further back than outputs' latencies set their requests apart, or with the play head still, it was put there: it seeks, and
+        // the picture before the stretch is not shown for it.
+        Assert.Null(queue.Acquire(200 * ms));
+        Assert.True(queue.TakeSeek(out var target));
+        Assert.Equal(200 * ms, target);
+        queue.Close();
+    }
+
     [Fact]
     public Task AcquireAnswersTheFrameWhoseIndexIsTheFloorOfTimeTimesRateAt25Fps() =>
         AssertFrameExact("h264_25.mp4", FrameRate.Fps25);

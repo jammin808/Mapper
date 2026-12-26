@@ -50,6 +50,14 @@ public sealed record BlindState(string Owner, string Session, string Transport, 
         ? new BlindState(b.Str("owner"), b.Str("session"), b.Str("transport"), (int)b.Long("changes"),
             b.Obj("commit") is { } c ? c.Str("when", "at its boundary") : null)
         : null;
+
+    /// <summary>True when the draft's owner is this desk's own session, once the node has named it (WHOAMI).</summary>
+    public bool IsOf(DeskSession session)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        return session.SessionId.Length > 0 && string.Equals(Session, session.SessionId, StringComparison.Ordinal)
+            && string.Equals(Transport, session.Transport, StringComparison.Ordinal);
+    }
 }
 
 /// <summary>STATE.show as the desk reads it (absent: the node has no Show Mode, and the strip hides).</summary>
@@ -383,7 +391,7 @@ public sealed class ShowStripModule : DeskModule
             if (_show.Blind is { } open && BlindWords.OpensAnotherShow(spec))
                 return new GateRefusal(BlindWords.DraftOpen(open.Owner, open.Changes), "blind draft");
             var role = Enum.TryParse<ShowRole>(_session.Role, ignoreCase: true, out var r) ? r : ShowRole.Remote;
-            var facts = new ShowFacts(_show.Armed, OwnsDraft, _airDark, _show.RemoteViewOnly, _show.DisarmFrom);
+            var facts = new ShowFacts(_show.Armed, OwnsDraft, _airDark, _show.RemoteViewOnly, _show.DisarmFrom) { Project = _project };
             var decision = ShowPolicy.Decide(spec, line, role, facts);
             switch (decision.Verdict)
             {
@@ -406,8 +414,7 @@ public sealed class ShowStripModule : DeskModule
     private bool DraftOwnerKnown => _session.SessionId.Length > 0;
 
     /// <summary>True when STATE.show.blind names this desk's own session as the draft's owner.</summary>
-    private bool OwnsDraft => _show.Blind is { } b && _session.SessionId.Length > 0
-        && string.Equals(b.Session, _session.SessionId, StringComparison.Ordinal) && string.Equals(b.Transport, _session.Transport, StringComparison.Ordinal);
+    private bool OwnsDraft => _show.Blind is { } b && b.IsOf(_session);
 
     /// <summary>LockGuard's words for a line's edit, or null. A draft's edit meets the show's own locks only (its guard is not armed).</summary>
     private string? LockWords(WireLine line, VerbSpec spec, bool draft)
@@ -425,7 +432,7 @@ public sealed class ShowStripModule : DeskModule
             if (Edited(before, spec, line) is { } after)
                 return LockGuard.Check(before, after, armed);
         }
-        if (AreaOf(ShowPolicy.ClassOf(spec, line)) is not { } area)
+        if (AreaOf(ShowPolicy.ClassOf(spec, line, _project)) is not { } area)
             return null;
         if (locks.FirstOrDefault(l => l.Kind == LockKind.Area && l.Target == area) is { } al)
             return LockGuard.AreaWords(al);

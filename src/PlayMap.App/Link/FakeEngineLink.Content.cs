@@ -1,8 +1,10 @@
+using System.Collections.Immutable;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using PlayMap.Core.Content;
 using PlayMap.Core.Control;
+using PlayMap.Core.Model;
 using PlayMap.Core.Modulation;
 using PlayMap.Core.Wire;
 
@@ -25,7 +27,6 @@ public sealed partial class FakeEngineLink
     ];
 
     private int _fxSlots;
-    private readonly Dictionary<string, HashSet<string>> _bound = new(StringComparer.Ordinal);
 
     partial void TryContentVerbs(WireLine line, ref WireReply? reply)
     {
@@ -76,19 +77,18 @@ public sealed partial class FakeEngineLink
             return Err("MOD BIND <entity> <param> <source> [AMOUNT …]");
         var entity = line.Word(2);
         var param = line.Word(3);
-        if (_store.Project.FindGenerator(entity) is not { } gen || GeneratorCatalog.Find(gen.Kind)?.Param(param) is null)
-            return Err($"'{entity}' has no number '{param}' to bind");
-        if (!ModSource.TryParse(line.Word(4), out var source, out var why))
+        var project = (_lineStore ?? _store).Project;
+        if (ModTargets.Find(project, entity) is not { Kind: ModEntityKind.Generator } generator)
+            return Err($"no generator {entity}");
+        if (!ModTargets.TryParam(project, generator, param, null, out _, out var name, out var why))
             return Err(why);
-        if (!_bound.TryGetValue(entity, out var set))
-        {
-            set = new HashSet<string>(StringComparer.Ordinal);
-            _bound[entity] = set;
-        }
-        if (!set.Add(param + "=" + source.Canonical))
-            return Err($"{param} is bound to {source.Canonical} already");
-        PublishModulation();
-        return Ok("bound");
+        if (!ModSource.TryParse(line.Word(4), out var source, out why))
+            return Err(why);
+        var binding = new ParamBinding(name, source.Canonical, 0.5, 0, BindingCurve.Linear, 0);
+        var existing = generator.Bindings.FirstOrDefault(b => b.Param.Equals(name, StringComparison.OrdinalIgnoreCase));
+        if (existing == binding)
+            return Err($"{generator.Name} {name} is already bound to {binding.Source} with these settings");
+        return Bindings(generator, existing is null ? generator.Bindings.Add(binding) : generator.Bindings.Replace(existing, binding), "bound");
     }
 
     private WireReply ModUnbind(WireLine line)
@@ -96,20 +96,25 @@ public sealed partial class FakeEngineLink
         if (line.Count < 4)
             return Err("MOD UNBIND <entity> <param>|ALL");
         var entity = line.Word(2);
-        if (!_bound.TryGetValue(entity, out var set) || set.Count == 0)
-            return Err($"nothing on '{entity}' is bound");
+        if (ModTargets.Find((_lineStore ?? _store).Project, entity) is not { Kind: ModEntityKind.Generator } generator)
+            return Err($"no generator {entity}");
+        if (generator.Bindings.IsEmpty)
+            return Err($"{generator.Name} has no modulation");
         var all = line.WordUpper(3) == "ALL";
-        var removed = set.RemoveWhere(b => all || b.StartsWith(line.Word(3) + "=", StringComparison.Ordinal));
-        if (removed == 0)
+        var left = generator.Bindings.RemoveAll(b => all || b.Param.Equals(line.Word(3), StringComparison.OrdinalIgnoreCase));
+        if (left.Length == generator.Bindings.Length)
             return Err($"{line.Word(3)} is not bound");
-        PublishModulation();
-        return Ok("unbound");
+        return Bindings(generator, left, "unbound");
     }
 
-    private void PublishModulation()
+    /// <summary>The generator's bindings are the project's, as on a node: the draft's for the blind draft's owner, else the show's, which
+    /// STATE.modulation counts.</summary>
+    private WireReply Bindings(ModEntity generator, ImmutableArray<ParamBinding> bindings, string done)
     {
-        Section("modulation")["bindings"] = _bound.Values.Sum(s => s.Count);
+        var reply = Edit("modulate " + generator.Name, p => ModTargets.WithBindings(p, generator, bindings), okText: done);
+        Section("modulation")["bindings"] = _store.Project.Generators.Sum(g => g.Bindings.Length);
         Moved();
+        return reply;
     }
 
     private WireReply BindLearn(WireLine line)

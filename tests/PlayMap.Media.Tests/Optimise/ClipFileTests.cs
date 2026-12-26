@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using PlayMap.Core.Media.Hap;
 using PlayMap.Core.Model;
+using PlayMap.Core.Numerics;
 using PlayMap.Media.Optimise;
 
 namespace PlayMap.Media.Tests.Optimise;
@@ -75,6 +76,31 @@ public sealed class ClipFileTests : IDisposable
         }, null, null, CancellationToken.None);
         Assert.Equal((5L, 5L, 64, 36, "no audio"), (made.Frames, made.Parsed, made.Width, made.Height, made.Audio));
         IsTheFile("34feea25914d4dd879300ef16550102d70a7ba9805dcb7f922666b2dd6dbe611", output);
+    }
+
+    /// <summary>The colour under a clip's clear texels is nobody's to see: a rough one there costs the version nothing in its quality, which is
+    /// of what is drawn and of the alpha. The same roughness where it is drawn still counts.</summary>
+    [Theory]
+    [InlineData(0, true)]
+    [InlineData(255, false)]
+    public void TheQualityIsOfWhatCanBeSeen(int alpha, bool kept)
+    {
+        const int w = 64, h = 32;
+        var random = new Pcg32(7);
+        var picture = new byte[w * h * 4];
+        for (var i = 0; i < w * h; i++)
+        {
+            var drawn = i % w < w / 2;
+            for (var c = 0; c < 3; c++)
+                picture[i * 4 + c] = drawn ? (byte)120 : (byte)(random.NextUInt() >> 24);
+            picture[i * 4 + 3] = drawn ? (byte)255 : (byte)alpha;
+        }
+        var (video, source) = (In("v.raw"), In("clip.nut"));
+        File.WriteAllBytes(video, picture);
+        TestMedia.Run("-f", "rawvideo", "-pix_fmt", "rgba", "-s", "64x32", "-framerate", "25", "-i", video, "-c", "copy", source);
+        using var plain = new PlainHap(HapCodec.HapQAlpha);
+        var made = HapTranscode.Run(new HapTranscodeRequest(source, In("clip.mov"), HapCodec.HapQAlpha), plain.Encode, null, null, CancellationToken.None);
+        Assert.Equal((alpha, kept), (alpha, made.Quality.PsnrMin >= 30));
     }
 
     private string In(string name) => Path.Combine(_dir.FullName, name);

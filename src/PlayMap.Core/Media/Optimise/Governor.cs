@@ -12,7 +12,7 @@ public enum GovernorState
     Waiting,
 }
 
-/// <summary>What the governor reads each step: armed (the show gate), animating (something plays), the running totals of
+/// <summary>What the governor reads each step: armed (the show gate), animating (something the node puts out moves), the running totals of
 /// outputs' dropped frames and on-air sources' late frames, whether a job ran since the last step, and the monotonic now.</summary>
 public readonly record struct GovernorInputs(bool Armed, bool Animating, long DroppedTotal, long LateTotal, bool Working, long NowNs);
 

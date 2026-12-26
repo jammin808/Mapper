@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json;
 using PlayMap.Core.Calibration;
 using PlayMap.Core.Calibration.Scoring;
 using PlayMap.Core.Geometry;
@@ -120,7 +121,29 @@ public sealed partial class EngineCore
     private BlendSolveResult? _lastBlendSolve;
 
     /// <summary>The project's meshes, loaded once per asset and shared by the solvers and the render host.</summary>
-    public StageMeshes Meshes => LazyInitializer.EnsureInitialized(ref _meshes, () => new StageMeshes(MeshFolder));
+    public StageMeshes Meshes => LazyInitializer.EnsureInitialized(ref _meshes, () =>
+    {
+        var meshes = new StageMeshes(MeshFolder);
+        meshes.Failed += FactsChanged;
+        return meshes;
+    });
+
+    /// <summary>STATE <c>stage.unloaded</c>: each mesh that could not be loaded, whose surfaces are not drawn, and why.</summary>
+    private void StageUnloaded(Utf8JsonWriter w)
+    {
+        w.WriteStartArray("unloaded");
+        foreach (var mesh in Store.Project.Stage.Meshes)
+        {
+            if (Meshes.Problem(mesh) is not { } why)
+                continue;
+            w.WriteStartObject();
+            w.WriteString("mesh", mesh.Id);
+            w.WriteString("name", mesh.Name);
+            w.WriteString("words", why);
+            w.WriteEndObject();
+        }
+        w.WriteEndArray();
+    }
 
     /// <summary>The last blend BLEND SOLVE computed (null before the first).</summary>
     public BlendSolveResult? LastBlendSolve => Volatile.Read(ref _lastBlendSolve);

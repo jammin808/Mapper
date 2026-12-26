@@ -65,6 +65,22 @@ public static partial class IsfEsFixups
         return false;
     }
 
+    /// <summary>Whether the code (comments aside) holds the name as a word of its own.</summary>
+    internal static bool Names(string code, string name)
+    {
+        if (!code.Contains(name, StringComparison.Ordinal))
+            return false;
+        static bool InWord(char c) => char.IsAsciiLetterOrDigit(c) || c == '_';
+        var bare = StripComments(code);
+        for (var i = bare.IndexOf(name, StringComparison.Ordinal); i >= 0; i = bare.IndexOf(name, i + name.Length, StringComparison.Ordinal))
+        {
+            var end = i + name.Length;
+            if ((i == 0 || !InWord(bare[i - 1])) && (end == bare.Length || !InWord(bare[end])))
+                return true;
+        }
+        return false;
+    }
+
     /// <summary>The code with every comment blanked to spaces (newlines kept).</summary>
     private static string StripComments(string s)
     {

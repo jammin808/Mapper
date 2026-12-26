@@ -45,6 +45,8 @@ public sealed class OopsStep : IMenuTarget
 
     public string Id => "undo:" + Number.ToString(CultureInfo.InvariantCulture);
 
+    public string Kind => "undo";
+
     public IReadOnlyList<DeskAction> MenuActions => Actions;
 
     public bool Same(OopsStep other) => (Number, Label, Who, AtUnixMs, IsNext) == (other.Number, other.Label, other.Who, other.AtUnixMs, other.IsNext);

@@ -318,7 +318,7 @@ public sealed partial class EngineCore : IVerbAvailability, IPushTopics
     /// alike.</summary>
     internal void WriteInputExtras(Utf8JsonWriter w, VideoIo.LiveInput input) { InputCapture(w, input); }
 
-    internal void WriteStageExtras(Utf8JsonWriter w) { StageSite(w); }
+    internal void WriteStageExtras(Utf8JsonWriter w) { StageSite(w); StageUnloaded(w); }
 
     internal void WriteProjectorExtras(Utf8JsonWriter w, Projector pj) { ProjectorSite(w, pj); ProjectorWall(w, pj); }
 

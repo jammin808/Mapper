@@ -145,6 +145,8 @@ public abstract class InspectorViewModel : ObservableObject, IMenuTarget
 
     public string Id { get; }
 
+    public abstract string Kind { get; }
+
     public string Title
     {
         get => _title;
@@ -305,6 +307,8 @@ public sealed class PlaylistItemInspector : InspectorViewModel
             DeskAction.Send(session, "remove", "Remove", () => $"PLAYLIST REMOVE {_playlistId} {Id}").Look("trash", danger: true),
         ];
     }
+
+    public override string Kind => "item";
 
     public override string Icon => "media";
 
@@ -508,6 +512,8 @@ public sealed class PlaylistInspector : InspectorViewModel
         ];
     }
 
+    public override string Kind => "playlist";
+
     public override string Icon => "media";
 
     public string Name
@@ -579,6 +585,8 @@ public sealed class MediaInspector : InspectorViewModel
     private IReadOnlyList<Fact> _facts = [];
 
     public MediaInspector(DeskSession session, string id, PlayViewModel play) : base(session, id) => _play = play;
+
+    public override string Kind => "media";
 
     public override string Icon => "media";
 

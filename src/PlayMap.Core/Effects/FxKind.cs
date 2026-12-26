@@ -7,8 +7,18 @@ namespace PlayMap.Core.Effects;
 
 /// <summary>What a kind does that a show needs to know: it integrates from frame to frame (persistent buffers — not a pure
 /// function of show time, so two nodes are not frame-exact), it reads sound, it reads the surface's geometry, it runs native
-/// code, it may flash.</summary>
-public readonly record struct FxTraits(bool HistoryDependent, bool ReadsAudio, bool GeometryAware, bool NativeCode, bool MayFlash);
+/// code, it may flash, it reads the time of day (ISF's DATE: each node's wall clock, not the show's time).</summary>
+public readonly record struct FxTraits(bool HistoryDependent, bool ReadsAudio, bool GeometryAware, bool NativeCode, bool MayFlash, bool ReadsWallClock)
+{
+    /// <summary>Why the picture is not a function of show time alone, so a mirror does not draw the same frame; "" when it is one.</summary>
+    public string NotFrameExact => this switch
+    {
+        { ReadsAudio: true } => "reads live sound: not frame-exact across nodes",
+        { HistoryDependent: true } => "integrates frame to frame: not frame-exact across nodes",
+        { ReadsWallClock: true } => "reads the time of day (DATE): not frame-exact across nodes",
+        _ => "",
+    };
+}
 
 /// <summary>An effect a slot can be: its id ("fx.blur", "isf:fa1b2c3d4e"), format, name, family and categories, role, its
 /// parameters as the same <see cref="ParamSpec"/> generators use (so validation, HELP and the inspector are shared), the
@@ -16,6 +26,10 @@ public readonly record struct FxTraits(bool HistoryDependent, bool ReadsAudio, b
 public sealed record FxKind(string Id, FxFormat Format, string Name, string Family, ImmutableArray<string> Categories, IsfRole Role,
     ImmutableArray<ParamSpec> Params, ImmutableArray<string> ImageInputs, FxTraits Traits, string Words, IsfDocument Document)
 {
+    /// <summary>Whether its picture is another from one frame to the next over a picture that stands still: it reads the show's time, the
+    /// frame's number or the time of day, live sound, or what it drew before.</summary>
+    public bool Moves { get; init; }
+
     public ParamSpec? Param(string name) => Params.FirstOrDefault(p => p.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>A parameter's value with the default filled in.</summary>
@@ -42,7 +56,7 @@ public static class FxKinds
     /// <summary>The image inputs a chain feeds itself (the picture it is applied to; a transition's two sides).</summary>
     public static bool IsChainImage(string name) => name is "inputImage" or "startImage" or "endImage";
 
-    public static FxKind FromIsf(string id, FxFormat format, string name, string family, string words, IsfDocument doc)
+    public static FxKind FromIsf(string id, FxFormat format, string name, string family, string words, IsfDocument doc, string? vertex = null)
     {
         ArgumentNullException.ThrowIfNull(doc);
         var ps = ImmutableArray.CreateBuilder<ParamSpec>();
@@ -92,8 +106,13 @@ public static class FxKinds
                     break;
             }
         }
-        var traits = new FxTraits(doc.HistoryDependent, doc.ReadsAudio, false, format == FxFormat.Ffgl, false);
-        return new FxKind(id, format, name, family, doc.Categories, doc.Role, ps.ToImmutable(), images.ToImmutable(), traits, words, doc);
+        var traits = new FxTraits(doc.HistoryDependent, doc.ReadsAudio, false, format == FxFormat.Ffgl, false,
+            IsfEsFixups.Names(doc.Body, "DATE") || IsfEsFixups.Names(vertex ?? "", "DATE"));
+        return new FxKind(id, format, name, family, doc.Categories, doc.Role, ps.ToImmutable(), images.ToImmutable(), traits, words, doc)
+        {
+            Moves = traits.NotFrameExact.Length > 0
+                || new[] { "TIME", "TIMEDELTA", "FRAMEINDEX" }.Any(n => IsfEsFixups.Names(doc.Body, n) || IsfEsFixups.Names(vertex ?? "", n)),
+        };
     }
 
     /// <summary>The choices a "long" input shows: its labels when they are distinct and match its values, else the values.</summary>

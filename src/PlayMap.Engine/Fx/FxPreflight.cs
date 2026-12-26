@@ -33,7 +33,7 @@ internal sealed class FxPreflight : IPreflightCheck
             };
             var note = v.State switch
             {
-                "ok" => v.Deterministic ? "compiled and drawing" : "compiled and drawing; " + FxBoard.HistoryWords,
+                "ok" => v.Kind?.Traits.NotFrameExact is { Length: > 0 } why ? "compiled and drawing; " + why : "compiled and drawing",
                 "compiling" => "still compiling: it shows its input until it is in",
                 _ => v.Words,
             };

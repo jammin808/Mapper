@@ -4,6 +4,7 @@ using PlayMap.Core.Mapping;
 using PlayMap.Core.Media;
 using PlayMap.Core.Time;
 using PlayMap.Media.Ffmpeg;
+using PlayMap.Media.Frames;
 using PlayMap.Media.Sources;
 using PlayMap.Media.Stills;
 
@@ -284,6 +285,157 @@ public sealed class StillAndSequenceTests
             Assert.Equal(n, TestMedia.ReadIndex(lease));
             Assert.Equal(t, lease.PtsNs);
         }
+    }
+
+    /// <summary>A jump forward skips the pictures before the play head. A step back into them is not ready with the picture before the
+    /// skipped ones: it is ready once its own picture is decoded.</summary>
+    [Fact]
+    public async Task AStepBackIntoASkippedStretchWaitsForItsOwnPicture()
+    {
+        var rate = FrameRate.Fps25;
+        using var seq = new ImageSequenceSource(TestMedia.Clip("seq"), rate,
+            new ImageSequenceOptions { Queue = QueueSettings.Default with { LookaheadNs = rate.FrameDurationNs } });
+        Assert.True(await seq.Opened);
+        int At(long frame)
+        {
+            var t = rate.TimeOf(frame);
+            seq.Prepare(t, false, 1);
+            Assert.True(seq.WaitUntilReady(t, Wait), $"frame {frame} never came: {seq.Health.Status}");
+            using var lease = seq.Acquire(t);
+            Assert.NotNull(lease);
+            return TestMedia.ReadIndex(lease);
+        }
+        Assert.Equal([0, 1, 11, 5, 11, 6], new long[] { 0, 1, 11, 5, 11, 6 }.Select(At));
+    }
+
+    /// <summary>A jump onto a picture that cannot be read shows the nearest one before it that can, as playing up to it does, and the picture
+    /// is told by its name once however often it is asked for.</summary>
+    [Fact]
+    public async Task AJumpOntoAnUnreadablePictureShowsTheOneBeforeIt()
+    {
+        var rate = FrameRate.Fps25;
+        var folder = Directory.CreateTempSubdirectory("playmap-unread-");
+        try
+        {
+            foreach (var file in Directory.GetFiles(TestMedia.Clip("seq")))
+                File.Copy(file, Path.Combine(folder.FullName, Path.GetFileName(file)));
+            var broken = Directory.GetFiles(folder.FullName).Order(StringComparer.Ordinal).ElementAt(8);
+            await File.WriteAllTextAsync(broken, "not a picture");
+            var told = new System.Collections.Concurrent.ConcurrentQueue<(string, bool)>();
+            using var seq = new ImageSequenceSource(folder.FullName, rate, new ImageSequenceOptions { Unread = (name, plays) => told.Enqueue((name, plays)) });
+            Assert.True(await seq.Opened);
+            foreach (var (frame, shown) in new[] { (8L, 7), (0L, 0), (8L, 7), (9L, 9) })
+            {
+                var t = rate.TimeOf(frame);
+                seq.Prepare(t, false, 1);
+                Assert.True(seq.WaitUntilReady(t, Wait), $"frame {frame} never came: {seq.Health.Status}");
+                using var lease = seq.Acquire(t);
+                Assert.NotNull(lease);
+                Assert.Equal((frame, shown), (frame, TestMedia.ReadIndex(lease)));
+            }
+            Assert.Equal([(Path.GetFileName(broken), true)], told);
+            Assert.DoesNotContain(folder.FullName, seq.Health.Status, StringComparison.Ordinal);
+        }
+        finally
+        {
+            folder.Delete(true);
+        }
+    }
+
+    /// <summary>Where none of the pictures before the one asked for can stand in its place (a loop's first; ten in a row that went), the next
+    /// one that can does, and a play head that stands there asks the drive for nothing more.</summary>
+    [Theory]
+    [InlineData(4, 5, 4, true, 5)]
+    [InlineData(1, 11, 10, false, 11)]
+    public async Task WithNothingBeforeItToHoldTheNextPictureStandsInAnUnreadableOnesPlace(int firstBroken, int endBroken, int asked, bool loop, int shown)
+    {
+        var rate = FrameRate.Fps25;
+        var folder = WithUnreadable(firstBroken, endBroken);
+        try
+        {
+            var options = new ImageSequenceOptions { Loop = loop, InNs = loop ? rate.TimeOf(4) : 0, OutNs = loop ? rate.TimeOf(10) : 0 };
+            using var seq = new ImageSequenceSource(folder.FullName, rate, options);
+            Assert.True(await seq.Opened);
+            var t = rate.TimeOf(asked);
+            seq.Prepare(t, false, 1);
+            Assert.True(seq.WaitUntilReady(t, Wait), $"frame {asked} never came: {seq.Health.Status}");
+            long tried = -1;
+            Assert.True(await SettledAsync());
+            for (var i = 0; i < 20; i++)
+            {
+                seq.Prepare(t, false, 1);
+                Assert.True(seq.IsReadyAt(t));
+                using var lease = seq.Acquire(t);
+                Assert.NotNull(lease);
+                Assert.Equal(shown, TestMedia.ReadIndex(lease));
+                await Task.Delay(5);
+            }
+            Assert.Equal(tried, seq.Health.FramesDropped);
+            var next = rate.TimeOf(shown);
+            seq.Prepare(next, false, 1);
+            Assert.True(seq.WaitUntilReady(next, Wait));
+            using var after = seq.Acquire(next);
+            Assert.Equal(shown, TestMedia.ReadIndex(after!));
+
+            // Until the queue is as full as it gets, a picture ahead may still be tried.
+            async Task<bool> SettledAsync()
+            {
+                for (var same = 0; same < 10; await Task.Delay(20))
+                {
+                    var now = seq.Health.FramesDropped + seq.Health.FramesDecoded;
+                    same = now == tried ? same + 1 : 0;
+                    tried = now;
+                }
+                tried = seq.Health.FramesDropped;
+                return true;
+            }
+        }
+        finally
+        {
+            folder.Delete(true);
+        }
+    }
+
+    /// <summary>A loop whose pictures all went is tried once a second at most, not as fast as the drive says no.</summary>
+    [Fact]
+    public async Task ALoopWithNothingToReadRests()
+    {
+        var rate = FrameRate.Fps25;
+        var folder = WithUnreadable(4, 8);
+        try
+        {
+            using var seq = new ImageSequenceSource(folder.FullName, rate, new ImageSequenceOptions { Loop = true, InNs = rate.TimeOf(4), OutNs = rate.TimeOf(8) });
+            Assert.True(await seq.Opened);
+            var t = rate.TimeOf(4);
+            for (var i = 0; i < 50; i++)
+            {
+                seq.Prepare(t, false, 1);
+                using var lease = seq.Acquire(t);
+                Assert.Null(lease);
+                await Task.Delay(10);
+            }
+            Assert.InRange(seq.Health.FramesDropped, 1, 100);
+        }
+        finally
+        {
+            folder.Delete(true);
+        }
+    }
+
+    /// <summary>The numbered pictures, some of them no pictures.</summary>
+    private static DirectoryInfo WithUnreadable(int first, int end)
+    {
+        var folder = Directory.CreateTempSubdirectory("playmap-unread-");
+        var files = Directory.GetFiles(TestMedia.Clip("seq")).Order(StringComparer.Ordinal).ToArray();
+        for (var i = 0; i < files.Length; i++)
+        {
+            var copy = Path.Combine(folder.FullName, Path.GetFileName(files[i]));
+            if (i >= first && i < end)
+                File.WriteAllText(copy, "not a picture");
+            else
+                File.Copy(files[i], copy);
+        }
+        return folder;
     }
 
     [Fact]
