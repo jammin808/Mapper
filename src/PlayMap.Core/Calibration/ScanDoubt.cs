@@ -73,6 +73,10 @@ public static class ScanDoubt
     /// a loose zoom is told in a flat wall's words.</summary>
     private const double OnePlane = 0.003, NearlyOnePlane = 0.01;
 
+    /// <summary>One plane explains the pairs when it leaves of them no more than this many times what their own noise would, and no more than
+    /// chance has it so many deviations over; and no pair is read finer than this many projector pixels.</summary>
+    private const double PlaneTimes = 2, PlaneDeviations = 4, FinestPx = 0.01;
+
     /// <summary>Views measured their camera's zoom when they stand this share of the distance apart and it is known to this share of itself, for
     /// an error of what their solve left, and of no less than a camera reads a point to.</summary>
     private const double LeastApart = 0.2, ZoomKnown = 0.015, LeastLeftPx = 0.02;
@@ -142,7 +146,8 @@ public static class ScanDoubt
         var stage = Smoothed(tiles);
         var locked = double.IsNaN(solved.FocalUncertainty);
         return Judge(cameraGuessed, solved.ScaleLinked, solved.View, locked ? SolveLocks.Shift | SolveLocks.Focal : SolveLocks.Shift, tiles, stage, pairsUsed,
-            locked || !IsSane(solved.View) ? 0 : SolveUncertaintyAnalysis.ZoomReach(solved.View, Vec3d.Zero, Every(stage, MostSolved)), metres, intoModel: false);
+            locked || !IsSane(solved.View) ? 0 : SolveUncertaintyAnalysis.ZoomReach(solved.View, Vec3d.Zero, Every(stage, MostSolved)), metres, intoModel: false,
+            onePlane: !locked && OnePlaneExplains(solved));
     }
 
     /// <summary>Judges a projector solved into the stage's model through a camera that stands in it.</summary>
@@ -187,7 +192,8 @@ public static class ScanDoubt
     }
 
     private static ScanJudgement Judge(bool cameraGuessed, bool tied, DeviceView solved, SolveLocks held, List<List<ScanPair>> tiles, List<Vec3d> stage,
-        int pairsUsed, double zoomReach, bool metres, bool intoModel, Func<Vec3d, Vec2d?>? left = null, bool runsOn = false)
+        int pairsUsed, double zoomReach, bool metres, bool intoModel, Func<Vec3d, Vec2d?>? left = null, bool runsOn = false,
+        bool onePlane = false)
     {
         var reasons = new List<ScanDoubtReason>();
         if (cameraGuessed)
@@ -221,10 +227,10 @@ public static class ScanDoubt
         var disagrees = !(wallPx <= (intoModel ? LimitPx : LimitPx / 2));
         if (disagrees)
             reasons.Add(!intoModel ? PartDisagrees : Stranger(tiles, pairsUsed, wall) is { } where ? PartIsStrange(where) : PartDisagreesWithTheModel);
-        if (!intoModel && (held & SolveLocks.Focal) == 0 && IsFlat(solvedBy, depth * OnePlane))
+        if (!intoModel && (held & SolveLocks.Focal) == 0 && (onePlane || IsFlat(solvedBy, depth * OnePlane)))
         {
             // A plane has two answers that fit it as well as each other. The reach is how far the zoom can go about the one that was found, and
-            // says nothing of the other.
+            // says nothing of the other. The surface a wrong answer finds is bent, so the pairs are asked too.
             reasons.Add(FlatWall);
         }
         else if (!disagrees && !(Math.Max(nearerPx, zoomPx) <= LimitPx))
@@ -353,6 +359,73 @@ public static class ScanDoubt
     {
         var (centre, normal, _, _, _) = SolverMath.FitPlane([.. points]);
         return SolverMath.Quantile([.. points.Select(p => Math.Abs(Vec3d.Dot(p - centre, normal)))], 0.95) <= within;
+    }
+
+    /// <summary>
+    /// Whether one plane explains what was read, before anything is made of it. One homography takes the camera's picture of a plane to the
+    /// projector's, whatever zoom, distance and surface the solve came to, and leaves each tile's middle no more than its pairs' own noise
+    /// does. That the surface found is bent says nothing: a wrong zoom bends a flat wall.
+    /// </summary>
+    private static bool OnePlaneExplains(ProjectorCalibration solved)
+    {
+        if (!IsSane(solved.View))
+            return false;
+        var k = solved.Intrinsics;
+        var read = new List<(Vec2d Camera, Vec3d Seen, Vec2d Lit)>(solved.Points.Length);
+        for (var i = 0; i < solved.Points.Length; i++)
+        {
+            // A point lies on its camera pixel's ray, which is where the camera sees it without its lens; the projector's lens is taken off too.
+            var point = solved.Points[i];
+            if (!IsSane(point) || !(point.Z > 0) || !IsSane(solved.CameraPixels[i]) || !IsSane(solved.ProjectorPixels[i]))
+                continue;
+            var ray = CameraModel.PixelRayCamera(solved.ProjectorPixels[i], k, solved.Lens);
+            var (seen, lit) = (point * (1 / point.Z), new Vec2d(ray.X / ray.Z * k.Fx, ray.Y / ray.Z * k.Fy));
+            if (IsSane(seen) && IsSane(lit))
+                read.Add((solved.CameraPixels[i], seen, lit));
+        }
+        var some = Every(read, MostSolved);
+        var fit = Homography.FitRobust([.. some.Select(p => new Vec2d(p.Seen.X, p.Seen.Y))], [.. some.Select(p => p.Lit)]);
+        if (!fit.Succeeded)
+            return false;
+        Vec2d Plane(Vec3d seen) => fit.H.TransformPoint(new Vec2d(seen.X, seen.Y));
+        var tiles = Tiles([.. read.Select(p => new ScanPair(p.Camera, p.Seen, p.Lit - Plane(p.Seen), true)).Where(p => IsSane(p.Residual))]);
+        if (tiles.Count < LeastTiles)
+            return false;
+        // The homography was fitted to some of the pairs, and its own error runs across the picture as a bend would: what one more step
+        // of it takes out of all the tiles is no bend.
+        const int Free = 8;
+        var steps = new DenseMatrix(2 * tiles.Count, Free);
+        var middles = new double[2 * tiles.Count];
+        double own = 0;
+        for (var t = 0; t < tiles.Count; t++)
+        {
+            var tile = tiles[t];
+            var by = Math.Sqrt(tile.Count);
+            var (x, y) = (tile.Average(p => p.Point.X), tile.Average(p => p.Point.Y));
+            var w = fit.H.M20 * x + fit.H.M21 * y + fit.H.M22;
+            var at = Plane(new Vec3d(x, y, 1));
+            foreach (var (row, axis, along) in (ReadOnlySpan<(int, Func<ScanPair, double>, double)>)[(0, p => p.Residual.X, at.X), (1, p => p.Residual.Y, at.Y)])
+            {
+                double[] residuals = [.. tile.Select(axis)];
+                var middle = SolverMath.Median(residuals);
+                var spread = Math.Max(FinestPx, GaussianSpread * SolverMath.Median([.. residuals.Select(v => Math.Abs(v - middle))]));
+                own += Math.PI / 2 * spread * spread;
+                var r = 2 * t + row;
+                middles[r] = by * middle;
+                (steps[r, 3 * row], steps[r, 3 * row + 1], steps[r, 3 * row + 2]) = (by * x / w, by * y / w, by / w);
+                (steps[r, 6], steps[r, 7]) = (-by * along * x / w, -by * along * y / w);
+            }
+        }
+        var step = LinearSolve.LeastSquares(steps, middles);
+        double left = 0;
+        for (var r = 0; r < middles.Length; r++)
+        {
+            for (var j = 0; j < Free; j++)
+                middles[r] -= steps[r, j] * step[j];
+            left += middles[r] * middles[r];
+        }
+        var over = middles.Length - Free;
+        return left <= Math.Max(PlaneTimes, 1 + PlaneDeviations * Math.Sqrt(2.0 / over)) * own * over / middles.Length;
     }
 
     /// <summary>

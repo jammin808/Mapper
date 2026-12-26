@@ -215,6 +215,36 @@ public sealed class ScanDoubtTests(TruthFixture scans, ITestOutputHelper output)
         }
     }
 
+    /// <summary>Three places where a flat wall comes out bent, its zoom and distance wrong, and fits: the answer is many pixels off, and it is
+    /// said, for the pairs themselves are one plane's.</summary>
+    [Theory]
+    [InlineData("above", 0.15, 129341UL)]
+    [InlineData("below", 0.15, 132449UL)]
+    [InlineData("far", 0.3, 144265UL)]
+    public void AFlatWallThatComesOutBentTellsNoZoom(string where, double noise, ulong draw)
+    {
+        DeviceView Seen(double fov, Vec3d at, Vec3d aim) => new(Intrinsics.FromFieldOfView(320, 240, fov), LensDistortion.None, Pose.LookAt(at, aim, Vec3d.UnitY));
+        ComputedDevice Lit(double told, double throwRatio, Vec3d at, Vec3d aim)
+        {
+            var lens = new DeviceView(Intrinsics.FromThrowRatio(256, 160, throwRatio), LensDistortion.None, Pose.LookAt(at, aim, Vec3d.UnitY));
+            return new(lens, lens with { Intrinsics = Intrinsics.FromThrowRatio(256, 160, throwRatio * told) });
+        }
+        var (camera, projector) = where switch
+        {
+            "above" => (Seen(54, new Vec3d(0.0026498251789797145, 2.7674537832100583, 3.2694102770327755), new Vec3d(0.33991447665346125, 1.501583483804992, 0)),
+                Lit(0.96, 1.4091143653101266, new Vec3d(-0.09336147629420344, 1.822211292489019, 4.361808078376346), new Vec3d(0.174650341237859, 1.6982557054238847, 0))),
+            "below" => (Seen(72, new Vec3d(-0.8035356548494574, 0.4561242789064539, 3.200796414841618), new Vec3d(0.12081888598796917, 1.1696209673613434, 0)),
+                Lit(1.04, 1.3583914852547858, new Vec3d(-0.8408595776482173, 1.3974877549046272, 4.2910567178660495), new Vec3d(-0.061738569031513285, 1.1906633484193558, 0))),
+            _ => (Seen(72, new Vec3d(-1.757439008104127, 1.815450642912078, 6.06688786988203), new Vec3d(0.06954541259951871, 1.4995510488752162, 0)),
+                Lit(0.9, 1.6571347308041182, new Vec3d(-1.3694206451635904, 1.4853488502848236, 5.05173125463376), new Vec3d(-0.061290924558593, 1.5263839944824502, 0))),
+        };
+        var scan = new ComputedScan(ComputedViews.Flat, new(camera, camera), projector) { Noise = noise, Seed = draw };
+        var doubt = DoubtOf(scan, out var verdict);
+        Assert.False(verdict.Right, verdict.ToString());
+        Assert.Equal([ScanDoubt.Zoom], doubt);
+        Assert.Contains("the wall is flat", scan.Solve().Projectors[0].Doubt![0].Words, StringComparison.Ordinal);
+    }
+
     /// <summary>A sound scan is not doubted for being read roughly, for each pair's own noise is no error they share; and what the noise
     /// carries past the mark unsaid is no more than half as far again.</summary>
     [Theory]

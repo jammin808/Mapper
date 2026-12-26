@@ -200,6 +200,36 @@ public class ScanDoubtTests
         Assert.Empty(Of(Alone(at => Flat(at) + 0.4 * at.X * at.X)).Doubt);
     }
 
+    /// <summary>A flat wall's answer can come out with a bent wall and the wrong zoom, and fit. What the camera and the projector saw of the wall
+    /// is still what they see of one plane, and that is what is asked; a wall that is bent is not taken for one, however roughly it was read.</summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(0.15)]
+    [InlineData(0.45)]
+    public void AFlatWallFoundBentIsAFlatWall(double noise)
+    {
+        double Bent(Vec2d at) => 4.5 + 2.5 * at.X * at.X;
+        var bent = Alone(Bent);
+        var draw = new Pcg32(3);
+        var lit = (List<Vec2d>)bent.ProjectorPixels;
+        for (var i = 0; i < lit.Count; i++)
+            lit[i] += new Vec2d(draw.NextGaussian(), draw.NextGaussian()) * noise;
+        Assert.DoesNotContain(ScanDoubt.Alone(false, bent, bent.InlierCount, true).Doubt, d => d.Words.Contains("the wall is flat", StringComparison.Ordinal));
+
+        // The same wall found, of pairs a plane gave: along the ray each pair's point is moved to where the plane would be lit.
+        var flat = Alone(_ => 4.5);
+        var read = flat with { Points = bent.Points };
+        lit = (List<Vec2d>)read.ProjectorPixels;
+        Assert.Equal(bent.Points.Length, lit.Count);
+        for (var i = 0; i < lit.Count; i++)
+            lit[i] += new Vec2d(draw.NextGaussian(), draw.NextGaussian()) * noise;
+        var judged = ScanDoubt.Alone(false, read, read.InlierCount, true);
+        Assert.True(judged.WallPx < ScanDoubt.LimitPx / 2, judged.ToString());
+        Assert.Contains("the wall is flat", Assert.Single(judged.Doubt, d => d.Reason == ScanDoubt.Zoom).Words, StringComparison.Ordinal);
+        // Held, the zoom is not in question.
+        Assert.Empty(ScanDoubt.Alone(false, read with { FocalUncertainty = double.NaN }, read.InlierCount, true).Doubt);
+    }
+
     /// <summary>With no model, neighbours that share an error worth half the limit on the surface are a doubt, and what a right answer leaves
     /// them is none.</summary>
     [Theory]
