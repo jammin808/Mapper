@@ -1,0 +1,81 @@
+namespace PlayMap.Core.Drawing;
+
+/// <summary>What a drawing is held to, far above what a real stage needs: each is a guard against a hostile or damaged file. The sizes an
+/// archive declares are never trusted; what is unpacked is counted as it unpacks, and what is placed as it is placed.</summary>
+public sealed record DrawingLimits
+{
+    public static readonly DrawingLimits Default = new();
+
+    /// <summary>The archive on disk, in bytes.</summary>
+    public long FileBytes { get; init; } = 512L << 20;
+
+    public int Entries { get; init; } = 20_000;
+
+    /// <summary>One entry unpacked, in bytes.</summary>
+    public long EntryBytes { get; init; } = 256L << 20;
+
+    /// <summary>Every entry read, unpacked, in bytes, each counted once however often it is read.</summary>
+    public long AllBytes { get; init; } = 2L << 30;
+
+    /// <summary>All that is unpacked, in bytes, an entry counted each time: one that many shapes name costs as much for each of
+    /// them. Past <see cref="AllBytes"/>, as a piece is measured before it is built and a shape no longer kept is read again.</summary>
+    public long WorkBytes { get; init; } = 8L << 30;
+
+    /// <summary>The scene's XML, and the archive's list of what it holds, in bytes.</summary>
+    public long SceneBytes { get; init; } = 64L << 20;
+
+    /// <summary>One tag of the XML with all its attributes, or one text, in bytes: each is read in one step, which nothing stops.</summary>
+    public int StepBytes { get; init; } = 4 << 20;
+
+    /// <summary>How deep the XML's elements lie in each other.</summary>
+    public int Levels { get; init; } = 64;
+
+    public int Elements { get; init; } = 1_000_000;
+
+    /// <summary>How deep symbols lie in each other.</summary>
+    public int SymbolLevels { get; init; } = 16;
+
+    /// <summary>Shapes placed and symbols opened, counted together.</summary>
+    public int Placed { get; init; } = 50_000;
+
+    /// <summary>How far from the drawing's zero a place is, in metres.</summary>
+    public double ReachM { get; init; } = 2000;
+}
+
+/// <summary>The whole drawing is refused, and not one piece of it: a fault in the archive or the scene, or more than is taken.</summary>
+public sealed class DrawingRefusedException : FormatException
+{
+    public DrawingRefusedException()
+    {
+    }
+
+    public DrawingRefusedException(string message)
+        : base(message)
+    {
+    }
+
+    public DrawingRefusedException(string message, Exception inner)
+        : base(message, inner)
+    {
+    }
+}
+
+/// <summary>A drawing's own words, carried in ours.</summary>
+internal static class DrawingWords
+{
+    /// <summary>A name out of a drawing: at most <paramref name="most"/> characters, with no control or format character (which could
+    /// turn a line about) and no half of a pair.</summary>
+    public static string Shown(string name, int most = 80)
+    {
+        var clean = new System.Text.StringBuilder();
+        foreach (var rune in name.EnumerateRunes())
+        {
+            if (clean.Length + rune.Utf16SequenceLength > most)
+                return clean.Append('…').ToString();
+            var kind = System.Text.Rune.GetUnicodeCategory(rune);
+            clean.Append(kind is System.Globalization.UnicodeCategory.Control or System.Globalization.UnicodeCategory.Format
+                or System.Globalization.UnicodeCategory.LineSeparator or System.Globalization.UnicodeCategory.ParagraphSeparator ? "?" : rune.ToString());
+        }
+        return clean.ToString();
+    }
+}
