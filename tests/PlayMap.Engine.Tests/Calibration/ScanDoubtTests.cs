@@ -138,7 +138,7 @@ public sealed class ScanDoubtTests(TruthFixture scans, ITestOutputHelper output)
 
     public static TheoryData<string> Unseen => ["shift up, camera above", "shift sideways, camera beside", "projector knocked, camera beside", "projector knocked, camera above, into the model",
         "camera above lifted, into the model", "camera beside lifted", "camera not where the stage has it", "camera's zoom 2 % off",
-        "shift on a wall, into the wall", "camera's zoom 2 % off, into a curved wall", "camera above's zoom 5 % off, into a curved wall"];
+        "shift on a wall, into the wall"];
 
     /// <summary>What a scan from one place cannot see, most on the photographed box and each past the half pixel: the answer is wrong, the
     /// fit is as good as a right one's and there is no doubt. docs/MAPPING.md names every one of them; one that starts to be seen moves
@@ -147,7 +147,7 @@ public sealed class ScanDoubtTests(TruthFixture scans, ITestOutputHelper output)
     [MemberData(nameof(Unseen))]
     public void WhatNoScanCanSeeIsNamedInThePapersAndNotInTheDoubt(string what)
     {
-        MeshData box = ComputedScan.Photographed("box"), wall = ComputedScan.Photographed("flat"), curve = ComputedScan.Curved(3.5, 3);
+        MeshData box = ComputedScan.Photographed("box"), wall = ComputedScan.Photographed("flat");
         ComputedDevice above = new(Above, Above), beside = new(Beside, Beside), projector = Typed(Lens);
         var scan = what switch
         {
@@ -159,12 +159,32 @@ public sealed class ScanDoubtTests(TruthFixture scans, ITestOutputHelper output)
             "camera beside lifted" => new ComputedScan(box, beside with { ForRows = Moved(Beside, 0, 0.04) }, projector),
             "camera not where the stage has it" => new ComputedScan(box, new(Beside, Moved(Beside, 0, 0.04)), projector) { Model = box },
             "shift on a wall, into the wall" => new ComputedScan(wall, beside, Typed(Projector(0, 0.1, 4.4, shiftY: 0.1))) { Model = wall },
-            "camera's zoom 2 % off, into a curved wall" => new ComputedScan(curve, Zoomed(Beside, 1.02), projector) { Model = curve },
-            "camera above's zoom 5 % off, into a curved wall" => new ComputedScan(curve, Zoomed(Above, 1.05), projector) { Model = curve },
             _ => new ComputedScan(box, Zoomed(Beside, 1.02), projector),
         };
         Assert.Empty(DoubtOf(scan, out var verdict));
         Assert.False(verdict.Right, verdict.ToString());
+    }
+
+    /// <summary>What the answer does not fit is small, and it runs smoothly across the picture, as noise does not. The same scan told the truth
+    /// leaves nothing that does.</summary>
+    [Theory]
+    [InlineData(false, 1.02)]
+    [InlineData(true, 1.05)]
+    public void WhatRunsSmoothlyAcrossThePictureIsADoubtBelowHalfAPixel(bool above, double told)
+    {
+        var curve = ComputedScan.Curved(3.5, 3);
+        var camera = above ? Above : Beside;
+        for (var draw = 1UL; draw <= 2; draw++)
+        {
+            var wrong = new ComputedScan(curve, Zoomed(camera, told), Typed(Lens)) { Model = curve, Seed = draw };
+            Assert.Equal([ScanDoubt.Disagrees], DoubtOf(wrong, out var verdict));
+            Assert.False(verdict.Right, verdict.ToString());
+            var p = wrong.Solve().Projectors[0];
+            Assert.Contains("runs smoothly across the picture", p.Doubt![0].Words, StringComparison.Ordinal);
+            Assert.InRange(p.Judgement!.NearerPx, 0, 0.5);
+            Assert.Empty(DoubtOf(new ComputedScan(curve, new(camera, camera), Typed(Lens)) { Model = curve, Seed = draw }, out verdict));
+            Assert.True(verdict.PictureP95 <= TruthVerdict.PictureMark && verdict.NearerP95 <= TruthVerdict.NearerMark, verdict.ToString());
+        }
     }
 
     /// <summary>A shift the solve held is named by every scan that held it, one into the model as well, and by none that found it.</summary>

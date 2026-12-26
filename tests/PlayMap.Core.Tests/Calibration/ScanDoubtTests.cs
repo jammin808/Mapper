@@ -3,6 +3,7 @@ using PlayMap.Core.Geometry;
 using PlayMap.Core.Mapping;
 using PlayMap.Core.Model;
 using PlayMap.Core.Numerics;
+using ProjectorCalibration = PlayMap.Core.Calibration.ProjectorCalibration;
 
 namespace PlayMap.Core.Tests.Calibration;
 
@@ -137,6 +138,105 @@ public class ScanDoubtTests
         Assert.InRange(far.Tiles, near.Tiles / 2, near.Tiles * 2);
         Assert.Equal(near.Doubt, far.Doubt);
         Assert.InRange(far.SharedPx / near.SharedPx, 0.8, 1.25);
+    }
+
+    /// <summary>What neighbours share weighs more than its size when it runs on across the picture, as what a solve hides of something told wrong does.
+    /// Noise never runs on, however rough.</summary>
+    [Fact]
+    public void WhatRunsOnAcrossThePictureIsADoubtAtHalfTheLimit()
+    {
+        var smooth = Judge(Wall(120, 90, p => new Vec2d(p.X > 0 ? 0.08 : -0.08, 0)));
+        Assert.InRange(smooth.NearerPx, ScanDoubt.LimitPx / 2, ScanDoubt.LimitPx);
+        Assert.Equal([ScanDoubt.Disagrees], smooth.Doubt.Select(d => d.Reason));
+        Assert.StartsWith("what the answer does not fit runs smoothly across the picture", smooth.Doubt[0].Words, StringComparison.Ordinal);
+        var loud = 0;
+        for (var draw = 1UL; draw <= 20; draw++)
+        {
+            var noise = new Pcg32(draw);
+            var noisy = Judge(Wall(60, 45, _ => new Vec2d(noise.NextGaussian(), noise.NextGaussian()) * 0.7));
+            Assert.True(noisy.NearerPx > ScanDoubt.LimitPx || noisy.Doubt.Count == 0, $"draw {draw}: {noisy}");
+            loud += noisy.NearerPx is > ScanDoubt.LimitPx / 2 and <= ScanDoubt.LimitPx ? 1 : 0;
+        }
+        Assert.InRange(loud, 5, 20);
+    }
+
+    /// <summary>A projector solved from what the camera sees of <paramref name="surface"/> (its depth over the camera's picture), as well as can be.</summary>
+    private static ProjectorCalibration Alone(Func<Vec2d, double> surface, double zoomSigma = 0.001)
+    {
+        List<Vec2d> seen = [], lit = [];
+        List<Vec3d> points = [];
+        var optics = Intrinsics.FromFieldOfView(320, 240, 46);
+        var projector = new DeviceView(Intrinsics.FromThrowRatio(256, 160, 1.45), LensDistortion.None, Pose.LookAt(new Vec3d(1.6, 0.3, 0.2), new Vec3d(0, 0, 4.5), -Vec3d.UnitY));
+        for (var y = 2.5; y < 240; y += 4)
+            for (var x = 2.5; x < 320; x += 4)
+            {
+                var ray = CameraModel.PixelRayCamera(new Vec2d(x, y), optics, LensDistortion.None);
+                var point = ray * (surface(new Vec2d(x / 320 - 0.5, y / 240 - 0.5)) / ray.Z);
+                if (projector.Project(point) is not { } at)
+                    continue;
+                seen.Add(new Vec2d(x, y));
+                lit.Add(at);
+                points.Add(point);
+            }
+        return new ProjectorCalibration("P", projector.Intrinsics, projector.Lens, projector.Pose, seen, lit, [.. points], new double[points.Count],
+            [.. points.Select(_ => true)], 0, true, true, zoomSigma, "");
+    }
+
+    /// <summary>One plane fits two zooms equally well, so a fit however good says nothing of which was found.</summary>
+    [Fact]
+    public void AFlatWallAloneNeverTellsItsZoomHoweverWellItFits()
+    {
+        // One over the depth of a plane is linear across the picture.
+        double Flat(Vec2d at) => 1 / (0.22 + 0.03 * at.X - 0.02 * at.Y);
+        ScanJudgement Of(ProjectorCalibration solved, bool guessed = false) => ScanDoubt.Alone(guessed, solved, solved.InlierCount, true);
+        var flat = Of(Alone(Flat));
+        Assert.True(Math.Max(flat.NearerPx, flat.ZoomPx) < 0.01, flat.ToString());
+        Assert.Equal([ScanDoubt.Zoom], flat.Doubt.Select(d => d.Reason));
+        Assert.Contains("the wall is flat", flat.Doubt[0].Words, StringComparison.Ordinal);
+        Assert.Equal([ScanDoubt.Camera, ScanDoubt.Zoom], Of(Alone(Flat), guessed: true).Doubt.Select(d => d.Reason));
+        // A zoom that was typed and held is not in question, and a wall with something to tell it by tells it.
+        Assert.Empty(Of(Alone(Flat, double.NaN)).Doubt);
+        Assert.Empty(Of(Alone(at => Flat(at) + 0.4 * at.X * at.X)).Doubt);
+    }
+
+    /// <summary>With no model, neighbours that share an error worth half the limit on the surface are a doubt, and what a right answer leaves
+    /// them is none.</summary>
+    [Theory]
+    [InlineData(0.12, ScanDoubt.Disagrees)]
+    [InlineData(0.04, "")]
+    public void AnAnswerAloneIsDoubtedAtHalfTheLimitOnTheSurface(double off, string doubt)
+    {
+        var solved = Alone(at => 4.5 + 8 * at.X * at.X);
+        var lit = (List<Vec2d>)solved.ProjectorPixels;
+        for (var i = 0; i < lit.Count; i++)
+            lit[i] += new Vec2d(0, solved.CameraPixels[i].X < 160 ? off : -off);
+        var judged = ScanDoubt.Alone(false, solved, solved.InlierCount, true);
+        Assert.True(judged.WallPx < ScanDoubt.LimitPx && judged.NearerPx < ScanDoubt.LimitPx, judged.ToString());
+        Assert.Equal(doubt.Length > 0 ? [doubt] : [], judged.Doubt.Select(d => d.Reason));
+    }
+
+    /// <summary>A pair that is no number says nothing, and an answer that is no number is not known.</summary>
+    [Theory]
+    [InlineData(double.NaN)]
+    [InlineData(double.PositiveInfinity)]
+    public void PairsThatAreNoNumbersAreLeftOut(double bad)
+    {
+        var pairs = Wall(120, 90, _ => Vec2d.Zero);
+        var sound = Judge(pairs);
+        bool[] all = [.. pairs.Select(_ => true)];
+        ScanJudgement Into(DeviceView projector) => ScanDoubt.IntoModel(false, Camera, projector, SolveLocks.Shift, pairs, all);
+        pairs[7] = pairs[7] with { Pixel = new Vec2d(bad, 3) };
+        pairs[700] = pairs[700] with { World = new Vec3d(0, bad, 0) };
+        var judged = Into(Projector);
+        Assert.Empty(judged.Doubt);
+        Assert.InRange(judged.SharedPx, 0, sound.SharedPx + 0.001);
+        Assert.Equal([ScanDoubt.Little], Into(Projector with { Intrinsics = Projector.Intrinsics with { Fx = bad } }).Doubt.Select(d => d.Reason));
+
+        var alone = Alone(at => 4.5 + at.X * at.X);
+        alone.Points[9] = new Vec3d(0, bad, 4);
+        ((List<Vec2d>)alone.ProjectorPixels)[90] = new Vec2d(bad, bad);
+        Assert.Empty(ScanDoubt.Alone(false, alone, alone.InlierCount, true).Doubt);
+        Assert.Equal([ScanDoubt.Little], ScanDoubt.Alone(false, alone with { Intrinsics = alone.Intrinsics with { Fx = bad } }, alone.InlierCount, true).Doubt.Select(d => d.Reason));
     }
 
     [Fact]
