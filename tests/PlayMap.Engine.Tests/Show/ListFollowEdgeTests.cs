@@ -602,6 +602,54 @@ public sealed class ListFollowEdgeTests
         }
     }
 
+    /// <summary>A clip whose length became known only after it was put next has it, and what follows, from the first verb given on it,
+    /// though the verb comes before the switch.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AVerbOnAnIncomingClipMeasuredLateDoesNotStopTheList(bool seeks)
+    {
+        var length = 0L;
+        MediaItem Clip() => new("md_1", "md_1", MediaKind.Video, "/clips/md_1.mp4", "", 0, MediaInfo.Unknown with { DurationNs = length }, []);
+        PlaylistItem Card(string id) => PlaylistItem.For(id, RedRef, id) with { DurationNs = 10 * S };
+        var clip = PlaylistItem.For("it_2", SourceRef.Media("md_1"), "Clip") with { Transition = TransitionKind.Fade, TransitionNs = 2 * S };
+        var project = Project.CreateDefault() with { Media = [Clip()], Playlists = [new Playlist("pl_1", "List", [Card("it_1"), clip, Card("it_3")], false, null)] };
+        var lanes = new PlaybackLanes(_ => length);
+        lanes.Reconcile(project);
+        lanes.Follow(project, 0);
+        Assert.True(lanes.Go(project.Playlists[0], 0, 0).Ok);
+        Assert.True(lanes.Go(project.Playlists[0], 1, 3 * S).Ok);
+        length = 6 * S;
+        project = project with { Media = [Clip()] };
+        lanes.Follow(project, 3 * S + S / 2);
+        Assert.True(lanes.Transport(project.Playlists[0], c => seeks ? c.Seek(S, 4 * S) : c.SetRate(1.5, 4 * S), 4 * S).Ok);
+        var lane = lanes.Lane("pl_1")!;
+        Assert.Equal(("it_2", 6 * S, "it_3", lane.Clip.Anchor.LeaderAt(6 * S)), (lane.ItemId, lane.Clip.OutNs, lane.NextItemId, lane.SwitchAtLeaderNs));
+    }
+
+    /// <summary>A looping clip told to go on before anything knows how long it is plays the one pass, though its length is known only in
+    /// that pass's last second.</summary>
+    [Fact]
+    public void ALoopingClipOfNoKnownLengthToldToGoOnPlaysOnePass()
+    {
+        var length = 0L;
+        MediaItem Clip() => new("md_1", "md_1", MediaKind.Video, "/clips/md_1.mp4", "", 0, MediaInfo.Unknown with { DurationNs = length }, []);
+        Project With(EndAction end) => Project.CreateDefault() with
+        {
+            Id = "prj_1",
+            Media = [Clip()],
+            Playlists = [new Playlist("pl_1", "List", [PlaylistItem.For("it_1", SourceRef.Media("md_1"), "Clip") with { End = end }, PlaylistItem.For("it_2", RedRef, "Card") with { DurationNs = 10 * S }], false, null)],
+        };
+        var lanes = new PlaybackLanes(_ => length);
+        lanes.Reconcile(With(EndAction.Loop));
+        lanes.Follow(With(EndAction.Loop), 0);
+        Assert.True(lanes.Go(With(EndAction.Loop).Playlists[0], 0, 0).Ok);
+        lanes.Follow(With(EndAction.Next), 3 * S);
+        length = 10 * S;
+        lanes.Follow(With(EndAction.Next), 9 * S);
+        Assert.Equal(("it_2", 10 * S), (lanes.Lane("pl_1")!.NextItemId, lanes.Lane("pl_1")!.SwitchAtLeaderNs));
+    }
+
     /// <summary>A held clip told in its last second to go on, in a list of its own that repeats, goes round without a hold: its decoder is
     /// open.</summary>
     [Fact]
@@ -705,24 +753,42 @@ public sealed class ListFollowEdgeTests
         Assert.Equal((next, next), (Lane(rig).NextItemId, StateNext(rig)));
     }
 
-    /// <summary>A title taken out while it plays keeps the effects it has on the air, as they were last edited.</summary>
+    private static ItemOnAir? OnAir(ShowRig rig, long leaderNs)
+    {
+        using var sources = new EngineSources(null);
+        sources.BeginFrame(rig.Engine.Snapshot, 1);
+        return sources.Item(SourceRef.Playlist("pl_show"), leaderNs);
+    }
+
+    /// <summary>A title taken out while it plays keeps the effects it has on the air, as they were last edited, whether another follows
+    /// it or it holds.</summary>
+    [Theory]
+    [InlineData("next")]
+    [InlineData("hold")]
+    public async Task ATitleTakenOutKeepsItsEffectsOnTheAir(string end)
+    {
+        await using var rig = Five(i => i with { End = Enum.Parse<EndAction>(end, ignoreCase: true) });
+        await rig.Ok("PLAYLIST GO pl_show");
+        await rig.Ok("FX ADD it_a fx.invert");
+        var had = OnAir(rig, rig.Now);
+        Assert.Single(had!.Value.Item.Fx.Slots);
+        await rig.Ok("PLAYLIST REMOVE pl_show it_a");
+        Assert.Equal(had, OnAir(rig, rig.Now));
+    }
+
+    /// <summary>A title taken out as it is made ready comes in with its own effects, not those of the title before it.</summary>
     [Fact]
-    public async Task ATitleTakenOutKeepsItsEffectsOnTheAir()
+    public async Task ATitleTakenOutAsItIsMadeReadyComesInWithItsEffects()
     {
         await using var rig = Five();
         await rig.Ok("PLAYLIST GO pl_show");
-        await rig.Ok("FX ADD it_a fx.invert");
-        var had = OnAir(rig);
-        Assert.Single(had!.Value.Item.Fx.Slots);
-        await rig.Ok("PLAYLIST REMOVE pl_show it_a");
-        Assert.Equal(had, OnAir(rig));
-
-        static ItemOnAir? OnAir(ShowRig rig)
-        {
-            using var sources = new EngineSources(null);
-            sources.BeginFrame(rig.Engine.Snapshot, 1);
-            return sources.Item(SourceRef.Playlist("pl_show"), rig.Now);
-        }
+        await rig.Ok("FX ADD it_b fx.invert");
+        var step = Lane(rig).SwitchAtLeaderNs;
+        await At(rig, step - S);
+        await rig.Ok("PLAYLIST REMOVE pl_show it_b");
+        var shown = OnAir(rig, step)!.Value.Item;
+        Assert.Equal("it_b", shown.Id);
+        Assert.Single(shown.Fx.Slots);
     }
 
     // ---- a commit and the GOs around it ------------------------------------------------------------------------
@@ -796,6 +862,127 @@ public sealed class ListFollowEdgeTests
         Assert.True((await then).Ok);
         await At(rig, at + S / 10);
         Assert.Equal(("it_b", live), (Lane(rig).At(rig.Now).ItemId, Lane(rig).At(rig.Now).Source));
+    }
+
+    /// <summary>What an armed show, a lock set since or another show opened keeps from landing is not played: the step, by the clock,
+    /// by NEXT or by a GO given ahead, shows the live version.</summary>
+    [Theory]
+    [InlineData("armed", null)]
+    [InlineData("armed", "PLAYLIST NEXT pl_show")]
+    [InlineData("armed", "PLAYLIST GO pl_show it_b AT +3000")]
+    [InlineData("lock", null)]
+    [InlineData("lock", "PLAYLIST NEXT pl_show")]
+    [InlineData("lock", "PLAYLIST GO pl_show it_b AT +3000")]
+    [InlineData("another show", "PLAYLIST NEXT pl_show")]
+    public async Task ACommitTheAirWouldNotKeepIsNotPlayed(string why, string? step)
+    {
+        await using var rig = Five();
+        await rig.Ok("PLAYLIST GO pl_show");
+        await At(rig, rig.Now + S);
+        var live = Item(rig, "it_b").Source;
+        await rig.Ok("BLIND ON", ShowRig.Remote);
+        await rig.Ok("SET it_b source {\"kind\":\"color\",\"id\":\"#FF0000\"}", ShowRig.Remote);
+        await rig.Ok("BLIND COMMIT NEXT pl_show", ShowRig.Remote);
+        Assert.Equal(RedRef, Lane(rig).NextSource);
+        switch (why)
+        {
+            case "armed":
+                await rig.Ok("SHOW ARM");
+                break;
+            case "lock":
+                await rig.Engine.Lane.RunAsync(() => rig.Engine.Store.ApplyUnrecorded("a lock from the pair",
+                    p => p with { Show = p.Show with { Locks = [new ShowLock(LockAreas.Playlists, LockKind.Area, "Desk", 0, "")] } }));
+                break;
+        }
+        var by = Lane(rig).SwitchAtLeaderNs;
+        if (step is not null)
+        {
+            Assert.True(WireGrammar.TryParse(step, out var line, out _));
+            // The show and the step come in one turn of the lane: no tick is between them.
+            Assert.True((await await rig.Engine.Lane.RunAsync(() =>
+            {
+                if (why == "another show")
+                    rig.Engine.Store.Replace(rig.Engine.Store.Project with { Id = "prj_other" }, "another show");
+                return rig.Engine.HandleAsync(line, ShowRig.Desk, CancellationToken.None).AsTask();
+            })).Ok);
+            by = rig.Now + (step.Contains("AT", StringComparison.Ordinal) ? 3 * S : 0);
+            Assert.Equal(("it_b", live), (Lane(rig).At(by).ItemId, Lane(rig).At(by).Source));
+        }
+        else
+        {
+            await At(rig, rig.Now + S / 10);
+        }
+        await At(rig, by);
+        Assert.Equal(("it_b", live, live), (Lane(rig).ItemId, Lane(rig).Source, Item(rig, "it_b").Source));
+    }
+
+    /// <summary>A GO of a named title plays that title, whatever order the waiting draft gives the list.</summary>
+    [Fact]
+    public async Task AGoOfANamedTitlePlaysItWhateverOrderADraftGives()
+    {
+        await using var rig = Five();
+        await rig.Ok("PLAYLIST GO pl_show");
+        await rig.Ok("BLIND ON");
+        await rig.Ok("PLAYLIST MOVE pl_show it_e 0");
+        await rig.Ok("BLIND COMMIT NEXT pl_show");
+        await rig.Ok("PLAYLIST GO pl_show it_c EXPECT it_c");
+        Assert.Equal("it_c", Lane(rig).ItemId);
+    }
+
+    /// <summary>A draft that gives the list another order is not too late for the step a GO made: the GO's title comes in all the
+    /// same.</summary>
+    [Fact]
+    public async Task ACommitThatReordersAroundTheTitleAGoIsMixingInIsNotTooLate()
+    {
+        await using var rig = Five(Fades("it_c", S));
+        await rig.Ok("PLAYLIST GO pl_show");
+        await rig.Ok("PLAYLIST GO pl_show it_c AT +1500");
+        var step = Lane(rig).SwitchAtLeaderNs;
+        await rig.Ok("BLIND ON");
+        await rig.Ok("PLAYLIST MOVE pl_show it_e 1");
+        await rig.Ok("BLIND COMMIT NEXT pl_show");
+        await At(rig, step);
+        Assert.Equal(("it_c", 1), (Lane(rig).ItemId, rig.Engine.Store.Project.FindPlaylist("pl_show")!.Items.IndexOfId("it_e")));
+    }
+
+    /// <summary>A commit that landed is not one withdrawn: the step being made ready from then on stays as it is through an edit too
+    /// late for it.</summary>
+    [Fact]
+    public void ACommitThatLandedLeavesTheStepBeingMadeReady()
+    {
+        Project With(SourceRef second) => Project.CreateDefault() with
+        {
+            Id = "prj_1",
+            Playlists = [new Playlist("pl_1", "List", [PlaylistItem.For("it_1", SourceRef.Solid("#00FF00"), "One") with { DurationNs = 10 * S }, PlaylistItem.For("it_2", second, "Two") with { DurationNs = 10 * S }], false, null)],
+        };
+        var live = With(SourceRef.Solid("#0000FF"));
+        var landed = With(RedRef);
+        var lanes = new PlaybackLanes(_ => 0);
+        lanes.Reconcile(live);
+        lanes.Follow(live, 0);
+        Assert.True(lanes.Go(live.Playlists[0], 0, 0).Ok);
+        lanes.ComesNext(landed.Playlists[0], live, S);
+        lanes.Landed();
+        lanes.Follow(landed, 9 * S);
+        var late = With(SourceRef.Solid("#00FFFF"));
+        lanes.Follow(late, 9 * S + S / 10);
+        lanes.ComesNext(null, late, 9 * S + S / 5);
+        Assert.Equal(("it_2", RedRef), (lanes.Lane("pl_1")!.NextItemId, lanes.Lane("pl_1")!.NextSource));
+    }
+
+    /// <summary>A clip only a waiting draft's library has is put next with its length.</summary>
+    [Fact]
+    public async Task AClipOnlyTheDraftHasIsPutNextWithItsLength()
+    {
+        await using var rig = Five();
+        await rig.Ok("PLAYLIST GO pl_show");
+        await rig.Ok("BLIND ON");
+        var clip = new MediaItem("md_new", "New", MediaKind.Video, "/clips/new.mp4", "", 0, MediaInfo.Unknown with { DurationNs = 7 * S }, []);
+        await rig.Engine.Lane.RunAsync(() => rig.Engine.BlindNow!.Store.Apply("a clip", p => p with { Media = p.Media.Add(clip) }));
+        await rig.Ok("SET it_b durationNs 0");
+        await rig.Ok("SET it_b source {\"kind\":\"media\",\"id\":\"md_new\"}");
+        await rig.Ok("BLIND COMMIT NEXT pl_show");
+        Assert.Equal((SourceRef.Media("md_new"), 7 * S), (Lane(rig).NextSource, Lane(rig).NextClip.OutNs));
     }
 
     // ---- a sync group ----------------------------------------------------------------------------------------
@@ -1071,6 +1258,30 @@ public sealed class ListFollowEdgeTests
         var apart = With("prj_2", "own_1", "own_2");
         lanes.Follow(apart, 0);
         Assert.Equal((0, 1), (lanes.PlaceOf(apart.Playlists[0], "it_1", 0, out _), lanes.PlaceOf(apart.Playlists[0], "it_2", 1, out _)));
+    }
+
+    /// <summary>A member's draft discarded right behind the leader's GO ahead that would have landed it is not shown.</summary>
+    [Fact]
+    public async Task AMembersDraftDiscardedRightBehindTheLeadersTimedGoIsNotShown()
+    {
+        var (leader, member) = await GroupAsync();
+        await using var first = leader;
+        await using var second = member;
+        var live = Item(member, "it_b").Source;
+        await member.Ok("BLIND ON");
+        await Red(member, "it_b");
+        await member.Ok("BLIND COMMIT ON GO pl_show");
+        await leader.Ok("PLAYLIST GO pl_show it_b AT +5000");
+        Assert.True(WireGrammar.TryParse("PLAYLIST ANCHOR pl_show " + leader.Engine.AnchorJson("pl_show"), out var go, out _));
+        Assert.True(WireGrammar.TryParse("BLIND DISCARD", out var discard, out _));
+        var at = member.Now + 5 * S;
+        // The two lines run in one turn of the lane: no tick is between them.
+        var (heard, then) = await member.Engine.Lane.RunAsync(() => (member.Engine.HandleAsync(go, ShowRig.Desk, CancellationToken.None).AsTask(),
+            member.Engine.HandleAsync(discard, ShowRig.Desk, CancellationToken.None).AsTask()));
+        Assert.True((await heard).Ok);
+        Assert.True((await then).Ok);
+        await At(member, at + S / 10);
+        Assert.Equal(("it_b", live), (Lane(member).At(member.Now).ItemId, Lane(member).At(member.Now).Source));
     }
 
     /// <summary>A title only a member's waiting commit has is not taken for the one in its place: the leader's GO lands the commit and

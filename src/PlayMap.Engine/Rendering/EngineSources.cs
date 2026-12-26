@@ -341,7 +341,7 @@ internal sealed class EngineSources : ISourceProvider, IDisposable
     /// picture has the one decoder, which plays on to the switch.</summary>
     private void PrepareNext(PlaylistPlayback lane, long leaderNs)
     {
-        if (lane.NextItemId is null || (lane.NextSource == lane.Source && string.Equals(lane.NextItemId, lane.ItemId, StringComparison.Ordinal)) || leaderNs >= lane.SwitchAtLeaderNs || lane.NextShowsAtNs - leaderNs > PrepareAheadNs
+        if (lane.NextItemId is null || Repeats(lane) || leaderNs >= lane.SwitchAtLeaderNs || lane.NextShowsAtNs - leaderNs > PrepareAheadNs
             || lane.NextSource.Kind != SourceKind.Media || _project.FindMedia(lane.NextSource.Id) is not { } item || item.Kind == MediaKind.Stream)
             return;
         var slot = SlotFor(_itemSlots, new(lane.NextItemId, item.Id), item);

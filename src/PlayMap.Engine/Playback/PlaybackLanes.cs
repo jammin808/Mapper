@@ -255,6 +255,8 @@ public sealed class PlaybackLanes
         var left = false;
         if (from.Items.IndexOfId(lane.NextItemId) is var follows and >= 0)
             next = next with { NextIndex = follows, NextItem = from.Items[follows] };
+        else
+            left = was is not null && was.Items.IndexOfId(lane.NextItemId) >= 0;
         if (list.Items.IndexOfId(lane.ItemId) is var at and >= 0)
         {
             next = next with { Index = at, Item = list.Items[at] };
@@ -264,7 +266,7 @@ public sealed class PlaybackLanes
         else if (was is not null && lane.ItemId is not null)
         {
             next = next with { Index = PlaceIn(list, was, lane) };
-            left = was.Items.IndexOfId(lane.ItemId) >= 0;
+            left |= was.Items.IndexOfId(lane.ItemId) >= 0;
         }
         var ready = nowLeaderNs + EngineSources.PrepareAheadNs;
         var leave = withdrawn ? nowLeaderNs : ready;
@@ -278,8 +280,8 @@ public sealed class PlaybackLanes
             next = Schedule(list, next, nowLeaderNs, leave, lane.NextItemId is null ? ready : long.MinValue);
         }
         _lanes[list.Id] = next;
-        // What an item's record says beside what plays is the lane's own to keep: no reader is woken for it until the item leaves the
-        // list, and the lane's record is all there is of it.
+        // What an item's record says beside what plays is the lane's own to keep: no reader is woken for it until the item, on the air or
+        // next, leaves the list, and the lane's record is all there is of it.
         return left || next with { Item = lane.Item, NextItem = lane.NextItem } != lane;
     }
 
@@ -313,10 +315,10 @@ public sealed class PlaybackLanes
         return lane.Index;
     }
 
-    /// <summary>Whether a looping clip whose item no longer loops can end with the pass it is in: held or unmeasured, or with the time
+    /// <summary>Whether a looping clip whose item no longer loops can end with the pass it is in: unmeasured, or held or with the time
     /// left to make the next item ready. One nearer its end plays one pass more.</summary>
     private static bool EndsThisPass(ClipTransport clip, long nowLeaderNs) =>
-        clip.State != TransportState.Playing || !clip.HasLength || clip.Anchor.LeaderAt(clip.OutNs) - nowLeaderNs >= EngineSources.PrepareAheadNs;
+        !clip.HasLength || clip.Anchor.LeaderAt(clip.OutNs) - nowLeaderNs >= EngineSources.PrepareAheadNs;
 
     private static bool FollowsItself(PlaylistPlayback lane) => string.Equals(lane.NextItemId, lane.ItemId, StringComparison.Ordinal);
 
@@ -528,7 +530,7 @@ public sealed class PlaybackLanes
             return (false, $"nothing is loaded in {list.Name} — PLAYLIST GO {list.Id} starts it");
         // A verb that lands once the next item shows acts on the item on the air: the incoming one from its window's opening (a
         // fade or dip a GO started is kept and the verb lands on the GO's item), the next one after a switch.
-        lane = OnAir(lane, nowLeaderNs);
+        lane = Measured(OnAir(lane, nowLeaderNs));
         var r = verb(lane.Clip);
         if (!r.Ok)
             return (false, r.Words);

@@ -386,9 +386,13 @@ public sealed partial class EngineCore
     }
 
     /// <summary>The list a step from an instant is made in: the one a commit that has landed by then, or lands with it, makes, as STATE
-    /// names it, else the live one.</summary>
-    private Playlist SteppedIn(Playlist list, long atLeaderNs) =>
-        Playback.Coming(list.Id) is { } coming && !(_blind?.Commit is { Boundary: CommitBoundary.OnGo } waits && atLeaderNs < waits.EffectiveLeaderNs) ? coming : list;
+    /// names it, else the live one. The lane is aimed first: what has kept the commit from landing since the last tick keeps it from
+    /// being stepped into.</summary>
+    private Playlist SteppedIn(Playlist list, long atLeaderNs)
+    {
+        AimPlayback(LeaderNowNs);
+        return Playback.Coming(list.Id) is { } coming && !(_blind?.Commit is { Boundary: CommitBoundary.OnGo } waits && atLeaderNs < waits.EffectiveLeaderNs) ? coming : list;
+    }
 
     /// <summary>The list and place a GO plays: when a waiting commit lands with the GO, or before it (<paramref name="lands"/>), the same
     /// item as the commit has it, so the item and the draft land together. An item the draft takes out plays as the live list has it.</summary>
@@ -426,8 +430,7 @@ public sealed partial class EngineCore
         if (_blind is { Commit: { PlaylistId: { } id } commit } b
             && (commit.Boundary == CommitBoundary.Next || commit is { Boundary: CommitBoundary.OnGo, EffectiveLeaderNs: < long.MaxValue }))
         {
-            if (!ReferenceEquals(commit.LiveAt, live))
-                b.Commit = commit = commit with { Root = commit.Patch.ApplyTo(live), LiveAt = live };
+            // Its root is over the live project of now: every edit republishes the snapshot, which carries the commit over it.
             if (Lands(b, commit) && commit.Root.FindPlaylist(id) is { } list && !ReferenceEquals(list, live.FindPlaylist(id)))
                 coming = list;
         }
