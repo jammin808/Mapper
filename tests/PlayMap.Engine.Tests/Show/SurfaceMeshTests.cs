@@ -124,6 +124,36 @@ public sealed class SurfaceMeshTests
         }
     }
 
+    /// <summary>A save that leaves the show in its folder says nothing new of a file that was not there: a mesh that could not be loaded is not
+    /// read again at every save, whatever name the show is saved by.</summary>
+    [Fact]
+    public async Task ASaveInTheSameFolderReadsNoMeshAgain()
+    {
+        var folder = Directory.CreateTempSubdirectory("playmap-meshes-");
+        try
+        {
+            await using var rig = new ShowRig(WithSurfaces("statue.obj"));
+            await rig.Ok("PROJECT SAVE " + Path.Combine(folder.FullName, "show.playmap.json"));
+            Assert.Contains(await Rows(rig), r => r is { Item: "The statue", Light: Light.Red });
+            var loads = rig.Engine.Meshes.Loads;
+            foreach (var name in new[] { "show.playmap.json", "another.playmap.json" })
+            {
+                await rig.Ok("PROJECT SAVE " + Path.Combine(folder.FullName, name));
+                Assert.Single(Unloaded(rig));
+                await Rows(rig);
+                Assert.Equal(loads, rig.Engine.Meshes.Loads);
+            }
+            // Another folder is another place to look.
+            await rig.Ok("PROJECT SAVE " + Path.Combine(folder.FullName, "away", "show.playmap.json"));
+            await Rows(rig);
+            Assert.Equal(loads + 1, rig.Engine.Meshes.Loads);
+        }
+        finally
+        {
+            folder.Delete(true);
+        }
+    }
+
     internal static (string, string, string)[] Unloaded(ShowRig rig) => Unloaded(rig.State());
 
     internal static (string, string, string)[] Unloaded(System.Text.Json.JsonElement state)
@@ -186,6 +216,38 @@ public sealed class SurfaceMeshOnTheAirTests
             }
             Assert.True(await Host.Eventually.TrueAsync(DrawnAsync), "the mesh was never drawn");
             Assert.Empty(Told());
+        }
+        finally
+        {
+            folder.Delete(true);
+        }
+    }
+
+    /// <summary>A show opened from another folder has its files beside it: whoever is first to hear of the show reads a mesh there, and not
+    /// where the show before it lay, also when it was not to be found in that show.</summary>
+    [Fact]
+    public async Task AShowOpenedFromAnotherFolderReadsItsMeshesThere()
+    {
+        var folder = Directory.CreateTempSubdirectory("playmap-meshes-");
+        try
+        {
+            var shows = new[] { "first", "second" }.Select(name => Path.Combine(folder.CreateSubdirectory(name).FullName, "show.playmap.json")).ToArray();
+            PlayMap.Core.Storage.DurableFile.WriteAllText(Path.Combine(folder.FullName, "second", "statue.obj"), Obj);
+            await using (var maker = new ShowRig(SurfaceMeshTests.WithSurfaces("statue.obj")))
+                await maker.Ok("PROJECT SAVE " + shows[1]);
+            await using var rig = Rendering.HostRig.Start(SurfaceMeshTests.WithSurfaces("statue.obj"));
+            await rig.Ok("PROJECT SAVE " + shows[0]);
+            Assert.Null(rig.Engine.Meshes.Get(rig.Engine.Store.Project.FindMesh("ms_statue")!));
+            var first = new List<bool>();
+            rig.Engine.Store.Changed += now => first.Add(rig.Engine.Meshes.Get(now.Project.FindMesh("ms_statue")!) is not null);
+            await rig.Ok("PROJECT OPEN " + shows[1]);
+            Assert.Equal([true], first);
+            await rig.Host.Stage!.WhenSettledAsync(rig.Engine.Store.Current.Revision).WaitAsync(Rendering.HostRig.Patience);
+            Assert.True(await Host.Eventually.TrueAsync(async () =>
+            {
+                await rig.Read("op_1");
+                return rig.Host.Stage.Mesh("ms_statue") is not null;
+            }), "the mesh was never drawn");
         }
         finally
         {
