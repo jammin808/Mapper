@@ -36,8 +36,8 @@ points lie more than 2 km from the site's origin is refused (it is in another sy
 
 The first georeferenced import, or the first control points, set the origin at their centre rounded to 10 m; `SITE ORIGIN` sets it
 by hand. The first origin moves nothing: the stage's coordinates are taken as relative to it. Moving it later is one edit that
-moves everything placed in stage coordinates by the same rigid move (`StageMove`) — surfaces, projectors, cameras, viewpoints,
-pins, position priors, the calibration ledger's poses and LED fixtures placed in the world — so every grid position and every
+moves everything placed in stage coordinates by the same rigid move (`StageMove`) — surfaces, the zeros of stage drawings, projectors,
+cameras, viewpoints, pins, position priors, the calibration ledger's poses and LED fixtures placed in the world — so every grid position and every
 pin's reprojection is kept. Control points and the thinned clouds of surveys are kept in grid coordinates, so they stay exact
 whatever the frame becomes; pins and priors bound to a control point are re-derived from it in the same edit.
 

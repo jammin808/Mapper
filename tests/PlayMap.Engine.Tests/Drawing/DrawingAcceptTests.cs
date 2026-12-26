@@ -183,19 +183,74 @@ public sealed class DrawingAcceptTests(ITestOutputHelper log)
         Assert.Equal(["West", "East"], Stage(rig).Surfaces.TakeLast(2).Select(s => s.Name).OrderDescending());
     }
 
+    /// <summary>The last piece is deleted, the stage moved before and after, and the show saved and opened: what is taken in next stands where the
+    /// others would have stood.</summary>
     [Fact]
-    public async Task WhereNothingOfADrawingIsLeftOnAStageWithASiteItSaysWhereItsZeroIsPut()
+    public async Task WhatIsTakenInOnceTheLastPieceIsGoneStandsWhereTheOthersWould()
+    {
+        await using var rig = new SiteRig();
+        await rig.Ok("SITE ORIGIN 100 200 5");
+        await Read(rig);
+        Assert.DoesNotContain("zero", rig.Engine.Drawing!.Words, StringComparison.Ordinal);
+        await Accept(rig, "ROWS 1 2");
+        Vec3d[] Grid() => [.. Stage(rig).Surfaces.TakeLast(2).Select(s => Stage(rig).Site.ToGrid(s.Transform.Position))];
+        var stood = Grid();
+        await rig.Ok("SITE ORIGIN 110 200 5 ROTATE 30");
+        foreach (var s in Stage(rig).Surfaces.TakeLast(2).ToArray())
+            await rig.Ok("REMOVE " + s.Id);
+        await rig.Ok("SITE ORIGIN 110 190 4 ROTATE 45");
+        var show = WireGrammar.Quote(rig.File("show.playmap"));
+        await rig.Ok("PROJECT SAVE " + show);
+        await rig.Ok("PROJECT OPEN " + show);
+
+        await Read(rig);
+        Assert.DoesNotContain("zero", SiteRig.Json(await rig.Ok("DRAWING LIST")).GetProperty("words").GetString(), StringComparison.Ordinal);
+        Assert.DoesNotContain("zero", await Accept(rig, "ROWS 1 2"), StringComparison.Ordinal);
+        Assert.All(Grid().Zip(stood), at => Assert.True(Vec3d.Distance(at.First, at.Second) < 1e-6, $"{at.First} is not {at.Second}"));
+        Assert.Single(Stage(rig).Drawings!.Value);
+    }
+
+    [Fact]
+    public async Task TheUndoOfATakingInTakesItsRecordBackWithIt()
     {
         await using var rig = new SiteRig();
         await rig.Ok("SITE ORIGIN 100 200 5");
         await Read(rig);
         await Accept(rig, "ROWS 1");
-        await rig.Ok("SITE ORIGIN 110 200 5");
-        const string Note = "nothing of this drawing is here, so its zero is put at the stage's zero as it is now";
-        Assert.DoesNotContain(Note, SiteRig.Json(await rig.Ok("DRAWING LIST")).GetProperty("words").GetString(), StringComparison.Ordinal);
+        Assert.Equal("venue.mvr", Assert.Single(Stage(rig).Drawings!.Value).File);
+        await rig.Ok("UNDO");
+        Assert.Null(Stage(rig).Drawings);
+        await rig.Ok("REDO");
+        var first = Stage(rig).Drawings;
+        await rig.Ok("SITE ORIGIN 120 200 5");
+        await Accept(rig, "ROWS 2");
+        await rig.Ok("UNDO");
+        await rig.Ok("UNDO");
+        Assert.Equal(first, Stage(rig).Drawings);
+    }
+
+    /// <summary>A project a build that kept no record saved, its pieces gone since.</summary>
+    [Fact]
+    public async Task AProjectThatKeptNoRecordOfItsDrawingSaysWhereTheZeroIsPutUntilItKeepsOne()
+    {
+        await using var rig = new SiteRig();
+        await rig.Ok("SITE ORIGIN 100 200 5");
+        await Read(rig);
+        await Accept(rig, "ROWS 1");
         await rig.Ok("REMOVE " + Stage(rig).Surfaces[^1].Id);
+        var show = rig.File("show.playmap");
+        await rig.Ok("PROJECT SAVE " + WireGrammar.Quote(show));
+        var saved = System.Text.Json.Nodes.JsonNode.Parse(await File.ReadAllTextAsync(show))!;
+        Assert.True(saved["stage"]!.AsObject().Remove("drawings"));
+        await File.WriteAllTextAsync(show, saved.ToJsonString());
+        await rig.Ok("PROJECT OPEN " + WireGrammar.Quote(show));
+
+        const string Note = "nothing of this drawing is here, and the project does not say whether it was taken in before, so its zero is put at the stage's zero as it is now";
+        await Read(rig);
         Assert.StartsWith(Note, SiteRig.Json(await rig.Ok("DRAWING LIST")).GetProperty("words").GetString(), StringComparison.Ordinal);
         Assert.Contains("; " + Note, await Accept(rig, "ROWS 1"), StringComparison.Ordinal);
+        await rig.Ok("REMOVE " + Stage(rig).Surfaces[^1].Id);
+        Assert.DoesNotContain(Note, SiteRig.Json(await rig.Ok("DRAWING LIST")).GetProperty("words").GetString(), StringComparison.Ordinal);
     }
 
     [Theory]
@@ -446,7 +501,7 @@ public sealed class DrawingAcceptTests(ITestOutputHelper log)
                 Assert.Equal(before with { Stage = before.Stage }, after with { Stage = before.Stage });
                 Assert.All(before.Stage.Surfaces.Index(), s => Assert.Same(s.Item, after.Stage.Surfaces[s.Index]));
                 Assert.All(before.Stage.Meshes.Index(), m => Assert.Same(m.Item, after.Stage.Meshes[m.Index]));
-                Assert.Equal(before.Stage, after.Stage with { Surfaces = before.Stage.Surfaces, Meshes = before.Stage.Meshes });
+                Assert.Equal(before.Stage, after.Stage with { Surfaces = before.Stage.Surfaces, Meshes = before.Stage.Meshes, Drawings = before.Stage.Drawings });
             }
             // A hand moves one.
             var one = Stage(rig).Surfaces[Any(Stage(rig).Surfaces.Length)];

@@ -124,7 +124,7 @@ public sealed partial class EngineCore
             }
             run.Look();
             run.Token.ThrowIfCancellationRequested();
-            var relative = SurveyImporter.Fresh(asked.Folder, string.Create(SiteInv, $"meshes/{asked.Proposal.Mark}-{(piece.IsLayer ? "layer-" : "")}{piece.Rows[0].Number}-{SurveyImporter.Slug(piece.Name, "piece")}"), ".ply");
+            var relative = SurveyImporter.Fresh(asked.Folder, asked.Plan.MeshPath(string.Create(SiteInv, $"{(piece.IsLayer ? "layer-" : "")}{piece.Rows[0].Number}-{SurveyImporter.Slug(piece.Name, "piece")}")), ".ply");
             // Named before it is written: a write that fails half way leaves nothing either.
             written.Add(relative);
             var hash = SurveyImporter.Write(asked.Folder, relative, s => MeshIO.WritePly(s, drawn.Mesh));
@@ -204,7 +204,12 @@ public sealed partial class EngineCore
                     surfaces.Add(DrawnSurface(Id(Ids.Surface), m.Piece.Name, mesh.Id, at, !hidden, m.Piece.IsScreen ? "screen" : "drawing", from));
                 }
                 first = surfaces[0].Id;
-                return p.WithStage(st => st with { Meshes = st.Meshes.AddRange(meshes), Surfaces = st.Surfaces.AddRange(surfaces) });
+                return p.WithStage(st => st with
+                {
+                    Meshes = st.Meshes.AddRange(meshes),
+                    Surfaces = st.Surfaces.AddRange(surfaces),
+                    Drawings = asked.Plan.Keep(st.Drawings, made.Select(m => m.Piece)),
+                });
             });
             if (!r.Changed)
                 return ("", r.Effect);

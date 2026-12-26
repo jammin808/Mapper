@@ -73,6 +73,11 @@ with `null` in its place, and the surface is then one that came from no drawing.
 reason; `SET <surface> drawing null` takes a record away. A surface that came from no drawing carries `null`, and a project
 from before reads as it did.
 
+`stage.drawings` holds where the zero of each drawing something was taken in from stands: `[{"file", "zero", "uuids"}]`, `zero` as a
+transform on the stage, `uuids` what the drawing is known by, its layers' and its taken pieces' (64 at most), and the one last taken from
+at the end, 32 at most. `DRAWING ACCEPT` writes it in the edit that adds the surfaces, and `SITE ORIGIN` moves `zero`. The key is absent
+when there is none, so a project without a drawing is saved as before; a record that is not whole is none, whatever stands in its place.
+
 ## Context, preflight, hello
 
 None of its own: a proposal holds no show resource and is not in the project. The four verbs are in the context's command list as every

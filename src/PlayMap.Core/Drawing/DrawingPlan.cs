@@ -68,8 +68,9 @@ public sealed record GonePiece(string SurfaceId, string Name, string Words);
 
 /// <summary>A proposal told against a stage. A piece is known by its UUID and never by its name. Its shape is compared before its place: the
 /// pivot is the middle of the box, so a wall drawn longer at one end has another pivot without having moved. Where a drawing's zero stands
-/// on the stage now comes from what each surface remembers (<see cref="DrawnFrom"/>), so it follows SITE ORIGIN. Nothing here changes a
-/// surface: a difference is said, and at most a line is offered. Immutable; made anew for another project.</summary>
+/// on the stage now comes from what each surface remembers (<see cref="DrawnFrom"/>), or from the stage's own record of the drawing when
+/// none is left (<see cref="DrawingZero"/>), so it follows SITE ORIGIN. Nothing here changes a surface: a difference is said, and at most a
+/// line is offered. Immutable; made anew for another project.</summary>
 public sealed class DrawingPlan
 {
     /// <summary>Lengths and places this near are the same.</summary>
@@ -89,6 +90,9 @@ public sealed class DrawingPlan
     /// <summary>What this drawing has that a surface can come from, by UUID: its layers (null), screens and objects.</summary>
     private readonly Dictionary<string, DrawingRow?> _drawn = new(StringComparer.OrdinalIgnoreCase);
     private readonly Project _project;
+
+    /// <summary>The stage's record of this drawing; null when it has none.</summary>
+    private readonly DrawingZero? _kept;
     private readonly int[] _counts = new int[Enum.GetValues<DrawnState>().Length];
 
     private DrawingPlan(DrawingProposal proposal, Project project)
@@ -108,14 +112,15 @@ public sealed class DrawingPlan
             _drawn[layer.Uuid] = null;
         foreach (var row in proposal.Rows.Where(r => r.Kind != DrawnKind.Projector))
             _drawn[row.Uuid] = row;
+        _kept = KeptOf();
         (Frame, FrameFault) = FrameOf();
         var objects = proposal.Rows.Where(r => r.Kind == DrawnKind.Piece).ToLookup(r => r.Layer);
         Layers = [.. proposal.Layers.Select(l => Told(l, objects[l.Number]))];
         Rows = [.. proposal.Rows.Select(Told)];
         Gone = [.. GoneOf()];
         Before = BeforeOf();
-        ZeroNote = project.Stage.Site.IsSet && !project.Stage.Surfaces.Any(IsOfThis)
-            ? "nothing of this drawing is here, so its zero is put at the stage's zero as it is now, which SITE ORIGIN may have moved since the drawing was last taken in" : "";
+        ZeroNote = project.Stage.Site.IsSet && _kept is null && !project.Stage.Surfaces.Any(IsOfThis) && MayHaveBeenHere()
+            ? "nothing of this drawing is here, and the project does not say whether it was taken in before, so its zero is put at the stage's zero as it is now, which SITE ORIGIN may have moved since" : "";
         foreach (var row in Rows)
             _counts[(int)row.State]++;
         Words = WordsOf();
@@ -135,7 +140,8 @@ public sealed class DrawingPlan
     public bool TellsOf(Project project)
     {
         ArgumentNullException.ThrowIfNull(project);
-        return project.Stage.Surfaces == _project.Stage.Surfaces && project.Show.Locks == _project.Show.Locks && project.Stage.Site.IsSet == _project.Stage.Site.IsSet;
+        return project.Stage.Surfaces == _project.Stage.Surfaces && project.Stage.Drawings == _project.Stage.Drawings && project.Stage.Meshes == _project.Stage.Meshes
+            && project.Show.Locks == _project.Show.Locks && project.Stage.Site.IsSet == _project.Stage.Site.IsSet;
     }
 
     /// <summary>The proposal's rows, in its order.</summary>
@@ -145,7 +151,8 @@ public sealed class DrawingPlan
 
     public ImmutableArray<GonePiece> Gone { get; }
 
-    /// <summary>The move from the drawing's axes to the stage's: none, until something of the drawing that is here says otherwise.</summary>
+    /// <summary>The move from the drawing's axes to the stage's: as what is here of the drawing says, or as the stage kept it when nothing is, and none
+    /// for a drawing nothing was taken in from.</summary>
     public StageMove Frame { get; }
 
     /// <summary>What is here disagrees about where the drawing's zero stands, both places named ("" when it agrees). Nothing new can be put
@@ -155,8 +162,8 @@ public sealed class DrawingPlan
     /// <summary>Said before anything else when the stage holds pieces of drawings and this drawing has none of them ("" otherwise).</summary>
     public string Before { get; }
 
-    /// <summary>Said where the stage has a site and holds nothing of this drawing, which alone would remember where its zero stood before the
-    /// stage's was moved ("" otherwise).</summary>
+    /// <summary>Said where the stage has a site and nothing on it can say whether this drawing was taken in before, and where its zero stood then
+    /// ("" otherwise): a project of a build that kept no record of it, or one that keeps as many as it can.</summary>
     public string ZeroNote { get; }
 
     /// <summary>Where this drawing's piece stands on the stage as it is now, by its middle in the drawing.</summary>
@@ -182,10 +189,60 @@ public sealed class DrawingPlan
     /// <summary>True for a surface that came from something this drawing has.</summary>
     private bool IsOfThis(Surface s) => s.Drawing is { } d && (_drawn.ContainsKey(d.Uuid) || d.Pieces.Any(_drawn.ContainsKey));
 
+    /// <summary>The stage's record of this drawing: the one that shares most with it, of equal ones the last taken from.</summary>
+    private DrawingZero? KeptOf()
+    {
+        DrawingZero? kept = null;
+        var most = 1;
+        foreach (var d in _project.Stage.Drawings ?? [])
+        {
+            var shared = d.Uuids.Count(_drawn.ContainsKey);
+            if (shared >= most)
+                (kept, most) = (d, shared);
+        }
+        return kept;
+    }
+
+    /// <summary>True where something was taken in that no record speaks for, so this drawing may have been: a surface of a drawing the stage kept
+    /// none of, or a mesh named as a taking in names one, by this file's mark or with no record at all; and where records have been let go.</summary>
+    private bool MayHaveBeenHere()
+    {
+        var kept = _project.Stage.Drawings ?? [];
+        bool Spoken(DrawnFrom d) => kept.Any(k => string.Equals(k.File, d.File, StringComparison.OrdinalIgnoreCase) || k.Uuids.Contains(d.Uuid, StringComparer.OrdinalIgnoreCase));
+        return kept.Length >= DrawingZero.Most || _project.Stage.Surfaces.Any(s => s.Drawing is { } d && !Spoken(d))
+            || _project.Stage.Meshes.Any(m => MarkOf(m) is { } mark && (kept.IsEmpty || string.Equals(mark, Proposal.Mark, StringComparison.OrdinalIgnoreCase)));
+    }
+
+    /// <summary>The folder and name of the mesh file made of this drawing's piece, without its end.</summary>
+    public string MeshPath(string piece) => $"{MeshFolder}{Proposal.Mark}-{piece}";
+
+    private const string MeshFolder = "meshes/";
+
+    /// <summary>The mark of the drawing a mesh was made from, by its file's name (<see cref="MeshPath"/>); null for any other mesh.</summary>
+    private string? MarkOf(MeshAsset mesh)
+    {
+        var end = MeshFolder.Length + Proposal.Mark.Length;
+        return mesh.Path.Length > end && mesh.Path[end] == '-' && mesh.Path.StartsWith(MeshFolder, StringComparison.Ordinal) && mesh.Path[MeshFolder.Length..end] is var mark
+            && mark.All(char.IsAsciiHexDigit) ? mark : null;
+    }
+
+    /// <summary>The stage's records once <paramref name="taken"/> of this drawing are on it: this drawing's says where its zero is, and is the
+    /// newest.</summary>
+    public ImmutableArray<DrawingZero> Keep(ImmutableArray<DrawingZero>? held, IEnumerable<TakenPiece> taken)
+    {
+        ArgumentNullException.ThrowIfNull(taken);
+        var pieces = taken.ToArray();
+        var from = pieces.SelectMany(t => t.Rows).Select(r => r.Layer).ToHashSet();
+        // The layers they were taken from come first, so they are among the most that are kept.
+        var uuids = Proposal.Layers.OrderByDescending(l => from.Contains(l.Number)).Select(l => l.Uuid).Concat(pieces.Select(t => t.Uuid)).Concat(_kept?.Uuids ?? [])
+            .Distinct(StringComparer.OrdinalIgnoreCase).Take(DrawingZero.MostUuids);
+        return [.. (held ?? []).Where(d => _kept is null || !d.Uuids.SequenceEqual(_kept.Uuids)).TakeLast(DrawingZero.Most - 1), new DrawingZero(Proposal.File, PlaceOf(Vec3d.Zero)) { Uuids = [.. uuids] }];
+    }
+
     private (StageMove Frame, string Fault) FrameOf()
     {
         Surface? first = null;
-        var frame = StageMove.None;
+        var frame = _kept is { Zero: var zero } ? new StageMove(Mat3d.FromRotationVector(zero.Rotation), zero.Position) : StageMove.None;
         foreach (var s in _project.Stage.Surfaces)
         {
             if (s.Drawing is not { } d || !IsOfThis(s))

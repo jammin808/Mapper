@@ -208,6 +208,45 @@ public sealed record DrawnFrom(string Uuid, string File, int Triangles, Vec3d Si
         && double.IsFinite((Size + Middle + Drawn + Placed.Position + Placed.Rotation + Placed.Scale).Length + AreaM2);
 }
 
+/// <summary>Where the zero of a stage drawing (MVR) stands, kept by the stage once something of the drawing was taken in: the pieces on the stage
+/// say it while there are any, and this when the last is gone. Metres, in the stage's axes.</summary>
+/// <param name="File">The name of the file last taken from.</param>
+/// <param name="Zero">The drawing's zero and its axes, on the stage. It moves with the stage's frame and by nothing else.</param>
+public sealed record DrawingZero(string File, Transform3 Zero)
+{
+    /// <summary>The most a stage keeps; the one longest not taken from goes first.</summary>
+    public const int Most = 32;
+
+    /// <summary>The most a drawing is known by.</summary>
+    public const int MostUuids = 64;
+
+    /// <summary>What the drawing is known by, whatever its file is called: its layers and the pieces that were taken in, by their UUIDs.</summary>
+    public ImmutableArray<string> Uuids { get; init; } = [];
+
+    /// <summary>True when it names something and every number of it is one: only such a record is kept.</summary>
+    public bool IsWhole => File is not null && Zero is not null && Uuids is { IsDefaultOrEmpty: false, Length: <= MostUuids } && Uuids.All(u => u is { Length: > 0 })
+        && double.IsFinite((Zero.Position + Zero.Rotation + Zero.Scale).Length);
+
+    /// <summary>The whole ones of a stage's, the newest of them last; null when there is none, and the same array when nothing is left out.</summary>
+    internal static ImmutableArray<DrawingZero>? Kept(ImmutableArray<DrawingZero>? held)
+    {
+        if (held is not { IsDefaultOrEmpty: false } all)
+            return null;
+        var whole = all.All(d => d is { IsWhole: true }) ? all : [.. all.Where(d => d is { IsWhole: true })];
+        return whole.IsEmpty ? null : whole.Length <= Most ? whole : [.. whole.TakeLast(Most)];
+    }
+
+    /// <summary>A stage's records as a file has them: what is no such record is left out, so a show opens whatever stands there.</summary>
+    internal sealed class Json : JsonConverter<ImmutableArray<DrawingZero>>
+    {
+        public override ImmutableArray<DrawingZero> Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
+            JsonNode.Parse(ref reader) is JsonArray held ? [.. held.Select(node => RecordOrNone<DrawingZero>.Of(node, options)).OfType<DrawingZero>()] : [];
+
+        public override void Write(Utf8JsonWriter writer, ImmutableArray<DrawingZero> value, JsonSerializerOptions options) =>
+            JsonSerializer.Serialize(writer, value, options);
+    }
+}
+
 /// <summary>A calibration pin: a point of the world (picked on a mesh) and the projector pixel that must
 /// light it (dragged onto the real feature). Six or more spread, non-coplanar pins solve a projector.</summary>
 public sealed record CalibrationPin(string Id, Vec3d World, Vec2d Pixel, bool Enabled) : IEntity
@@ -376,4 +415,9 @@ public sealed record Stage(
 
     /// <summary>The calibration ledger: every projector's and output's results (wp2-wall).</summary>
     public ImmutableArray<CalibrationSnapshot> Calibrations { get; init; } = [];
+
+    /// <summary>Where the zero of each drawing something was taken in from stands, the one last taken from at the end; null, and left out of the
+    /// file, when there is none. A record that is not whole is none.</summary>
+    [JsonConverter(typeof(DrawingZero.Json)), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ImmutableArray<DrawingZero>? Drawings { get; init => field = DrawingZero.Kept(value); }
 }

@@ -39,12 +39,20 @@ metres and y up, as glTF says, and a 3DS shape is the drawing's own millimetres 
 Every turn, stretch, mirror and lean of the drawing goes into the mesh itself, in double precision, and the mesh is kept about the middle
 of its box. So a surface taken in has no turn of its own and scale 1, and its position is where the middle of the piece stands: its size on
 its card is what a tape measure should read. A stage that has a site takes a drawing as it takes everything else, in the stage's own axes;
-`SITE ORIGIN` moves the pieces with the rest of the stage, and a later drawing knows it did, as long as one of them is on the stage.
+`SITE ORIGIN` moves the pieces with the rest of the stage, and a later drawing knows it did.
 
-**The pieces alone remember where the drawing's zero stands.** Once the last of a drawing's pieces is deleted, nothing of it is left to say
-so, and what is taken in after that is put by the stage's zero as it is then: where `SITE ORIGIN` has moved the stage in between, that is
-not where the pieces stood before. On a stage that has a site, the proposal and the words that end a taking in say so whenever nothing of
-the drawing is here. To replace a piece, take the new one in before the last old one is deleted, or put it right by hand.
+**The project remembers where the drawing's zero stands.** While pieces of a drawing are on the stage they say it. For when the last of
+them is deleted, the project keeps a record of each drawing something was taken in from: its file's name, where its zero stands, and what
+it is known by, the identifiers of its layers and of the pieces that were taken in, whatever its file is called. `SITE ORIGIN` moves the
+zero with everything else, so what is taken in next stands where the others would have stood. One UNDO takes the record back with the
+pieces. The project keeps the 32 drawings last taken from.
+
+A project of an earlier build has no such record until something is taken in with this one. Where such a project has a site, and holds
+nothing of the drawing but something of a taking in that no record speaks for, its proposal and the words that end a taking in say that
+the zero is put at the stage's zero as it is now, which `SITE ORIGIN` may have moved since; so they do once 32 drawings are kept and this
+is none of them. Two drawings made from one template can share a layer's identifier: the record that shares most with the drawing is taken
+for its own. A blind draft does not carry the record: where `SITE ORIGIN` is staged and committed, the pieces move and the record does
+not, so a drawing of which nothing is left then comes in where its zero was before.
 
 **A drawing whose zero is not the stage's** lands beside what was scanned or calibrated here, and nothing in this version moves the drawing
 as a whole onto it. UNDO takes the pieces away. Read the drawing first and scan after it, or place the pieces by hand.
@@ -84,8 +92,8 @@ What can be told this way has limits:
 - A layer that is here is told by the pieces that went into it. An object drawn into it since, or one left out of it because it was here by
   itself and then deleted, is new by its own row, and the layer's words count such objects. One of its pieces that has moved, or is gone from
   the drawing, reads as another shape of the whole layer.
-- Where the drawing's zero stands is what the pieces here remember of it. When two of them disagree by more than 1 mm, both are named, and
-  nothing new of the drawing is offered or taken in while they do.
+- Where the drawing's zero stands is what the pieces here remember of it, and the project's record when none is here. When two of them
+  disagree by more than 1 mm, both are named, and nothing new of the drawing is offered or taken in while they do.
 - A program that gives its objects new identifiers at each export makes every row new. When the stage holds pieces of a drawing and none of
   them is in the one read, the proposal says so first, before `ALL` could lay a second stage over the first.
 
