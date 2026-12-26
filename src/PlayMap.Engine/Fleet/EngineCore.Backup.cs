@@ -109,8 +109,6 @@ public sealed partial class EngineCore
             var r = doc.RootElement;
             var itemId = r.GetProperty("itemId").GetString();
             var index = list.Items.IndexOfId(itemId);
-            if (index < 0)
-                index = r.GetProperty("index").GetInt32();
             if (!Enum.TryParse<TransportState>(r.GetProperty("state").GetString(), out var state))
                 return CommandReply.Fail("an anchor's state is Cued, Playing, Paused or Ended");
             var anchor = new TimelineAnchor(r.GetProperty("mediaNs").GetInt64(), r.GetProperty("leaderNs").GetInt64(),

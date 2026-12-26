@@ -210,7 +210,7 @@ public sealed partial class EngineCore
         {
             var lane = Playback.Lane(list.Id);
             var onAir = lane is { IsIdle: false, Clip.State: TransportState.Cued } ? list.Items.IndexOfId(lane.ItemId) : -1;
-            (stepped, index) = onAir >= 0 ? (list, onAir) : (stepped, PlaybackLanes.StepTarget(stepped, lane, 1, at!.Value));
+            (stepped, index) = onAir >= 0 ? (list, onAir) : (stepped, PlaybackLanes.StepTarget(stepped, lane, 1, at!.Value, list));
             if (index < 0)
                 return CommandReply.Fail($"{list.Name} is at its last item");
         }
@@ -225,15 +225,12 @@ public sealed partial class EngineCore
     {
         var moved = BlindOnGo(list.Id, atLeaderNs, switches: true);
         (from, index) = AsCommitted(from, index, moved);
-        var now = LeaderNowNs;
-        var (ok, words) = Playback.Go(from, index, atLeaderNs, moved is not null && atLeaderNs > now ? list : null);
+        var (ok, words) = Playback.Go(from, index, atLeaderNs, moved is not null && atLeaderNs > LeaderNowNs ? list : null);
         if (!ok)
         {
             BlindGoRefused(moved);
             return CommandReply.Fail(words);
         }
-        if (moved is not null)
-            AimPlayback(now);
         NoteGo(list, session);
         return CommandReply.Success(effect: words);
     }
@@ -262,7 +259,7 @@ public sealed partial class EngineCore
         if (list is null)
             return CommandReply.Fail(args.Count > 0 ? $"no playlist {args[0]}" : "no playlist is focused");
         var stepped = Playback.Coming(list.Id) ?? list;
-        var target = PlaybackLanes.StepTarget(stepped, Playback.Lane(list.Id), step, at!.Value);
+        var target = PlaybackLanes.StepTarget(stepped, Playback.Lane(list.Id), step, at!.Value, list);
         if (GoFence(stepped, expect, target, step > 0 ? "next item" : "previous item") is { } fenced)
             return CommandReply.Fail(fenced);
         return target >= 0 ? GoTo(list, stepped, target, at.Value, session)

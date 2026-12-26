@@ -210,20 +210,23 @@ that also changed live since `BLIND ON`.
 transition), of the order, or of what an item's end does reaches the next step, and an item added after the last one is followed to
 (a clip added in the last 2 s has 2 s to open, the last frame held). STATE's `playlists[].next` is that item, a fade a GO began
 included. The item on the air stays as it was loaded; taken out of the list it still holds or stops if its end says so, else goes on
-to the item that was to follow it, or to the one now in its place, by itself or by `NEXT`. One that looped and no longer does ends
-with the pass it is in, or with the next when less than 2 s are left. A step due within 2 s is already being made ready and stays
-too, as does the item a GO chose and its instant, and a list a timecode drives; an item that follows itself keeps the picture it
-loaded until it is loaded again. A draft waiting on `NEXT`, or on a GO already given, brings its version of the next item, in its
-own order, at that very step, by the clock or by `NEXT`; a cut given for later holds the live version of its item until the GO's
-instant. `BLIND COMMIT NEXT` is refused when the draft changes the next item less than 2 s before the step ("too late to change what
-Show plays next — it is made ready 2 s ahead and comes in 1500 ms; the next one, ON GO or AT"). A clip that is only in the draft's
-library is opened as the commit lands, so its first frame may be late.
+to the item it named, or to the one now in its place, by itself or by `NEXT`; its place is kept through what is edited after. One
+that looped and no longer does ends with the pass it is in, or with the next when less than 2 s are left, on its last frame. An item
+that repeats, by its own loop or by the list's, shows its new picture when its next pass begins. A clip whose length is not known
+yet ends where its media does as soon as it is. A step due within 2 s is already being made ready and stays too, as does the item a
+GO chose and its instant, and a list a timecode drives. A draft waiting on `NEXT`, or on a GO already given, brings its version of
+the next item, in its own order, at that very step, by the clock or by `NEXT`; a cut given for later holds the live version of its
+item until the GO's instant, or what is on the air when only the draft has the item. `BLIND COMMIT NEXT` is refused when the draft
+changes the next item less than 2 s before the step ("too late to change what Show plays next — it is made ready 2 s ahead and comes
+in 1500 ms; the next one, ON GO or AT"). A clip that is only in the draft's library is opened as the commit lands, so its first
+frame may be late.
 
 On a sync group's member, the leader's GO on a playlist of the group reaches it as that playlist's anchor: an anchor that sets it
 playing on another item than the one on the air here at its instant, or from a standstill, is a GO here — it lands an `ON GO`
 commit on its instant and pins a `NEXT` commit to the switch it makes, as on the leader. An anchor says the picture the
-leader shows (`source`): a member keeps the one its item was loaded with, as the leader does, and loads the item again when the leader
-shows the one the list has now.
+leader shows (`source`), and a member shows that one, whatever its own list has by now; one whose library does not have it keeps its
+own. An anchor names its item by id: one that left the list is followed while the member still has it on the air or next, and never
+taken for the item now in its place.
 
 The commit is published as (root, leader instant) in the engine's snapshot, so the render thread draws the new root **from the
 boundary's frame on** — the same frame on every node holding it — and the lane promotes it on the tick that reaches it. A step of

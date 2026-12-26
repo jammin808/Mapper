@@ -44,9 +44,10 @@ public sealed partial class EngineCore
         });
     }
 
-    /// <summary>The picture an anchor's sender shows, or null when it does not say one this node reads.</summary>
-    private static SourceRef? AnchorSource(JsonElement anchor) =>
-        anchor.TryGetProperty("source", out var said) && said.ValueKind == JsonValueKind.String && SourceRef.TryParse(said.GetString(), out var source) ? source : null;
+    /// <summary>The picture an anchor's sender shows, or null when it does not say one this node has.</summary>
+    private SourceRef? AnchorSource(JsonElement anchor) =>
+        anchor.TryGetProperty("source", out var said) && said.ValueKind == JsonValueKind.String && SourceRef.TryParse(said.GetString(), out var source)
+        && ResolveSourceProblem(source) is null ? source : null;
 
     private CommandReply PlaylistAnchor(List<string> args, WireLine line)
     {
@@ -63,8 +64,6 @@ public sealed partial class EngineCore
             var r = doc.RootElement;
             var itemId = r.GetProperty("itemId").GetString();
             var index = list.Items.IndexOfId(itemId);
-            if (index < 0)
-                index = r.GetProperty("index").GetInt32();
             if (!Enum.TryParse<TransportState>(r.GetProperty("state").GetString(), out var state))
                 return CommandReply.Fail("an anchor's state is Cued, Playing, Paused or Ended");
             var anchor = new TimelineAnchor(r.GetProperty("mediaNs").GetInt64(), r.GetProperty("leaderNs").GetInt64(),
@@ -72,13 +71,13 @@ public sealed partial class EngineCore
             var clip = new ClipTransport(itemId ?? "", state, anchor, r.GetProperty("inNs").GetInt64(), r.GetProperty("outNs").GetInt64(),
                 r.GetProperty("loop").GetBoolean(), r.GetProperty("seq").GetInt64());
             var moved = IsAdoptedGo(list, Playback.Lane(list.Id), index, clip, out var switches) ? BlindOnGo(list.Id, anchor.LeaderNs, switches) : null;
-            var (from, at) = AsCommitted(list, index, moved);
+            // An item only the commit adds is found in the list the commit makes.
+            var from = AsCommitted(list, index, moved).List;
             var now = LeaderNowNs;
-            var (ok, words) = Playback.Adopt(from, at, clip, now, AnchorSource(r), go: moved is not null, until: moved is not null && anchor.LeaderNs > now ? list : null);
+            var (ok, words) = Playback.Adopt(from, from.Items.IndexOfId(itemId), clip, now, AnchorSource(r), go: switches && moved is not null,
+                until: moved is not null && anchor.LeaderNs > now ? list : null);
             if (!ok)
                 BlindGoRefused(moved);
-            else if (moved is not null)
-                AimPlayback(now);
             return ok ? CommandReply.Success(effect: words) : CommandReply.Fail(words);
         }
         catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException or FormatException)

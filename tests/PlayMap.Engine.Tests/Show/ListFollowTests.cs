@@ -18,6 +18,10 @@ public sealed class ListFollowTests
 
     private static PlaylistPlayback Lane(ShowRig rig) => rig.Engine.Playback.Lane("pl_show")!;
 
+    private const long Second = 1_000_000_000;
+
+    private static PlaylistItem Title(string id, string media) => PlaylistItem.For(id, SourceRef.Media(media), id);
+
     private static PlaylistItem Item(ShowRig rig, string id) => rig.Engine.Store.Project.FindPlaylist("pl_show")!.Items.Find(id)!;
 
     /// <summary>Lets the lane's ticks see the clock at an instant.</summary>
@@ -227,51 +231,110 @@ public sealed class ListFollowTests
         Assert.Equal(("it_c", 1), (Lane(rig).ItemId, Lane(rig).Index));
     }
 
-    /// <summary>A one-title list that repeats has one decoder: its source changed, it plays on what it loaded through three passes and
-    /// opens nothing beside it; loaded again, it plays the new one.</summary>
+    /// <summary>A one-title list that repeats has one decoder: it is moved once as it opens (where the show stands then) and once as each
+    /// pass after begins, and plays on to the end of each: nothing is made ready on it meanwhile.</summary>
     [Fact]
-    public void ARepeatingTitleKeepsItsOneDecoderUntilItIsLoadedAgain()
+    public void ARepeatingTitleKeepsItsOneDecoder()
     {
-        const long Pass = 10_000_000_000;
-        static MediaItem Clip(string id) => new(id, id, MediaKind.Video, "/clips/" + id + ".mp4", "", 0, MediaInfo.Unknown with { DurationNs = Pass }, []);
-        var item = PlaylistItem.For("it_1", SourceRef.Media("md_old"), "Title");
-        Project With(PlaylistItem i) => Project.CreateDefault() with { Media = [Clip("md_old"), Clip("md_new")], Playlists = [new Playlist("pl_1", "Title", [i], true, null)] };
-        var project = With(item);
-        var media = new CountedMedia();
-        var opens = new Queue<Action>();
-        using var sources = new EngineSources(media, work: opens.Enqueue, closeWait: TimeSpan.Zero);
-        var lanes = new PlaybackLanes(_ => Pass);
-        lanes.Reconcile(project);
-        Assert.True(lanes.Go(project.Playlists[0], 0, 0).Ok);
-        long frame = 0;
-        void Play(long from, long to)
+        using var show = new Played(repeats: true, Title("it_1", "md_old"));
+        show.Play(3 * Played.Length);
+        Assert.Equal(["md_old"], show.Media.Opened);
+        Assert.Equal(3, show.Media.Prepared.Count);
+        Assert.Equal([0L, 0], show.Media.Prepared.Skip(1));
+    }
+
+    /// <summary>A repeating title given another picture plays the pass it is in to its end; the new picture's decoder opens beside the old
+    /// one the time a next item is made ready in, not before, and shows with the next pass.</summary>
+    [Fact]
+    public void ARepeatingTitlesNewPictureIsMadeReadyForItsNextPass()
+    {
+        using var show = new Played(repeats: true, Title("it_1", "md_old"));
+        show.Play(Played.Length / 2);
+        show.Edit(Title("it_1", "md_new"));
+        show.Play(Played.Length - EngineSources.PrepareAheadNs - Second);
+        Assert.Equal(["md_old"], show.Media.Opened);
+        show.Play(Played.Length - Second);
+        Assert.Equal((SourceRef.Media("md_old"), 2), (show.Lane.Source, show.Media.Opened.Count));
+        show.Play(Played.Length + Second);
+        Assert.Equal((SourceRef.Media("md_new"), 0L), (show.Lane.Source, show.Media.Prepared[^1]));
+        show.Play(3 * Played.Length);
+        Assert.Equal(["md_old", "md_new"], show.Media.Opened);
+    }
+
+    /// <summary>A title taken out of its list as it plays keeps the decoder it plays from to its end.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ATitleThatLeftTheListPlaysOnFromItsDecoder(bool loops)
+    {
+        using var show = new Played(repeats: false, Title("it_1", "md_old") with { End = loops ? EndAction.Loop : EndAction.Next }, Title("it_2", "md_new"));
+        show.Play(3 * Second);
+        show.Edit(Title("it_2", "md_new"));
+        show.Play(Played.Length - 3 * Second);
+        Assert.Equal(["md_old"], show.Media.Opened);
+        show.Play(2 * Played.Length - Second);
+        Assert.Equal(loops ? ["md_old"] : ["md_old", "md_new"], show.Media.Opened);
+        Assert.Equal(loops ? "it_1" : "it_2", show.Lane.ItemId);
+    }
+
+    /// <summary>A title that is not to come round again after all plays its last pass with no frame missing, and holds its last picture at
+    /// the end, though its decoder has the first of another pass.</summary>
+    [FfmpegFact]
+    public Task ATitleThatNoLongerRepeatsHoldsItsLastPicture() => HoldsItsLastPictureAsync(loops: false);
+
+    [FfmpegFact]
+    public Task ATitleThatNoLongerLoopsHoldsItsLastPicture() => HoldsItsLastPictureAsync(loops: true);
+
+    private static async Task HoldsItsLastPictureAsync(bool loops)
+    {
+        const long Pass = 2_000_000_000, Frame = 40_000_000;
+        var folder = Directory.CreateTempSubdirectory("playmap-repeat-");
+        try
         {
-            for (var at = from; at < to; at += 500_000_000)
+            var media = new Clips(await FfmpegFactAttribute.MakeClipAsync(folder.FullName));
+            var title = Title("it_1", "md_1") with { End = loops ? EndAction.Loop : EndAction.Next };
+            Project With(PlaylistItem item, bool repeats) => Project.CreateDefault() with
             {
+                Media = [new MediaItem("md_1", "Title", MediaKind.Video, "/clip.mp4", "", 0, MediaInfo.Unknown with { DurationNs = Pass }, [])],
+                Playlists = [new Playlist("pl_1", "Title", [item], repeats, null)],
+            };
+            var project = With(title, !loops);
+            var opens = new Queue<Action>();
+            using var sources = new EngineSources(media, work: opens.Enqueue, closeWait: TimeSpan.Zero);
+            var lanes = new PlaybackLanes(_ => Pass);
+            lanes.Reconcile(project);
+            lanes.Follow(project, 0);
+            Assert.True(lanes.Go(project.Playlists[0], 0, 0).Ok);
+            var shown = new List<long>();
+            // Too near its end to make another title ready, the pass on the air is followed by one more.
+            for (long at = 0, frame = 1; at < 2 * Pass + 10 * Frame; at += Frame, frame++)
+            {
+                if (at == 12 * Frame)
+                {
+                    project = With(title with { End = EndAction.Hold }, false);
+                    lanes.Follow(project, at);
+                }
                 lanes.Tick(project, at);
-                sources.BeginFrame(new EngineSnapshot(new ProjectSnapshot(project, 1, ""), lanes.Snapshot, AirState.Initial), ++frame);
+                sources.BeginFrame(new EngineSnapshot(new ProjectSnapshot(project, 1, ""), lanes.Snapshot, AirState.Initial), frame);
                 sources.Route(SourceRef.Playlist("pl_1"), at);
-                sources.Acquire(SourceRef.Playlist("pl_1"), at)?.Dispose();
+                using (var lease = sources.Acquire(SourceRef.Playlist("pl_1"), at))
+                {
+                    // The frame the file is opened on, and the one its decoder is first aimed on, show nothing yet. A decoder that goes round
+                    // numbers its frames on from pass to pass.
+                    if (frame > 2)
+                        shown.Add(lease is null ? -1 : lease.PtsNs / Frame % 50);
+                }
                 while (opens.TryDequeue(out var open))
                     open();
+                var next = at + Frame < 2 * Pass ? (at + Frame) % Pass : Pass - Frame;
+                Assert.True(media.Opened!.WaitUntilReady(next, TimeSpan.FromSeconds(20)), $"no frame at {at + Frame}");
             }
+            Assert.Equal([.. Enumerable.Range(2, 98).Select(i => i % 50L), .. Enumerable.Repeat(49L, 10)], shown);
         }
-
-        Play(0, Pass / 2);
-        project = With(item with { Source = SourceRef.Media("md_new") });
-        lanes.Reconcile(project);
-        lanes.Follow(project, Pass / 2);
-        Play(Pass / 2, Pass * 3);
-        Assert.Equal(["md_old"], media.Opened);
-        // The decoder is moved once as it opens (where the show stands then) and once as each pass after begins, and plays on to the end of
-        // each: nothing is made ready on it meanwhile.
-        Assert.Equal(3, media.Prepared.Count);
-        Assert.Equal([0L, 0], media.Prepared.Skip(1));
-        Assert.Equal(SourceRef.Media("md_old"), lanes.Lane("pl_1")!.Source);
-
-        Assert.True(lanes.Go(project.Playlists[0], 0, Pass * 3).Ok);
-        Play(Pass * 3, Pass * 4);
-        Assert.Equal(["md_old", "md_new"], media.Opened);
+        finally
+        {
+            folder.Delete(recursive: true);
+        }
     }
 
     [FfmpegFact]
@@ -319,6 +382,57 @@ public sealed class ListFollowTests
         public MediaReadiness Readiness(MediaItem item) => new(true, true, true, true, "ready");
 
         public string? PathForHash(string contentHash) => null;
+    }
+
+    /// <summary>A list played from the top through the lanes and the sources, frame by frame on a clock moved by hand.</summary>
+    private sealed class Played : IDisposable
+    {
+        /// <summary>Every clip's length.</summary>
+        public const long Length = 10 * Second;
+
+        private readonly PlaybackLanes _lanes = new(_ => Length);
+        private readonly Queue<Action> _opens = new();
+        private readonly EngineSources _sources;
+        private Project _project;
+        private long _at;
+        private long _frame;
+
+        public Played(bool repeats, params PlaylistItem[] items)
+        {
+            _sources = new EngineSources(Media, work: _opens.Enqueue, closeWait: TimeSpan.Zero);
+            _project = Project.CreateDefault() with { Media = [Clip("md_old"), Clip("md_new")], Playlists = [new Playlist("pl_1", "List", [.. items], repeats, null)] };
+            _lanes.Reconcile(_project);
+            _lanes.Follow(_project, 0);
+            Assert.True(_lanes.Go(_project.Playlists[0], 0, 0).Ok);
+        }
+
+        public CountedMedia Media { get; } = new();
+
+        public PlaylistPlayback Lane => _lanes.Lane("pl_1")!;
+
+        public void Edit(params PlaylistItem[] items)
+        {
+            _project = _project with { Playlists = [_project.Playlists[0] with { Items = [.. items] }] };
+            _lanes.Follow(_project, _at);
+        }
+
+        /// <summary>Plays on to an instant.</summary>
+        public void Play(long to)
+        {
+            for (; _at < to; _at += Second / 10)
+            {
+                _lanes.Tick(_project, _at);
+                _sources.BeginFrame(new EngineSnapshot(new ProjectSnapshot(_project, 1, ""), _lanes.Snapshot, AirState.Initial), ++_frame);
+                _sources.Route(SourceRef.Playlist("pl_1"), _at);
+                _sources.Acquire(SourceRef.Playlist("pl_1"), _at)?.Dispose();
+                while (_opens.TryDequeue(out var open))
+                    open();
+            }
+        }
+
+        public void Dispose() => _sources.Dispose();
+
+        private static MediaItem Clip(string id) => new(id, id, MediaKind.Video, "/clips/" + id + ".mp4", "", 0, MediaInfo.Unknown with { DurationNs = Length }, []);
     }
 
     private sealed class CountedMedia : IMediaBackend

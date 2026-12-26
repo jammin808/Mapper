@@ -75,6 +75,7 @@ public sealed class PlaybackLanes
     private readonly Dictionary<string, PlaylistPlayback> _lanes = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _guards = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Playlist> _followed = new(StringComparer.Ordinal);
+    private ImmutableArray<MediaItem> _measured = [];
     private Playlist? _coming;
     private string? _focused;
     private long _revision;
@@ -132,17 +133,21 @@ public sealed class PlaybackLanes
     /// <summary>Every playing playlist whose list changed takes what comes next from the list as it is now: the item, its source, its
     /// in and out points and its transition. The item on the air stays as it was loaded; what its end does follows the list. Left alone:
     /// a next item that shows within <see cref="EngineSources.PrepareAheadNs"/> (its decoder is open or its window has begun), which item
-    /// a GO chose and when, and a lane a chase drives. A list whose record did not change is not looked at, and nothing is published when the lanes stay as they are.</summary>
+    /// a GO chose and when, and a lane a chase drives. A list is looked at when its record changed, and every list when the library did (a
+    /// clip's length can be known after the clip was put in a list); nothing is published when the lanes stay as they are.</summary>
     public void Follow(Project project, long nowLeaderNs)
     {
         ArgumentNullException.ThrowIfNull(project);
         var changed = false;
+        var library = project.Media != _measured;
+        _measured = project.Media;
         foreach (var list in project.Playlists)
         {
-            if (_followed.TryGetValue(list.Id, out var seen) && ReferenceEquals(seen, list))
+            var was = _followed.GetValueOrDefault(list.Id);
+            if (!library && ReferenceEquals(was, list))
                 continue;
             _followed[list.Id] = list;
-            changed |= Refresh(list, nowLeaderNs, withdrawn: false);
+            changed |= Refresh(list, nowLeaderNs, withdrawn: false, was);
         }
         if (changed)
             Publish();
@@ -183,35 +188,71 @@ public sealed class PlaybackLanes
             return false;
         if (coming.Items.Find(next) != list.Items.Find(next))
             return true;
-        return !lane.NextByGo && After(coming, lane) is var there and >= 0 && After(list, lane) is var here and >= 0 && coming.Items[there] != list.Items[here];
+        return !lane.NextByGo && AfterIn(coming, list, lane) is var there and >= 0 && After(list, lane) is var here and >= 0 && coming.Items[there] != list.Items[here];
     }
 
-    private bool Refresh(Playlist list, long nowLeaderNs, bool withdrawn)
+    private bool Refresh(Playlist list, long nowLeaderNs, bool withdrawn, Playlist? was = null)
     {
-        if (_guards.ContainsKey(list.Id) || Lane(list.Id) is not { IsIdle: false, ItemId: not null } lane)
+        if (_guards.ContainsKey(list.Id) || Lane(list.Id) is not { IsIdle: false } lane)
             return false;
         var from = Coming(list.Id) ?? list;
-        var next = lane;
+        var next = Measured(lane);
         if (from.Items.IndexOfId(lane.NextItemId) is var follows and >= 0)
             next = next with { NextIndex = follows, NextItem = from.Items[follows] };
         if (list.Items.IndexOfId(lane.ItemId) is var at and >= 0)
         {
             next = next with { Index = at, Item = list.Items[at] };
-            if (lane.Clip.Loop && list.Items[at].End != EndAction.Loop && EndsThisPass(lane.Clip, nowLeaderNs))
-                next = next with { Clip = lane.Clip with { Loop = false } };
+            if (lane.Clip.Loop && !LoopsOn(list.Items[at], lane) && EndsThisPass(next.Clip, nowLeaderNs))
+                next = next with { Clip = next.Clip with { Loop = false } };
+        }
+        else if (was is not null && lane.ItemId is not null)
+        {
+            next = next with { Index = PlaceIn(list, was, lane) };
         }
         var ready = nowLeaderNs + EngineSources.PrepareAheadNs;
         var leave = withdrawn ? nowLeaderNs : ready;
-        if (lane.Clip.State == TransportState.Playing)
+        if (lane.NextByGo)
         {
-            if (lane.NextByGo && lane.NextShowsAtNs > (FollowsItself(lane) ? nowLeaderNs : leave))
-                next = Retaken(from, next);
-            else if (!lane.NextByGo && (lane.NextItemId is null || lane.NextShowsAtNs > leave))
-                next = Schedule(list, next, nowLeaderNs, leave, lane.NextItemId is null ? ready : long.MinValue);
+            if (lane.NextShowsAtNs > leave)
+                next = Retaken(from, next) ?? (withdrawn ? WithoutGo(list, next, nowLeaderNs) : next);
+        }
+        else if (lane.Clip.State == TransportState.Playing && (lane.NextItemId is null || lane.NextShowsAtNs > leave))
+        {
+            next = Schedule(list, next, nowLeaderNs, leave, lane.NextItemId is null ? ready : long.MinValue);
         }
         _lanes[list.Id] = next;
         // What an item's record says beside what plays is the lane's own to keep: no reader is woken for it.
         return next with { Item = lane.Item, NextItem = lane.NextItem } != lane;
+    }
+
+    /// <summary>The lane once the GO it waits for is no more: what is on the air goes on in the list's order.</summary>
+    private PlaylistPlayback WithoutGo(Playlist list, PlaylistPlayback lane, long nowLeaderNs) =>
+        lane.ItemId is null
+            ? Idle(list.Id) with { Clip = ClipTransport.Empty with { Seq = lane.Clip.Seq + 1 } }
+            : Schedule(list, lane, nowLeaderNs, nowLeaderNs, nowLeaderNs + EngineSources.PrepareAheadNs);
+
+    /// <summary>A clip loaded before its length was known ends where its media does once it is.</summary>
+    private PlaylistPlayback Measured(PlaylistPlayback lane) =>
+        lane.Clip.OutNs == 0 && lane.Source.Kind == SourceKind.Media && _mediaDurationNs(lane.Source.Id) is > 0 and var length
+            ? lane with { Clip = lane.Clip with { OutNs = length } }
+            : lane;
+
+    /// <summary>Whether a looping clip's item still asks for another pass of what it loaded; one that names another picture goes on to
+    /// itself, loaded again.</summary>
+    private static bool LoopsOn(PlaylistItem item, PlaylistPlayback lane) => item.End == EndAction.Loop && item.Source == lane.Source;
+
+    /// <summary>Where the item on the air stood in the list that had it, in a list that does not: at the first item from there on that is
+    /// still in it, else after the last one before it.</summary>
+    private static int PlaceIn(Playlist list, Playlist was, PlaylistPlayback lane)
+    {
+        var place = was.Items.IndexOfId(lane.ItemId) is var had and >= 0 ? had + 1 : Math.Min(lane.Index, was.Items.Length);
+        for (var i = place; i < was.Items.Length; i++)
+            if (list.Items.IndexOfId(was.Items[i].Id) is var follows and >= 0)
+                return follows;
+        for (var i = place - 1; i >= 0; i--)
+            if (list.Items.IndexOfId(was.Items[i].Id) is var before and >= 0)
+                return before + 1;
+        return lane.Index;
     }
 
     /// <summary>Whether a looping clip whose item no longer loops can end with the pass it is in: held or unmeasured, or with the time
@@ -219,16 +260,14 @@ public sealed class PlaybackLanes
     private static bool EndsThisPass(ClipTransport clip, long nowLeaderNs) =>
         clip.State != TransportState.Playing || !clip.HasLength || clip.Anchor.LeaderAt(clip.OutNs) - nowLeaderNs >= EngineSources.PrepareAheadNs;
 
-    /// <summary>The lane's next item is the one on the air: one decoder plays both.</summary>
     private static bool FollowsItself(PlaylistPlayback lane) => string.Equals(lane.NextItemId, lane.ItemId, StringComparison.Ordinal);
 
-    /// <summary>The next item a GO chose, at the instant the GO gave it, loaded as a list has it; one the list no longer has stays as it
-    /// was loaded.</summary>
-    private PlaylistPlayback Retaken(Playlist from, PlaylistPlayback lane)
+    /// <summary>The next item a GO chose, at the instant the GO gave it, loaded as a list has it; null when the list does not have it.</summary>
+    private PlaylistPlayback? Retaken(Playlist from, PlaylistPlayback lane)
     {
         var index = from.Items.IndexOfId(lane.NextItemId);
         if (index < 0)
-            return lane;
+            return null;
         var loaded = Load(from, index, lane.Clip.Seq);
         return lane with
         {
@@ -286,31 +325,40 @@ public sealed class PlaybackLanes
         }
         var loaded = Load(list, index, lane.Clip.Seq);
         var played = loaded.Clip.Play(atLeaderNs);
-        _lanes[list.Id] = HeldUntil(until, list, index, lane.Clip.Seq, clip => clip.Play(atLeaderNs).Transport)
+        _lanes[list.Id] = HeldUntil(until, list, index, lane, atLeaderNs, clip => clip.Play(atLeaderNs).Transport)
             ?? Schedule(list, loaded with { Clip = played.Transport }, atLeaderNs);
         Publish();
         return (true, $"{list.Name}: playing {Label(list, index)}");
     }
 
-    /// <summary>An item held as the live list has it until the instant its clip starts, then the same item as a commit that lands then
-    /// has it; null when there is no live version to hold.</summary>
-    private PlaylistPlayback? HeldUntil(Playlist? live, Playlist committed, int index, long seq, Func<ClipTransport, ClipTransport> starts)
+    /// <summary>An item held as the live list has it until the instant a commit lands with its GO, then the same item as committed. An
+    /// item only the committed list has leaves what is on the air there until that instant. Null when nothing is to be held.</summary>
+    private PlaylistPlayback? HeldUntil(Playlist? live, Playlist committed, int index, PlaylistPlayback on, long atLeaderNs, Func<ClipTransport, ClipTransport> starts)
     {
-        var held = live?.Items.IndexOfId(committed.Items[index].Id) ?? -1;
-        if (live is null || held < 0)
+        if (live is null)
             return null;
-        var now = Load(live, held, seq);
-        now = now with { Clip = starts(now.Clip) };
-        var then = Load(committed, index, now.Clip.Seq);
-        var at = now.Clip.Anchor.LeaderNs;
-        return now with
+        PlaylistPlayback held;
+        if (live.Items.IndexOfId(committed.Items[index].Id) is var there and >= 0)
         {
-            SwitchAtLeaderNs = at,
+            held = Load(live, there, on.Clip.Seq);
+            held = held with { Clip = starts(held.Clip) };
+        }
+        else
+        {
+            // Not idle even with nothing on the air: the switch must stand.
+            held = on.IsIdle ? on with { Index = index } : on;
+        }
+        var then = Load(committed, index, held.Clip.Seq);
+        return held with
+        {
+            SwitchAtLeaderNs = atLeaderNs,
             NextIndex = index,
             NextItemId = then.ItemId,
             NextItem = then.Item,
             NextSource = then.Source,
-            NextClip = then.Clip.Play(at).Transport,
+            NextClip = then.Clip.Play(atLeaderNs).Transport,
+            NextTransition = TransitionKind.Cut,
+            MixStartNs = long.MaxValue,
             NextByGo = true,
         };
     }
@@ -364,8 +412,9 @@ public sealed class PlaybackLanes
         lane.NextItemId is not null && leaderNs >= lane.NextShowsAtNs ? Promote(lane) : lane;
 
     /// <summary>Where NEXT (1) or PREV (-1) given for an instant goes, in list order (wrapping when the list loops): -1 = nowhere. From
-    /// an item that left the list, NEXT goes to the item that was to follow it, or to the one now in its place.</summary>
-    public static int StepTarget(Playlist list, PlaylistPlayback? lane, int step, long atLeaderNs)
+    /// an item that left the list, NEXT goes to the one now in its place.</summary>
+    /// <param name="live">The live list, when <paramref name="list"/> is the one a waiting commit makes of it.</param>
+    public static int StepTarget(Playlist list, PlaylistPlayback? lane, int step, long atLeaderNs, Playlist? live = null)
     {
         ArgumentNullException.ThrowIfNull(list);
         if (lane is null || lane.IsIdle)
@@ -374,10 +423,8 @@ public sealed class PlaybackLanes
         var here = list.Items.IndexOfId(on.ItemId);
         if (here >= 0)
             return PlaylistCursor.StepIndex(list, here, step);
-        if (step < 0)
-            return PlaylistCursor.StepIndex(list, Math.Min(on.Index, list.Items.Length), step);
-        var kept = list.Items.IndexOfId(on.NextItemId);
-        return kept >= 0 ? kept : InPlaceOf(list, on.Index);
+        var place = live is null || ReferenceEquals(live, list) ? Math.Min(on.Index, list.Items.Length) : PlaceIn(list, live, on);
+        return step < 0 ? PlaylistCursor.StepIndex(list, place, step) : InPlaceOf(list, place);
     }
 
     /// <summary>What a playlist plays after what it shows at an instant: the item scheduled, else the one the list's order gives (the
@@ -434,34 +481,49 @@ public sealed class PlaybackLanes
 
     /// <summary>Takes a sync-group leader's transport for an item exactly as sent: the same anchor gives the
     /// same frame for the same leader instant on every node. The follower schedules the next item itself
-    /// from the same anchor, so the switch lands on the same frame too. An item already on the air keeps the picture it was loaded
-    /// with, as the leader's does, unless the leader shows the one the list has now.</summary>
-    /// <param name="shows">The picture the leader shows, when it said so.</param>
+    /// from the same anchor, so the switch lands on the same frame too. The item shows the picture the leader's does, whatever the list
+    /// here has by now.</summary>
+    /// <param name="index">The item's place in the list; negative for one that is not in it, which is followed while this lane still has
+    /// it on the air or next (the anchor's <see cref="ClipTransport.Key"/> names it).</param>
+    /// <param name="shows">The picture the leader shows, when it said one this node has.</param>
     /// <param name="go">The anchor is a GO here: the item is loaded from the list whatever is on the air.</param>
     /// <param name="until">As for <see cref="Go"/>.</param>
     public (bool Ok, string Words) Adopt(Playlist list, int index, ClipTransport clip, long nowLeaderNs, SourceRef? shows = null, bool go = false, Playlist? until = null)
     {
         ArgumentNullException.ThrowIfNull(list);
         ArgumentNullException.ThrowIfNull(clip);
-        if (index < 0 || index >= list.Items.Length)
+        if (index >= list.Items.Length)
             return (false, $"{list.Name} has no item {index + 1}");
-        var item = list.Items[index];
         var lane = Lane(list.Id) ?? Idle(list.Id);
         var on = lane.NextItemId is not null && nowLeaderNs >= lane.SwitchAtLeaderNs ? Promote(lane) : lane;
-        if (go || !string.Equals(on.ItemId, item.Id, StringComparison.Ordinal) || (shows is not null && shows == item.Source && shows != on.Source))
+        if (index < 0)
         {
-            _lanes[list.Id] = HeldUntil(until, list, index, clip.Seq, _ => clip) ?? Schedule(list, Load(list, index, clip.Seq) with { Clip = clip }, nowLeaderNs);
+            if (!string.Equals(on.ItemId, clip.Key, StringComparison.Ordinal) && string.Equals(on.NextItemId, clip.Key, StringComparison.Ordinal))
+                on = Promote(on);
+            if (!string.Equals(on.ItemId, clip.Key, StringComparison.Ordinal))
+                return (false, $"{list.Name} has no item {clip.Key}");
+            on = on with { Source = shows ?? on.Source };
+        }
+        else if (go || !string.Equals(on.ItemId, list.Items[index].Id, StringComparison.Ordinal) || (shows is not null && shows != on.Source))
+        {
+            var loaded = Load(list, index, clip.Seq) with { Clip = clip };
+            // A GO that lands a commit plays the item as the list it lands has it: the leader's anchor names what it held until then.
+            _lanes[list.Id] = HeldUntil(until, list, index, on, clip.Anchor.LeaderNs, _ => clip)
+                ?? Schedule(list, go || shows is null ? loaded : loaded with { Source = shows }, nowLeaderNs);
+            Publish();
+            return (true, $"{list.Name}: following {Label(list, index)}");
         }
         else
         {
-            if (lane.Index == index && lane.Clip == clip && ReferenceEquals(on, lane))
-                return (false, "already at that anchor");
-            // The same anchor under another number leaves what comes next as it is.
-            _lanes[list.Id] = on.Clip with { Seq = clip.Seq } == clip && on.NextItemId is not null ? on with { Clip = clip }
-                : Schedule(list, on with { Index = index, Item = item, Clip = clip }, nowLeaderNs);
+            on = on with { Index = index, Item = list.Items[index] };
         }
+        if (lane.Clip == clip && lane.Source == on.Source && string.Equals(lane.ItemId, on.ItemId, StringComparison.Ordinal))
+            return (false, "already at that anchor");
+        // The same anchor under another number leaves what comes next as it is.
+        _lanes[list.Id] = on.Clip with { Seq = clip.Seq } == clip && on.NextItemId is not null ? on with { Clip = clip }
+            : Schedule(list, on with { Clip = clip }, nowLeaderNs);
         Publish();
-        return (true, $"{list.Name}: following {Label(list, index)}");
+        return (true, $"{list.Name}: following {(index < 0 ? on.Item?.Label ?? clip.Key : Label(list, index))}");
     }
 
     /// <summary>Advances every lane to a leader instant: commits a switch that has come, ends or loops clips.
@@ -482,9 +544,7 @@ public sealed class PlaybackLanes
             if (nowLeaderNs >= lane.SwitchAtLeaderNs && lane.NextItemId is not null)
             {
                 // A chased lane's next switch is the chase's to schedule (timecode decides what follows).
-                lane = Promote(lane);
-                if (list.Items.IndexOfId(lane.ItemId) is var place and >= 0)
-                    lane = lane with { Index = place };
+                lane = Measured(Promote(lane));
                 if (!chased)
                     lane = Schedule(list, lane, nowLeaderNs);
                 _lanes[id] = lane;
@@ -500,7 +560,7 @@ public sealed class PlaybackLanes
                 if (ticked.State == TransportState.Ended && (list.Items.Find(lane.ItemId) ?? lane.Item) is { End: EndAction.Stop } && lane.NextItemId is null)
                     _lanes[id] = Idle(id) with { Clip = ClipTransport.Empty with { Seq = ticked.Seq + 1 } };
                 // A pass that ends once the item no longer loops is followed by its last.
-                else if (ticked.Loop && list.Items.Find(lane.ItemId) is { End: not EndAction.Loop })
+                else if (ticked.Loop && list.Items.Find(lane.ItemId) is { } item && !LoopsOn(item, lane))
                     _lanes[id] = Schedule(list, lane with { Clip = ticked with { Loop = false } }, nowLeaderNs);
                 else
                     _lanes[id] = lane with { Clip = ticked };
@@ -616,7 +676,7 @@ public sealed class PlaybackLanes
     }
 
     /// <summary>What the end of a lane's item leads to in a list, by the items' ids: -1 = nothing. An item that left the list holds or
-    /// stops if it was to, else goes on to the item that was to follow it, or to the one now in its place.</summary>
+    /// stops if it was to, else goes to the item it named, or to the one now in its place.</summary>
     private static int After(Playlist list, PlaylistPlayback lane)
     {
         var at = list.Items.IndexOfId(lane.ItemId);
@@ -624,11 +684,13 @@ public sealed class PlaybackLanes
             return list.Items[at].End is EndAction.Hold or EndAction.Stop ? -1 : PlaylistCursor.NextIndex(list, at);
         if (lane.Item is { End: EndAction.Hold or EndAction.Stop })
             return -1;
-        var kept = list.Items.IndexOfId(lane.NextItemId);
-        if (kept < 0 && lane.Item is { End: EndAction.Goto } gone)
-            kept = list.Items.IndexOfId(gone.GotoItemId);
-        return kept >= 0 ? kept : InPlaceOf(list, lane.Index);
+        return lane.Item is { End: EndAction.Goto, GotoItemId: { } named } && list.Items.IndexOfId(named) is var there and >= 0 ? there : InPlaceOf(list, lane.Index);
     }
+
+    /// <summary><see cref="After"/> in the list a waiting commit makes of a playlist: where it took the item on the air out, that item's
+    /// place is read from the live one.</summary>
+    private static int AfterIn(Playlist coming, Playlist list, PlaylistPlayback lane) =>
+        After(coming, coming.Items.IndexOfId(lane.ItemId) >= 0 ? lane : lane with { Index = PlaceIn(coming, list, lane) });
 
     /// <summary>The item now at a place an item left, or the first when a looping list ends before it: -1 = none.</summary>
     private static int InPlaceOf(Playlist list, int index) => index < list.Items.Length ? index : list.Loop && list.Items.Length > 0 ? 0 : -1;
@@ -641,7 +703,7 @@ public sealed class PlaybackLanes
         var next = After(list, lane);
         if (Coming(list.Id) is not { } coming || (next < 0 && list.Items.IndexOfId(lane.ItemId) >= 0))
             return (list, next);
-        var there = After(coming, lane);
+        var there = AfterIn(coming, list, lane);
         return there >= 0 ? (coming, there) : (list, next);
     }
 
@@ -668,15 +730,9 @@ public sealed class PlaybackLanes
             switchAt = nowLeaderNs;
         var loaded = Load(from, next, lane.Clip.Seq);
         var itself = string.Equals(loaded.ItemId, lane.ItemId, StringComparison.Ordinal);
-        if (!itself && loaded.Source.Kind == SourceKind.Media)
+        // An item that follows itself with the same picture has its decoder open.
+        if (!(itself && loaded.Source == lane.Source) && loaded.Source.Kind == SourceKind.Media)
             switchAt = Math.Max(switchAt, mediaFromNs);
-        // An item has one decoder: following itself it plays on what it loaded, and a new source waits for its next load.
-        if (itself && loaded.Source != lane.Source)
-            loaded = loaded with
-            {
-                Source = lane.Source,
-                Clip = loaded.Clip with { InNs = lane.Clip.InNs, OutNs = lane.Clip.OutNs, Anchor = loaded.Clip.Anchor with { MediaNs = lane.Clip.InNs } },
-            };
         // The next item's window ends at the switch; one item following itself cuts.
         var incoming = from.Items[next];
         var rate = loaded.Clip.Anchor.Rate > 0 ? loaded.Clip.Anchor.Rate : 1;
