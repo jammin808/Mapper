@@ -309,7 +309,9 @@ These are the keys every node writes; the packages' keys follow at the end of th
   verb names its first word only when it is a bare word, never a quoted phrase or JSON that may hold a token.
 - `SCAN SURFACE <scan> <x> <y> [ON <projector>] [<name>]` makes a surface of what is at x, y on the smart scan (0–1), or
   `SCAN SURFACE <scan> REGION <region> [ON <projector>] [<name>]` of a suggested region (`ON`: what that projector lights of
-  it); it answers the surface's id. `SCAN APPLY <scan>`'s reply ends each projector's row with `doubt`, a list of
+  it); it answers the surface's id. A number no scan could work out is left out of a row, never written as another: a view that was left
+  out or failed has no `rmsPx`, in STATE's scan and in `SCAN VIEWS`, and neither has a projector that is not solved in `SCAN APPLY`'s
+  reply. `SCAN APPLY <scan>`'s reply ends each projector's row with `doubt`, a list of
   `{"reason","words"}`: empty when the scan was judged and nothing was found, absent when nothing judged it (a scan of many views, one
   kept from before scans were judged), but for `camera`, which is said of any scan whose camera's zoom nobody had measured and whose views
   did not measure it either: one view, or several from one place, of a flat wall or of one projector (docs/MAPPING.md).

@@ -2250,7 +2250,8 @@ scan with (`Core/Scan/ScanSimulator.cs`, the one for many views, the tests' own)
 mistake both make cancels out and never shows. The scan of one camera is judged here on pictures another author's renderer made
 (`tests/fixtures/calibration-truth`), to one rule: an answer that says "solved" and names no doubt is right to half a projector pixel, and
 a sound scan of a box or a curved wall is not doubted. (On those pictures, whose pairs read to a tenth of a pixel. Worked out in many more
-places, told the truth, the rule broke in a few scans of a hundred, nearly all read to a quarter of a pixel or worse.) The confident wrong
+places, told the truth, the rule broke in a few scans of a hundred, nearly all read to a quarter of a pixel or worse, and by as much as
+38.6 pixels, on a wall with a small box on it.) The confident wrong
 answers it found are mended by saying the doubt (`Core/Calibration/ScanDoubt.cs`) and not by a cleverer solve: beside the answer before it
 is applied, in the apply's reply, and in the score, where a doubted scan is C at best. A camera's guessed zoom stays a guess until views
 solved together have measured it, which few do; the answer of many views is not judged. The rule is for a scan that is told the truth and

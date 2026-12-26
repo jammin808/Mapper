@@ -285,11 +285,25 @@ The lab checks still to do:
     one projector or two, and up to half a pixel of noise, 18 were right to half a pixel both on the surface and half a metre nearer; the
     projector's zoom came out 2 to 5 % off as a rule, without noise too, so the reading is not the cause. Not looked into yet:
     `MultiViewBundle` and what it starts from. From one place the camera's zoom was 4 % off in the middle and up to 10 % where the surface has
-    relief, 8 % and up to 60 % of a flat wall. What clears the guess (docs/MAPPING.md) is therefore strict: 6 of the 471 did, all with the
-    camera's zoom within 0.3 % and a right answer. Mending the solve comes before judging it.
+    relief, 8 % and up to 60 % of a flat wall. What clears the guess (docs/MAPPING.md) is therefore strict: 6 of the 471 did, and 39 of
+    394 in a second set, all with the camera's zoom within 0.94 % (the rule asks for 1.5 %). It vouches for the zoom and not for the picture:
+    12 of the 39 were more than half a pixel off half a metre nearer, the worst 1.0, with no doubt. Mending the solve comes before judging it.
+    So a scan of one place that is in doubt, given a second view that is then left out, says `camera` at most: what else its one place was
+    doubted of is lost.
   - *A wall that is not flat, alone, told the truth and read to a quarter of a pixel or worse*, has now and then a wrong answer that fits as
-    well as the right one. Solving once more from another zoom was tried, and is not used: where the two disagreed enough to win back 6 of
-    154 silent wrong answers it doubted 19 of 340 right ones.
+    well as the right one: 36 of 429 in two sets, the worst 38.6 px off on the surface and 56.9 half a metre nearer (docs/MAPPING.md).
+    Solving once more from another zoom was tried, and is not used: where the two disagreed enough to win back 6 of 154 silent wrong answers
+    it doubted 19 of 340 right ones.
+  - *A flat wall, alone*, is known by the surface found or by the pairs, which one plane explains (docs/CALIBRATION.md). The surface alone
+    let 6 of 1,110 by on the grid, wrong answers whose wall came out bent, the worst 288 px off. The pairs know every one, 33 met aslant
+    among them, and called none of 362 walls that are not flat a plane: noise left a plane at most 0.86 of what the rule allows, and the
+    nearest wall that is not flat, a small box on a wall, 1.9 times it. A box still smaller, or read more roughly, would be called flat, and
+    in doubt.
+  - *A scan of many views applied*: what its views say of the camera's zoom takes a good part of a second to work out. It is
+    worked out once, where they are solved or read back, off the command lane, and `SCAN APPLY` reads it: with 8 views and 4 projectors that
+    took 54 to 68 ms on a box and 18 to 36 on a curved wall, on a machine at other work, beside 21 to 54 and 12 to 14 on a quieter one
+    before a scan said it. A `SCAN APPLY` that is the first to ask for a scan after a restart still reads the scan's folder on the command
+    lane, and works it out there (`EngineCore.ApplyScan`).
   - *A flat or gently curved wall, into the model*, can be called in doubt while it is right. On the grid 6 of 60 right answers on a wall of
     30 m radius were and 2 of 49 on a flat one, all read to 0.25 px or worse; 2 of 117 on walls of 8 and 3.5 m; and none of 190 on the box,
     the corner and the step.

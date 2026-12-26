@@ -98,9 +98,11 @@ is applied all the same: only a person decides. The assistant's explanation of a
 
 It says a doubt of:
 
-- *A flat wall, or nearly, with no model of the stage* (`zoom`): said always, however well the picture fits, for a flat wall has more than
-  one answer. Zoom and distance are not known, and whatever stands in front of the wall is hit wrongly. Give it the stage's model, or put
-  something that stands out from the wall in the picture.
+- *A flat wall, or nearly, with no model of the stage* (`zoom`): however well the picture fits, for a flat wall has more than one answer. It
+  is asked of the surface found, and of what was read as well: a wrong answer bends the wall it finds, and the pictures the camera and the
+  projector have of it are still one plane's. On the grid all of 1,110 such walls were said, where asking the surface alone let a few in a
+  thousand by, the worst of them 288 pixels off (docs/ROADMAP.md). Zoom and distance are not known, and whatever stands in front of the wall
+  is hit wrongly. Give it the stage's model, or put something that stands out from the wall in the picture.
 - *A flat wall the projector meets squarely*, model or not (`zoom`): the same. Measure the projector's distance or its zoom.
 - *A zoom told too loosely on any other surface* (`zoom`, in words of its own): the picture is small in the camera or read roughly, or a
   lens shift, the camera's zoom or its place is not as typed. Such an answer may be right. Fill more of the camera's view with the picture,
@@ -145,9 +147,10 @@ good as a right answer's, and the grade can be A:
 - *Part of a bent lens typed wrong*: one of its terms left out or turned was 0.4 to 0.8 pixel off, half as much again half a metre nearer. A
   camera's bend of a tenth nobody typed was up to 2.4 pixels off into the model, unsaid in 17 of 36.
 - *A picture read roughly*, told the truth and with no model: read to a quarter of a pixel or worse, 15 of 185 on walls that are not flat were
-  wrong with no doubt, mostly 0.5 to 1 pixel off half a metre nearer and right on the surface, the worst 1.0 and 2.6. A finer reading makes it
-  rarer and does not end it: 2 of 193 read to a tenth or better, 0.6 pixel nearer, and in a harder set of gently curved walls alone, up to
-  1.8. Let the picture fill more of the view.
+  wrong with no doubt, and 21 of 244 in a second set. Most are 0.5 to 1 pixel off half a metre nearer and right on the surface. One in some
+  hundreds is far out: the worst anyone has measured was 38.6 pixels off on the surface and 56.9 half a metre nearer (a small box on a wall,
+  the projector's zoom typed 30 % out), the next 13.5 and 18.9 (two pillars). A finer reading makes it rarer and does not end it: read to a
+  tenth or better, 6 of 460, the worst 2.0 and 3.1. Let the picture fill more of the view, and type the projector's zoom as near as you can.
 
 So the scan names what it took as it was told, in its words and above the wizard's Apply: "taken as given: the camera's zoom and lens, no lens
 shift for Left, as none is typed". A lens shift the project holds is named too, whether a person typed it or an earlier scan left it there.
@@ -157,7 +160,8 @@ the picture on the wall afterwards.
 A flat or gently curved wall into the model is near the limit: read to a quarter of a pixel or worse it is now and then called in doubt
 while it is right. "No doubt" means that none of the doubts was found, not that the answer is right. An answer of many views is not judged
 (its `doubt` is absent), save that it says `camera` when nobody had measured the camera's zoom and the views did not either. It is no surer
-for that: it was often half a pixel or more off half a metre nearer, with a good fit (docs/ROADMAP.md).
+for that: it was often half a pixel or more off half a metre nearer, with a good fit (docs/ROADMAP.md). What the views measured is worked
+out once, when they are solved or read back from the project's folder, and everybody who asks reads that answer.
 
 A scan can take more views: `SCAN START <camera> … INTO <scan>` from wherever the camera sees the light — a capture camera, a
 phone, a folder a tethered camera shoots into. Every view of every projector is then solved together, anchored on the projectors'
@@ -167,6 +171,12 @@ poses bit for bit and the solve is in the stage's frame (metric with two held) �
 single-view scan is placed by its camera (bridged into the model when the camera is calibrated), so the views added to it inherit
 that placement; `SCAN APPLY` then puts the merged mesh and every solved projector not locked for the show (naming those it
 leaves) on the stage as one edit, and its score names a view that disagrees with the rest (`SCAN DROP`).
+
+A view the solve cannot fit has no error to give: every point it saw lands more than 2 projector pixels from where the rest have it. It
+happens to ordinary scans, a camera whose zoom is told 8 % wrong moved two metres for one. Such a view failed. It is left out, its words
+say so and why ("view v2 failed: only 0 of the 1,280 points it saw fit the rest …"), it has no `rmsPx`, and the scan is what the other
+views say. A projector none of whose points fit is not solved and is not applied. A scan kept with such a solve in it is read back as not
+solved, every other view and its pictures kept: `SCAN SOLVE` solves it again, and `SCAN APPLY` refuses it until then.
 
 A scan's data lives in its folder, not in the project, so a site move does not reach it: a scan taken before `SITE ORIGIN` moved the
 stage keeps the old frame's points. Each view of a scan keeps the site frame its place was solved in, and the scan's next view `INTO`
