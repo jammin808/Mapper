@@ -106,7 +106,10 @@ The result lands as one edit, so one UNDO takes the whole import back.
   differ from an import, for the sake of the shows there are: a saved show's glTF may name files elsewhere in the show's own folder (a
   line may not bring one in that does), and what was made on a mesh names its triangles by their numbers, so nothing is renumbered,
   merged or refused for its look or its nodes. A vertex with no finite place is put where another is, and the triangles that used it
-  cover nothing. Its nodes may be reached more than once, up to a million times over. A good mesh reads as it always did.
+  cover nothing. Its nodes may be named more than once, up to a million times over, those that are not there among them. What a node, a
+  part or an accessor says is read once however often it is placed, so the work a file can ask for is bounded by these counts and by what
+  it places. A small file that spends more than 4,096 such steps is left to the load too. A buffer that is a pipe or a device is
+  not opened.
 - **What these limits do not do.** They bound an import and do not make it small. On the build machine (4 cores, Linux) a wall of
   9,988,760 triangles took about a minute and 3.4 GB, a file of 569 KB that places small tiles until it has as many took 44 s and 3.9
   GB, and an E57 of two stations cropped out of 10,000 × 4,000 cells to as many took 73 s and 4.6 GB. The slowest found at that size, a

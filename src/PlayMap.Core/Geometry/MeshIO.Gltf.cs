@@ -42,6 +42,8 @@ public static partial class MeshIO
     {
         // Each name is looked for on the disk, folder by folder.
         const int MostNames = 64;
+        // Nodes named again, and parts placed: each is a step of the walk whatever it leads to.
+        const int MostSteps = 1 << 12;
         if (LengthOf(path) == 0)
             return true;
         using var stream = File.OpenRead(path);
@@ -51,8 +53,8 @@ public static partial class MeshIO
         var files = new OwnFiles(FolderOf(path), rules, CancellationToken.None, "");
         var names = GltfReader.Names(doc.RootElement).Take(MostNames + 1).ToArray();
         var bytes = stream.Length + names.Take(MostNames).Sum(name => new FileInfo(files.Find(name)).Length);
-        var (triangles, vertices) = new GltfReader(doc.RootElement, null, null, rules, ofShow: true, CancellationToken.None) { MaxAgain = 1 << 12 }.Count();
-        return names.Length <= MostNames && bytes <= MostAtOnce && triangles <= MostAtOnce && vertices <= MostAtOnce;
+        var (triangles, vertices, parts) = new GltfReader(doc.RootElement, null, null, rules, ofShow: true, CancellationToken.None) { MaxAgain = MostSteps }.Count();
+        return names.Length <= MostNames && bytes <= MostAtOnce && triangles <= MostAtOnce && vertices <= MostAtOnce && parts <= MostSteps;
     }
 
     /// <summary>A glTF's JSON, alone or a GLB's first chunk; null when it is longer than a moment's reading, or not where it should be.</summary>
@@ -111,6 +113,9 @@ public static partial class MeshIO
                 var full = Find(uri);
                 if (_read.TryGetValue(full, out var bytes))
                     return bytes;
+                // A pipe or a device has no length, and is not opened: that may never end.
+                if (new FileInfo(full).Length == 0)
+                    return [];
                 using var stream = File.OpenRead(full);
                 if (stream.Length > rules.MaxBufferBytes - _held)
                     throw new FormatException(string.Create(Inv,
@@ -202,12 +207,14 @@ public static partial class MeshIO
         return (json, bin);
     }
 
+    /// <summary>A glTF's document, read into a mesh. What a node, a part of a mesh or an accessor says is read once however often it is placed,
+    /// so that a placing costs what it places and never the length of the text that says it.</summary>
     private sealed class GltfReader(JsonElement root, byte[]? glbBin, Func<string, byte[]>? resolve, ModelImportRules? import, bool ofShow, CancellationToken ct)
     {
         private const int MaxDepth = 64;
 
-        /// <summary>How often a show's mesh may reach nodes it has reached before: each step down can double them, so without an end a few
-        /// nodes make a walk that has none.</summary>
+        /// <summary>How often a file may name nodes over and above one time each, whether or not they are there: each step down can double
+        /// them, so without an end a few nodes make a walk that has none.</summary>
         public int MaxAgain { get; init; } = 1_000_000;
 
         /// <summary>True for a model being imported, which is refused where a show's mesh is read as it always was.</summary>
@@ -254,8 +261,29 @@ public static partial class MeshIO
         /// <summary>The nodes an import has walked: each is reached once.</summary>
         private readonly HashSet<int> _walked = [];
 
-        /// <summary>The nodes reached in this walk, each time they are.</summary>
-        private long _reached;
+        /// <summary>The nodes named in this walk, each time they are.</summary>
+        private long _named;
+
+        private readonly record struct Node(Matrix4x4 Local, int? Mesh, int[] Children);
+
+        /// <summary>A primitive: what it is where it is not read ("" where it is), the accessors its vertices lie in and that of its indices.</summary>
+        private readonly record struct Part(string LeftOut, (int Position, int Normal, int Uv) Of, int? Indices);
+
+        /// <summary>Where an accessor's values lie, as its file says it: no buffer where they are all zeros.</summary>
+        private readonly record struct Stored(int Count, int ComponentType, bool Normalised, int Components, int? Buffer, long Start, int? Stride);
+
+        private readonly Dictionary<int, Node> _nodesRead = [];
+        private readonly Dictionary<int, Part[]> _partsRead = [];
+        private readonly Dictionary<int, Stored> _storedRead = [];
+        private readonly Dictionary<int, (long Values, long Zeros)> _countsRead = [];
+
+        /// <summary>What <paramref name="read"/> makes of a thing by its number, worked out the first time it is asked for.</summary>
+        private static T Once<T>(Dictionary<int, T> held, int index, Func<int, T> read)
+        {
+            if (!held.TryGetValue(index, out var of))
+                held[index] = of = read(index);
+            return of;
+        }
 
         /// <summary>The primitives left out, by what they are.</summary>
         private readonly SortedDictionary<string, int> _leftOut = new(StringComparer.Ordinal);
@@ -289,11 +317,11 @@ public static partial class MeshIO
             };
         }
 
-        /// <summary>The triangles and vertices the file places, by what its accessors declare, held to the import's most.</summary>
-        public (long Triangles, long Vertices) Count()
+        /// <summary>The triangles, vertices and parts the file places, by what its accessors declare, held to the import's most.</summary>
+        public (long Triangles, long Vertices, long Parts) Count()
         {
             Place((mesh, _) => CountIn(mesh));
-            return (_placed.Triangles, _placed.Vertices);
+            return (_placed.Triangles, _placed.Vertices, _placed.Primitives);
         }
 
         /// <summary>The files a document names for its buffers.</summary>
@@ -313,7 +341,7 @@ public static partial class MeshIO
         private void Place(Action<int, Matrix4x4> each)
         {
             _walked.Clear();
-            _reached = 0;
+            _named = 0;
             if (_nodes.Count == 0)
             {
                 // No scene graph: every mesh as it stands.
@@ -364,25 +392,28 @@ public static partial class MeshIO
         private void Walk(Action<int, Matrix4x4> each, int index, Matrix4x4 parent, int depth)
         {
             ct.ThrowIfCancellationRequested();
+            if (import is not null && ++_named > _nodes.Count + (long)MaxAgain)
+                throw new UnsettledException(string.Create(Inv, $"The glTF names nodes more than {MaxAgain:N0} times over: a node has one parent and is in no loop, and what it names is there."));
             if (index < 0 || index >= _nodes.Count)
                 return;
             if (_strict && !_walked.Add(index))
                 throw new FormatException(string.Create(Inv, $"glTF node {index} is reached twice: a node has one parent and is in no loop."));
-            if (import is not null && ++_reached > _nodes.Count + (long)MaxAgain)
-                throw new UnsettledException(string.Create(Inv, $"The glTF's nodes are reached more than {MaxAgain:N0} times over: a node has one parent and is in no loop."));
             if (depth > MaxDepth)
             {
                 if (_strict)
                     throw new FormatException(string.Create(Inv, $"The glTF's nodes are nested more than {MaxDepth} deep."));
                 return;
             }
-            var node = _nodes[index];
-            var world = Local(node) * parent;
-            if (node.TryGetProperty("mesh", out var mesh))
-                each(mesh.GetInt32(), world);
-            foreach (var c in Array(node, "children"))
-                Walk(each, c.GetInt32(), world, depth + 1);
+            var node = Once(_nodesRead, index, NodeAt);
+            var world = node.Local * parent;
+            if (node.Mesh is { } mesh)
+                each(mesh, world);
+            foreach (var c in node.Children)
+                Walk(each, c, world, depth + 1);
         }
+
+        private Node NodeAt(int index) => new(Local(_nodes[index]), _nodes[index].TryGetProperty("mesh", out var mesh) ? mesh.GetInt32() : null,
+            [.. Array(_nodes[index], "children").Select(c => c.GetInt32())]);
 
         /// <summary>The node's local transform in System.Numerics' row-vector convention. glTF stores its
         /// column-vector matrices column-major, which is the same 16 numbers row-major for row vectors.</summary>
@@ -418,35 +449,22 @@ public static partial class MeshIO
             // An import takes in once the vertices that several primitives of a mesh share. Every other reader keeps a copy for each
             // primitive, so the mesh a saved project was worked on keeps its vertices' numbers.
             var shared = !_strict ? null : new Dictionary<(int, int, int), (uint First, int Count)>();
-            foreach (var prim in Array(_meshes[meshIndex], "primitives"))
+            foreach (var (leftOut, key, indexed) in Once(_partsRead, meshIndex, PartsOf))
             {
                 ct.ThrowIfCancellationRequested();
-                var mode = prim.TryGetProperty("mode", out var me) ? me.GetInt32() : 4;
-                if (mode != 4 || !prim.TryGetProperty("attributes", out var attrs) || !attrs.TryGetProperty("POSITION", out _))
+                if (leftOut.Length > 0)
                 {
-                    var kind = mode switch
-                    {
-                        0 => "points",
-                        1 => "lines",
-                        2 => "line loop",
-                        3 => "line strip",
-                        4 => "triangles without positions",
-                        5 => "triangle strip",
-                        6 => "triangle fan",
-                        _ => "unknown kind",
-                    };
-                    _leftOut[kind] = _leftOut.GetValueOrDefault(kind) + 1;
+                    _leftOut[leftOut] = _leftOut.GetValueOrDefault(leftOut) + 1;
                     continue;
                 }
-                var key = VerticesOf(attrs);
                 if (shared is null || !shared.TryGetValue(key, out var pool))
                 {
                     pool = AddVertices(key, world, normalMatrix);
                     shared?.Add(key, pool);
                 }
                 var (baseIndex, count) = pool;
-                var indices = prim.TryGetProperty("indices", out var ia)
-                    ? Accessor(ia.GetInt32(), 1).Select(x => (uint)x).ToArray()
+                var indices = indexed is { } ia
+                    ? Accessor(ia, 1).Select(x => (uint)x).ToArray()
                     : Enumerable.Range(0, count).Select(x => (uint)x).ToArray();
                 for (var t = 0; t + 2 < indices.Length; t += 3)
                 {
@@ -457,6 +475,25 @@ public static partial class MeshIO
                 }
             }
         }
+
+        private Part[] PartsOf(int meshIndex) => [.. Array(_meshes[meshIndex], "primitives").Select(prim =>
+        {
+            ct.ThrowIfCancellationRequested();
+            var mode = prim.TryGetProperty("mode", out var me) ? me.GetInt32() : 4;
+            if (mode == 4 && prim.TryGetProperty("attributes", out var attributes) && attributes.TryGetProperty("POSITION", out _))
+                return new Part("", VerticesOf(attributes), prim.TryGetProperty("indices", out var ia) ? ia.GetInt32() : null);
+            return new Part(mode switch
+            {
+                0 => "points",
+                1 => "lines",
+                2 => "line loop",
+                3 => "line strip",
+                4 => "triangles without positions",
+                5 => "triangle strip",
+                6 => "triangle fan",
+                _ => "unknown kind",
+            }, default, null);
+        })];
 
         /// <summary>The accessors a primitive's vertices lie in: positions, normals and UVs, −1 for one it has not.</summary>
         private static (int Position, int Normal, int Uv) VerticesOf(JsonElement attributes) =>
@@ -507,9 +544,7 @@ public static partial class MeshIO
         {
             if (meshIndex < 0 || meshIndex >= _meshes.Count)
                 return;
-            if (!_declared.TryGetValue(meshIndex, out var mesh))
-                _declared[meshIndex] = mesh = DeclaredBy(_meshes[meshIndex]);
-            _placed += mesh;
+            _placed += Once(_declared, meshIndex, DeclaredBy);
             var most = import!.MaxTriangles;
             if (_placed.Triangles > most || _placed.Vertices > import.MaxVertices || _placed.Primitives > most)
                 throw new FormatException(string.Create(Inv,
@@ -519,39 +554,35 @@ public static partial class MeshIO
                     $"The glTF declares {_placed.Zeros:N0} values that no buffer holds, which would all be zeros — {MaxZeros:N0} are the most taken; export the model again."));
         }
 
-        private Declared DeclaredBy(JsonElement mesh)
+        private Declared DeclaredBy(int meshIndex)
         {
             var sum = default(Declared);
             var seen = new HashSet<(int, int, int)>();
-            foreach (var prim in Array(mesh, "primitives"))
+            foreach (var (leftOut, of, indexed) in Once(_partsRead, meshIndex, PartsOf))
             {
                 ct.ThrowIfCancellationRequested();
                 sum += new Declared(0, 0, 1, 0);
-                if ((prim.TryGetProperty("mode", out var mode) && mode.GetInt32() != 4) || !prim.TryGetProperty("attributes", out var attributes)
-                    || !attributes.TryGetProperty("POSITION", out _))
+                if (leftOut.Length > 0)
                     continue;
-                var of = VerticesOf(attributes);
                 var positions = Count(of.Position);
                 if (seen.Add(of) || !_strict)
                 {
                     var (normals, uvs) = (Count(of.Normal), Count(of.Uv));
                     sum += new Declared(0, Math.Max(positions.Values, Math.Max(normals.Values, uvs.Values)), 0, positions.Zeros + normals.Zeros + uvs.Zeros);
                 }
-                var indices = prim.TryGetProperty("indices", out var ia) ? Count(ia.GetInt32()) : (positions.Values, Zeros: 0);
+                var indices = indexed is { } ia ? Count(ia) : (positions.Values, Zeros: 0);
                 sum += new Declared(indices.Values / 3, 0, 0, indices.Zeros);
             }
             return sum;
         }
 
         /// <summary>How many values an accessor declares, and how many of them no buffer holds (−1: no accessor, none).</summary>
-        private (long Values, long Zeros) Count(int index)
+        private (long Values, long Zeros) Count(int index) => index == -1 ? default : Once(_countsRead, index, at =>
         {
-            if (index == -1)
-                return default;
-            var a = AccessorAt(index);
+            var a = AccessorAt(at);
             var count = CountOf(a);
             return (count, a.TryGetProperty("bufferView", out _) ? 0 : count);
-        }
+        });
 
         private static int CountOf(JsonElement accessor)
         {
@@ -570,26 +601,14 @@ public static partial class MeshIO
         /// zeros, as glTF says.</summary>
         private float[] Accessor(int index, int width)
         {
-            var a = AccessorAt(index);
-            var count = CountOf(a);
-            var componentType = a.GetProperty("componentType").GetInt32();
-            var normalised = a.TryGetProperty("normalized", out var ne) && ne.GetBoolean();
-            var components = a.GetProperty("type").GetString() switch
-            {
-                "SCALAR" => 1,
-                "VEC2" => 2,
-                "VEC3" => 3,
-                "VEC4" => 4,
-                _ => throw new NotSupportedException("Matrix glTF accessors are not read."),
-            };
+            var (count, componentType, normalised, components, held, start, apart) = Once(_storedRead, index, StoredAt);
             if (components < width)
                 throw new FormatException("A glTF accessor has fewer components than its attribute needs.");
             if ((long)count * width > System.Array.MaxLength)
                 throw new FormatException(string.Create(Inv, $"A glTF accessor declares {count} elements, which cannot be held."));
-            if (!a.TryGetProperty("bufferView", out var bv))
+            if (held is not { } of)
                 return new float[count * width];
-            var view = _views[bv.GetInt32()];
-            var buffer = Buffer(view.GetProperty("buffer").GetInt32());
+            var buffer = Buffer(of);
             var size = componentType switch
             {
                 5120 or 5121 => 1,
@@ -597,9 +616,7 @@ public static partial class MeshIO
                 5125 or 5126 => 4,
                 _ => throw new FormatException($"Unknown glTF component type {componentType}."),
             };
-            var start = (view.TryGetProperty("byteOffset", out var vo) ? vo.GetInt32() : 0L)
-                + (a.TryGetProperty("byteOffset", out var ao) ? ao.GetInt32() : 0);
-            var stride = view.TryGetProperty("byteStride", out var st) ? st.GetInt32() : size * components;
+            var stride = apart ?? size * components;
             // Elements that lie over each other let a few bytes be read as any number of them.
             if (_strict && stride < size * components)
                 throw new FormatException(string.Create(Inv, $"A glTF buffer view's byteStride of {stride} is less than the {size * components} bytes of each element in it."));
@@ -624,6 +641,29 @@ public static partial class MeshIO
                 }
             }
             return result;
+        }
+
+        private Stored StoredAt(int index)
+        {
+            var a = AccessorAt(index);
+            var stored = new Stored(CountOf(a), a.GetProperty("componentType").GetInt32(), a.TryGetProperty("normalized", out var ne) && ne.GetBoolean(),
+                a.GetProperty("type").GetString() switch
+                {
+                    "SCALAR" => 1,
+                    "VEC2" => 2,
+                    "VEC3" => 3,
+                    "VEC4" => 4,
+                    _ => throw new NotSupportedException("Matrix glTF accessors are not read."),
+                }, null, 0, null);
+            if (!a.TryGetProperty("bufferView", out var bv))
+                return stored;
+            var view = _views[bv.GetInt32()];
+            return stored with
+            {
+                Buffer = view.GetProperty("buffer").GetInt32(),
+                Start = (view.TryGetProperty("byteOffset", out var vo) ? vo.GetInt32() : 0L) + (a.TryGetProperty("byteOffset", out var ao) ? ao.GetInt32() : 0),
+                Stride = view.TryGetProperty("byteStride", out var st) ? st.GetInt32() : null,
+            };
         }
 
         private byte[] Buffer(int index)
