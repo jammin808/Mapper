@@ -1,4 +1,6 @@
+using System.Collections.Concurrent;
 using System.Collections.Immutable;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
 using PlayMap.Core.Calibration;
@@ -46,8 +48,37 @@ public sealed record ScanOutcome(
     public MultiViewOutcome? Multi { get; init; }
 
     /// <summary>The camera's zoom is still a guess: nobody had measured it, and no views solved together did (<see cref="ScanDoubt.ZoomMeasured"/>).</summary>
+    /// <remarks>What the views measured takes a good part of a second to say, and readers ask on the control lane and in the middle of an edit.
+    /// It rests on the solve alone, so it is said once of a solve and kept with it; a solve made again, or read back, is another.</remarks>
     public bool ZoomGuessed => (!Solution.Camera.Calibrated || Solution.Camera.OpticsGuessed)
-        && !(Multi is { ViewIds.Length: > 1 } m && ScanDoubt.ZoomMeasured(m.Result, Solution.Camera.Id));
+        && !(Multi is { ViewIds.Length: > 1 } m && Measured.GetOrCreateValue(m.Result).Of(m.Result, Solution.Camera.Id));
+
+    /// <summary>The scan with what its readers ask of it worked out, for whoever made it off the control lane to hand over.</summary>
+    internal ScanOutcome Answered()
+    {
+        _ = ZoomGuessed;
+        return this;
+    }
+
+    /// <summary>How many times it was worked out whether this solve measured its cameras' zooms.</summary>
+    internal static int Workings(Core.Scan.MultiView.MultiViewResult solved) => Measured.TryGetValue(solved, out var kept) ? kept.Workings : 0;
+
+    private static readonly ConditionalWeakTable<Core.Scan.MultiView.MultiViewResult, ZoomsMeasured> Measured = [];
+
+    /// <summary>Which cameras' zooms one solve measured, each worked out once however many ask at the same time.</summary>
+    private sealed class ZoomsMeasured
+    {
+        private readonly ConcurrentDictionary<string, Lazy<bool>> _byCamera = new(StringComparer.Ordinal);
+        private int _workings;
+
+        public int Workings => Volatile.Read(ref _workings);
+
+        public bool Of(Core.Scan.MultiView.MultiViewResult solved, string cameraId) => _byCamera.GetOrAdd(cameraId, id => new Lazy<bool>(() =>
+        {
+            Interlocked.Increment(ref _workings);
+            return ScanDoubt.ZoomMeasured(solved, id);
+        })).Value;
+    }
 
     /// <summary>Why a projector's answer is in doubt, as everybody who reads the scan hears it: what its solve was judged to be, or, where
     /// nothing judged it, that it rests on a guessed zoom.</summary>
@@ -216,7 +247,7 @@ public static class ScanArchive
             var geometry = GeometryOf(outcome, image);
             // The regions are made again from the geometry (deterministic: the same ids as when the scan was made).
             var regions = geometry is null ? [] : ScanSurfaces.LitBy(ScanSurfaces.Regions(geometry), geometry, outcome.Solution);
-            return MultiViewScan.Kept(ScanViewArchive.Load(folder, outcome with { Geometry = geometry, Regions = regions }));
+            return MultiViewScan.Kept(ScanViewArchive.Load(folder, outcome with { Geometry = geometry, Regions = regions })).Answered();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or FormatException or NotSupportedException)
         {

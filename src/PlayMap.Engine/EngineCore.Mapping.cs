@@ -229,6 +229,7 @@ public sealed partial class EngineCore
         var rig = p.Stage.Cameras.Find(outcome.CameraId);
         var cameraId = rig?.Id ?? p.NewId(Ids.Camera);
         string surfaceId = "";
+        var opticsGuessed = outcome.ZoomGuessed;
         var suggestions = new List<(string Id, Scanning.PlaneSuggestion Plane)>();
         var snapshots = new Dictionary<string, (string Id, QualityScore Score)>(StringComparer.Ordinal);
         var r = Edits.Apply($"apply {scan.Name}", project =>
@@ -268,7 +269,7 @@ public sealed partial class EngineCore
                         Lens = c.Lens,
                         Pose = c.Pose,
                         Calibrated = true,
-                        OpticsGuessed = outcome.ZoomGuessed,
+                        OpticsGuessed = opticsGuessed,
                     })
                     : st.Cameras.Add(new CameraRig(cameraId, "Simulated camera", CameraSourceKind.Simulated, outcome.Scene, c.Intrinsics, c.Lens, c.Pose, true));
                 var surfaces = st.Surfaces.Add(new Surface(surfaceId, scan.Name, meshId, Transform3.Identity, [], SurfaceContent.Empty, 1, [], true, false, "#3AA0FF", ["scan"]));
