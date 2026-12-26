@@ -224,6 +224,19 @@ public sealed class ListFollowEdgeTests
         Assert.Equal("it_c", Lane(rig).ItemId);
     }
 
+    /// <summary>PANIC NEXT goes on from a title that left the list as NEXT does.</summary>
+    [Fact]
+    public async Task APanicThatGoesToTheNextTitleGoesOnFromOneThatLeftTheList()
+    {
+        await using var rig = Five();
+        await rig.Ok("PLAYLIST GO pl_show it_b");
+        rig.Advance(1_000);
+        await rig.Ok("PLAYLIST REMOVE pl_show it_b");
+        await rig.Ok("PANIC NEXT FADE 0");
+        await At(rig, rig.Now + S);
+        Assert.Equal(("it_c", TransportState.Cued), (Lane(rig).ItemId, Lane(rig).Clip.State));
+    }
+
     // ---- what an end does changes --------------------------------------------------------------------------
 
     [Theory]

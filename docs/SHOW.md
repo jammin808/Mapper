@@ -135,6 +135,7 @@ no plan uses the show's default, black over one second):
 | HARD | black at once | pause at once | as BLACK |
 
 When outputs showing one playlist disagree, the most conservative transport outcome wins (HARD, BLACK, REWIND, NEXT, RUN).
+From an item taken out of its list, NEXT cues the one now in its place.
 
 **A panic's transport outcome holds whatever drives the playlist.** A step that moves a playlist's transport (BLACK, HARD, REWIND,
 NEXT) first disengages the playlist's timecode chase, at the step's instant, then runs: the code rolls on and the playlist stays
