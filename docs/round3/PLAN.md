@@ -2227,23 +2227,23 @@ the owner's yes, which was to the row without them; no other row names them. Nor
 held to (`docs/FACADE.md`). No verb reads a drawing until the units that bring one land, and `docs/DRAWING.md` comes with them. Not
 answered: a real drawing with a video screen or a projector in it. None was found, so no paper claims one was read.
 
-**E11, a calibration truth PlayMap did not make**, is built outside this round's waves too. The owner said yes on 24 December 2026 to its row
-above, to its commits being pushed once they are reviewed, and to their merge onto `main` when green. Every simulator PlayMap judges a scan
-with (`Core/Scan/ScanSimulator.cs`, the one for many views, the tests' own) shares the solver's camera model and ray caster, so a mistake
-both make cancels out and never shows. The scan of one camera is judged here on pictures another author's renderer made
-(`tests/fixtures/calibration-truth`), to one rule: an answer that says "solved" and names no doubt is right to half a projector pixel, and a
-sound scan of a box or a curved wall is not doubted. (On those pictures, whose pairs read to a tenth of a pixel. Worked out in many more
+**E11, a calibration truth PlayMap did not make**, is built outside this round's waves too. The owner said yes on 24 December 2026 to its
+row above, to its commits being pushed once they are reviewed, and to their merge onto `main` when green. Every simulator PlayMap judges a
+scan with (`Core/Scan/ScanSimulator.cs`, the one for many views, the tests' own) shares the solver's camera model and ray caster, so a
+mistake both make cancels out and never shows. The scan of one camera is judged here on pictures another author's renderer made
+(`tests/fixtures/calibration-truth`), to one rule: an answer that says "solved" and names no doubt is right to half a projector pixel, and
+a sound scan of a box or a curved wall is not doubted. (On those pictures, whose pairs read to a tenth of a pixel. Worked out in many more
 places, told the truth, the rule broke in a few scans of a hundred, nearly all read to a quarter of a pixel or worse.) The confident wrong
-answers it found are mended by saying the doubt
-(`Core/Calibration/ScanDoubt.cs`) and not by a cleverer solve: beside the answer before it is applied, in the apply's reply, and in the
-score, where a doubted scan is C at best. A camera's guessed zoom stays a guess until views solved together have measured it, which few do;
-the answer of many views is not judged. The rule is for a scan that is told the truth and stands still. It is broken, with a perfect fit and no doubt, by a mistake that looks like another depth or another place of the projector: a lens shift nobody typed along
-the line from the camera to the projector, the projector or the camera knocked during the scan, a camera whose zoom, lens or place is not as
-told, part of a lens typed wrong. Each is measured in `docs/ROADMAP.md`'s open fixes and named in `docs/MAPPING.md`, and the scan says what
-it took as given. One coarse picture with edges both ways, shown before a camera's scan and again after it, would show what moved, and is
-proposed as the next piece, nobody's yet. Not answered: a real camera and a real projector. No line of §7 is claimed. On the show laptop,
-with a camera and a projector: scan a flat wall, and read that zoom and distance are not known, in the wizard before Apply and in the score
-after it.
+answers it found are mended by saying the doubt (`Core/Calibration/ScanDoubt.cs`) and not by a cleverer solve: beside the answer before it
+is applied, in the apply's reply, and in the score, where a doubted scan is C at best. A camera's guessed zoom stays a guess until views
+solved together have measured it, which few do; the answer of many views is not judged. The rule is for a scan that is told the truth and
+stands still. It is broken, with a perfect fit and no doubt, by a mistake that looks like another depth or another place of the projector:
+a lens shift nobody typed along the line from the camera to the projector, the projector or the camera knocked during the scan, a camera
+whose zoom, lens or place is not as told, part of a lens typed wrong. Each is measured in `docs/ROADMAP.md`'s open fixes and named in
+`docs/MAPPING.md`, and the scan says what it took as given. One coarse picture with edges both ways, shown before a camera's scan and again
+after it, would show what moved, and is proposed as the next piece, nobody's yet. Not answered: a real camera and a real projector. No line
+of §7 is claimed. On the show laptop, with a camera and a projector: scan a flat wall, and read that zoom and distance are not known, in
+the wizard before Apply and in the score after it.
 
 ---
 
