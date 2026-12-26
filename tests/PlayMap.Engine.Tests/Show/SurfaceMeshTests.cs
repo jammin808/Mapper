@@ -254,4 +254,46 @@ public sealed class SurfaceMeshOnTheAirTests
             folder.Delete(true);
         }
     }
+
+    /// <summary>A reading that began before the show had a folder and ends after its save is read again: it looked where the file was not yet to
+    /// be found.</summary>
+    [Fact]
+    public async Task AMeshBeingReadWhileTheShowIsSavedIsReadAgainWhenItFails()
+    {
+        var folder = Directory.CreateTempSubdirectory("playmap-meshes-");
+        using var began = new SemaphoreSlim(0);
+        using var goOn = new SemaphoreSlim(0);
+        try
+        {
+            PlayMap.Core.Storage.DurableFile.WriteAllText(Path.Combine(folder.FullName, "statue.obj"), Obj);
+            string? saved = null;
+            var meshes = new PlayMap.Engine.Rendering.StageMeshes(() =>
+            {
+                var now = Volatile.Read(ref saved);
+                if (now is null)
+                {
+                    began.Release();
+                    goOn.Wait(Rendering.HostRig.Patience);
+                }
+                return now;
+            });
+            var store = new ProjectStore(SurfaceMeshTests.WithSurfaces("statue.obj"));
+            await using var stage = new PlayMap.Engine.Rendering.StageResources(meshes);
+            stage.Observe(store.Current);
+            Assert.True(await began.WaitAsync(Rendering.HostRig.Patience), "the mesh was never read");
+            Volatile.Write(ref saved, folder.FullName);
+            meshes.ForgetFailed();
+            stage.Rebuild();
+            goOn.Release();
+            Assert.True(await Host.Eventually.TrueAsync(() =>
+            {
+                stage.Observe(store.Current);
+                return stage.Mesh("ms_statue") is not null;
+            }), "the mesh was never on the stage");
+        }
+        finally
+        {
+            folder.Delete(true);
+        }
+    }
 }

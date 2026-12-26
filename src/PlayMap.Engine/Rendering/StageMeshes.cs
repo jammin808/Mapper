@@ -22,6 +22,11 @@ public sealed class StageMeshes
 
         /// <summary>1 once <see cref="Failed"/> was raised for it.</summary>
         public int Told;
+
+        /// <summary><see cref="ForgetFailed"/> was asked while it was here: its failure does not stand.</summary>
+        public bool Forgotten;
+
+        public bool HasFailed => Load.IsValueCreated && Load.Value.Mesh is null;
     }
 
     private readonly Func<string?> _folder;
@@ -59,7 +64,7 @@ public sealed class StageMeshes
     {
         ArgumentNullException.ThrowIfNull(asset);
         lock (_gate)
-            return _entries.TryGetValue(asset.Id, out var e) && e.Asset == asset && e.Load.IsValueCreated ? e.Load.Value.Mesh : null;
+            return Standing(asset) is { Load.IsValueCreated: true } e ? e.Load.Value.Mesh : null;
     }
 
     /// <summary>Why the asset's mesh could not be loaded, or null: what an earlier record of it (another file) failed with is not this
@@ -68,7 +73,7 @@ public sealed class StageMeshes
     {
         ArgumentNullException.ThrowIfNull(asset);
         lock (_gate)
-            return _entries.TryGetValue(asset.Id, out var e) && e.Asset == asset && e.Load.IsValueCreated ? e.Load.Value.Problem : null;
+            return Standing(asset) is { Load.IsValueCreated: true } e ? e.Load.Value.Problem : null;
     }
 
     /// <summary>A lookup by mesh id over a stage for the solvers: loads what is missing on the caller's thread.</summary>
@@ -79,13 +84,18 @@ public sealed class StageMeshes
     }
 
     /// <summary>Forgets every load that failed (a file missing then), so the next build reads the file again: a file that has landed
-    /// since (a backup's pull) is read; one still missing fails again with its reason.</summary>
+    /// since (a backup's pull) is read; one still missing fails again with its reason. A load under way now is forgotten too if it fails: it
+    /// may have looked before the file was there.</summary>
     public void ForgetFailed()
     {
         lock (_gate)
         {
-            foreach (var id in _entries.Where(e => e.Value.Load.IsValueCreated && e.Value.Load.Value.Mesh is null).Select(e => e.Key).ToList())
-                _entries.Remove(id);
+            foreach (var (id, entry) in _entries.ToList())
+            {
+                entry.Forgotten = true;
+                if (entry.HasFailed)
+                    _entries.Remove(id);
+            }
         }
     }
 
@@ -105,11 +115,16 @@ public sealed class StageMeshes
         }
     }
 
+    /// <summary>The entry that speaks for the asset: none for an earlier record of it, nor for a load that was forgotten while it was under
+    /// way and then failed. Asked under the gate.</summary>
+    private Entry? Standing(MeshAsset asset) =>
+        _entries.TryGetValue(asset.Id, out var e) && e.Asset == asset && !(e.Forgotten && e.HasFailed) ? e : null;
+
     private Entry EntryFor(MeshAsset asset)
     {
         lock (_gate)
         {
-            if (_entries.TryGetValue(asset.Id, out var e) && e.Asset == asset)
+            if (Standing(asset) is { } e)
                 return e;
             // One load per asset however many threads ask at once; the load itself runs outside the lock.
             e = new Entry(asset, new Lazy<Loaded>(() => Load(asset), LazyThreadSafetyMode.ExecutionAndPublication));
