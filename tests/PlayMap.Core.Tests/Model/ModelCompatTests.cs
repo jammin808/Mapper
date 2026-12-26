@@ -15,7 +15,7 @@ public sealed class ModelCompatTests
     [
         "$.guides", "$.canvases[].span", "$.stage.viewpoints[].fit",
         "$.outputs[].colorBits", "$.outputs[].hdr", "$.outputs[].nitTarget", "$.outputs[].framesInFlight", "$.outputs[].watermark",
-        "$.outputs[].passThrough", "$.outputs[].blend.gammaOverride",
+        "$.outputs[].passThrough", "$.outputs[].blend.gammaOverride", "$.stage.surfaces[].drawing",
     ];
 
     /// <summary>Every key round 2 and round 3 add, as a path ("[]" for every element of a list).</summary>
@@ -94,6 +94,44 @@ public sealed class ModelCompatTests
         var q = ProjectJson.Deserialize(inner.ToJsonString());
         Assert.Same(ShowRules.Default, q.Show.Rules);
         Assert.Same(ParamSet.Empty, q.Generators[1].Params);
+    }
+
+    [Fact]
+    public void WhatASurfaceRemembersOfItsDrawingRoundTripsThroughTheFile()
+    {
+        var drawing = new DrawnFrom("0f0e0d0c-0b0a-4908-8706-050403020100", "venue.mvr", 12, new Vec3d(4, 2, 0.1), 16.8, new Vec3d(0.1, 0, 0),
+            new Vec3d(3, 1, -7), Transform3.Identity with { Position = new Vec3d(3, 1, -7), Rotation = new Vec3d(0, 0.4, 0) });
+        var p = RoundTwoSample.Build();
+        p = p with { Stage = p.Stage with { Surfaces = [p.Stage.Surfaces[0] with { Drawing = drawing }] } };
+        var json = ProjectJson.Serialize(p);
+
+        var back = ProjectJson.Deserialize(json);
+
+        Assert.Equal(drawing, back.Stage.Surfaces[0].Drawing);
+        Assert.Equal(json, ProjectJson.Serialize(back));
+        var layer = p with { Stage = p.Stage with { Surfaces = [p.Stage.Surfaces[0] with { Drawing = drawing with { Pieces = ["a1", "a2"] } }] } };
+        Assert.Equal(["a1", "a2"], ProjectJson.Deserialize(ProjectJson.Serialize(layer)).Stage.Surfaces[0].Drawing!.Pieces.AsEnumerable());
+    }
+
+    [Theory]
+    [InlineData("\"placed\"", "\"wasPlaced\"")]
+    [InlineData("\"venue.mvr\"", "null")]
+    [InlineData("\"0f0e0d0c-0b0a-4908-8706-050403020100\"", "\"\"")]
+    [InlineData("[\"a1\"]", "[null]")]
+    [InlineData("16.8", "\"NaN\"")]
+    public void ARecordOfADrawingThatIsNotWholeReadsAsNone(string was, string now)
+    {
+        var at = Transform3.Identity;
+        var p = RoundTwoSample.Build();
+        p = p with { Stage = p.Stage with { Surfaces = [p.Stage.Surfaces[0] with { Drawing = new DrawnFrom("0f0e0d0c-0b0a-4908-8706-050403020100", "venue.mvr", 12, new Vec3d(4, 2, 0.1), 16.8, Vec3d.Zero, Vec3d.Zero, at) { Pieces = ["a1"] } }] } };
+        var json = JsonNode.Parse(ProjectJson.Serialize(p))!.ToJsonString();
+        Assert.NotNull(ProjectJson.Deserialize(json).Stage.Surfaces[0].Drawing);
+        Assert.Contains(was, json, StringComparison.Ordinal);
+
+        var back = ProjectJson.Deserialize(json.Replace(was, now, StringComparison.Ordinal));
+
+        Assert.Null(back.Stage.Surfaces[0].Drawing);
+        Assert.Equal(p.Stage.Surfaces[0].Id, back.Stage.Surfaces[0].Id);
     }
 
     [Fact]

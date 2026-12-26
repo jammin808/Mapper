@@ -157,6 +157,30 @@ public sealed record Surface(
 
     /// <summary>Set: a quad drawn in one projector's raster (MeshId "", Transform and Faces unused) (wp2-wall).</summary>
     public PixelQuad? Pixel { get; init; }
+
+    /// <summary>Set: the surface was brought in from a stage drawing, and what a later one is told against. A record that is not whole,
+    /// as a line or a file may leave one, is none.</summary>
+    public DrawnFrom? Drawing { get; init => field = value is { IsWhole: true } ? value : null; }
+}
+
+/// <summary>What a surface remembers of the stage drawing (MVR) it was brought in from. Metres, in the stage's axes.</summary>
+/// <param name="Uuid">The piece in the drawing, or the layer of one taken whole: lower case, no braces.</param>
+/// <param name="File">The drawing's file name.</param>
+/// <param name="Triangles">As drawn, before any reduction.</param>
+/// <param name="Size">Its box, as it stands in the drawing.</param>
+/// <param name="AreaM2">The area of its triangles.</param>
+/// <param name="Middle">The middle of its area, from its pivot.</param>
+/// <param name="Drawn">Its pivot in the drawing, which no move of the stage changes.</param>
+/// <param name="Placed">Where the drawing put the surface. It moves with the stage's frame and never by a hand, so a surface that stands
+/// elsewhere was moved by one.</param>
+public sealed record DrawnFrom(string Uuid, string File, int Triangles, Vec3d Size, double AreaM2, Vec3d Middle, Vec3d Drawn, Transform3 Placed)
+{
+    /// <summary>The pieces a layer taken whole was made of, by their UUIDs; empty for a piece of its own.</summary>
+    public ImmutableArray<string> Pieces { get; init; } = [];
+
+    /// <summary>True when it names a piece and a file and every number of it is one: only such a record is kept.</summary>
+    public bool IsWhole => Uuid is { Length: > 0 } && File is not null && Placed is not null && !Pieces.IsDefault && Pieces.All(p => p is not null)
+        && double.IsFinite((Size + Middle + Drawn + Placed.Position + Placed.Rotation + Placed.Scale).Length + AreaM2);
 }
 
 /// <summary>A calibration pin: a point of the world (picked on a mesh) and the projector pixel that must

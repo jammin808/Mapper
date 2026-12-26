@@ -115,6 +115,22 @@ public sealed class ModelCompatTests
     }
 
     [Fact]
+    public async Task WhatASurfaceRemembersOfItsDrawingIsReadAndOutlivesAnEditOfTheSurface()
+    {
+        await using var engine = new EngineCore(EngineServices.ForTests(new ManualClock(5_000_000_000)), Seeded());
+        const string at = "{\"position\":{\"x\":1,\"y\":2,\"z\":3},\"rotation\":{\"x\":0,\"y\":0,\"z\":0},\"scale\":{\"x\":1,\"y\":1,\"z\":1}}";
+
+        var id = await Ok(engine, "ADD surface {\"name\":\"Header\",\"transform\":" + at + ",\"drawing\":{\"uuid\":\"a1\",\"file\":\"venue.mvr\",\"triangles\":2,"
+            + "\"size\":{\"x\":4,\"y\":2,\"z\":0},\"areaM2\":8,\"middle\":{\"x\":0,\"y\":0,\"z\":0},\"drawn\":{\"x\":1,\"y\":2,\"z\":3},\"placed\":" + at + "}}");
+        await Ok(engine, $"SET {id} transform.position {{\"x\":1.5,\"y\":2,\"z\":3}}");
+
+        var drawing = (await Get(engine, id)).GetProperty("drawing");
+        Assert.Equal("a1", drawing.GetProperty("uuid").GetString());
+        Assert.Equal(1, drawing.GetProperty("placed").GetProperty("position").GetProperty("x").GetDouble());
+        Assert.Equal(1.5, engine.Store.Project.FindSurface(id)!.Transform.Position.X);
+    }
+
+    [Fact]
     public async Task AnAddWithAKeyGivenTwiceTakesTheLastValue()
     {
         await using var engine = new EngineCore(EngineServices.ForTests(new ManualClock(5_000_000_000)), Seeded());
