@@ -78,9 +78,11 @@ A symbolic link counts as the file it leads to, in the stamp, the import's size 
 
 **A folder that changes after its check.** The node looks at each sequence's folder again every few seconds, by its listing alone:
 names, sizes and times, no picture opened. A picture put in, taken away or changed has the sequence checked again, in the
-background, once two looks in a row have found the same: a copy still under way is not read at each look. The looks take at most
-a fiftieth of the time (after folders that took 2 s to list, the next look is 100 s on), whatever the drive and however many the
-pictures.
+background, once two looks in a row have found the same: a copy still under way is not read at each look. A check of a folder that
+changed reads every picture of it, so it waits while a show plays: `MEDIA LIST`, the desk and preflight (amber) say that the folder
+changed, and it is read once nothing plays. A folder that is gone is said at once, playing or not. The looks take at most a fiftieth
+of the time (after folders that took 2 s to list, the next look is 100 s on, by the shorter of the last two), whatever the drive and
+however many the pictures.
 
 **A picture that cannot be read while it plays** is held over by the one before it, and the journal says it once, in a row of kind
 `decode`: "Titles: s_0002.png cannot be read — the picture before it is held in its place"; not again as its turn comes round, nor

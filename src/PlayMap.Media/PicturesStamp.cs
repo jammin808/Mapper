@@ -8,6 +8,9 @@ namespace PlayMap.Media;
 /// listing carries sizes and times (every Windows disk and share) it is the listing alone.</summary>
 public readonly record struct PicturesStamp(int Pictures, ulong Marks)
 {
+    /// <summary>Whether the folder a sequence's pictures are in is there. Lists nothing.</summary>
+    public static bool IsThere(string location) => ImageSequence.FolderOf(location) is not null;
+
     /// <summary>The folder a sequence's pictures are in as it is now; null when it is not there or cannot be listed. Every picture in the
     /// folder counts, those a pattern leaves out too. Reads the disk.</summary>
     public static PicturesStamp? Of(string location)
