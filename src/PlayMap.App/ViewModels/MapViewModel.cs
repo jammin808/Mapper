@@ -428,6 +428,7 @@ public sealed class MapViewModel : ObservableObject, IDisposable
         Outliner[4].Nodes.SyncById(p.Stage.Viewpoints, x => x.Id, n => n.Id, x => new OutlinerNode(this, "viewpoint", x.Id), (n, x) => n.UpdatePlain(x.Name, string.Create(CultureInfo.InvariantCulture, $"{x.Intrinsics.HorizontalFovDegrees:0}° wide"), "grey"));
         Outliner[5].Nodes.SyncById(p.Stage.Scans, x => x.Id, n => n.Id, x => new OutlinerNode(this, "scan", x.Id), (n, x) => n.UpdatePlain(x.Name, string.Create(CultureInfo.InvariantCulture, $"{x.Kind} · {x.Points:N0} points"), "grey"));
         Outliner[6].Nodes.SyncById(p.Outputs, x => x.Id, n => n.Id, x => new OutlinerNode(this, "output", x.Id), (n, x) => n.UpdateOutput(x, p));
+        SayUnloaded(_session.State);
         foreach (var g in Outliner)
             g.Refresh();
         if (_drawn is { } drawn && _selectedId == drawn && p.FindSurface(drawn) is not null)
@@ -483,12 +484,25 @@ public sealed class MapViewModel : ObservableObject, IDisposable
         Drafts.UseNode(_session.NodeId);
     }
 
+    /// <summary>The node's word on a mesh it could not load, on the mesh's row and on each of its surfaces'.</summary>
+    private void SayUnloaded(StateSnapshot s)
+    {
+        if (_project is not { } p)
+            return;
+        var unloaded = ViewModels.Map.UnloadedMeshes.Of(s);
+        foreach (var n in Outliner[0].Nodes)
+            n.Fault = p.FindSurface(n.Id) is { Pixel: null } sf ? unloaded.Why(sf.MeshId) : "";
+        foreach (var n in Outliner[2].Nodes)
+            n.Fault = unloaded.Why(n.Id);
+    }
+
     public void OnState(StateSnapshot s)
     {
         if (_project is not null)
             NoteNode();
         foreach (var n in Outliner[6].Nodes)
             n.UpdateOutputState(s);
+        SayUnloaded(s);
         foreach (var a in PatternActions)
             a.Refresh();
         if (_project is { } p)
@@ -1419,9 +1433,26 @@ public sealed class OutlinerNode : ObservableObject, IMenuTarget
 
     public string Detail
     {
-        get => _detail;
+        get => _fault.Length > 0 ? "not drawn: " + _fault : _detail;
         private set => Set(ref _detail, value);
     }
+
+    private string _fault = "";
+
+    /// <summary>Why the node does not draw it, in the node's words ("" when it can); its row says it in place of its detail.</summary>
+    public string Fault
+    {
+        get => _fault;
+        internal set
+        {
+            if (!Set(ref _fault, value))
+                return;
+            Raise(nameof(HasFault));
+            Raise(nameof(Detail));
+        }
+    }
+
+    public bool HasFault => _fault.Length > 0;
 
     /// <summary>#RRGGBB from the model (a surface's or projector's colour) or a light word.</summary>
     public string Color

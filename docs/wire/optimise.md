@@ -13,12 +13,19 @@ the project); a `<version>` is an `mv…` id (in the project, on its item).
 | `MEDIA USE` | `MEDIA USE <media> AUTO\|SOURCE\|<version>` | `{"stage":"applied","media","use","effect"}` | review | yes (project) |
 | `MEDIA RULES` | `MEDIA RULES` | `{"mode","quality","rules":[…],"builtIn":[…]}` | low | no |
 | `MEDIA RULE` | `MEDIA RULE MODE AUTO\|NEVER` | `{"mode","effect"}` | review | yes (project) |
+| `MEDIA RATE` | `MEDIA RATE <media> <rate>` | `{"stage":"applied","media","rate","frames","durationMs","effect"}` | review | yes (project) |
 
 **MEDIA OPTIMISE.** Without `TO` each item is planned by the rules as though the mode were auto (a person asked); with `TO` the named
 target is made. The reply is an attempt, not a fact: `"stage":"accepted"`, one row per job queued
 (`{"id":"oj…","media":"md…","to":"hap-q","key":"ok:…"}`) and one per item skipped (`{"media":"md…","why":"…"}` — "already has HAP Q
-(mv…)", "already queued (oj…)", "every target node decodes it on the GPU", "only video clips are optimised this round", "not on this
-node", the HDR words). The version is the fact: it lands on the item (`MEDIA VERSIONS`) as one edit when the job is done.
+(mv…)", "already queued (oj…)", "every target node decodes it on the GPU", "a still uploads once", "not on this node", the HDR words). An
+image sequence's row in `jobs` ends with `words`, how many pictures at which rate and the most the file can take: "120 pictures at 50/1,
+2.40 s, at most 0.4 GB". The version is the fact: it lands on the item (`MEDIA VERSIONS`) as one edit when the job is done.
+
+A sequence is refused, or skipped beside others, when it has no rate ("Titles has no rate — MEDIA RATE Titles 50 (it plays at 25 until
+then)"), when Patterns' list says another ("Patterns' list says 50/1, Titles has 25/1 — MEDIA RATE Titles 50/1"), when its pictures are not
+the ones imported or lack some, when `TO hap` or `TO hap-q` is asked of pictures that are not opaque ("titles_00000.png is not opaque —
+optimise it TO hap-q-alpha"), and when the disk is short of the most the file can take.
 
 **Refusals**, with words: the node is armed ("optimise runs in rehearsal, not on an armed node — disarm first"; the show's gate
 refuses it first as a Heavy line); no such media; `TO rechunk|strip|snappy|hap-r|hap-hdr|hap-alpha-only` ("… arrives next round");
@@ -28,8 +35,20 @@ and RESUME are refused with "the node is stopping — its optimise queue takes n
 that reason.
 
 **MEDIA USE** refuses an unchanged use ("Clip already uses source") and a word that is none of AUTO, SOURCE or a version of the item.
-Its `effect` says it takes effect at the item's next open, and how many open decoders keep playing what they opened. The generic
+Its `effect` says it takes effect at the item's next open, and how many open decoders keep playing what they opened (for an image
+sequence, which plays from its pictures and not from a clip's decoder: "an open picture keeps what it plays"). The generic
 `SET md… use "…"` is checked the same way (auto, source or one of its versions).
+
+**MEDIA RATE** says how many pictures a second an image sequence has; pictures carry no rate, and a sequence plays at 25 until one is
+said. It takes a fraction, a whole number, or a decimal within a hundredth of 23.976, 29.97, 59.94 or 119.88 (kept as n × 1000/1001),
+from 1 to 240, and writes the fraction in lowest terms ("50/1") and the duration together, as one edit: the pictures it counts are the
+same at every rate. Its `effect` is "120 pictures at 50/1, 2.40 s", and when the show plays the item "its picture opens again now".
+Refused, with words: any other decimal ("47.952 is not exact — write 48000/1001"), a rate outside the bound, the rate it has, an item
+that is not a sequence, one whose import has not landed or was refused. While the show is armed nobody sends it. `SET md…
+info.frameRate` is refused for a sequence ("use MEDIA RATE"): it would move the rate and leave the duration.
+
+**MEDIA LIST** (`docs/WIRE.md`) ends an image sequence's row with `frames` and `rate` (`""` while it is not given), and its `words` say
+the pictures the folder lacks, or why it was refused as a sequence, and then "rate not given: plays at 25".
 
 **MEDIA RULE MODE** refuses ASK ("ASK, with its suggestions, arrives next round") and an unchanged mode.
 
@@ -66,7 +85,11 @@ and generators' inputs, what enabled LED fixtures sample, what enabled sends tap
 that this node decodes on the CPU, with the fix `MEDIA OPTIMISE <media> TO hap-q`; one green row when there is none. The clips and
 their path are the decode section's (`decode.cpu-4k:<media>`): the version played here is not a HAP codec, it is of the 4K class
 (3840 × 2000 pixels or more: a DCI or cropped UHD frame counts), and its frames come through system memory (a clip the decoder
-serves zero-copy is not one), so both sections name the same clips.
+serves zero-copy is not one), so both sections name the same clips. An image sequence the show plays that has no rate is amber in a
+row of its own, `optimise.sequence-rate:<media>`, with no fix, for only a person knows the number, unless Patterns' list stands by
+the pictures: then the fix is the whole line, `MEDIA RATE <media> 50/1`. One that has a rate, is of 1920 × 1080 or more and plays from
+its pictures is amber in `optimise.sequence:<media>`, where the rules would make a version: the fix is `MEDIA OPTIMISE <media>`, with no
+`TO`, so that the rules keep its alpha. Where a version was made and is not what plays, the row says why and has no fix.
 
 ## Not in the catalogue
 

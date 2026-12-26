@@ -35,12 +35,13 @@ PlayMap engine headless     a rack render node driven by Patterns, with no desk 
   the GL maps one;
   Patterns' test patterns, 2D and raymarched 3D fractals, a GPU particle field of up to 1 M particles, sound-reactive
   scenes, stings and thirty curated looks. Every generator counts its own time on the show clock, so a late joiner, a backup
-  or a chase draws the same picture. A clip that costs this node CPU decode (ProRes, DNxHD and the like, or long-GOP at 1080p
-  and above) gets a HAP Q version in the background, HAP Q Alpha when it has alpha — on import under `MEDIA RULE MODE AUTO`,
-  or when `MEDIA OPTIMISE` asks — made by PlayMap's own GPU encoder in a worker process; the source stays, and the version
-  plays from the item's next open. An item cuts, fades or dips in, at a scheduled switch or on a GO by hand (in a sync group a
-  GO cuts). The on-air item's sound plays through the machine's output, slaved to its transport and faded by the master and a
-  panic with the picture. A sync group's followers take the leader's show clock — a small correction slewed, a large one
+  or a chase draws the same picture. A clip that costs this node CPU decode (ProRes, DNxHD and the like, or long-GOP at
+  1080p and above), or an image sequence once its rate is said, gets a HAP Q version in the background, HAP Q Alpha when
+  it has alpha — on import under `MEDIA RULE MODE AUTO`, or when `MEDIA OPTIMISE` asks — made by PlayMap's own GPU encoder
+  in a worker process; the source stays, and the version plays from the item's next open. An item cuts, fades or dips in,
+  at a scheduled switch or on a GO by hand (in a sync group a GO cuts). The on-air item's sound plays through the
+  machine's output, slaved to its transport and faded by the master and a panic with the picture. A sync group's followers
+  take the leader's show clock — a small correction slewed, a large one
   stepped with every playlist kept in place, the last estimate held while the leader is quiet — and every transport change of
   the group's playlists.
 - **Shapes.** Ordered chains of ISF effects on outputs, layers, surfaces and playlist items, a show's own ISF files beside the

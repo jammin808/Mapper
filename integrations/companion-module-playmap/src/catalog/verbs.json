@@ -6979,6 +6979,49 @@
     "press": "instant"
   },
   {
+    "name": "MEDIA RATE",
+    "syntax": "MEDIA RATE \u003Cmedia\u003E \u003Crate\u003E",
+    "words": "Says how many pictures a second an image sequence has: 50, 29.97 or 30000/1001, from 1 to 240 (it plays at 25 until it is said)",
+    "category": "media",
+    "risk": "review",
+    "mutates": true,
+    "aliases": [],
+    "show": "media",
+    "riskWhen": [],
+    "ephemeral": false,
+    "gesture": false,
+    "pairedOnly": false,
+    "forms": [
+      "MEDIA RATE \u003Cmedia\u003E \u003Crate\u003E"
+    ],
+    "available": false,
+    "params": [
+      {
+        "name": "media",
+        "kind": "entity",
+        "prefix": "md"
+      },
+      {
+        "name": "rate",
+        "kind": "number"
+      }
+    ],
+    "formParams": [
+      [
+        {
+          "name": "media",
+          "kind": "entity",
+          "prefix": "md"
+        },
+        {
+          "name": "rate",
+          "kind": "number"
+        }
+      ]
+    ],
+    "press": "instant"
+  },
+  {
     "name": "INPUT LIST",
     "syntax": "INPUT LIST",
     "words": "Every live input with its health, its users and whether it is on air",

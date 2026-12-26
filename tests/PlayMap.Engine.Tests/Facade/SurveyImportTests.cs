@@ -378,6 +378,20 @@ public sealed class SurveyImportTests(ITestOutputHelper log)
     }
 
     [Fact]
+    public async Task AnE57sPointNoFloatHoldsTakesNoOtherWithIt()
+    {
+        await using var rig = new SiteRig();
+        var pts = Enumerable.Range(0, 100).Select(i => new Vec3d(300 + i % 10 * 0.1, 200, 100 + i / 10 * 0.1)).ToArray();
+        pts[99] = new Vec3d(300, 200, 1e39);
+        var path = rig.File("site.e57");
+        await File.WriteAllBytesAsync(path, E57TestWriter.Write([new E57TestScan("Station 1", pts) { Cells = [.. Enumerable.Range(0, 100).Select(i => (i / 10, i % 10))], Storage = "double" }]));
+        AssertReady(await rig.Import(path, "VOXEL 0.05"));
+        Assert.Equal(new Vec3d(300, 200, 100), rig.Engine.Store.Project.Stage.Site.Origin);
+        // The corner's one cell loses the one triangle of its two that uses it.
+        Assert.Equal(2 * 81 - 1, Assert.Single(rig.Engine.Store.Project.Stage.Meshes).Triangles);
+    }
+
+    [Fact]
     public async Task AFailedImportLeavesTheProjectAsItWasAndSaysWhy()
     {
         await using var rig = new SiteRig();
@@ -538,7 +552,7 @@ public sealed class SurveyImportTests(ITestOutputHelper log)
         await rig.Ok($"PROJECT OPEN {WireGrammar.Quote(saver.File("show.playmap"))}");
         var asset = Assert.Single(rig.Engine.Store.Project.Stage.Meshes);
         var mesh = rig.Engine.Meshes.Get(asset);
-        Assert.Null(rig.Engine.Meshes.Problem(asset.Id));
+        Assert.Null(rig.Engine.Meshes.Problem(asset));
         Assert.Equal([0f, 0, 0, 2, 0, 0, 0, 1, 0], mesh!.Positions);
     }
 
@@ -568,7 +582,7 @@ public sealed class SurveyImportTests(ITestOutputHelper log)
         await using var rig = new SiteRig();
         await rig.Ok($"PROJECT OPEN {WireGrammar.Quote(saver.File("show.playmap"))}");
         Assert.Null(rig.Engine.Meshes.Get(rig.Engine.Store.Project.FindMesh("ms00000001")!));
-        Assert.NotNull(rig.Engine.Meshes.Problem("ms00000001"));
+        Assert.NotNull(rig.Engine.Meshes.Problem(rig.Engine.Store.Project.FindMesh("ms00000001")!));
         Assert.Equal([0f, 0, 0, 2, 0, 0, 0, 1, 0], rig.Engine.Meshes.Get(rig.Engine.Store.Project.FindMesh("ms00000002")!)!.Positions);
     }
 

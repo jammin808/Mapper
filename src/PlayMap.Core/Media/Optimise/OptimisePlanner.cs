@@ -10,11 +10,12 @@ namespace PlayMap.Core.Media.Optimise;
 /// HAP file its chunk count.</summary>
 public sealed record ProbeFacts(MediaInfo Info, MediaKind Kind, int BitDepth, string Transfer, bool WideGamut, bool LongGop, int HapChunks)
 {
-    /// <summary>A probe from the library facts alone: 8-bit SDR, long-GOP when the codec is one of the long-GOP family.</summary>
+    /// <summary>A probe from the library facts alone: SDR unless the pixel format is linear light's, long-GOP when the codec is one of the
+    /// long-GOP family.</summary>
     public static ProbeFacts From(MediaItem item)
     {
         ArgumentNullException.ThrowIfNull(item);
-        return new ProbeFacts(item.Info, item.Kind, BitDepthOf(item.Info.PixelFormat), "sdr", false,
+        return new ProbeFacts(item.Info, item.Kind, BitDepthOf(item.Info.PixelFormat), UntaggedTransfer(item.Info.PixelFormat), false,
             OptimisePlanner.LongGopCodecs.Contains(item.Info.VideoCodec), 0);
     }
 
@@ -34,6 +35,11 @@ public sealed record ProbeFacts(MediaInfo Info, MediaKind Kind, int BitDepth, st
             return 16;
         return 8;
     }
+
+    /// <summary>The transfer of a picture whose tags name none: linear light in floating point (EXR, Radiance), whose levels go on above
+    /// white and which few of its files say; SDR in whole numbers.</summary>
+    public static string UntaggedTransfer(string pixelFormat) =>
+        pixelFormat is { } f && (f.Contains("f16", StringComparison.Ordinal) || f.Contains("f32", StringComparison.Ordinal)) ? "linear" : "sdr";
 
     /// <summary>HDR: a PQ or HLG transfer, linear light, or 10 bits and more in a wide gamut.</summary>
     public bool Hdr => Transfer is "pq" or "hlg" or "linear" || (BitDepth >= 10 && WideGamut);
@@ -74,7 +80,10 @@ public static class OptimisePlanner
     public const long LongGopMinPixels = 1920L * 1080;
 
     /// <summary>The built-in table, in its order (the names are what STATE and the replies say).</summary>
-    public static readonly IReadOnlyList<string> BuiltIn = ["hap-keep", "hdr", "stills", "alpha", "long-gop-hw", "long-gop-small", "long-gop-cpu", "cpu-intra", "fallback"];
+    public static readonly IReadOnlyList<string> BuiltIn = ["hap-keep", "hdr", "stills", "alpha", "sequence", "long-gop-hw", "long-gop-small", "long-gop-cpu", "cpu-intra", "fallback"];
+
+    /// <summary>What is said of an item that is neither a clip nor an image sequence.</summary>
+    public const string NotOptimised = "only video clips and image sequences are optimised";
 
     public static PlanResult Decide(ProbeFacts probe, ImmutableArray<string> tags, OptimiseSettings settings, IReadOnlyList<TargetFacts> targets)
     {
@@ -100,10 +109,12 @@ public static class OptimisePlanner
             return Keep("hdr", $"HDR source ({HdrWords(probe)}): kept as it is — a HAP HDR encoder arrives next round");
         if (probe.Kind is MediaKind.Image)
             return Keep("stills", "a still uploads once");
-        if (probe.Kind is not MediaKind.Video)
-            return Keep("fallback", probe.Kind == MediaKind.ImageSequence ? "an image sequence is kept: sequences are optimised next round" : "not a video clip");
+        if (probe.Kind is not (MediaKind.Video or MediaKind.ImageSequence))
+            return Keep("fallback", "not a video clip");
         if (info.HasAlpha)
             return FromRule("alpha", "hap-q-alpha", RuleMode.Inherit, settings.Quality, settings, $"{codec} with alpha: HAP Q Alpha keeps it on the GPU");
+        if (probe.Kind is MediaKind.ImageSequence)
+            return FromRule("sequence", "hap-q", RuleMode.Inherit, settings.Quality, settings, "an image sequence decodes on the CPU, a file a picture: HAP Q plays on the GPU");
         if (probe.LongGop || LongGopCodecs.Contains(codec))
         {
             if (cpu.Count == 0)
@@ -118,15 +129,15 @@ public static class OptimisePlanner
         return Keep("fallback", "no rule asks for a change");
     }
 
-    /// <summary>The plan when a person names the target: encode it, unless the item is not a video clip, is HAP already in that
+    /// <summary>The plan when a person names the target: encode it, unless the item is neither a clip nor a sequence, is HAP already in that
     /// codec, or is HDR (whose range a SDR HAP codec would lose: refused with the words).</summary>
     public static PlanResult Forced(ProbeFacts probe, string to, EncodeQuality quality)
     {
         ArgumentNullException.ThrowIfNull(probe);
         if (!OptimiseTargets.TryCodec(to, out var codec))
             return new PlanResult(Decision.Never, null, "asked", OptimiseTargets.NotMade(to));
-        if (probe.Kind != MediaKind.Video)
-            return new PlanResult(Decision.Never, null, "asked", "only video clips are optimised this round");
+        if (probe.Kind is not (MediaKind.Video or MediaKind.ImageSequence))
+            return new PlanResult(Decision.Never, null, "asked", NotOptimised);
         if (HapCodecs.TryFromName(probe.Info.VideoCodec, out var have) && have == codec)
             return new PlanResult(Decision.Keep, null, "asked", $"it is {HapCodecs.Words(codec)} already");
         if (probe.Hdr)

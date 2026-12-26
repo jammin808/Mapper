@@ -121,23 +121,37 @@ public sealed class MeshDistance
 
     /// <summary>The nearest point of the mesh to <paramref name="p"/>, or — once one is found within <paramref name="enough"/> — that
     /// one (a search for a maximum of minima needs no more: the point cannot raise it).</summary>
-    public (Vec3d Point, double Distance) Closest(Vec3d p, double enough) => Closest(p, enough, out _);
+    public (Vec3d Point, double Distance) Closest(Vec3d p, double enough)
+    {
+        var (at, distance, _) = Search(p, enough, double.PositiveInfinity, long.MaxValue, out _);
+        return (at, distance);
+    }
 
-    /// <summary>The same, and what it cost: the nodes of the tree <paramref name="visited"/>.</summary>
-    public (Vec3d Point, double Distance) Closest(Vec3d p, double enough, out int visited)
+    /// <summary>The distance from <paramref name="p"/> to the mesh, no more than <paramref name="known"/> (one of its points is known to
+    /// be so near: only what is nearer is looked for). It stops at the first point within <paramref name="enough"/>, as
+    /// <see cref="Closest(Vec3d, double)"/> does, and once it has <paramref name="visited"/> as many nodes of the tree as
+    /// <paramref name="most"/>: the distance is then no less than the true one, and <c>Whole</c> is false.</summary>
+    internal (double Distance, bool Whole) Within(Vec3d p, double enough, double known, long most, out long visited)
+    {
+        var (_, distance, whole) = Search(p, enough, known, most, out visited);
+        return (distance, whole);
+    }
+
+    private (Vec3d Point, double Distance, bool Whole) Search(Vec3d p, double enough, double known, long most, out long visited)
     {
         visited = 0;
         var stop = enough > 0 ? enough * enough : 0;
         if (_a.Length == 0)
-            return (p, double.PositiveInfinity);
-        var best = double.PositiveInfinity;
+            return (p, known, true);
+        var best = known * known;
         var at = p;
         Span<int> stack = stackalloc int[128];
         var top = 0;
         stack[top++] = 0;
         while (top > 0)
         {
-            visited++;
+            if (visited++ >= most)
+                return (at, Math.Sqrt(best), false);
             var node = stack[--top];
             if (BoxDistance2(node, p) >= best)
                 continue;
@@ -156,7 +170,7 @@ public sealed class MeshDistance
                         best = d;
                         at = q;
                         if (best <= stop)
-                            return (at, Math.Sqrt(best));
+                            return (at, Math.Sqrt(best), true);
                     }
                 }
                 continue;
@@ -178,7 +192,7 @@ public sealed class MeshDistance
                 stack[top++] = right;
             }
         }
-        return (at, Math.Sqrt(best));
+        return (at, Math.Sqrt(best), true);
     }
 
     /// <summary>The point of triangle abc nearest to p (Ericson, Real-Time Collision Detection §5.1.5).</summary>

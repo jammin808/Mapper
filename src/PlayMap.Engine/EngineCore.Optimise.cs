@@ -4,6 +4,7 @@ using PlayMap.Core.Bus;
 using PlayMap.Core.Media;
 using PlayMap.Core.Media.Optimise;
 using PlayMap.Core.Model;
+using PlayMap.Core.Time;
 using PlayMap.Core.Wire;
 using PlayMap.Engine.Host;
 using PlayMap.Engine.Optimise;
@@ -11,8 +12,8 @@ using PlayMap.Engine.Optimise;
 namespace PlayMap.Engine;
 
 /// <summary>wp2-optimise's hooks into the engine (EngineCore.Modules.cs): MEDIA OPTIMISE (and CANCEL), MEDIA JOBS, MEDIA VERSIONS,
-/// MEDIA USE, MEDIA RULES and MEDIA RULE MODE; STATE.media.optimise; the context's optimise item; the check of an item's
-/// <c>use</c>.</summary>
+/// MEDIA USE, MEDIA RULES, MEDIA RULE MODE and MEDIA RATE; STATE.media.optimise; the context's optimise item; the check of an item's
+/// <c>use</c> and of a sequence's rate.</summary>
 public sealed partial class EngineCore
 {
     /// <summary>STATE's job rows: the running ones, then the queue's head, then the latest finished.</summary>
@@ -26,6 +27,7 @@ public sealed partial class EngineCore
         routes.Lane("MEDIA USE", MediaUse);
         routes.Lane("MEDIA RULES", _ => MediaRules());
         routes.Lane("MEDIA RULE", MediaRule);
+        routes.Lane("MEDIA RATE", MediaRate);
     }
 
     // ---- MEDIA OPTIMISE ---------------------------------------------------------------------------------------------------
@@ -68,7 +70,7 @@ public sealed partial class EngineCore
         List<MediaItem> items;
         if (args.Count == 1 && args[0].Equals("ALL", StringComparison.OrdinalIgnoreCase))
         {
-            items = [.. project.Media.Where(m => m.Kind == MediaKind.Video)];
+            items = [.. project.Media.Where(m => m.Kind is MediaKind.Video or MediaKind.ImageSequence)];
         }
         else
         {
@@ -81,7 +83,7 @@ public sealed partial class EngineCore
             }
         }
         if (items.Count == 0)
-            return CommandReply.Fail("the library holds no video clip to optimise");
+            return CommandReply.Fail("the library holds no video clip or image sequence to optimise");
         // The jobs are queued now and handed to the worker once this line's row is in: a job journals how it ends, at its first step
         // when it cannot run at all.
         var outcomes = await Task.Run(() => service.Request(items, to, quality, waitForRow: true), call.Ct);
@@ -104,6 +106,8 @@ public sealed partial class EngineCore
                 w.WriteString("media", o.Media);
                 w.WriteString("to", o.Job.To);
                 w.WriteString("key", o.Job.Key);
+                if (o.Words.Length > 0)
+                    w.WriteString("words", o.Words);
                 w.WriteEndObject();
             }
             w.WriteEndArray();
@@ -117,7 +121,21 @@ public sealed partial class EngineCore
             }
             w.WriteEndArray();
             w.WriteEndObject();
-        }), string.Create(CultureInfo.InvariantCulture, $"optimising {jobs.Count} clip{(jobs.Count == 1 ? "" : "s")} in the background")) with { Applied = false };
+        }), $"optimising {Counted(project, jobs.Select(o => o.Media))} in the background") with { Applied = false };
+    }
+
+    /// <summary>"1 clip", "1 sequence", "2 clips and 1 sequence": the jobs' items by what they are (one gone from the project counts as a clip).</summary>
+    private static string Counted(Project project, IEnumerable<string> items)
+    {
+        var (clips, sequences) = (0, 0);
+        foreach (var id in items)
+            (clips, sequences) = project.FindMedia(id) is { Kind: MediaKind.ImageSequence } ? (clips, sequences + 1) : (clips + 1, sequences);
+        var words = new List<string>();
+        if (clips > 0)
+            words.Add(string.Create(CultureInfo.InvariantCulture, $"{clips} clip{(clips == 1 ? "" : "s")}"));
+        if (sequences > 0)
+            words.Add(string.Create(CultureInfo.InvariantCulture, $"{sequences} sequence{(sequences == 1 ? "" : "s")}"));
+        return string.Join(" and ", words);
     }
 
     private CommandReply OptimiseSteer(OptimiseService service, List<string> args)
@@ -237,7 +255,9 @@ public sealed partial class EngineCore
         if (!r.Changed)
             return FromEdit(r);
         var onAir = (Services.Media as MediaBackend)?.OpenDecoders().Count(d => d.ItemId == item.Id) ?? 0;
-        var effect = onAir == 0
+        // A sequence plays from its pictures, not from a clip's decoder: whether it is showing cannot be counted here.
+        var effect = item.Kind == MediaKind.ImageSequence ? $"takes effect when {item.Id} next opens; an open picture keeps what it plays"
+            : onAir == 0
             ? $"takes effect when {item.Id} next opens"
             : string.Create(CultureInfo.InvariantCulture, $"takes effect when {item.Id} next opens; it is open in {onAir} decoder{(onAir == 1 ? "" : "s")}, which keep{(onAir == 1 ? "s" : "")} playing what they opened");
         return CommandReply.Success(JsonOut(w =>
@@ -246,6 +266,51 @@ public sealed partial class EngineCore
             w.WriteString("stage", "applied");
             w.WriteString("media", item.Id);
             w.WriteString("use", use);
+            w.WriteString("effect", effect);
+            w.WriteEndObject();
+        }), effect);
+    }
+
+    // ---- MEDIA RATE -------------------------------------------------------------------------------------------------------
+
+    private CommandReply MediaRate(VerbCall call)
+    {
+        if (call.Args.Count != 2)
+            return CommandReply.Fail("MEDIA RATE <media> <rate>: 50, 29.97 or 30000/1001");
+        if (Edits.Project.FindMedia(call.Args[0]) is not { } item)
+            return CommandReply.Fail($"no media {call.Args[0]}");
+        // An import that has not landed writes the item's facts when it does, a rate among them: none is taken before.
+        if (item.IsFile && item.ContentHash.Length == 0)
+        {
+            return CommandReply.Fail(item.Kind == MediaKind.ImageSequence
+                ? $"{item.Name} was refused when it was imported, so it has no rate — MEDIA LIST says why; import it again once its pictures are whole"
+                : $"{item.Name} is not imported yet — MEDIA LIST says how it stands");
+        }
+        if (item.Kind != MediaKind.ImageSequence)
+            return CommandReply.Fail($"{item.Name} is not an image sequence: only pictures are given a rate");
+        if (!SequenceRate.TryRead(call.Args[1], out var rate, out var why))
+            return CommandReply.Fail(why);
+        if (FrameRate.TryParse(item.Info.FrameRate, out var has) && has == rate)
+            return CommandReply.Fail($"{item.Name} is at {SequenceRate.Word(rate)} already");
+        var count = SequenceRate.Count(item.Info);
+        if (count <= 0)
+            return CommandReply.Fail($"{item.Name} was imported without its pictures being read — import it again");
+        var r = Edits.Apply($"{item.Name} is at {SequenceRate.Word(rate)}",
+            p => p with { Media = p.Media.Update(item.Id, m => m with { Info = SequenceRate.At(m.Info, rate) }) });
+        if (!r.Changed)
+            return FromEdit(r);
+        var info = SequenceRate.At(item.Info, rate);
+        var live = ReferenceEquals(Edits, Store) && ShowMedia.Of(Store.Project).Contains(item.Id);
+        var effect = string.Create(CultureInfo.InvariantCulture, $"{SequenceRate.Pictures(count)} at {info.FrameRate}, {info.DurationNs / 1e9:0.00} s")
+            + (live ? "; the show plays it: its picture opens again now" : "");
+        return CommandReply.Success(JsonOut(w =>
+        {
+            w.WriteStartObject();
+            w.WriteString("stage", "applied");
+            w.WriteString("media", item.Id);
+            w.WriteString("rate", info.FrameRate);
+            w.WriteNumber("frames", count);
+            w.WriteNumber("durationMs", info.DurationNs / 1_000_000);
             w.WriteString("effect", effect);
             w.WriteEndObject();
         }), effect);
@@ -377,8 +442,7 @@ public sealed partial class EngineCore
         }
         if (v.Running + v.Queued == 0)
             return;
-        var c = CultureInfo.InvariantCulture;
-        var words = string.Create(c, $"optimising {v.Running + v.Queued} clip{(v.Running + v.Queued == 1 ? "" : "s")}");
+        var words = "optimising " + Counted(Store.Project, v.Jobs.Where(j => !JobStates.IsOver(j.State)).Select(j => j.Media));
         if (v.Governor.Words.Length > 0)
             words += " — " + v.Governor.Words;
         items.Add(new ContextItem("optimise", "optimise", "Optimise", Light.Green, words));
@@ -390,5 +454,9 @@ public sealed partial class EngineCore
             return;
         if (item.Use is not ("auto" or "source") && !item.Versions.Any(v => string.Equals(v.Id, item.Use, StringComparison.Ordinal)))
             why = $"{item.Name}: use is auto, source or one of its versions, not \"{item.Use}\"";
+        // A sequence's rate moves with its duration, which MEDIA RATE writes beside it: a generic edit that moves the rate alone would lose
+        // its count of pictures. Any other edit of the item passes, whatever rate an older project left there.
+        else if (p.FindMedia(item.Id) is { Kind: MediaKind.ImageSequence } stored && stored.Info.FrameRate != item.Info.FrameRate)
+            why = $"{item.Name} is an image sequence: use MEDIA RATE {item.Id} <rate>, which keeps its count of pictures";
     }
 }

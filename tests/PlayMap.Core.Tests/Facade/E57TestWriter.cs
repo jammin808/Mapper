@@ -13,6 +13,8 @@ internal sealed record E57TestScan(string Name, Vec3d[] Points)
 {
     public int[]? Colours { get; init; }
     public (int Row, int Column)[]? Cells { get; init; }
+    /// <summary>What the file adds to every cell's row and column (its fields' minimum).</summary>
+    public (long Row, long Column) CellsFrom { get; init; }
     public bool[]? Invalid { get; init; }
     /// <summary>"scaled", "double" or "single".</summary>
     public string Storage { get; init; } = "scaled";
@@ -182,8 +184,8 @@ internal static class E57TestWriter
             var rows = cells.Max(c => c.Row);
             var cols = cells.Max(c => c.Column);
             int Bits(int max) => max == 0 ? 0 : 32 - System.Numerics.BitOperations.LeadingZeroCount((uint)max);
-            fields.Add(new Field("rowIndex", $"<rowIndex type=\"Integer\" minimum=\"0\" maximum=\"{rows}\"/>", Bits(rows), i => (ulong)cells[i].Row));
-            fields.Add(new Field("columnIndex", $"<columnIndex type=\"Integer\" minimum=\"0\" maximum=\"{cols}\"/>", Bits(cols), i => (ulong)cells[i].Column));
+            fields.Add(new Field("rowIndex", $"<rowIndex type=\"Integer\" minimum=\"{scan.CellsFrom.Row}\" maximum=\"{scan.CellsFrom.Row + rows}\"/>", Bits(rows), i => (ulong)cells[i].Row));
+            fields.Add(new Field("columnIndex", $"<columnIndex type=\"Integer\" minimum=\"{scan.CellsFrom.Column}\" maximum=\"{scan.CellsFrom.Column + cols}\"/>", Bits(cols), i => (ulong)cells[i].Column));
         }
         if (scan.Invalid is { } invalid)
             fields.Add(new Field("cartesianInvalidState", "<cartesianInvalidState type=\"Integer\" minimum=\"0\" maximum=\"2\"/>", 2, i => invalid[i] ? 2UL : 0UL));

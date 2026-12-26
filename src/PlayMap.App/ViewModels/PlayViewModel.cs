@@ -5,6 +5,7 @@ using PlayMap.App.Infrastructure;
 using PlayMap.App.Link;
 using PlayMap.App.State;
 using PlayMap.Core.Content;
+using PlayMap.Core.Media;
 using PlayMap.Core.Model;
 
 namespace PlayMap.App.ViewModels;
@@ -237,7 +238,7 @@ public sealed class PlayViewModel : ObservableObject
             foreach (var e in doc.RootElement.EnumerateArray())
             {
                 var id = e.Str("id");
-                Media.FirstOrDefault(m => m.Id == id)?.SetAvailability(e.Str("state", "ready"), e.Num("progress", 1));
+                Media.FirstOrDefault(m => m.Id == id)?.SetAvailability(e.Str("state", "ready"), e.Num("progress", 1), e.Str("words"));
             }
         }
         catch (JsonException)
@@ -272,18 +273,23 @@ public sealed class MediaItemViewModel : ObservableObject, IMenuTarget
 {
     IReadOnlyList<DeskAction> IMenuTarget.MenuActions => Actions;
 
+    public string Kind => "media";
+
     private readonly DeskSession _session;
     private readonly PlayViewModel _play;
     private string _name = "";
     private string _detail = "";
     private string _icon = "media";
     private string _availability = "unknown";
+    private string _words = "";
     private double _progress = 1;
+    private MediaItem _item;
 
     public MediaItemViewModel(DeskSession session, MediaItem m, PlayViewModel play)
     {
         _session = session;
         _play = play;
+        _item = m;
         Id = m.Id;
         AddTo = DeskAction.Local("addTo", "Add to playlist", () => { }).Look("plus");
         Actions =
@@ -310,7 +316,8 @@ public sealed class MediaItemViewModel : ObservableObject, IMenuTarget
         private set => Set(ref _name, value);
     }
 
-    /// <summary>"3:30 · 1920×1080 · h264".</summary>
+    /// <summary>"3:30 · 1920×1080 · h264"; an image sequence ends with its pictures and their rate, or with why it was not taken as
+    /// one.</summary>
     public string Detail
     {
         get => _detail;
@@ -352,18 +359,29 @@ public sealed class MediaItemViewModel : ObservableObject, IMenuTarget
         "ready" => "Here and playable",
         "missing" => "Not on this node — Fetch copies it from a peer that has it",
         "fetching" => string.Create(CultureInfo.InvariantCulture, $"Copying from a peer · {_progress * 100:0} %"),
-        "unplayable" => "Here, but this node cannot decode it",
+        "unplayable" => Refused ? _words : "Here, but this node cannot decode it",
         _ => "Not checked yet",
     };
 
-    public void SetAvailability(string state, double progress)
+    /// <summary>Where the item stands on the node, and the node's words for it.</summary>
+    public void SetAvailability(string state, double progress, string words = "")
     {
+        if (words != _words)
+        {
+            _words = words;
+            Raise(nameof(AvailabilityTip));
+            Detail = DetailOf(_item);
+        }
         Availability = state;
         Progress = progress;
     }
 
+    /// <summary>Pictures the node did not take as one sequence, and has said why.</summary>
+    private bool Refused => _item.Kind == MediaKind.ImageSequence && _item.ContentHash.Length == 0 && _words.Length > 0;
+
     public void Update(MediaItem m)
     {
+        _item = m;
         Name = m.Name;
         Icon = m.Kind switch
         {
@@ -372,6 +390,11 @@ public sealed class MediaItemViewModel : ObservableObject, IMenuTarget
             MediaKind.Web or MediaKind.Embed or MediaKind.Stream => "network",
             _ => "media",
         };
+        Detail = DetailOf(m);
+    }
+
+    private string DetailOf(MediaItem m)
+    {
         var parts = new List<string>();
         if (m.Info.DurationNs > 0)
             parts.Add(VerbText.Clock(m.Info.DurationNs / 1_000_000));
@@ -385,7 +408,9 @@ public sealed class MediaItemViewModel : ObservableObject, IMenuTarget
             parts.Add("audio");
         else if (m.Kind is MediaKind.Web or MediaKind.Embed or MediaKind.Stream)
             parts.Add(m.Kind.ToString().ToLowerInvariant());
-        Detail = string.Join(" · ", parts);
+        if (m.Kind == MediaKind.ImageSequence && (Refused || m.Info.DurationNs > 0))
+            parts.Add(Refused ? _words : SequenceRate.Words(m));
+        return string.Join(" · ", parts);
     }
 
     public void UpdatePlaylists(IReadOnlyList<Playlist> playlists)
@@ -400,6 +425,8 @@ public sealed class MediaItemViewModel : ObservableObject, IMenuTarget
 public sealed class GeneratorItemViewModel : ObservableObject, IMenuTarget
 {
     IReadOnlyList<DeskAction> IMenuTarget.MenuActions => Actions;
+
+    public string Kind => "generator";
 
     private readonly DeskSession _session;
     private string _name = "";
@@ -454,6 +481,8 @@ public sealed class GeneratorItemViewModel : ObservableObject, IMenuTarget
 public sealed class OutputPreviewViewModel : ObservableObject, IMenuTarget
 {
     IReadOnlyList<DeskAction> IMenuTarget.MenuActions => Actions;
+
+    public string Kind => "output";
 
     private string _name = "";
     private string _light = "grey";

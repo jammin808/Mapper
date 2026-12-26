@@ -32,6 +32,22 @@ public class RecipeAndChoiceTests
     // sha256("playmap-optimise/1\n" + Source + "\n" + canonical + "\nhapenc/1"), first 32 hex digits.
     private const string Golden = "ok:6f602d772ad81d0c22c5d2e9a6abec8c";
 
+    /// <summary>A clip's key is of its bytes alone, whatever its rate says; a sequence's has its rate and the version of what is done round
+    /// the encoder too, for neither is in its pictures.</summary>
+    [Fact]
+    public void ASequencesKeyHasItsRateInItAndAClipsIsWhatItWas()
+    {
+        var r = Recipe.For("hap-q", EncodeQuality.Show);
+        var clip = Item("auto") with { ContentHash = Source, Info = MediaInfo.Unknown with { FrameRate = "50/1" } };
+        Assert.Equal(Golden, r.KeyFor(clip));
+        var sequence = clip with { Kind = MediaKind.ImageSequence };
+        Assert.Equal(r.Key(Source, "hapenc/1+seq/1@50/1"), r.KeyFor(sequence));
+        Assert.NotEqual(Golden, r.KeyFor(sequence));
+        Assert.Equal(r.KeyFor(sequence), r.KeyFor(sequence with { Info = sequence.Info with { FrameRate = "50" } }));
+        Assert.NotEqual(r.KeyFor(sequence), r.KeyFor(sequence with { Info = sequence.Info with { FrameRate = "60000/1001" } }));
+        Assert.Equal(("hapenc/1", "hapenc/1+seq/1"), (Recipe.EncoderFor(clip), Recipe.EncoderFor(sequence)));
+    }
+
     [Theory]
     [InlineData(640, 4)]
     [InlineData(1920, 8)]
@@ -64,6 +80,21 @@ public class RecipeAndChoiceTests
         Assert.Null(none);
         Assert.Equal("mv1's file is not on this node; mv2's file is not on this node; mv3 waits for a person (below the quality floor): the source plays", words);
         Assert.Equal("mv1", VersionChoice.Pick(item, BlockFormats.Bc1, _ => true).Version?.Id);
+    }
+
+    [Fact]
+    public void ASequencesVersionIsOfItsRateAndOfItsPictures()
+    {
+        var r = Recipe.For("hap-q", EncodeQuality.Show);
+        var item = Item("auto") with { Kind = MediaKind.ImageSequence, Name = "Titles", Info = MediaInfo.Unknown with { FrameRate = "50/1" } };
+        var v = Version("mv1", "hap-q", 44, 1) with { Key = r.KeyFor(item), Info = MediaInfo.Unknown with { FrameRate = "50/1" } };
+        item = item with { Versions = [v] };
+        Assert.Null(VersionChoice.Stale(item, v));
+        Assert.Equal("mv1", VersionChoice.Pick(item, Desktop, _ => true).Version?.Id);
+        var slower = item with { Info = item.Info with { FrameRate = "24000/1001" } };
+        Assert.Equal("mv1 was made at 50/1, Titles is at 24000/1001", VersionChoice.Stale(slower, v));
+        Assert.Null(VersionChoice.Pick(slower, Desktop, _ => true).Version);
+        Assert.Equal("mv1 was made from an earlier source of Titles", VersionChoice.Stale(item with { ContentHash = Source }, v));
     }
 
     [Fact]

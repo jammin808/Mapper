@@ -11,6 +11,7 @@ using PlayMap.Core.Time;
 using PlayMap.Core.Wire;
 using PlayMap.Engine.Devices;
 using PlayMap.Engine.Host;
+using PlayMap.Engine.Optimise;
 using PlayMap.Media;
 using PlayMap.Net;
 using PlayMap.Net.Bus;
@@ -925,7 +926,7 @@ public sealed class BackupNode : IAsyncDisposable
     }
 
     /// <summary>Every file the show names (media and their optimised versions, by hash) that this node does not hold, pulled from the
-    /// primary one at a time and verified before it lands.</summary>
+    /// primary one at a time and verified before it lands. An image sequence is no file and has none to ask for: its versions do.</summary>
     private async Task PullFilesAsync(EngineCore engine, CancellationToken ct)
     {
         // One pull run at a time, each from the show as it is when it starts: two revisions never pull one file into one place at once.
@@ -935,7 +936,7 @@ public sealed class BackupNode : IAsyncDisposable
             if (_puller is not { } puller || _setup.Media is not MediaBackend store || engine.Stopping)
                 return;
             var project = engine.Store.Project;
-            var wanted = project.Media.Where(m => m.IsFile && ContentHasher.IsValid(m.ContentHash))
+            var wanted = project.Media.Where(m => m.IsFile && !SequenceHere.Is(m) && ContentHasher.IsValid(m.ContentHash))
                 .Select(m => (Hash: m.ContentHash, Size: m.SizeBytes, Name: m.Location.Length > 0 ? m.Location : m.Name))
                 .Concat(project.Media.SelectMany(m => m.Versions).Where(v => ContentHasher.IsValid(v.ContentHash))
                     .Select(v => (Hash: v.ContentHash, Size: v.SizeBytes, Name: v.Id + "." + v.To)))
@@ -1074,10 +1075,15 @@ public sealed class BackupNode : IAsyncDisposable
     public CommandReply FetchMedia(IReadOnlyList<MediaItem> items, string? from)
     {
         ArgumentNullException.ThrowIfNull(items);
-        var files = items.Where(m => ContentHasher.IsValid(m.ContentHash) && _setup.Media.PathForHash(m.ContentHash) is null)
+        if (items is [var only] && SequenceHere.Is(only))
+            return CommandReply.Fail($"{only.Name} is an image sequence, and its pictures do not travel between nodes — {SequenceHere.Ways(_setup.Media, only)}"
+                + (SequenceHere.Fix(_setup.Media, only) is { } line ? $": {line}" : ""));
+        var files = items.Where(m => !SequenceHere.Is(m) && ContentHasher.IsValid(m.ContentHash) && _setup.Media.PathForHash(m.ContentHash) is null)
             .Select(m => new PulledFile(m.ContentHash, m.SizeBytes, m.Location.Length > 0 ? m.Location : m.Name)).ToList();
         if (files.Count == 0)
-            return CommandReply.Fail("nothing to fetch: every file asked for is unhashed or here already");
+            return CommandReply.Fail(items.Any(m => SequenceHere.Is(m) && !SequenceHere.Plays(_setup.Media, m))
+                ? "nothing to fetch: an image sequence's pictures do not travel between nodes — PREFLIGHT says what brings each"
+                : "nothing to fetch: every file asked for is unhashed or here already");
         return Fetch(files, files.Count == 1 ? Path.GetFileName(files[0].Name) : $"{files.Count} files", from);
     }
 
@@ -1627,10 +1633,12 @@ public sealed class BackupNode : IAsyncDisposable
         }
         else if (_pulling || behind > 0)
             (state, words) = ("resyncing", string.Create(CultureInfo.InvariantCulture, $"pulling {_primaryName}'s show (rev {announced})"));
-        else if (MissingHere() is var missing && missing > 0)
+        else if (MissingHere() is var (missing, sequences) && missing > 0)
             (state, words) = Volatile.Read(ref _missingFiles) > 0
                 ? ("resyncing", string.Create(CultureInfo.InvariantCulture, $"pulling {missing} file{(missing == 1 ? "" : "s")} from {_primaryName}"))
                 : ("different", string.Create(CultureInfo.InvariantCulture, $"{missing} file{(missing == 1 ? "" : "s")} the show names could not be pulled from {_primaryName} — PREFLIGHT names {(missing == 1 ? "it" : "them")}, and the line that fetches a media file"));
+        else if (sequences > 0)
+            (state, words) = ("different", string.Create(CultureInfo.InvariantCulture, $"{sequences} image sequence{(sequences == 1 ? "" : "s")} the show names cannot play here: the pictures do not travel — PREFLIGHT names {(sequences == 1 ? "it" : "them")}, and what brings {(sequences == 1 ? "it" : "them")}"));
         else if (!OnPrimaryLine())
             (state, words) = ("joining", $"waiting for this node's clock to read {_primaryName}'s time line");
         else if (_engine?.Services.GroupSync is not { FeedWord: "live" })
@@ -1675,15 +1683,19 @@ public sealed class BackupNode : IAsyncDisposable
     /// (for its connection's life, a quiet spell included).</summary>
     public IReadOnlyList<string> MissingShowFiles => _showMissing;
 
-    /// <summary>The files and optimised versions the show names that this node does not hold (verified, by hash).</summary>
-    private int MissingHere()
+    /// <summary>The files and optimised versions the show names that this node does not hold (verified, by hash), and the image sequences it
+    /// can play neither from their pictures nor from a version.</summary>
+    private (int Files, int Sequences) MissingHere()
     {
         if (_engine is not { } engine || engine.Services.Media is not { } store)
-            return 0;
+            return (0, 0);
         var n = _showMissing.Length;
+        var sequences = 0;
         foreach (var m in engine.Store.Project.Media)
         {
-            if (m.IsFile && ContentHasher.IsValid(m.ContentHash) && store.PathForHash(m.ContentHash) is null)
+            if (SequenceHere.Is(m))
+                sequences += SequenceHere.Plays(store, m) ? 0 : 1;
+            else if (m.IsFile && ContentHasher.IsValid(m.ContentHash) && store.PathForHash(m.ContentHash) is null)
                 n++;
             foreach (var v in m.Versions)
             {
@@ -1691,7 +1703,7 @@ public sealed class BackupNode : IAsyncDisposable
                     n++;
             }
         }
-        return n;
+        return (n, sequences);
     }
 
     /// <summary>The words a client's line that would change the show meets on this node — the mirror's or the fence's way out — or null

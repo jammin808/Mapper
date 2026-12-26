@@ -83,18 +83,14 @@ public sealed class HostileSurveyTests
     }
 
     [Fact]
-    public void StationsCroppedToTheirWallAreReadAndTheirEmptyGridsAreBoundedTogether()
+    public void StationsWhoseGridsAreMostlyEmptyAreBoundedTogether()
     {
-        // A 10 × 10 patch at the far corner of a 1 000 × 1 000 grid, as a station exported cropped keeps its rows and columns.
-        E57TestScan Cropped(int n) => new("Station " + n.ToString(CultureInfo.InvariantCulture), Line(100))
-        {
-            Cells = [.. Enumerable.Range(0, 100).Select(i => (990 + i / 10, 990 + i % 10))],
-        };
-        var scans = Read(E57TestWriter.Write([.. Enumerable.Range(1, 12).Select(Cropped)])).Scans;
+        // Two points at opposite corners of a 1 000 × 1 000 grid: forty of them are 960 MB of empty cells in a file of a hundred kilobytes.
+        static E57TestScan Empty(int n) => new("Station " + n.ToString(CultureInfo.InvariantCulture), Line(2)) { Cells = [(0, 0), (999, 999)] };
+        var scans = Read(E57TestWriter.Write([.. Enumerable.Range(1, 12).Select(Empty)])).Scans;
         Assert.Equal(12, scans.Count);
         Assert.All(scans, s => Assert.Equal((1000, 1000), (s.Points.GridWidth, s.Points.GridHeight)));
-        // Forty of them are 960 MB of empty cells in a file of a hundred kilobytes.
-        var e = Assert.Throws<FormatException>(() => Read(E57TestWriter.Write([.. Enumerable.Range(1, 40).Select(Cropped)])));
+        var e = Assert.Throws<FormatException>(() => Read(E57TestWriter.Write([.. Enumerable.Range(1, 40).Select(Empty)])));
         Assert.Contains("Station 17 and the scans before it take room for 17,000,000 points and grid cells", e.Message, StringComparison.Ordinal);
         Assert.Contains("their grids are mostly empty", e.Message, StringComparison.Ordinal);
         Assert.Contains("import fewer stations at a time", e.Message, StringComparison.Ordinal);
@@ -185,6 +181,68 @@ public sealed class HostileSurveyTests
         Assert.Equal(new Vec3d(1, 2, 0), Ply(Flat).Cloud!.Points[0]);
         Assert.Equal(new Vec3d(1, 2, 3), Ply(Flat.Replace("y\nend", "y\nproperty float z\nend", StringComparison.Ordinal).Replace("1 2", "1 2 3", StringComparison.Ordinal), import: true).Cloud!.Points[0]);
     }
+
+    [Theory]
+    [InlineData("nan")]
+    [InlineData("-Infinity")]
+    [InlineData("1e39")]
+    public void AModelBeingImportedComesWithoutTheVerticesThatHaveNoFinitePlace(string lost)
+    {
+        // A square about its middle and a corner no face uses, both lost: two of its four triangles stay, with their own colours and UVs.
+        var path = Path.Combine(Directory.CreateTempSubdirectory("playmap-lost-").FullName, "model.ply");
+        try
+        {
+            File.WriteAllText(path, "ply\nformat ascii 1.0\nelement vertex 6\nproperty double x\nproperty double y\nproperty double z\nproperty uchar red\nproperty uchar green\n"
+                + $"property uchar blue\nproperty float s\nproperty float t\nelement face 3\nproperty list uchar int vertex_indices\nend_header\n0 {lost} 0 9 9 9 0 0\n"
+                + $"0 0 0 1 0 0 0 0\n1 0 0 2 0 0 1 0\n0.5 {lost} 0 9 9 9 0 0\n1 1 0 3 0 0 1 1\n0 1 0 4 0 0 0 1\n3 1 2 4\n3 1 4 5\n3 1 2 3\n");
+            var file = MeshIO.Load(path, GeometryReadOptions.AsStored with { Import = new ModelImportRules(1000) });
+            Assert.Equal([0u, 1, 2, 0, 2, 3], file.Mesh!.Indices);
+            Assert.Equal([0f, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0], file.Mesh.Positions);
+            Assert.Equal([0x010000, 0x020000, 0x030000, 0x040000], file.MeshColors);
+            Assert.Equal([0f, 1, 1, 1, 1, 0, 0, 0], file.Mesh.Uvs);
+            Assert.Equal("left out, as 2 vertices have no finite place: 1 triangles", file.LeftOut);
+            // One a saved project names reads as it did.
+            var stored = MeshIO.Load(path);
+            Assert.Equal((6, 3, ""), (stored.Mesh!.VertexCount, stored.Mesh.TriangleCount, stored.LeftOut));
+        }
+        finally
+        {
+            Directory.Delete(Path.GetDirectoryName(path)!, recursive: true);
+        }
+    }
+
+    private static GeometryFile Imported(string firstZ, string lastX, string lastZ)
+    {
+        var path = Path.Combine(Directory.CreateTempSubdirectory("playmap-lost-").FullName, "model.ply");
+        try
+        {
+            File.WriteAllText(path, "ply\nformat ascii 1.0\nelement vertex 5\nproperty double x\nproperty double y\nproperty double z\nelement face 3\n"
+                + $"property list uchar int vertex_indices\nend_header\n500 0 {firstZ}\n501 0 100\n501 1 100\n500 1 100\n{lastX} 0 {lastZ}\n3 0 1 2\n3 0 2 3\n3 0 1 4\n");
+            return MeshIO.Load(path, new GeometryReadOptions(1, ZUp: true, null, AutoSite: true) { Import = new ModelImportRules(1000) });
+        }
+        finally
+        {
+            Directory.Delete(Path.GetDirectoryName(path)!, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData("500", "nan")]
+    [InlineData("500", "1e39")]
+    [InlineData("-1e39", "100")]
+    public void TheSiteAnImportPicksIsNotPlacedByAVertexThatIsLeftOut(string x, string z)
+    {
+        var file = Imported("100", x, z);
+        Assert.Equal(new Vec3d(500, 0, 100), file.Site!.Origin);
+        Assert.Equal([0u, 1, 2, 0, 2, 3], file.Mesh!.Indices);
+        Assert.Equal(new Vec3d(1, 0, 0), file.Mesh.Position(1));
+        Assert.Equal("left out, as 1 vertices have no finite place: 1 triangles", file.LeftOut);
+    }
+
+    [Fact]
+    public void AModelLeftWithNoTriangleIsRefusedWithTheCountOfWhatWasLost() =>
+        Assert.Equal("2 of the model's 5 vertices have no finite place, and every triangle uses one of them",
+            Assert.Throws<FormatException>(() => Imported("nan", "500", "nan")).Message);
 
     private static byte[] Las(int n) =>
         LasTestWriter.Write([.. Enumerable.Range(0, n).Select(i => new Vec3d(512_000 + i, 5_401_000 + i, 100))], null, new Vec3d(0.001, 0.001, 0.001),

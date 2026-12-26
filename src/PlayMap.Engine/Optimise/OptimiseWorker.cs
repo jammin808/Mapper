@@ -5,6 +5,8 @@ using System.Text.Json;
 using PlayMap.Core.Media.Hap;
 using PlayMap.Core.Media.Optimise;
 using PlayMap.Core.Model;
+using PlayMap.Core.Time;
+using PlayMap.Media;
 using PlayMap.Media.Ffmpeg;
 using PlayMap.Media.Optimise;
 using PlayMap.Render.Platform;
@@ -206,23 +208,30 @@ public static class OptimiseWorker
                     Say(WorkerProtocol.Failed(job.Job, why));
                     return;
                 }
+                var rate = default(FrameRate);
+                if (job.Sequence is { } s && !(FrameRate.TryParse(s.Rate, out rate) && rate.IsValid && s.Count > 0))
+                {
+                    Say(WorkerProtocol.Failed(job.Job, $"the job names no pictures at a rate ({s.Count} at \"{s.Rate}\")"));
+                    return;
+                }
+                // Pictures say neither their rate nor which of them the project means: without both there is nothing to hold a version to.
+                if (job.Sequence is null && !File.Exists(job.Source) && ImageSequence.IsSequenceLocation(job.Source))
+                {
+                    Say(WorkerProtocol.Failed(job.Job, $"{Path.GetFileName(job.Source)} is an image sequence and the job does not say its rate and its pictures"));
+                    return;
+                }
                 Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(job.Output))!);
                 using var blocks = new HapBlocks();
                 var packer = new HapPacker();
                 var knobs = _knobs;
                 var lastSaid = Stopwatch.StartNew();
-                var request = new HapTranscodeRequest(job.Source, job.Output, codec)
-                {
-                    CopyAudio = job.CopyAudio,
-                    AllowHardware = knobs.HwDecode,
-                    Threads = Math.Max(1, knobs.CpuThreads),
-                };
                 var recipe = new Recipe(job.To, quality, job.Chunks, stage, job.RawBelow, job.CopyAudio ? "copy" : "none");
-                var result = HapTranscode.Run(request, (ReadOnlySpan<byte> rgba, int w, int h, ref byte[] packet) =>
+                int Encode(ReadOnlySpan<byte> rgba, int w, int h, ref byte[] packet)
                 {
                     encoder.Encode(rgba, w, h, codec, quality, blocks);
                     return packer.Pack(blocks, recipe.ChunksFor(w), recipe.SecondStage, recipe.RawBelowGain, ref packet);
-                }, p =>
+                }
+                void Progress(HapTranscodeProgress p)
                 {
                     _frames = p.Frames;
                     // Armed before the frame is told, so a knobs line sent on hearing it is never missed.
@@ -239,8 +248,18 @@ public static class OptimiseWorker
                     }
                     if (hold)
                         HoldForKnobs(cts.Token);
-                }, ms => Pace(job.Job, ms, cts.Token), cts.Token);
-                Say(WorkerProtocol.Done(job.Job, result.Frames, result.Quality, result.Audio));
+                }
+                void Rest(double ms) => Pace(job.Job, ms, cts.Token);
+                var result = job.Sequence is { } pictures
+                    ? SequenceTranscode.Run(new SequenceTranscodeRequest(job.Source, job.Output, codec, rate, pictures.Count, pictures.Bytes, pictures.Hash),
+                        Encode, Progress, Rest, cts.Token)
+                    : HapTranscode.Run(new HapTranscodeRequest(job.Source, job.Output, codec)
+                    {
+                        CopyAudio = job.CopyAudio,
+                        AllowHardware = knobs.HwDecode,
+                        Threads = Math.Max(1, knobs.CpuThreads),
+                    }, Encode, Progress, Rest, cts.Token);
+                Say(WorkerProtocol.Done(job.Job, result.Frames, result.Quality, result.Audio, result.Note));
             }
             catch (OperationCanceledException)
             {

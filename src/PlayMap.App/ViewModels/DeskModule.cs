@@ -16,47 +16,18 @@ public sealed record Banner(string Id, string Light, string Words, ImmutableArra
 /// and the words its tooltip carries.</summary>
 public sealed record ObjectBadge(string Id, string Icon, string Text, string Light, string Tip);
 
-/// <summary>Anything a right-click menu, the inspector or a badge is about: its id (the kind follows from the id's
-/// prefix, so a row and the inspector of the same object name the same target).</summary>
+/// <summary>Anything a right-click menu, the inspector or a badge is about: its id and what it is. A row and the inspector of the
+/// same object name the same target.</summary>
 public interface IMenuTarget
 {
     string Id { get; }
 
-    string Kind => MenuTargets.KindOf(Id);
+    /// <summary>What the object is, in the wire's words ("surface", "output", "item"…). Each target says it of itself, for an id
+    /// tells nothing of it: the project takes any word of the id alphabet, so "plate1" is a surface where the show says so.</summary>
+    string Kind { get; }
 
     /// <summary>The object's own actions (its menu before the modules' entries; Bind ▸ is built from them).</summary>
     IReadOnlyList<DeskAction> MenuActions => [];
-}
-
-/// <summary>The kinds of the model's ids, by prefix (Core's <see cref="Ids"/>).</summary>
-public static class MenuTargets
-{
-    public static string KindOf(string id)
-    {
-        ArgumentNullException.ThrowIfNull(id);
-        if (id.Length < 3 || id[2] != '_')
-            return "";
-        return id[..2] switch
-        {
-            Ids.Media => "media",
-            Ids.Playlist => "playlist",
-            Ids.PlaylistItem => "item",
-            Ids.Canvas => "canvas",
-            Ids.Layer => "layer",
-            Ids.Generator => "generator",
-            Ids.Surface => "surface",
-            Ids.Mesh => "mesh",
-            Ids.Projector => "projector",
-            Ids.Output => "output",
-            Ids.Camera => "camera",
-            Ids.Scan => "scan",
-            Ids.Mask => "mask",
-            Ids.Fx => "fx",
-            Ids.Device => "device",
-            Ids.Send => "send",
-            _ => "",
-        };
-    }
 }
 
 /// <summary>A tab a module brings to one of the four drawers ("outputs", "inputs", "health", "network"); its

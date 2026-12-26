@@ -90,10 +90,11 @@ public sealed record DecoderOptions
     /// for it.</summary>
     public long MaxPixels { get; init; }
 
-    /// <summary>A picture decoded from broken bytes is never passed off as a good one: a decoder that patches it and marks it does so (the
-    /// frame's error flags), one that would patch it without a word fails on it instead (but for TIFF's, which then fails on every tag it
-    /// does not know too), and a frame whose packet the container itself calls corrupt has something in its <c>opaque</c>. It decodes on one
-    /// thread. Playback wants the patched picture and leaves this off.</summary>
+    /// <summary>A picture whose bytes the decoder finds broken is never passed off as a good one: a decoder that patches it and marks it does
+    /// so (the frame's error flags), one that would patch it without a word fails on it instead (but for TIFF's, which then fails on every
+    /// tag it does not know too), and a frame whose packet the container itself calls corrupt has something in its <c>opaque</c>. Wrong
+    /// bytes that decode are found by no decoder. It decodes on one thread. Playback wants the patched picture and leaves this
+    /// off.</summary>
     public bool TellDamage { get; init; }
 
     public static readonly DecoderOptions Default = new();

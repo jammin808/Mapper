@@ -104,7 +104,8 @@ internal sealed class FrameQueue : IDisposable
             _consumer = t;
             _hasConsumer = true;
             var idx = Find(t);
-            if (idx >= 0)
+            var asked = InWindow(t);
+            if (idx >= 0 && (asked || !InGap(t, idx)))
             {
                 var slot = At(idx);
                 if (idx == _count - 1 && !_ended && t >= slot.PtsNs + Math.Max(1, slot.DurationNs) && !slot.CountedLate)
@@ -117,7 +118,7 @@ internal sealed class FrameQueue : IDisposable
                 lease = _leases.Rent(slot);
                 wake = Trim(t);
             }
-            if (!InWindow(t))
+            if (!asked)
             {
                 RequestSeek(t);
                 wake = true;
@@ -148,7 +149,8 @@ internal sealed class FrameQueue : IDisposable
         _wake();
     }
 
-    /// <summary>True when the frame covering the media time is decoded and waiting.</summary>
+    /// <summary>True when the frame covering the media time is decoded and waiting. A frame the decoder tried and could not read is
+    /// covered by the one before it (it holds); a stretch the producer skipped is covered by nothing.</summary>
     public bool IsReadyAt(long mediaNs)
     {
         lock (_gate)
@@ -158,6 +160,8 @@ internal sealed class FrameQueue : IDisposable
             var t = Unwrap(mediaNs, commit: false);
             var idx = Find(t);
             if (idx < 0)
+                return false;
+            if (InGap(t, idx))
                 return false;
             if (idx < _count - 1 || _ended)
                 return true;
@@ -268,17 +272,16 @@ internal sealed class FrameQueue : IDisposable
 
     /// <summary>Appends a frame (the queue takes the producer's reference). Refused — and released — while a
     /// seek is pending or when it is not after the newest frame. <paramref name="afterGap"/> says the producer skipped
-    /// frames between the newest queued one and this one (it caught up without decoding them): the queued frames are let
-    /// go first, so the queue only ever holds frames that follow one another and a request into the skipped stretch seeks.</summary>
+    /// frames between the newest queued one and this one (it caught up without decoding them): a time in that stretch is not
+    /// ready, and a request that steps back into it seeks.</summary>
     public bool Publish(FrameSlot slot, bool afterGap = false)
     {
         var accepted = false;
         lock (_gate)
         {
-            if (afterGap && !_closed && !_seekPending)
-                Flush();
             if (!_closed && !_seekPending && _count < _ring.Length && (_count == 0 || slot.PtsNs > At(_count - 1).PtsNs))
             {
+                slot.AfterGap = afterGap && _count > 0;
                 _ring[(_head + _count) % _ring.Length] = slot;
                 _count++;
                 accepted = true;
@@ -448,9 +451,24 @@ internal sealed class FrameQueue : IDisposable
         {
             lo = hi = _windowStart;
         }
-        if (t < lo)
+        if (t < lo || SteppedIntoGap(t))
             return false;
         return _ended || t <= hi + _settings.SeekThresholdNs;
+    }
+
+    // The time is past the end of the frame before it, and the producer skipped what follows that frame.
+    private bool InGap(long t, int idx)
+    {
+        var slot = At(idx);
+        return idx < _count - 1 && At(idx + 1).AfterGap && t >= slot.PtsNs + Math.Max(1, slot.DurationNs);
+    }
+
+    // A request in a skipped stretch: a play head that is still, or one further back than two outputs' latencies set their requests
+    // apart, was put there and wants that picture; a playing one that close to the next frame passes on to it without a seek.
+    private bool SteppedIntoGap(long t)
+    {
+        var idx = Find(t);
+        return idx >= 0 && InGap(t, idx) && (!_playing || t < At(idx + 1).PtsNs - _settings.KeepBehindNs);
     }
 
     private void RequestSeek(long t)

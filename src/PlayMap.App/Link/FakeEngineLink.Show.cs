@@ -50,7 +50,10 @@ public sealed partial class FakeEngineLink
             return BlindWords.DraftOpen(blind["owner"]?.GetValue<string>() ?? "", blind["changes"]?.GetValue<int>() ?? 0);
         var owner = blind is not null && blind["session"]?.GetValue<string>() == SessionId && blind["transport"]?.GetValue<string>() == Transport;
         var rules = Section("show")["rules"] as JsonObject;
-        var facts = new ShowFacts(Armed, owner, _blackout, rules?["remoteViewOnly"]?.GetValue<bool>() ?? false, rules?["disarmFrom"]?.GetValue<string>() ?? "paired");
+        var facts = new ShowFacts(Armed, owner, _blackout, rules?["remoteViewOnly"]?.GetValue<bool>() ?? false, rules?["disarmFrom"]?.GetValue<string>() ?? "paired")
+        {
+            Project = ((owner ? _draft?.Store : null) ?? _store).Project,
+        };
         var role = Enum.TryParse<ShowRole>(Role, ignoreCase: true, out var r) ? r : ShowRole.Remote;
         var decision = ShowPolicy.Decide(m.Spec, line, role, facts);
         switch (decision.Verdict)

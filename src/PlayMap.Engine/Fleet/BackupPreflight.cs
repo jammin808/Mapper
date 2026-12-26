@@ -2,6 +2,7 @@ using PlayMap.Core.Bus;
 using PlayMap.Core.Fleet;
 using PlayMap.Core.Model;
 using PlayMap.Core.Preflight;
+using PlayMap.Engine.Optimise;
 using PlayMap.Media;
 
 namespace PlayMap.Engine.Fleet;
@@ -85,8 +86,8 @@ internal sealed class BackupPreflight : IPreflightCheck
         return rows;
     }
 
-    /// <summary>A missing media file or version (fetched by its line), or a file the show names beside its folder (<paramref name="MediaId"/>
-    /// "": the mirror asks for it again itself; no line fetches it).</summary>
+    /// <summary>A missing media file or version (fetched by its line), or what no line fetches (<paramref name="MediaId"/> ""): a file the
+    /// show names beside its folder, which the mirror asks for again itself, and an image sequence, whose pictures do not travel.</summary>
     private sealed record MissingFile(string MediaId, string? VersionId, string Words)
     {
         public string? Fix(string of) => MediaId.Length == 0 ? null
@@ -101,7 +102,12 @@ internal sealed class BackupPreflight : IPreflightCheck
             return [.. showFiles.Select(Beside)];
         foreach (var m in project.Media.Where(m => m.IsFile))
         {
-            if (ContentHasher.IsValid(m.ContentHash) && store.PathForHash(m.ContentHash) is null)
+            if (SequenceHere.Is(m))
+            {
+                if (!SequenceHere.Plays(store, m))
+                    list.Add(new MissingFile("", null, $"{m.Name} (an image sequence does not travel: {SequenceHere.Ways(store, m)})"));
+            }
+            else if (ContentHasher.IsValid(m.ContentHash) && store.PathForHash(m.ContentHash) is null)
                 list.Add(new MissingFile(m.Id, null, m.Name));
             foreach (var v in m.Versions.Where(v => ContentHasher.IsValid(v.ContentHash) && store.PathForHash(v.ContentHash) is null))
                 list.Add(new MissingFile(m.Id, v.Id, $"{m.Name} {v.Id} ({v.To})"));

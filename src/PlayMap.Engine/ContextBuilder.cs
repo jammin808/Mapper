@@ -95,10 +95,10 @@ public static class ContextBuilder
             var showing = engine.ShowingWords(o);
             items.Add(new ContextItem("output:" + o.Id, "output", o.Name, light, showing.Length == 0 ? words : $"{words} · {showing}"));
             // Which playlist is on which output, in the project's order, each row in its playlist's light (an idle one's grey).
-            var (lists, timer) = Drawn(p, o, playback, now);
-            foreach (var list in p.Playlists.Where(l => lists.Contains(l.Id)))
+            var shown = OutputPicture.Of(p, o, playback, now);
+            foreach (var list in p.Playlists.Where(l => shown.Playlists.Contains(l.Id)))
                 links.Add(new ContextLink("playlist:" + list.Id, "output:" + o.Id, ContextLinkKinds.Feeds, listLights[list.Id]));
-            if (timer)
+            if (shown.Timer)
                 timerOn.Add(o.Id);
         }
 
@@ -202,80 +202,4 @@ public static class ContextBuilder
     /// <summary>§6 P2's words for a link that names its far end before LINK proves it (this node's links are level 0): the id is the
     /// one a hello gave, so the item that carries the row says so.</summary>
     private static string NotProved(string? end) => end is null ? "" : " · not proved";
-
-    /// <summary>What an output's picture comes from at a leader instant, as the render reads the project: a source output its source,
-    /// a canvas output its canvas's layers, a projector output the stage's surfaces — only what is drawn (a visible layer or surface
-    /// with some opacity; a surface on a mesh the project holds, or pixel-mapped on this output's projector; a canvas with a size,
-    /// and a canvas or a playlist no deeper than the render nests them and never inside itself). A canvas is composed once a frame,
-    /// where the output first reaches it: reached again it is that same picture, whatever was too deep to draw in it the first
-    /// time; one reached too deep is black there and composed where it is next reached. A playlist on the way is one the output
-    /// shows, idle or not; past it only what its item on the air draws through it is followed (a canvas, another playlist; both
-    /// items while one mixes into the next). Whether a Stagewatch timer is among what is drawn is the second answer: a timer that
-    /// is a playlist's own item is not, since a playlist draws only its items' media, live inputs and drawn pictures. The air's
-    /// blackout, a test pattern and a panic's safe look stand over all of it and are said by their own items.</summary>
-    private static (HashSet<string> Playlists, bool Timer) Drawn(Project p, Output o, PlaybackSnapshot playback, long leaderNs)
-    {
-        var lists = new HashSet<string>(StringComparer.Ordinal);
-        // The playlists being played on the way down, and the canvases composed so far (the one being composed among them).
-        var playing = new HashSet<string>(StringComparer.Ordinal);
-        var composed = new HashSet<string>(StringComparer.Ordinal);
-        var timer = false;
-        switch (o.Mode)
-        {
-            case OutputMode.Projector when p.FindProjector(o.ProjectorId) is not null:
-                foreach (var sf in p.Stage.Surfaces)
-                {
-                    // A pixel-mapped surface is drawn as its quad on its own projector; any other needs its mesh.
-                    var placed = sf.Pixel is { } quad ? string.Equals(quad.ProjectorId, o.ProjectorId, StringComparison.Ordinal) : p.FindMesh(sf.MeshId) is not null;
-                    if (sf.Visible && sf.Opacity > 0 && placed)
-                        Walk(sf.Content.Source, 0);
-                }
-                break;
-            case OutputMode.Canvas:
-                Walk(SourceRef.Canvas(o.Source.Id), 0);
-                break;
-            case OutputMode.Source:
-                Walk(o.Source, 0);
-                break;
-        }
-        return (lists, timer);
-
-        void Walk(SourceRef source, int canvases)
-        {
-            switch (source.Kind)
-            {
-                case SourceKind.Timer:
-                    timer = true;
-                    break;
-                case SourceKind.Canvas:
-                    if (p.FindCanvas(source.Id) is not { Width: >= 1, Height: >= 1 } canvas || canvases >= CanvasDepth || !composed.Add(canvas.Id))
-                        break;
-                    foreach (var layer in canvas.Layers)
-                    {
-                        if (layer.Visible && layer.Opacity > 0 && !layer.Rect.IsEmpty)
-                            Walk(layer.Source, canvases + 1);
-                    }
-                    break;
-                case SourceKind.Playlist:
-                    if (p.FindPlaylist(source.Id) is null || playing.Count >= PlaylistDepth || !playing.Add(source.Id))
-                        break;
-                    lists.Add(source.Id);
-                    if (playback.Playlists.GetValueOrDefault(source.Id) is { IsIdle: false } lane)
-                    {
-                        Through(lane.At(leaderNs).Source, canvases);
-                        if (lane.MixAt(leaderNs) is not null)
-                            Through(lane.NextSource, canvases);
-                    }
-                    playing.Remove(source.Id);
-                    break;
-            }
-        }
-
-        // An item's picture is followed only where the render routes the playlist to it: a canvas or another playlist.
-        void Through(SourceRef item, int canvases)
-        {
-            if (item.Kind is SourceKind.Canvas or SourceKind.Playlist)
-                Walk(item, canvases);
-        }
-    }
 }

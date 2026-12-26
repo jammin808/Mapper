@@ -257,7 +257,12 @@ These are the keys every node writes; the packages' keys follow at the end of th
   token or key with it, and comes back at the next start. `OFF` forgets both.
 - `MEDIA LIST` rows carry `state` — `ready`, `missing` (no file, or not the bytes the project names), `fetching`,
   `unplayable` (the right bytes, nothing here decodes them) or `unknown` (not hashed or not checked yet) — and
-  `progress` (0–1, a fetch's fraction).
+  `progress` (0–1, a fetch's fraction). An image sequence's row ends with `frames` (how many pictures) and `rate` (`"50/1"`,
+  `""` while nobody has said it); pictures that are not one sequence are `unplayable`, with why in `words`.
+- `MEDIA IMPORT` takes a folder of numbered pictures, or a pattern that picks one run of them (`titles/s_%05d.png`, `s_#####.png`),
+  as one image sequence; what is refused, and what gives it its rate, is in `docs/OPTIMISE.md`. `MEDIA RATE <media> <rate>` says the
+  rate, and `MEDIA OPTIMISE <media>` makes one HAP file of it (`docs/wire/optimise.md`). `MEDIA FETCH` copies no sequence, whose
+  pictures are many files, and says what brings it: the folder copied, or a version fetched.
 
 ## Projector control, credentials and the assistant
 
@@ -427,7 +432,7 @@ Round 2's packages add their verbs, topics and STATE keys through the engine's h
   `optimise`; `outputs[]` — `latencyMs`, `present`, `lock`, `fx`, `measured`; `playlists[]` — `chase`; `sync` — `group`, `feed`,
   `slewing`, `steps`, `freewheelS`, `outputs`, `pairs`, `verdict`, `words` (the sync part's), `groupLatencyMs`, `latencyMs`, `lock`, `epoch`, `light`; `show` — `sound`
   (after `preflight`), and `commitLeadMs` at the end of `show.rules`; `show.blind` is the open draft, or null;
-  `stage` — `site`, `controls`, `surveys`, `stacks`; `stage.site` — `next` (after `mainsHz`); `stage.projectors[]` — `uncertainty`,
+  `stage` — `site`, `controls`, `surveys`, `stacks`, `unloaded`; `stage.site` — `next` (after `mainsHz`); `stage.projectors[]` — `uncertainty`,
   `priors`, `stack`, `grade`, `quads`; `scan` — `pairing`, `view`,
   `views`, `coverage`, `suggestions`; `scan.regions[]` — `projector`, `projectors`; `machine` — `present`, `views` (each shown view's `id`, `what` and `ring`), `gl` (once the renderer has reported); `machine.present` — after
   output's keys, `asked`, `kept`, `fuse` (`state` clear, armed or blown, `attempt`, `at`), `airLatencyMs`, `latencyWords`; `decode.platform` —

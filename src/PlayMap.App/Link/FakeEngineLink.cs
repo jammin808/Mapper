@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using System.Globalization;
 using PlayMap.Core.Content;
+using PlayMap.Core.Media;
 using PlayMap.Core.Model;
 using PlayMap.Core.Playback;
 using PlayMap.Core.Show;
@@ -535,6 +536,7 @@ public sealed partial class FakeEngineLink : IEngineLink
                 "MEDIA REMOVE" => line.Count < 3 ? Err("MEDIA REMOVE <media>") : Edit("remove media", p => p.FindMedia(line.Word(2)) is null
                     ? throw new EditRefusedException($"no media '{line.Word(2)}'")
                     : p with { Media = p.Media.RemoveId(line.Word(2)) }),
+                "MEDIA RATE" => MediaRate(line),
                 "MEDIA FETCH" => MediaFetch(line),
                 "MEDIA LIST" => Ok(MediaListJson()),
                 "MEDIA STATUS" => Ok(_stateJson),
@@ -729,13 +731,33 @@ public sealed partial class FakeEngineLink : IEngineLink
             ".png" or ".jpg" or ".jpeg" or ".tif" or ".tiff" or ".exr" or ".webp" => MediaKind.Image,
             ".wav" or ".mp3" or ".flac" or ".aac" or ".ogg" => MediaKind.Audio,
             _ when location.StartsWith("http", StringComparison.OrdinalIgnoreCase) => MediaKind.Web,
+            // This link has no disk: a location that ends in a slash is a folder of 120 pictures, one sequence unless it says "refused".
+            _ when location.EndsWith('/') => MediaKind.ImageSequence,
             _ => MediaKind.Video,
         };
         var info = kind == MediaKind.Video
             ? new MediaInfo(30 * DemoProject.Second, 1920, 1080, "25", "h264", "yuv420p", "aac", 2, 48000, false, ext.TrimStart('.'))
-            : MediaInfo.Unknown;
+            : kind == MediaKind.ImageSequence && !IsRefused(location)
+                ? MediaInfo.Unknown with { DurationNs = SequenceRate.Default.TimeOf(120), Width = 1920, Height = 1080, VideoCodec = "png", HasAlpha = true, Container = "sequence" }
+                : MediaInfo.Unknown;
+        var hash = kind == MediaKind.ImageSequence && !IsRefused(location) ? "sha256:" + new string('e', 64) : "";
         var id = _store.Project.NewId(Ids.Media);
-        return Edit("import " + name, p => p with { Media = p.Media.Add(new MediaItem(id, name, kind, location, "", 0, info, [])) }, okText: id);
+        return Edit("import " + name, p => p with { Media = p.Media.Add(new MediaItem(id, name, kind, location, hash, 0, info, [])) }, okText: id);
+    }
+
+    private static bool IsRefused(string location) => location.Contains("refused", StringComparison.Ordinal);
+
+    private WireReply MediaRate(WireLine line)
+    {
+        if (line.Count != 4)
+            return Err("MEDIA RATE <media> <rate>: 50, 29.97 or 30000/1001");
+        if ((_lineStore ?? _store).Project.FindMedia(line.Word(2)) is not { } item)
+            return Err($"no media {line.Word(2)}");
+        if (item.Kind != MediaKind.ImageSequence || item.ContentHash.Length == 0)
+            return Err($"{item.Name} is not an image sequence: only pictures are given a rate");
+        if (!SequenceRate.TryRead(line.Word(3), out var rate, out var why))
+            return Err(why);
+        return Edit($"{item.Name} is at {SequenceRate.Word(rate)}", p => p with { Media = p.Media.Update(item.Id, m => m with { Info = SequenceRate.At(m.Info, rate) }) });
     }
 
     private WireReply MediaFetch(WireLine line)
@@ -976,6 +998,8 @@ public sealed partial class FakeEngineLink : IEngineLink
             return ("fetching", Math.Clamp((_clock.NowNs - t.StartNs) / (8.0 * DemoProject.Second), 0, 1));
         if (m.Location.Contains("/missing/", StringComparison.Ordinal) && !_fetched.Contains(m.Id))
             return ("missing", 0);
+        if (m.Kind == MediaKind.ImageSequence && m.ContentHash.Length == 0)
+            return ("unplayable", 0);
         return ("ready", 1);
     }
 
@@ -989,7 +1013,13 @@ public sealed partial class FakeEngineLink : IEngineLink
             if (!first)
                 sb.Append(',');
             first = false;
-            sb.Append(CultureInfo.InvariantCulture, $"{{\"id\":\"{m.Id}\",\"state\":\"{state}\",\"progress\":{progress:0.###}}}");
+            sb.Append(CultureInfo.InvariantCulture, $"{{\"id\":\"{m.Id}\",\"state\":\"{state}\",\"progress\":{progress:0.###}");
+            if (m.Kind == MediaKind.ImageSequence)
+            {
+                var words = state == "unplayable" ? "two sequences here: a_%05d.png (60) and b_%05d.png (60) — import one by its pattern" : SequenceRate.Missing(m) ? SequenceRate.NotGiven : "ready";
+                sb.Append(CultureInfo.InvariantCulture, $",\"words\":\"{words}\",\"frames\":{SequenceRate.Count(m.Info)},\"rate\":\"{m.Info.FrameRate}\"");
+            }
+            sb.Append('}');
         }
         return sb.Append(']').ToString();
     }

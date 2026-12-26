@@ -59,12 +59,14 @@ public class ProbeAndHashTests
             Assert.Equal(MediaKind.ImageSequence, r.Kind);
             Assert.Equal(12, r.FrameCount);
             Assert.Equal(480_000_000, r.Info.DurationNs);
-            Assert.Equal("25/1", r.Info.FrameRate);
+            // The pictures say no rate, so none is written down; they play at 25 until one is given.
+            Assert.Equal("", r.Info.FrameRate);
+            Assert.Equal(MediaProbe.DefaultSequenceRate.TimeOf(12), r.Info.DurationNs);
             Assert.Equal((160, 120), (r.Info.Width, r.Info.Height));
             Assert.Equal("sequence", r.Info.Container);
         }
         var at30 = await MediaProbe.ProbeSequenceAsync(folder, Core.Time.FrameRate.Fps30);
-        Assert.Equal(400_000_000, at30.Info.DurationNs);
+        Assert.Equal(("30/1", 400_000_000L), (at30.Info.FrameRate, at30.Info.DurationNs));
     }
 
     [Fact]

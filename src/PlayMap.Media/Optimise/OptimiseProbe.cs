@@ -1,4 +1,5 @@
 using FFmpeg.AutoGen;
+using PlayMap.Core.Media;
 using PlayMap.Core.Media.Optimise;
 using PlayMap.Core.Model;
 using PlayMap.Media.Ffmpeg;
@@ -6,8 +7,8 @@ using PlayMap.Media.Ffmpeg;
 namespace PlayMap.Media.Optimise;
 
 /// <summary>The planner's facts about a file beyond the library's: the bit depth of its pixel format, its transfer (the stream's
-/// colour tags: PQ, HLG, linear, else SDR), whether its primaries are BT.2020, and whether its codec is intra-only (its
-/// descriptor's own property).</summary>
+/// colour tags: PQ, HLG, linear, else what its pixel format holds untagged), whether its primaries are BT.2020, and whether its codec
+/// is intra-only (its descriptor's own property). An image sequence's are its first picture's.</summary>
 public static unsafe class OptimiseProbe
 {
     public static ProbeFacts Read(string path, MediaItem item)
@@ -15,6 +16,23 @@ public static unsafe class OptimiseProbe
         ArgumentNullException.ThrowIfNull(item);
         var facts = ProbeFacts.From(item);
         FfmpegLoader.EnsureLoaded();
+        if (item.Kind != MediaKind.ImageSequence)
+            return Read(path, facts);
+        var folder = SequenceFolder.Look(path);
+        if (folder.Pictures is not [var first, ..])
+            throw new MediaOpenException(MediaProblem.CannotOpen, folder.Reading.Problem);
+        try
+        {
+            return Read(first.Path, facts);
+        }
+        catch (MediaOpenException ex)
+        {
+            throw new MediaOpenException(first.Named(ex.Message), ex);
+        }
+    }
+
+    private static ProbeFacts Read(string path, ProbeFacts facts)
+    {
         using var input = MediaInput.Open(path);
         var video = input.BestStream(AVMediaType.AVMEDIA_TYPE_VIDEO);
         if (video < 0)
@@ -29,7 +47,7 @@ public static unsafe class OptimiseProbe
             AVColorTransferCharacteristic.AVCOL_TRC_SMPTE2084 => "pq",
             AVColorTransferCharacteristic.AVCOL_TRC_ARIB_STD_B67 => "hlg",
             AVColorTransferCharacteristic.AVCOL_TRC_LINEAR => "linear",
-            _ => "sdr",
+            _ => ProbeFacts.UntaggedTransfer(desc is null ? "" : FfmpegUtil.Text(desc->name)),
         };
         var wide = p->color_primaries == AVColorPrimaries.AVCOL_PRI_BT2020;
         var codec = ffmpeg.avcodec_descriptor_get(p->codec_id);

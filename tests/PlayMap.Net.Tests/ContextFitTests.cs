@@ -22,7 +22,7 @@ public class ContextFitTests
         return dir?.FullName ?? throw new InvalidOperationException("the repository root (PlayMap.sln) is not above the test");
     }
 
-    /// <summary>The busy node's context, as the engine's own test writes it (199 commands, 33 items, 25 links).</summary>
+    /// <summary>The busy node's context, as the engine's own test writes it (200 commands, 33 items, 25 links).</summary>
     private static string Golden() =>
         File.ReadAllText(Path.Combine(RepoRoot(), "tests", "PlayMap.Engine.Tests", "Fleet", "Golden", "context-busy.json")).ReplaceLineEndings("\n").TrimEnd('\n');
 
@@ -134,7 +134,7 @@ public class ContextFitTests
         Assert.Equal(given["items"], sent["items"]);
         Assert.Equal(given["links"], sent["links"]);
         Assert.Equal(given["commands"], sent["commands"]);
-        Assert.Equal(199, sent["commands"].Count);
+        Assert.Equal(200, sent["commands"].Count);
         Assert.DoesNotContain(sent["items"], i => Field(i, "id") == ContextFit.TrimmedId);
     }
 

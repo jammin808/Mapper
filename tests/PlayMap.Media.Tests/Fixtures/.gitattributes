@@ -1,0 +1,2 @@
+# Patterns' own files, whose sizes its list says: never converted on checkout.
+patterns-set/** -text

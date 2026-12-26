@@ -30,6 +30,37 @@ public class MapTests
         return (desk, window);
     }
 
+    /// <summary>A mesh the node could not load is said where the desk lists it and its surfaces, in the node's words, and no more once the
+    /// node says it is loaded.</summary>
+    [AvaloniaFact]
+    public async Task AMeshTheNodeCouldNotLoadIsSaidOnItsRowAndItsSurfaces()
+    {
+        var (desk, _) = await OpenMap();
+        await using var _ = desk;
+        var map = desk.Main.Map;
+        var surface = map.Outliner[0].Nodes.Single(n => n.Name == "Cube");
+        var other = map.Outliner[0].Nodes.Single(n => n.Name == "Column");
+        var mesh = map.Outliner[2].Nodes.Single(n => n.Id == "ms_cube");
+        var (was, meshWas) = (surface.Detail, mesh.Detail);
+
+        const string words = "Cube's file cube.obj is missing";
+        map.Select("surface", surface.Id);
+        var unloaded = PlayMap.App.State.StateSnapshot.Parse("{\"stage\":{\"unloaded\":[{\"mesh\":\"ms_cube\",\"name\":\"Cube\",\"words\":\"" + words + "\"}]}}");
+        map.OnState(unloaded);
+        Assert.Equal((true, "not drawn: " + words), (surface.HasFault, surface.Detail));
+        Assert.Equal((true, "not drawn: " + words), (mesh.HasFault, mesh.Detail));
+        Assert.False(other.HasFault);
+        Assert.Contains(words, map.Inspector.Current?.Subtitle, StringComparison.Ordinal);
+        map.Select("mesh", mesh.Id);
+        map.OnState(unloaded);
+        Assert.Equal("Not loaded: " + words, map.Inspector.Current?.Subtitle);
+
+        map.OnState(PlayMap.App.State.StateSnapshot.Parse("{\"stage\":{\"unloaded\":[]}}"));
+        Assert.Equal("Primitive · box", map.Inspector.Current?.Subtitle);
+        Assert.Equal((false, was), (surface.HasFault, surface.Detail));
+        Assert.Equal((false, meshWas), (mesh.HasFault, mesh.Detail));
+    }
+
     [AvaloniaFact]
     public async Task TheOutlinerFollowsSetAddRemoveAndUndo()
     {
