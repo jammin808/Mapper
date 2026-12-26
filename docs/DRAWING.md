@@ -43,16 +43,19 @@ its card is what a tape measure should read. A stage that has a site takes a dra
 
 **The project remembers where the drawing's zero stands.** While pieces of a drawing are on the stage they say it. For when the last of
 them is deleted, the project keeps a record of each drawing something was taken in from: its file's name, where its zero stands, and what
-it is known by, the identifiers of its layers and of the pieces that were taken in, whatever its file is called. `SITE ORIGIN` moves the
+it is known by, the identifiers of its layers and of the pieces that were taken in, whatever its file is called. A layer whose identifier is
+missing, nil or malformed is not among them: another drawing can say the same, and the pieces name this one. `SITE ORIGIN` moves the
 zero with everything else, so what is taken in next stands where the others would have stood. One UNDO takes the record back with the
 pieces. The project keeps the 32 drawings last taken from.
 
 A project of an earlier build has no such record until something is taken in with this one. Where such a project has a site, and holds
 nothing of the drawing but something of a taking in that no record speaks for, its proposal and the words that end a taking in say that
 the zero is put at the stage's zero as it is now, which `SITE ORIGIN` may have moved since; so they do once 32 drawings are kept and this
-is none of them. Two drawings made from one template can share a layer's identifier: the record that shares most with the drawing is taken
-for its own. A blind draft does not carry the record: where `SITE ORIGIN` is staged and committed, the pieces move and the record does
-not, so a drawing of which nothing is left then comes in where its zero was before.
+is none of them. A mesh left from a taking in with no record tells no more than the start of its file's hash. So where the project keeps a
+record of another drawing, and all that is left of this one is the mesh of an earlier version of it, that is not said. Two drawings made
+from one template can share a layer's identifier: the record that shares most with the drawing is taken for its own. A blind draft does not
+carry the record: where `SITE ORIGIN` is staged and committed, the pieces move and the record does not, so a drawing of which nothing is
+left then comes in where its zero was before.
 
 **A drawing whose zero is not the stage's** lands beside what was scanned or calibrated here, and nothing in this version moves the drawing
 as a whole onto it. UNDO takes the pieces away. Read the drawing first and scan after it, or place the pieces by hand.

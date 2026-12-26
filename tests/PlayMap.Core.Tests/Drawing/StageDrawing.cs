@@ -43,9 +43,10 @@ internal sealed class StageDrawing
 
     public static string LayerId(int number) => $"33333333-0000-4000-8000-{number:x12}";
 
-    public byte[] Bytes()
+    /// <param name="layerUuid">What every layer says its UUID is, in place of one of its own.</param>
+    public byte[] Bytes(string? layerUuid = null)
     {
-        var scene = DrawingBytes.Scene($"<Layers>{string.Concat(_layers.Select((l, i) => $"""<Layer name="{l.Name}" uuid="{LayerId(i + 1)}"><ChildList>{string.Concat(l.Nodes)}</ChildList></Layer>"""))}</Layers>");
+        var scene = DrawingBytes.Scene($"<Layers>{string.Concat(_layers.Select((l, i) => $"""<Layer name="{l.Name}" uuid="{layerUuid ?? LayerId(i + 1)}"><ChildList>{string.Concat(l.Nodes)}</ChildList></Layer>"""))}</Layers>");
         return DrawingBytes.Zip([new ZipBytes(DrawingBytes.SceneName, scene), .. _files]);
     }
 

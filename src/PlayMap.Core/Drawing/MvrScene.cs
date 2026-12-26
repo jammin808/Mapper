@@ -113,6 +113,13 @@ public sealed record MvrScene(string Version, string Provider, IReadOnlyList<Dra
         return (text ?? "").Trim().ToLowerInvariant();
     }
 
+    /// <summary>True for a UUID that is one, as <see cref="Uuid"/> keeps it: what else stands in its place is no name of anything.</summary>
+    internal static bool Names(string uuid)
+    {
+        Uuid(uuid, out var fault);
+        return fault.Length == 0;
+    }
+
     /// <summary>A node of the scene as written: nothing is placed until all of it is read, since a symbol may be defined after what uses it
     /// and a matrix stand after the children it places.</summary>
     private sealed class Node(string kind, string name, string? uuid)

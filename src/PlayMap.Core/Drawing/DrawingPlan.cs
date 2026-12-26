@@ -87,7 +87,8 @@ public sealed class DrawingPlan
     /// <summary>The layers taken whole, by the UUID of each piece that went into them.</summary>
     private readonly Dictionary<string, List<Surface>> _within = new(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>What this drawing has that a surface can come from, by UUID: its layers (null), screens and objects.</summary>
+    /// <summary>What this drawing has that a surface can come from, by UUID: its layers (null), screens and objects. What is no UUID is in
+    /// none: two drawings that share nothing else may both have it.</summary>
     private readonly Dictionary<string, DrawingRow?> _drawn = new(StringComparer.OrdinalIgnoreCase);
     private readonly Project _project;
 
@@ -108,9 +109,9 @@ public sealed class DrawingPlan
             foreach (var piece in d.Pieces.Distinct(StringComparer.OrdinalIgnoreCase))
                 Add(_within, piece, s);
         }
-        foreach (var layer in proposal.Layers)
+        foreach (var layer in proposal.Layers.Where(l => MvrScene.Names(l.Uuid)))
             _drawn[layer.Uuid] = null;
-        foreach (var row in proposal.Rows.Where(r => r.Kind != DrawnKind.Projector))
+        foreach (var row in proposal.Rows.Where(r => r.Kind != DrawnKind.Projector && MvrScene.Names(r.Uuid)))
             _drawn[row.Uuid] = row;
         _kept = KeptOf();
         (Frame, FrameFault) = FrameOf();
@@ -235,7 +236,7 @@ public sealed class DrawingPlan
         var from = pieces.SelectMany(t => t.Rows).Select(r => r.Layer).ToHashSet();
         // The layers they were taken from come first, so they are among the most that are kept.
         var uuids = Proposal.Layers.OrderByDescending(l => from.Contains(l.Number)).Select(l => l.Uuid).Concat(pieces.Select(t => t.Uuid)).Concat(_kept?.Uuids ?? [])
-            .Distinct(StringComparer.OrdinalIgnoreCase).Take(DrawingZero.MostUuids);
+            .Where(MvrScene.Names).Distinct(StringComparer.OrdinalIgnoreCase).Take(DrawingZero.MostUuids);
         return [.. (held ?? []).Where(d => _kept is null || !d.Uuids.SequenceEqual(_kept.Uuids)).TakeLast(DrawingZero.Most - 1), new DrawingZero(Proposal.File, PlaceOf(Vec3d.Zero)) { Uuids = [.. uuids] }];
     }
 
