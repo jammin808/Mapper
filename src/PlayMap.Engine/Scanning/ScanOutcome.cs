@@ -45,6 +45,17 @@ public sealed record ScanOutcome(
     /// <summary>The views solved together, when the scan has more than one (wp2-multiscan).</summary>
     public MultiViewOutcome? Multi { get; init; }
 
+    /// <summary>The camera's zoom is still a guess: nobody had measured it, and only two places or more solved together do.</summary>
+    public bool ZoomGuessed => (!Solution.Camera.Calibrated || Solution.Camera.OpticsGuessed) && !(Multi is { ViewIds.Length: > 1 });
+
+    /// <summary>Why a projector's answer is in doubt, as everybody who reads the scan hears it: what its solve was judged to be, or, where
+    /// nothing judged it, that it rests on a guessed zoom.</summary>
+    public IReadOnlyList<ScanDoubtReason>? DoubtOf(ScannedProjector projector)
+    {
+        ArgumentNullException.ThrowIfNull(projector);
+        return projector.Doubt ?? (projector.Solved && ZoomGuessed ? [ScanDoubt.CameraGuessed] : null);
+    }
+
     /// <summary>The worst solved projector's reprojection RMS (pixels), 0 when none solved.</summary>
     public double WorstResidualPx => Solution.Projectors.Where(p => p.Solved).Select(p => p.RmsPx).DefaultIfEmpty(0).Max();
 
@@ -60,7 +71,7 @@ public sealed record ScanOutcome(
             {
                 CameraId = CameraId,
                 ScanId = Id,
-                Doubt = x.Doubt ?? [],
+                Doubt = DoubtOf(x) ?? [],
                 // Only the projectors the disagreeing view saw are owed its drop.
                 DropView = Multi?.Disagreeing is { } bad && Captured.Any(v => v.Id == bad && v.ProjectorIds.Contains(projectorId, StringComparer.Ordinal)) ? bad : "",
             }
@@ -145,7 +156,8 @@ public static class ScanArchive
         var folder = Path.Combine(projectFolder, Folder, outcome.Id);
         Directory.CreateDirectory(folder);
         var s = outcome.Solution;
-        var file = new ArchiveFile(1, outcome.Id, outcome.Name, outcome.CameraId, outcome.Simulated, outcome.Scene, s.Camera, s.Projectors, s.Planes,
+        var file = new ArchiveFile(1, outcome.Id, outcome.Name, outcome.CameraId, outcome.Simulated, outcome.Scene, s.Camera,
+            [.. s.Projectors.Select(p => p with { Doubt = outcome.DoubtOf(p) })], s.Planes,
             s.Points, s.Scale, s.Metric, s.Method, s.Words, outcome.Truth);
         WriteAtomically(Path.Combine(folder, "scan.json"), stream => JsonSerializer.Serialize(stream, file, ProjectJson.Options));
         if (s.Mesh is { } mesh)

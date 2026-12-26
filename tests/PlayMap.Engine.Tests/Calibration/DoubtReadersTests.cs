@@ -4,6 +4,8 @@ using PlayMap.Core.Calibration;
 using PlayMap.Core.Geometry;
 using PlayMap.Core.Model;
 using PlayMap.Core.Numerics;
+using PlayMap.Engine.Scanning;
+using PlayMap.Engine.Tests.Phone;
 using Xunit.Abstractions;
 
 namespace PlayMap.Engine.Tests.Calibration;
@@ -105,6 +107,73 @@ public sealed class DoubtReadersTests(ITestOutputHelper output)
             Assert.True(reply.Ok, reply.Payload);
             Assert.True(rig.Engine.Store.Project.Stage.Cameras.Find("cm_room") is { Calibrated: true, OpticsGuessed: true });
             Assert.Contains(ScanDoubt.Camera, Doubts(rig, await Scan(rig)));
+        }
+        finally
+        {
+            await rig.DisposeAsync();
+            rig.DeleteFolder();
+        }
+    }
+
+    private static readonly string TwoProjectors = $"SCAN START {MultiViewScanKit.Camera} {MultiViewScanKit.Pj1} {MultiViewScanKit.Pj2}";
+
+    /// <summary>A view that saw no light was solved with nothing: the scan still knows one place, and its zoom is still a guess.</summary>
+    [Fact]
+    public async Task AViewLeftOutMeasuresNoZoom()
+    {
+        var rig = new OpsRig(project: MultiViewScanKit.Project(), scan: new ScanRunnerOptions
+        {
+            // The second view's camera looks out far above the scene.
+            SimulatedNudge = (view, _, camera) => view == "v2"
+                ? camera with { Pose = Pose.LookAt(new Vec3d(0, 50, 0), new Vec3d(0, 50, -10), Vec3d.UnitY) }
+                : camera,
+        });
+        try
+        {
+            var scan = await MultiViewScanKit.ScanAsync(rig, TwoProjectors);
+            await MultiViewScanKit.ScanAsync(rig, TwoProjectors + " INTO " + scan);
+            Assert.Equal(["v1"], rig.Scanner.Find(scan)!.Multi!.ViewIds.ToArray());
+            Assert.Contains("in doubt: Left — " + Words, rig.Scanner.View!.Message, StringComparison.Ordinal);
+
+            using var said = JsonDocument.Parse(await rig.Ok("SCAN APPLY " + scan));
+            foreach (var row in said.RootElement.GetProperty("projectors").EnumerateArray())
+            {
+                Assert.Equal([ScanDoubt.Camera], row.GetProperty("doubt").EnumerateArray().Select(d => d.GetProperty("reason").GetString()!));
+                Assert.Contains(row.GetProperty("score").GetProperty("grade").GetString(), new[] { "C", "F" });
+            }
+            Assert.True(rig.Engine.Store.Project.Stage.Cameras.Find(MultiViewScanKit.Camera) is { Calibrated: true, OpticsGuessed: true });
+            Assert.Contains(ScanDoubt.Camera, Doubts(rig, await MultiViewScanKit.ScanAsync(rig, TwoProjectors)));
+        }
+        finally
+        {
+            await rig.DisposeAsync();
+            rig.DeleteFolder();
+        }
+    }
+
+    /// <summary>Two places solved together measure the zoom, whether or not a scan of one place left its guess on the camera before.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TwoViewsMeasureTheZoomAScanHadGuessed(bool guessedBefore)
+    {
+        var rig = new OpsRig(project: MultiViewScanKit.Project());
+        try
+        {
+            CameraRig Phone() => rig.Engine.Store.Project.Stage.Cameras.Find(MultiViewScanKit.Camera)!;
+            if (guessedBefore)
+            {
+                await rig.Ok("SCAN APPLY " + await MultiViewScanKit.ScanAsync(rig, TwoProjectors));
+                Assert.True(Phone() is { Calibrated: true, OpticsGuessed: true });
+            }
+            var scan = await MultiViewScanKit.ScanAsync(rig, TwoProjectors);
+            await MultiViewScanKit.ScanAsync(rig, TwoProjectors + " INTO " + scan);
+            Assert.Equal(2, rig.Scanner.Find(scan)!.Multi!.ViewIds.Length);
+            await rig.Ok("SCAN APPLY " + scan);
+            output.WriteLine(Phone().Intrinsics.ToString());
+            Assert.InRange(Phone().Intrinsics.Fx / MultiViewScanKit.Scene.Phone.Fx, 0.998, 1.002);
+            Assert.True(Phone() is { Calibrated: true, OpticsGuessed: false });
+            Assert.DoesNotContain(ScanDoubt.Camera, Doubts(rig, await MultiViewScanKit.ScanAsync(rig, TwoProjectors)));
         }
         finally
         {
