@@ -53,6 +53,9 @@ public sealed class RenderEngine : IDisposable
     private sealed class OutputState : IDisposable
     {
         public RenderTarget? Final;
+        /// <summary>The picture a hold keeps, at full level: the output's finished picture is made from it at each frame's gain. Made
+        /// with <see cref="Final"/>, so a freeze makes nothing.</summary>
+        public RenderTarget? Held;
         public RenderTarget? Projector;
         public IOutputPresenter? Window;
         public FramePacer Pacer = new(60);
@@ -63,6 +66,10 @@ public sealed class RenderEngine : IDisposable
         public double OffscreenHz;
         public GpuSpanTimer? Timer;
         public bool HasPicture;
+        /// <summary><see cref="Held"/> is the picture this output holds.</summary>
+        public bool Holding;
+        /// <summary>The air's gain in <see cref="Final"/>.</summary>
+        public float FinalGain = 1;
         /// <summary>The picture up is a raw frame, not the show's: a freeze has nothing of the show to hold.</summary>
         public bool Raw;
         public long LastFrame;
@@ -86,6 +93,7 @@ public sealed class RenderEngine : IDisposable
         {
             Ring.Dispose();
             Final?.Dispose();
+            Held?.Dispose();
             Projector?.Dispose();
             IdentifyCard?.Dispose();
         }
@@ -424,21 +432,35 @@ public sealed class RenderEngine : IDisposable
                 list.EndPass();
                 st.HasPicture = true;
                 st.Raw = false;
+                st.Holding = false;
+                st.FinalGain = 1;
             }
             else if (inputs.Raw?.For(output.Id) is { IsNone: false } raw)
             {
                 DrawRaw(list, output, st, raw);
                 st.HasPicture = true;
                 st.Raw = true;
+                st.Holding = false;
+                st.FinalGain = 1;
             }
-            else if (!((inputs.Freeze || (inputs.Levels?.Hold(output.Id, inputs.LeaderNs) ?? false)) && st.HasPicture && !st.Raw))
+            else
             {
-                if (_options.GpuTiming)
-                    (st.Timer ??= new GpuSpanTimer(_device)).Begin(list, Frame);
-                DrawOutput(list, output, i, st, in inputs, in passFrame);
-                st.Timer?.End(list);
-                st.HasPicture = true;
-                st.Raw = false;
+                var gain = inputs.Levels?.Gain(output.Id, inputs.LeaderNs) ?? 1f;
+                var held = passFrame.Held(output.Id) && st.HasPicture && !st.Raw;
+                // A hold that begins on a darkened picture draws it once more at full: what it keeps has none of the air's gain in it.
+                if (!held || (!st.Holding && st.FinalGain < 1f))
+                {
+                    if (_options.GpuTiming)
+                        (st.Timer ??= new GpuSpanTimer(_device)).Begin(list, Frame);
+                    st.FinalGain = held ? 1f : gain;
+                    DrawOutput(list, output, i, st, in inputs, in passFrame, st.FinalGain);
+                    st.Timer?.End(list);
+                    st.HasPicture = true;
+                    st.Raw = false;
+                }
+                if (held)
+                    Hold(list, st, gain);
+                st.Holding = held;
             }
             st.RenderMs = (MonoClock.Instance.NowNs - start) / 1e6;
         }
@@ -530,7 +552,23 @@ public sealed class RenderEngine : IDisposable
         _passes = given.IsDefaultOrEmpty ? [] : [.. given.OrderBy(p => p.Order)];
     }
 
-    private void DrawOutput(ICommandList list, Output output, int index, OutputState st, in FrameInputs inputs, in PassFrame passFrame)
+    /// <summary>A held output's frame: its picture kept as the hold begins, and its finished picture made from that at the air's gain
+    /// whenever the gain has moved, so a panic, the master and a degrade darken a frozen output as any other.</summary>
+    private void Hold(ICommandList list, OutputState st, float gain)
+    {
+        if (!st.Holding)
+        {
+            using (list.Pass(st.Held!, PassDesc.Keep))
+                list.Draw(_blit, Copied).Set("uSrc", 0, 0, 1, 1).Texture("uTex", st.Final!.Color).Fullscreen();
+        }
+        if (st.FinalGain == gain)
+            return;
+        _outputStage.Draw(list, st.Final!, new OutputStageInputs(st.Held!.Color, new Vector4(0, 0, 1, 1), _caches.Warp(null), null, null, null,
+            ColorTrim.Neutral, 0, 0f, Frame) { Gain = gain });
+        st.FinalGain = gain;
+    }
+
+    private void DrawOutput(ICommandList list, Output output, int index, OutputState st, in FrameInputs inputs, in PassFrame passFrame, float gain)
     {
         var project = inputs.Project;
         var projector = output.ProjectorId is { } pid ? project.FindProjector(pid) : null;
@@ -592,7 +630,7 @@ public sealed class RenderEngine : IDisposable
         _outputStage.Draw(list, st.Final!, new OutputStageInputs(picture, src, warp, mask, blend, lens, output.Color,
             OutputStage.Quarters(output.Rotation), _options.Dither ? 0.49f : 0f, _generatorFrame.ShowFrame)
         {
-            Gain = inputs.Levels?.Gain(output.Id, inputs.LeaderNs),
+            Gain = gain,
             Measured = inputs.Measured?.For(output.Id),
         });
         if (inputs.Identify)
@@ -829,6 +867,8 @@ public sealed class RenderEngine : IDisposable
             return;
         st.Final?.Dispose();
         st.Final = _device.CreateTarget(new TargetDesc(width, height, TextureFormat.Rgba8));
+        st.Held?.Dispose();
+        st.Held = _device.CreateTarget(new TargetDesc(width, height, TextureFormat.Rgba8));
         st.HasPicture = false;
     }
 

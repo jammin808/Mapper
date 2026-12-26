@@ -96,6 +96,32 @@ public sealed class AirPlumbingTests(BackendFixture backends)
         Assert.Equal((0, 0, 255), got.Two);
     }
 
+    /// <summary>The freeze is a hold like the air's own: whatever darkens a moving output darkens a frozen one, and what it keeps is the
+    /// picture, never the gain it was drawn at.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AFrozenOutputIsDarkenedByTheAirsGainAndComesBackAsItWas(bool freeze)
+    {
+        FrameInputs Lit(string color, double seconds) => Scene.Inputs(Two(color, color), seconds);
+        FrameInputs Still(string color, double seconds, float gain) => freeze
+            ? Lit(color, seconds) with { Freeze = true, Levels = new Levels(gain) }
+            : Lit(color, seconds) with { Levels = new Levels(gain, holdOutput: "op1") };
+
+        var dark = Render(Lit("#FF0000", 1), Still("#0000FF", 1.1, 1), Still("#0000FF", 1.2, 0));
+        Assert.Equal((0, 0, 0), dark.One);
+        Pixels.Near((128, 0, 0), Render(Lit("#FF0000", 1), Still("#0000FF", 1.1, 1), Still("#0000FF", 1.2, 0.5f)).One, 1, "frozen at half");
+        Assert.Equal((255, 0, 0), Render(Lit("#FF0000", 1), Still("#0000FF", 1.1, 0), Still("#0000FF", 1.2, 1)).One);
+
+        // The hold that begins on a dark output keeps the picture, not the dark.
+        var back = Render(Lit("#FF0000", 1) with { Levels = new Levels(gain: 0) }, Still("#0000FF", 1.1, 0), Still("#00FF00", 1.2, 1));
+        Assert.Equal((0, 0, 255), back.One);
+        // A gain that has not moved redraws nothing: the frozen codes are the picture's own.
+        Assert.Equal(Render(Lit("#C86432", 1)).Raw, Render(Lit("#C86432", 1), Still("#C86432", 1.1, 1), Still("#C86432", 1.2, 1)).Raw);
+        // A blackout's own black is what a freeze under it keeps.
+        Assert.Equal((0, 0, 0), Render(Lit("#FF0000", 1) with { Blackout = true }, Still("#0000FF", 1.1, 1)).One);
+    }
+
     [Fact]
     public void AnOverrideShowsItsSourceOnItsOutputOnly()
     {
