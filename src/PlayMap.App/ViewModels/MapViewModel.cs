@@ -1158,6 +1158,7 @@ public sealed class MapViewModel : ObservableObject, IDisposable
             DeskAction.Run(s, "add.plane", "Plane surface", ct => AddPrimitiveSurfaceAsync("plane", ct), () => "ADD mesh {…} · ADD surface {…}").Look("plus"),
             DeskAction.Run(s, "add.box", "Box surface", ct => AddPrimitiveSurfaceAsync("box", ct), () => "ADD mesh {…} · ADD surface {…}").Look("plus"),
             DeskAction.Run(s, "add.cylinder", "Cylinder surface", ct => AddPrimitiveSurfaceAsync("cylinder", ct), () => "ADD mesh {…} · ADD surface {…}").Look("plus"),
+            DeskAction.Run(s, "add.drawing", "From a stage drawing (MVR)…", ReadDrawingAsync, () => "DRAWING READ <path>").Look("plus", separator: true),
         ];
         Outliner[1].AddActions =
         [
@@ -1195,6 +1196,22 @@ public sealed class MapViewModel : ObservableObject, IDisposable
             _project?.Canvases is { Length: > 0 } cv ? SourceRef.Canvas(cv[0].Id) : SourceRef.None, new RectD(0, 0, 1920, 1080), OutputWarp.None,
             BlendSettings.Default with { Auto3D = false }, ColorTrim.Neutral, [], new RectD(x, 0, 1920, 1080), 0, false);
         return VerbText.Json(o);
+    }
+
+    /// <summary>Asks the operator for a stage drawing: the path chosen, or null when none was. The view sets it, where there is a window to
+    /// open the picker over.</summary>
+    public Func<CancellationToken, Task<string?>>? PickDrawing { get; set; }
+
+    /// <summary>What a desk that cannot open a file picker says.</summary>
+    public const string NoPicker = "no file can be chosen here — type DRAWING READ and the drawing's path";
+
+    /// <summary>DRAWING READ of the drawing chosen: the node reads it, and its cards show what it proposes.</summary>
+    private async Task ReadDrawingAsync(CancellationToken ct)
+    {
+        if (PickDrawing is not { } pick)
+            _session.Notify(ToastKind.Refused, NoPicker);
+        else if (await pick(ct) is { Length: > 0 } path)
+            await _session.SendAsync("DRAWING READ " + VerbText.Word(path), ct);
     }
 
     /// <summary>A primitive mesh and a surface on it, in front of the camera's target (two verbs: the mesh
