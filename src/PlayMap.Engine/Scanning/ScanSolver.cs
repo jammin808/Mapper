@@ -161,10 +161,13 @@ public static class ScanSolver
             var c = captures[j];
             var d = devices[j];
             var model = c.Projector.Intrinsics;
+            // What did not solve may have come back as no numbers: it is shown as it was given.
+            if (!MultiViewScan.IsFinite(d.Intrinsics, d.Lens) || !MultiViewScan.IsFinite(d.Pose))
+                d = d with { Intrinsics = c.Prior, Lens = c.Projector.Lens, Pose = c.Projector.Pose };
             var intrinsics = d.Intrinsics.Width == model.Width && d.Intrinsics.Height == model.Height ? d.Intrinsics : d.Intrinsics.Scaled(model.Width, model.Height);
             var doubt = d.Judgement?.Doubt;
             var said = ScanDoubt.Words(doubt);
-            projectors.Add(new ScannedProjector(c.Projector.Id, c.Projector.Name, d.Solved, intrinsics, d.Lens, d.Pose, d.RmsPx, pairs[j].Camera.Count, d.Inliers,
+            projectors.Add(new ScannedProjector(c.Projector.Id, c.Projector.Name, d.Solved, intrinsics, d.Lens, d.Pose, double.IsFinite(d.RmsPx) ? d.RmsPx : 0, pairs[j].Camera.Count, d.Inliers,
                 c.Quality.Score, said.Length > 0 ? d.Words + "; " + said : d.Words)
             {
                 Doubt = doubt,
@@ -223,17 +226,20 @@ public static class ScanSolver
         var result = SelfCalibration.Solve(camera.Intrinsics, camera.Lens, observations,
             SelfCalibrationOptions.Default with { LockCameraFocal = camera.Calibrated });
         var (scaled, scaleWords) = Scale(result, camera, captures, options);
+        // A fit with no number, or of fewer than eight pairs, is not solved however it came back.
+        bool Stands(Core.Calibration.ProjectorCalibration p) => p.Solved && p.InlierCount >= MultiViewScan.LeastHeld && double.IsFinite(p.RmsPx)
+            && MultiViewScan.IsFinite(p.Intrinsics, p.Lens) && MultiViewScan.IsFinite(p.Pose);
         // The camera's frame carried into the world by the camera's pose (its prior: the scan does not move it).
         var world = new Similarity3(camera.Pose.CameraToWorld, camera.Pose.Position, 1);
         // A scale nothing gave leaves the result as it was solved.
         var metres = scaled.Metric || !ReferenceEquals(scaled, result);
-        var devices = scaled.Projectors.Select(p => new SolvedDevice(p.Solved && p.InlierCount >= 8, p.Intrinsics, p.Lens, world.Apply(p.Pose), p.RmsPx, p.InlierCount, p.Words)
+        var devices = scaled.Projectors.Select(p => new SolvedDevice(Stands(p), p.Intrinsics, p.Lens, world.Apply(p.Pose), p.RmsPx, p.InlierCount, p.Words)
         {
-            Judgement = p.Solved && p.InlierCount >= 8
+            Judgement = Stands(p)
                 ? ScanDoubt.Alone(Guessed(camera), p, Math.Min(p.InlierCount, SelfCalibrationOptions.Default.MaxPairsPerProjector), metres)
                 : null,
         }).ToArray();
-        var solvedCamera = camera with { Intrinsics = scaled.Camera, Lens = scaled.CameraLens };
+        var solvedCamera = MultiViewScan.IsFinite(scaled.Camera, scaled.CameraLens) ? camera with { Intrinsics = scaled.Camera, Lens = scaled.CameraLens } : camera;
         return (solvedCamera, devices, scaled.Scale, scaled.Metric, scaleWords);
     }
 
@@ -306,7 +312,7 @@ public static class ScanSolver
             var r = BridgedRegistration.SolveProjector(model, camera.View, pairs[j].Camera, pairs[j].Projector, c.Prior, c.Projector.Lens);
             var s = r.Projector;
             var inliers = s.Inliers.Count(x => x);
-            var solved = inliers >= 8 && double.IsFinite(s.RmsPx);
+            var solved = inliers >= MultiViewScan.LeastHeld && double.IsFinite(s.RmsPx) && MultiViewScan.IsFinite(s.Intrinsics, s.Lens) && MultiViewScan.IsFinite(s.Pose);
             // A lens shift the solve held comes back exactly as it was given. The zoom it always looks for: one that comes back as it was
             // given is one nothing in the pairs moved, and that is a doubt and not a lock.
             var held = s.Intrinsics.Cx == c.Prior.Cx && s.Intrinsics.Cy == c.Prior.Cy;

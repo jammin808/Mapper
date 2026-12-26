@@ -34,7 +34,7 @@ public sealed partial class EngineCore
         var longThrow = await Compute.RunAsync(() => LongThrowSolve.Solve(pj with { Locks = locks }, PoseSolveOptions.Default with { Locks = locks, InitialPose = pj.Pose }, retest),
             c.Ct).ConfigureAwait(false);
         var solution = longThrow.Solution;
-        if (solution.Inliers.Count(x => x) < 4 || double.IsNaN(solution.RmsPx))
+        if (solution.Inliers.Count(x => x) < 4 || !double.IsFinite(solution.RmsPx))
             return CommandReply.Fail($"{pj.Name}: no solve — {solution.Words}");
         var solved = pj with { Intrinsics = solution.Intrinsics, Lens = solution.Lens, Pose = solution.Pose, Locks = longThrow.LocksUsed, FocalLock = longThrow.FocalLockBy };
         var (score, uncertainty) = CalibrationScoring.ForPins(solved, solution, analysed: longThrow.Analysis);
@@ -205,6 +205,8 @@ public sealed partial class EngineCore
             return CommandReply.Fail("the project has no folder yet — PROJECT SAVE it first: the scan's mesh is written beside it");
         if (OutcomeOf(scan) is not { } outcome)
             return CommandReply.Fail(NoData(scan));
+        if (!outcome.Solution.Projectors.Any(x => x.Solved))
+            return CommandReply.Fail($"{scan.Name} has no projector solved: there is nothing to put on the stage — {outcome.Solution.Words}");
         if (outcome.Solution.Mesh is not { } mesh)
             return CommandReply.Fail($"{scan.Name} has no mesh — nothing was triangulated; scan again with the camera seeing more of the projection");
 
@@ -315,8 +317,11 @@ public sealed partial class EngineCore
                 w.WriteString("name", x.Name);
                 w.WriteBoolean("applied", applyTo.Contains(x));
                 w.WriteBoolean("solved", x.Solved);
-                w.WriteNumber("rmsPx", Math.Round(x.RmsPx, 3));
-                w.WriteNumber("throwRatio", Math.Round(x.Intrinsics.ThrowRatio, 4));
+                // A projector the scan did not solve has no error, and 0 would say it fits.
+                if (x.Solved && double.IsFinite(x.RmsPx))
+                    w.WriteNumber("rmsPx", Math.Round(x.RmsPx, 3));
+                if (double.IsFinite(x.Intrinsics.ThrowRatio))
+                    w.WriteNumber("throwRatio", Math.Round(x.Intrinsics.ThrowRatio, 4));
                 if (snapshots.TryGetValue(x.ProjectorId, out var recorded))
                 {
                     w.WriteString("snapshot", recorded.Id);

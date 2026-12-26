@@ -57,8 +57,8 @@ public sealed record ScanOutcome(
         return projector.Doubt ?? (projector.Solved && ZoomGuessed ? [ScanDoubt.CameraGuessed] : null);
     }
 
-    /// <summary>The worst solved projector's reprojection RMS (pixels), 0 when none solved.</summary>
-    public double WorstResidualPx => Solution.Projectors.Where(p => p.Solved).Select(p => p.RmsPx).DefaultIfEmpty(0).Max();
+    /// <summary>The worst solved projector's reprojection RMS (pixels), 0 when none solved. A number, whatever the scan holds.</summary>
+    public double WorstResidualPx => Solution.Projectors.Where(p => p.Solved && double.IsFinite(p.RmsPx)).Select(p => p.RmsPx).DefaultIfEmpty(0).Max();
 
     /// <summary>What the calibration ledger scores a solved projector of this scan by (wp2-wall): its dense fit over its inlier
     /// pairs, the share of its picture the decode judged good (the quality report's 0–100), and one camera view; null when the
@@ -211,11 +211,12 @@ public static class ScanArchive
             {
                 VertexCells = cells,
             };
-            var outcome = new ScanOutcome(file.Id, file.Name, file.CameraId, file.Simulated, file.Scene, solution, [], file.Truth ?? []);
+            // A file may hold a solve that has no numbers: what is read is what may be shown, and what is made of it is made of that.
+            var outcome = MultiViewScan.Kept(new ScanOutcome(file.Id, file.Name, file.CameraId, file.Simulated, file.Scene, solution, [], file.Truth ?? []));
             var geometry = GeometryOf(outcome, image);
             // The regions are made again from the geometry (deterministic: the same ids as when the scan was made).
-            var regions = geometry is null ? [] : ScanSurfaces.LitBy(ScanSurfaces.Regions(geometry), geometry, solution);
-            return ScanViewArchive.Load(folder, outcome with { Geometry = geometry, Regions = regions });
+            var regions = geometry is null ? [] : ScanSurfaces.LitBy(ScanSurfaces.Regions(geometry), geometry, outcome.Solution);
+            return MultiViewScan.Kept(ScanViewArchive.Load(folder, outcome with { Geometry = geometry, Regions = regions }));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or FormatException or NotSupportedException)
         {

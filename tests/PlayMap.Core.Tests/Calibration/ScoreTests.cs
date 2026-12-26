@@ -231,4 +231,22 @@ public class ScoreTests
         Assert.Equal("F", poor.Grade);
         Assert.StartsWith("F 42 — neighbours disagree by 1.5 px", poor.Words, StringComparison.Ordinal);
     }
+
+    /// <summary>What a scan could not say is no number, and a score that is read off the wire holds only numbers: the worst, never a good one.</summary>
+    [Theory]
+    [InlineData(double.NaN)]
+    [InlineData(double.PositiveInfinity)]
+    [InlineData(double.NegativeInfinity)]
+    public void AScoreHoldsOnlyNumbers(double none)
+    {
+        var good = CalibrationScoring.ForScan(new ScanScoreInputs("pj_s", 0.42, 48_000, 0.96, 2) { CameraId = "cm_s" });
+        foreach (var asked in new[] { new ScanScoreInputs("pj_s", none, 48_000, 0.96, 2) { CameraId = "cm_s" }, new ScanScoreInputs("pj_s", 0.42, 48_000, none, 2) { CameraId = "cm_s" } })
+        {
+            var score = CalibrationScoring.ForScan(asked);
+            Assert.True(double.IsFinite(score.Value) && double.IsFinite(score.RmsPx) && double.IsFinite(score.P95Px) && double.IsFinite(score.Confidence), score.ToString());
+            Assert.All(score.Terms, t => Assert.True(double.IsFinite(t.Value) && double.IsFinite(t.Penalty), t.ToString()));
+            Assert.True(score.Value > good.Value, $"{score.Value} beside {good.Value}");
+            Assert.DoesNotContain("NaN", System.Text.Json.JsonSerializer.Serialize(score), StringComparison.Ordinal);
+        }
+    }
 }

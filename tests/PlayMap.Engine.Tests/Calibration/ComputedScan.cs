@@ -75,7 +75,8 @@ internal sealed record ComputedScan(MeshData Surface, ComputedDevice Camera, par
         return new TruthJudge([.. lit], [.. seen], p.Intrinsics.Fx);
     }
 
-    private CorrespondenceMap Pairs(MeshRaycaster surface, ComputedDevice p, Pcg32 noise)
+    /// <summary>What the camera decodes of one projector.</summary>
+    public CorrespondenceMap Pairs(MeshRaycaster surface, ComputedDevice p, Pcg32 noise)
     {
         var (cw, ch) = (Camera.True.Intrinsics.Width, Camera.True.Intrinsics.Height);
         var (pw, ph) = (p.True.Intrinsics.Width, p.True.Intrinsics.Height);

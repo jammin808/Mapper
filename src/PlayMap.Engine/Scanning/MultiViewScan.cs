@@ -42,14 +42,16 @@ public sealed record ScanViewData(
     /// <summary>The camera's mean distance to the projectors the last solve placed from it (stage units; 0 before a solve).</summary>
     public double Baseline { get; init; }
 
-    /// <summary>The camera residual of this view in the last solve (pixels; 0 before a multi-view solve).</summary>
+    /// <summary>The camera residual of this view in the last solve (pixels; 0 before a multi-view solve, and of a view the last one could
+    /// not use).</summary>
     public double RmsPx { get; init; }
 
-    /// <summary>The tracks this view observed in the last solve.</summary>
+    /// <summary>The tracks this view observed in the last solve (0 of a view it could not use).</summary>
     public int Tracks { get; init; }
 
-    /// <summary>"done" when the last solve used it; "left out" with <see cref="Words"/> when it could not; "dropped" once SCAN DROP took
-    /// it out; "unreadable" with the words why when its decodes did not read back from the scan's folder.</summary>
+    /// <summary>"done" when the last solve used it; "left out" with <see cref="Words"/> when it could not, or when the view failed in it;
+    /// "dropped" once SCAN DROP took it out; "unreadable" with the words why when its decodes did not read back from the scan's
+    /// folder.</summary>
     public string State { get; init; } = "done";
 
     /// <summary>Whether a solve takes the view: not one dropped, nor one whose decodes did not read back (it keeps its folder as it is).</summary>
@@ -109,9 +111,14 @@ public static class MultiViewScan
     /// <summary>A region of fewer depth cells than this is not offered (a stray patch at a depth edge).</summary>
     public const int MinRegionCells = 60;
 
+    /// <summary>A view, or a projector, whose solve kept fewer points than this was not solved: its error is no number, or one of so few
+    /// points that any answer has it. A scan from one place asks for as many of a projector.</summary>
+    public const int LeastHeld = 8;
+
     /// <summary>Solves every view together (fresh), or — with <paramref name="drop"/> — drops a view and solves the rest warm from
-    /// the previous solve. Views already dropped take no part and stay dropped. <paramref name="anchorMetric"/> says whether the anchor view's pose and baseline are metric (the scan's
-    /// last solve was). Answers the outcome and the views with their places, residuals and states written back.</summary>
+    /// the previous solve. A view that fails in it is taken out, left out with the reason, and the rest is solved again without it. Views
+    /// already dropped take no part and stay dropped. <paramref name="anchorMetric"/> says whether the anchor view's pose and baseline are
+    /// metric (the scan's last solve was). Answers the outcome and the views with their places, residuals and states written back.</summary>
     public static (MultiViewOutcome Outcome, ImmutableArray<ScanViewData> Views) Solve(IReadOnlyList<ScanViewData> views, Project project,
         IReadOnlyCollection<string> hold, bool anchorMetric, (MultiViewOutcome Previous, string ViewId)? drop, CancellationToken ct)
     {
@@ -124,25 +131,35 @@ public static class MultiViewScan
         if (input.Projectors.IsDefaultOrEmpty)
             throw new InvalidOperationException("none of the scan's projectors is in the project any more");
         MultiViewResult result;
+        var failed = new List<LeftOutView>();
         var site = project.Stage.Site;
         if (drop is { } d)
         {
             // The warm drop keeps the previous frame and its scale (the root view stays where it was); a previous frame the site has
             // moved from since is carried by that move, as the stage was.
             result = MultiViewCalibration.DropView(input, d.Previous.Result, d.ViewId, null, ct);
-            if (result.Solved && hold.Count == 0 && MoveSince(active.FirstOrDefault(v => v.Site is not null)?.Site, site) is { } move)
+            input = input.WithoutView(d.ViewId);
+            if (result.Solved && Failing(result, active, hold.Count > 0) is not null)
+            {
+                result = Standing(ref input, result, active, hold.Count > 0, failed, ct);
+                if (result.Solved && hold.Count == 0 && Anchor(active, result, site) is { } again)
+                    result = result.Transformed(again, anchorMetric);
+            }
+            else if (result.Solved && hold.Count == 0 && MoveSince(active.FirstOrDefault(v => v.Site is not null)?.Site, site) is { } move)
                 result = result.Transformed(new Similarity3(move.R, move.T, 1), result.Metric);
         }
         else
         {
-            result = MultiViewCalibration.Solve(input, null, ct);
+            result = Standing(ref input, MultiViewCalibration.Solve(input, null, ct), active, hold.Count > 0, failed, ct);
             if (result.Solved && hold.Count == 0 && Anchor(active, result, site) is { } toStage)
                 result = result.Transformed(toStage, anchorMetric);
         }
+        result = OnlyWhatStands(result);
         if (!result.Solved)
-            throw new InvalidOperationException("the views could not be solved together — " + result.Words);
-        var solvedInput = drop is { } dd ? input.WithoutView(dd.ViewId) : input;
-        var influence = result.Views.Length >= 2 ? MultiViewCalibration.Influence(solvedInput, result, null, ct) : [];
+            throw new InvalidOperationException("the views could not be solved together — " + string.Join("; ", failed.Select(f => f.Words).Append(result.Words)));
+        result = result with { LeftOut = [.. result.LeftOut, .. failed] };
+        ImmutableArray<ViewInfluence> influence = result.Views.Length >= 2
+            ? [.. MultiViewCalibration.Influence(input, result, null, ct).Where(i => double.IsFinite(i.RmsWithoutPx))] : [];
         var depth = new List<ProjectorDepthMap>();
         var coverage = new List<CoverageMap>();
         foreach (var p in result.Projectors)
@@ -160,6 +177,148 @@ public static class MultiViewScan
         var regions = ProjectorRegions.Build(depth);
         var outcome = new MultiViewOutcome(result, [.. hold.Order(StringComparer.Ordinal)], depth, coverage, merged, regions, influence);
         return (outcome, WriteBack(views, result, drop?.ViewId, site));
+    }
+
+    private static bool Stands(SolvedView v) => v.Inliers >= LeastHeld && double.IsFinite(v.RmsPx) && IsFinite(v.Pose);
+
+    private static bool Stands(SolvedProjector p) => p.Inliers >= LeastHeld && double.IsFinite(p.RmsPx) && IsFinite(p.Intrinsics, p.Lens) && IsFinite(p.Pose);
+
+    private static bool IsFinite(Vec3d v) => double.IsFinite(v.X) && double.IsFinite(v.Y) && double.IsFinite(v.Z);
+
+    internal static bool IsFinite(Pose pose) => IsFinite(pose.Position) && IsFinite(pose.Rotation);
+
+    internal static bool IsFinite(Intrinsics k, LensDistortion lens) =>
+        double.IsFinite(k.Fx) && double.IsFinite(k.Fy) && double.IsFinite(k.Cx) && double.IsFinite(k.Cy)
+        && double.IsFinite(lens.K1) && double.IsFinite(lens.K2) && double.IsFinite(lens.P1) && double.IsFinite(lens.P2) && double.IsFinite(lens.K3);
+
+    /// <summary>The solve without the views that fail in it: one is taken out and the rest solved afresh, until all that are left stand. Not
+    /// solved, with the reason, when none are.</summary>
+    private static MultiViewResult Standing(ref MultiViewInput input, MultiViewResult result, List<ScanViewData> active, bool held, List<LeftOutView> failed,
+        CancellationToken ct)
+    {
+        while (result.Solved && Failing(result, active, held) is { } worst)
+        {
+            ct.ThrowIfCancellationRequested();
+            var by = result.Views.Where(v => !Stands(v)).MinBy(v => v.Inliers)!;
+            var few = string.Create(Inv, $"{by.Inliers:N0} of the {by.Observations:N0} points {(by.Id == worst.Id ? "it" : by.Id)} saw fit the rest");
+            failed.Add(new LeftOutView(worst.Id, $"view {worst.Id} failed: {(by.Id == worst.Id ? "only" : "with it only")} {few} — the camera moved there, read it badly, or its zoom is told far from right; scan it again"));
+            if (result.Views.Length == 1)
+                return result with { Views = [], Words = "no view stands" };
+            input = input.WithoutView(worst.Id);
+            result = MultiViewCalibration.Solve(input, null, ct);
+        }
+        return result;
+    }
+
+    /// <summary>The view to take out of a solve in which some view fails; null when every view stands. A solve does not say which of its
+    /// views is the wrong one, so one the scan has no place of goes before one it has, and the last one that says where the scan stands on
+    /// the stage goes last of all, unless a held projector says it. Of those the one that kept the fewest points, and then the newest.</summary>
+    private static SolvedView? Failing(MultiViewResult result, List<ScanViewData> active, bool held)
+    {
+        bool Placed(SolvedView v) => active.Any(a => a.Id == v.Id && a.Pose is not null && a.Baseline > 0);
+        var failing = result.Views.Where(v => !Stands(v)).ToList();
+        if (failing.Count == 0)
+            return null;
+        var among = failing.Where(v => !Placed(v)).ToList();
+        if (among.Count == 0 && !held && result.Views.Count(Placed) == 1)
+            among = [.. result.Views.Where(v => !Placed(v))];
+        return (among.Count > 0 ? among : failing).Reverse<SolvedView>().MinBy(v => v.Inliers);
+    }
+
+    /// <summary>The solve with nothing in it that has no number: a projector too few of whose points were kept is not solved, a track no view
+    /// keeps is none, and a spread nobody worked out is 0, as a held device's is.</summary>
+    private static MultiViewResult OnlyWhatStands(MultiViewResult r)
+    {
+        if (!r.Solved)
+            return r;
+        var projectors = r.Projectors.Where(Stands).ToImmutableArray();
+        var lost = r.Projectors.Where(p => !Stands(p)).Select(p =>
+            string.Create(Inv, $"projector {p.Id} failed: only {p.Inliers:N0} of its {p.Tracks:N0} points fit")).ToList();
+        var words = string.Join("; ", lost.Prepend(r.Words));
+        if (projectors.IsEmpty || !double.IsFinite(r.RmsPx))
+            return r with { Projectors = [], Words = words };
+        return r with
+        {
+            Projectors = [.. projectors.Select(p => p with { AxialSigma = double.IsFinite(p.AxialSigma) ? p.AxialSigma : 0 })],
+            Rigs = [.. r.Rigs.Select(x => x with { FocalSigma = double.IsFinite(x.FocalSigma) ? x.FocalSigma : 0 })],
+            Tracks = [.. r.Tracks.Where(t => t.Views > 0 && double.IsFinite(t.RmsPx) && IsFinite(t.Point) && projectors.Any(p => p.Id == t.ProjectorId))],
+            Words = words,
+        };
+    }
+
+    /// <summary>
+    /// A kept scan as it may be read: what its file holds of a solve that failed is not solved, and no number that is none gets past here. A
+    /// solve of many views in which one failed is let go whole, for the mesh was made from all of them: its views are left out with the
+    /// reason, its projectors are not solved, and SCAN SOLVE solves it again.
+    /// </summary>
+    public static ScanOutcome Kept(ScanOutcome scan)
+    {
+        ArgumentNullException.ThrowIfNull(scan);
+        const string Again = "SCAN SOLVE solves it again";
+        var multi = scan.Multi;
+        List<string> bad = [];
+        if (multi is { Result: { } r })
+        {
+            if (r.Views.IsDefault || r.Projectors.IsDefault || r.Rigs.IsDefault || r.Tracks.IsDefault)
+                r = r with { Views = [], Projectors = [], Rigs = [], Tracks = [] };
+            if (r.LeftOut.IsDefault)
+                r = r with { LeftOut = [] };
+            bad = [.. r.Views.Where(v => !Stands(v)).Select(v => v.Id)];
+            multi = bad.Count > 0 || r.Projectors.Any(p => !Stands(p)) || r.Rigs.Any(x => !IsFinite(x.Intrinsics, x.Lens)) ? null
+                : multi with { Result = OnlyWhatStands(r), Influence = [.. multi.Influence.Where(i => double.IsFinite(i.RmsWithPx) && double.IsFinite(i.RmsWithoutPx))] };
+            multi = multi is { Result.Solved: true } ? multi : null;
+        }
+        var let = scan.Multi is not null && multi is null;
+        ScanViewData View(ScanViewData v)
+        {
+            var gone = v.State == "done" && (bad.Contains(v.Id) || !double.IsFinite(v.RmsPx));
+            return v with
+            {
+                RmsPx = gone || !double.IsFinite(v.RmsPx) ? 0 : v.RmsPx,
+                Tracks = gone ? 0 : v.Tracks,
+                // Where a view that failed was put is no place to solve from again; where the scan's first stood is what the stage was put by.
+                Baseline = double.IsFinite(v.Baseline) && (!gone || v.Id == scan.Captured[0].Id) ? v.Baseline : 0,
+                Pose = v.Pose is { } at && IsFinite(at) ? at : null,
+                State = gone ? "left out" : v.State,
+                Words = gone ? $"view {v.Id} failed when the scan was solved: none, or next to none, of its points fit the rest — {Again}" : v.Words,
+                Latencies = v.Latencies.IsDefaultOrEmpty ? [] : [.. v.Latencies.Where(l => double.IsFinite(l.Latency.LatencyMs))],
+            };
+        }
+        var s = scan.Solution;
+        var camera = IsFinite(s.Camera.Intrinsics, s.Camera.Lens) && IsFinite(s.Camera.Pose);
+        ScannedProjector Lit(ScannedProjector p)
+        {
+            var numbers = IsFinite(p.Intrinsics, p.Lens) && IsFinite(p.Pose);
+            if (camera && numbers && double.IsFinite(p.RmsPx) && !(let && p.Solved))
+                return p;
+            return p with
+            {
+                Solved = false,
+                RmsPx = 0,
+                Doubt = null,
+                Intrinsics = numbers ? p.Intrinsics : Intrinsics.FromThrowRatio(1920, 1080, 1.5),
+                Lens = numbers ? p.Lens : LensDistortion.None,
+                Pose = numbers ? p.Pose : Pose.Identity,
+                Words = p.Solved ? $"not solved: the scan holds a solve that failed — {Again}" : p.Words,
+            };
+        }
+        return scan with
+        {
+            Multi = multi,
+            Captured = scan.Captured.IsDefaultOrEmpty ? scan.Captured : [.. scan.Captured.Select(View)],
+            Regions = let ? [] : scan.Regions,
+            Solution = s with
+            {
+                Camera = camera ? s.Camera : s.Camera with { Intrinsics = Intrinsics.FromFieldOfView(1920, 1080, 60), Lens = LensDistortion.None, Pose = Pose.Identity, Calibrated = false },
+                Projectors = [.. s.Projectors.Select(Lit)],
+                Planes = let ? [] : [.. s.Planes.Where(p => IsFinite(p.Normal) && IsFinite(p.Centroid) && double.IsFinite(p.RmsDistance))],
+                Mesh = let ? null : s.Mesh,
+                VertexCells = let ? null : s.VertexCells,
+                Points = let ? 0 : s.Points,
+                Scale = double.IsFinite(s.Scale) ? s.Scale : 1,
+                Words = let ? $"not solved: a view or a projector failed when its views were solved together — {Again}" : s.Words,
+            },
+        };
     }
 
     /// <summary>The stage move from the site frame a view was placed in to the stage's now; null when there is none to make (either
@@ -318,7 +477,7 @@ public static class MultiViewScan
                 continue;
             }
             var why = result.LeftOut.FirstOrDefault(l => l.ViewId == v.Id)?.Words ?? "the solve did not use it";
-            list.Add(v with { State = "left out", Words = why });
+            list.Add(v with { State = "left out", Words = why, RmsPx = 0, Tracks = 0 });
         }
         return list.ToImmutable();
     }

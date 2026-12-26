@@ -1487,7 +1487,7 @@ public sealed class StageItemInspector : InspectorViewModel
                 Title = sc.Name;
                 Subtitle = "Scan · " + sc.Kind;
                 Facts = string.Create(CultureInfo.InvariantCulture,
-                    $"{sc.Points:N0} points · residual {sc.Residual:0.0#}\n{sc.ProjectorIds.Length} projector(s) · camera {sc.CameraId}\n{sc.Notes}");
+                    $"{sc.Points:N0} points · residual {(double.IsFinite(sc.Residual) ? sc.Residual : 0):0.0#}\n{sc.ProjectorIds.Length} projector(s) · camera {sc.CameraId}\n{sc.Notes}");
                 if (Settled("name"))
                     Name = sc.Name;
                 return true;

@@ -265,7 +265,7 @@ public sealed partial class ScanRunner
             {
                 if (!moved && scan.Multi is { } m && m.Held.IsDefaultOrEmpty && Given(m).SetEquals(active))
                     throw new InvalidOperationException($"nothing would change: every view of {scan.Name} was solved together already{LeftOutWords(m)} — HOLD <projector> re-solves holding one at its stage pose");
-                if (scan.Multi is null && active.Count == 1)
+                if (scan.Multi is null && active.Count == 1 && scan.Solution.Projectors.Any(p => p.Solved))
                     throw new InvalidOperationException(moved
                         ? $"{scan.Name} has one view, placed before SITE ORIGIN moved the stage — SCAN START <camera> INTO {scan.Id} adds another and carries both into the new frame"
                         : $"nothing would change: {scan.Name} has one view, solved when it was scanned — SCAN START <camera> INTO {scan.Id} adds another");
@@ -583,12 +583,14 @@ public sealed partial class ScanRunner
             w.WriteStringValue(p);
         w.WriteEndArray();
         w.WriteString("state", x.State);
-        w.WriteNumber("rmsPx", Math.Round(x.RmsPx, 3));
+        // A view with no error has no such field: 0 would say it fits.
+        if (double.IsFinite(x.RmsPx) && x.State != "left out")
+            w.WriteNumber("rmsPx", Math.Round(x.RmsPx, 3));
         w.WriteNumber("tracks", x.Tracks);
         w.WriteString("pairing", x.Pairing);
         w.WriteString("exposure", x.Exposure);
         w.WriteStartArray("latencies");
-        foreach (var l in x.Latencies)
+        foreach (var l in x.Latencies.Where(l => double.IsFinite(l.Latency.LatencyMs)))
         {
             w.WriteStartObject();
             w.WriteString("projector", l.ProjectorId);
