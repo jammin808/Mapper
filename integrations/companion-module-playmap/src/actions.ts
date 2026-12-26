@@ -23,7 +23,7 @@ import type { EncoderTarget } from './encoders.ts'
 import { liveSlotOptions, slotOf } from './feedbacks.ts'
 import type { PressResult } from './guards.ts'
 import { RULES, fillHint } from './live.ts'
-import { P, at, num } from './state/paths.ts'
+import { P, at, bool, num } from './state/paths.ts'
 import { parseNode, stringLiterals } from './json.ts'
 import { Lines } from './lines.ts'
 import { pressable } from './state/index-doc.ts'
@@ -58,8 +58,8 @@ export function fixedLines(): string[] {
 		Lines.prev(pl),
 		Lines.goItem(pl, it),
 		...PANIC_OUTCOMES.map(Lines.panic),
-		Lines.blackoutToggle,
-		Lines.freezeToggle,
+		...[true, false].map(Lines.blackout),
+		...[true, false].map(Lines.freeze),
 		'PANIC CLEAR',
 		Lines.master(55),
 		Lines.rate(pl, 1.05),
@@ -341,17 +341,22 @@ export function actionDefinitions(ctx: Ctx): CompanionActionDefinitions {
 		hasResult: true,
 		callback: async (action) => ctx.send(Lines.panic(text(action.options.outcome)), action.controlId),
 	}
+	// The key says what its light does not show yet, never TOGGLE: a second press before the light moves asks for the same again and
+	// does not undo the first. With no STATE it asks for ON.
+	const notShown = (path: Parameters<typeof at>[1]): boolean => !bool(at(ctx.model.state, path))
 	defs.blackout_toggle = {
 		name: 'Blackout: toggle',
+		description: 'BLACKOUT ON, or OFF while the node says it is black',
 		options: [],
 		hasResult: true,
-		callback: async (action) => ctx.send(Lines.blackoutToggle, action.controlId),
+		callback: async (action) => ctx.send(Lines.blackout(notShown(P.blackout)), action.controlId),
 	}
 	defs.freeze_toggle = {
 		name: 'Freeze: toggle',
+		description: 'FREEZE ON, or OFF while the node says it is frozen',
 		options: [],
 		hasResult: true,
-		callback: async (action) => ctx.send(Lines.freezeToggle, action.controlId),
+		callback: async (action) => ctx.send(Lines.freeze(notShown(P.frozen)), action.controlId),
 	}
 	defs.slot_press = {
 		name: 'Live: press a slot',

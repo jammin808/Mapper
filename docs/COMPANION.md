@@ -183,7 +183,8 @@ sent or accepted — an accepted line until STATE's entries for the ids it names
 optimise job's pause or resume, whose reply names its jobs in `pending`, until STATE says each is held (a pause; or it no longer encodes)
 or no longer held (a resume) — at most 10 s — red for 2 s on `ERR` with the words in `last_refusal`, and red for 2 s when unanswered (`last_receipt` reads
 `unanswered: <VERB> — …`; `last_refusal` holds only what the node refused). Smart actions: GO, NEXT and PREV on the focused playlist with `EXPECT` the next item; PANIC per outcome;
-blackout and freeze toggles; a section key; the Live page; `raw` (any line of the vocabulary) and `ask_node` (a question, its
+blackout and freeze (each says `ON`, or `OFF` while STATE shows it on, never `TOGGLE`: a second press before STATE moves asks for
+the same again and does not undo the first); a section key; the Live page; `raw` (any line of the vocabulary) and `ask_node` (a question, its
 answer as the result; a line that is no question, or that the fence refuses, is refused naming only its verb). Every key's line — generated, raw, a section key or Live slot from INDEX — passes one fence, which reads it as the
 node does (its words split by the node's grammar, its verb by name or alias — Patterns' `EYE`, `VT`, `CLIP`, `TC` are their rows): it
 must start with a verb of the node, never the session's words, a picture's, a secret's or pairing's (`AUTH`, `AUTH-PROOF`,

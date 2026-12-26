@@ -524,7 +524,8 @@ export function presetDefinitions(config: PlayMapConfig): CompanionPresetDefinit
 	})
 	presets.show_blackout = key({
 		name: 'BLACKOUT',
-		notes: 'BLACKOUT TOGGLE — every output to black and back. Instant; lit from STATE, never from the press.',
+		notes:
+			'BLACKOUT ON, or OFF while the node is black — every output to black and back. Instant; lit from STATE, never from the press.',
 		keywords: ['blackout', 'black', 'air'],
 		locals: [],
 		label: 'BLACK OUT',
@@ -535,7 +536,7 @@ export function presetDefinitions(config: PlayMapConfig): CompanionPresetDefinit
 	})
 	presets.show_freeze = key({
 		name: 'FREEZE',
-		notes: 'FREEZE TOGGLE — every output holds its frame. Instant.',
+		notes: 'FREEZE ON, or OFF while the node is frozen — every output holds its frame. Instant.',
 		keywords: ['freeze', 'hold', 'air'],
 		locals: [],
 		label: 'FREEZE',
