@@ -45,7 +45,7 @@ public sealed class SequenceSweepTests : IAsyncLifetime, IAsyncDisposable
             return;
         await _engine.DisposeAsync();
         await _media.DisposeAsync();
-        _dir.Delete(recursive: true);
+        _dir.DeleteClosed();
         _dir.Refresh();
     }
 
@@ -166,8 +166,9 @@ public sealed class SequenceSweepTests : IAsyncLifetime, IAsyncDisposable
     }
 
     /// <summary>A backend whose looks at the folder are the test's, and an engine that uses it, with a playlist that shows the sequence and one
-    /// that shows a colour.</summary>
-    private async Task<(MediaBackend Media, EngineCore Engine)> LookingAsync(Func<string, PicturesStamp?> look, SourceRef? onOutput = null, Func<EngineCore, bool>? moves = null)
+    /// that shows a colour; saved as <paramref name="savedAs"/> before the sequence is asked for, when one is given.</summary>
+    private async Task<(MediaBackend Media, EngineCore Engine)> LookingAsync(Func<string, PicturesStamp?> look, SourceRef? onOutput = null,
+        Func<EngineCore, bool>? moves = null, string? savedAs = null)
     {
         var media = new MediaBackend(new NodeHome(Path.Combine(_dir.FullName, "looking")), NullLogger.Instance)
         {
@@ -187,6 +188,8 @@ public sealed class SequenceSweepTests : IAsyncLifetime, IAsyncDisposable
             ],
         });
         media.Attach(engine);
+        if (savedAs is not null)
+            await Ok(engine, "PROJECT SAVE " + WireGrammar.Quote(savedAs));
         Assert.True(await Eventually.TrueAsync(() => media.Readiness(_item).Verified), "the check never ended");
         return (media, engine);
     }
@@ -347,6 +350,89 @@ public sealed class SequenceSweepTests : IAsyncLifetime, IAsyncDisposable
             File.Move(Path.Combine(away, picture), Path.Combine(_folder, picture));
         Assert.True(await Eventually.TrueAsync(() => Swept(media) == ready), "the pictures that came back were never seen");
         Assert.Equal(readings, media.HashCacheSaves);
+    }
+
+    /// <summary>Pictures come back one after another. A check that finds some of them, the one asked while the item was missing or a later one,
+    /// reads none: two looks in a row have to find the same first, as of any folder that changed. All back, they are what was checked; left at
+    /// some, they are another sequence and are read as one.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ASequenceComingBackIsNotReadBeforeTwoLooksHaveFoundTheSame(bool all)
+    {
+        var (media, engine) = await LookingAsync(PicturesStamp.Of);
+        await using var _ = engine;
+        await using var __ = media;
+        var ready = media.Readiness(_item);
+        var readings = media.HashCacheSaves;
+        var away = Directory.CreateDirectory(Path.Combine(_dir.FullName, "away")).FullName;
+        void Moved(string from, string to, IEnumerable<string> pictures)
+        {
+            foreach (var picture in pictures)
+                File.Move(Path.Combine(from, picture), Path.Combine(to, picture));
+        }
+
+        Moved(_folder, away, Pictures);
+        Sweep(media);
+        Sweep(media);
+        // The sweeps have forgotten what they knew of it: this is the first to ask, and its check finds the first two back.
+        Moved(away, _folder, Pictures[..2]);
+        Assert.Equal(MediaBackend.Checking, media.Readiness(_item).Words);
+        Assert.True(await Eventually.TrueAsync(() => media.Readiness(_item).Words != MediaBackend.Checking), "the check never ended");
+        Assert.Equal((ready with { Words = MediaBackend.FolderChanged }, readings), (media.Readiness(_item), media.HashCacheSaves));
+        if (all)
+            Moved(away, _folder, Pictures[2..]);
+        Sweep(media);
+        Assert.True(await Eventually.TrueAsync(() => media.Readiness(_item).Words != MediaBackend.Checking), "the check never ended");
+        Assert.Equal(all ? (ready, readings) : (ready with { Verified = false, Words = "the file's bytes are not the ones the project names" }, readings + 1),
+            (media.Readiness(_item), media.HashCacheSaves));
+    }
+
+    /// <summary>A sequence named relative to its show is found elsewhere once the show is saved in another folder. Names, sizes and times alike
+    /// there are no proof of the same pictures: it is not called ready before those have been read, whatever plays meanwhile.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task PicturesInAnotherPlaceAreReadHoweverAlikeTheirListing(bool playing)
+    {
+        _item = _item with { Location = "titles" };
+        var (media, engine) = await LookingAsync(PicturesStamp.Of, savedAs: Path.Combine(_dir.FullName, "show.playmap"));
+        await using var _ = engine;
+        await using var __ = media;
+        var readings = media.HashCacheSaves;
+        var other = Path.Combine(_dir.FullName, "other");
+        var copy = Directory.CreateDirectory(Path.Combine(other, "titles")).FullName;
+        foreach (var picture in Pictures)
+        {
+            var from = Path.Combine(_folder, picture);
+            var bytes = await File.ReadAllBytesAsync(from);
+            bytes[^20] ^= 0xFF;
+            var to = Path.Combine(copy, picture);
+            await File.WriteAllBytesAsync(to, bytes);
+            File.SetLastWriteTimeUtc(to, File.GetLastWriteTimeUtc(from));
+        }
+        Assert.Equal(PicturesStamp.Of(_folder), PicturesStamp.Of(copy));
+
+        if (playing)
+            await Ok(engine, "PLAYLIST GO pl_one");
+        await Ok(engine, "PROJECT SAVE " + WireGrammar.Quote(Path.Combine(other, "show.playmap")));
+        Directory.Move(_folder, _folder + "-away");
+        if (playing)
+        {
+            Assert.True(await Eventually.TrueAsync(() => Swept(media).Words == MediaBackend.FolderChanged), "it never said that its folder changed");
+            for (var i = 0; i < 5; i++)
+                Assert.Equal(MediaBackend.FolderChanged, Swept(media).Words);
+            Assert.Equal(readings, media.HashCacheSaves);
+            await Ok(engine, "VIDEO STOP ON pl_one");
+        }
+        var said = new HashSet<string>();
+        Assert.True(await Eventually.TrueAsync(() =>
+        {
+            var words = Swept(media).Words;
+            said.Add(words);
+            return words == "the file's bytes are not the ones the project names";
+        }), "the pictures in the other place were never read: " + string.Join("; ", said));
+        Assert.Equal(readings + 1, media.HashCacheSaves);
     }
 
     /// <summary>A reading gives way between two pictures once something moves, and is made again from the first when nothing does.</summary>

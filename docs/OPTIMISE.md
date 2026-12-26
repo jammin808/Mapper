@@ -79,15 +79,17 @@ A symbolic link counts as the file it leads to, in the stamp, the import's size 
 **A folder that changes after its check.** The node looks at each sequence's folder again every few seconds, by its listing alone:
 names, sizes and times, no picture opened. It looks at the item's own pictures: what else lies in the folder, another sequence
 too, is no change to one named by a pattern. A picture put in, taken away or changed has the sequence checked again, in the
-background, once two looks in a row have found the same: a copy still under way is not read at each look. A check of a folder that
+background, once two looks in a row have found the same: a copy still under way is not read at each look, nor pictures that were away
+and come back one after another when a check finds only some of them. A check of a folder that
 changed reads every picture of it, so it waits while anything the node puts out moves, as the optimiser judges it (below; a sequence
 straight on an output too), whichever way the folder changed, away and back again included: `MEDIA LIST`, the desk and preflight
 (amber) say that the folder changed, and it is read once nothing moves. A reading under way gives way between two pictures when a show
 starts, and is made again from the first picture. Only a sequence the node has not checked since it started, or since the item was
-given another location, is read while a show plays. A folder that is gone is said at once and one with none of the pictures left at
-the second look, moving or not; pictures that come back as they were are ready again and not read. The looks take at most a fiftieth
-of the time (after folders that took 2 s to list, the next look is 100 s on, by the shorter of the last two), whatever the drive and
-however many the pictures.
+given another location, is read while a show plays. Pictures found in another folder than the one checked (a sequence named
+relative to a show that was saved elsewhere) are read before they are called ready, however alike the two folders look. A folder
+that is gone is said at once and one with none of the pictures left at the second look, moving or not; pictures that come back as
+they were are ready again and not read. The looks take at most a fiftieth of the time (after folders that took 2 s to list, the
+next look is 100 s on, by the shorter of the last two), whatever the drive and however many the pictures.
 
 **A picture that cannot be read while it plays** is held over by the one before it, and the journal says it once, in a row of kind
 `decode`: "Titles: s_0002.png cannot be read — the picture before it is held in its place"; not again as its turn comes round, nor
