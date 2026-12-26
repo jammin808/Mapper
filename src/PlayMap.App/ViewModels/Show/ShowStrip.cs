@@ -50,6 +50,14 @@ public sealed record BlindState(string Owner, string Session, string Transport, 
         ? new BlindState(b.Str("owner"), b.Str("session"), b.Str("transport"), (int)b.Long("changes"),
             b.Obj("commit") is { } c ? c.Str("when", "at its boundary") : null)
         : null;
+
+    /// <summary>True when the draft's owner is this desk's own session, once the node has named it (WHOAMI).</summary>
+    public bool IsOf(DeskSession session)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        return session.SessionId.Length > 0 && string.Equals(Session, session.SessionId, StringComparison.Ordinal)
+            && string.Equals(Transport, session.Transport, StringComparison.Ordinal);
+    }
 }
 
 /// <summary>STATE.show as the desk reads it (absent: the node has no Show Mode, and the strip hides).</summary>
@@ -406,8 +414,7 @@ public sealed class ShowStripModule : DeskModule
     private bool DraftOwnerKnown => _session.SessionId.Length > 0;
 
     /// <summary>True when STATE.show.blind names this desk's own session as the draft's owner.</summary>
-    private bool OwnsDraft => _show.Blind is { } b && _session.SessionId.Length > 0
-        && string.Equals(b.Session, _session.SessionId, StringComparison.Ordinal) && string.Equals(b.Transport, _session.Transport, StringComparison.Ordinal);
+    private bool OwnsDraft => _show.Blind is { } b && b.IsOf(_session);
 
     /// <summary>LockGuard's words for a line's edit, or null. A draft's edit meets the show's own locks only (its guard is not armed).</summary>
     private string? LockWords(WireLine line, VerbSpec spec, bool draft)

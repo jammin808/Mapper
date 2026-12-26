@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using System.Text.Json;
 using PlayMap.App.Link;
 using PlayMap.App.State;
+using PlayMap.App.ViewModels.Show;
 using PlayMap.Core.Content;
 using PlayMap.Core.Media.Hap;
 using PlayMap.Core.Media.Optimise;
@@ -51,6 +52,7 @@ public sealed class ObjectMenusModule : DeskModule
     private ImmutableArray<(string Source, string Words)> _sources = PureSources;
     private ImmutableArray<(string Id, string Name)> _inputs = [];
     private Project? _project;
+    private BlindState? _blind;
     private bool _asked;
     private bool _learning;
 
@@ -89,6 +91,7 @@ public sealed class ObjectMenusModule : DeskModule
             _ = AskAsync();
         _learning = state.Root.ValueKind == JsonValueKind.Object && state.Root.TryGetProperty("control", out var control)
             && control.ValueKind == JsonValueKind.Object && control.TryGetProperty("learning", out var learning) && learning.ValueKind == JsonValueKind.Object;
+        _blind = state.Section("show", ShowSection.Read).Blind;
         var inputs = state.Section("videoio", ReadInputs);
         if (!inputs.SequenceEqual(_inputs))
         {
@@ -248,7 +251,9 @@ public sealed class ObjectMenusModule : DeskModule
             string Named(string has) => (_project?.FindGenerator(id)?.Name ?? id) + has;
             mod.Children.Add(Entry("gen.mod.hold", "Hold its numbers", () => $"MOD BYPASS TOGGLE {id}", Bound,
                 () => Named(" has no modulation to hold")).Look(separator: true));
-            mod.Children.Add(Entry("gen.mod.none", "Unbind every number", () => $"MOD UNBIND {id} ALL", Bound, () => Named(" has no modulation")));
+            // While this desk holds the blind draft the line goes to the draft, whose bindings the mirrored show does not say: the node answers.
+            mod.Children.Add(Entry("gen.mod.none", "Unbind every number", () => $"MOD UNBIND {id} ALL", () => Bound() || _blind?.IsOf(_session) == true,
+                () => Named(" has no modulation")));
             list.Add(mod);
         }
         // What the optimiser makes a version of: a clip or an image sequence, never a still, a sound or a live input.

@@ -427,6 +427,28 @@ public partial class NodeMenuTests
         await Node.Until(() => !Entry("gen.mod.hold").IsEnabled && !Entry("gen.mod.none").IsEnabled, "the binding's end");
     }
 
+    /// <summary>A number bound in the blind draft is not in the show the desk mirrors: the draft's holder is not told that there is none.</summary>
+    [AvaloniaFact]
+    public async Task ABindingOfTheDraftThisDeskHoldsCanBeUnboundFromTheMenu()
+    {
+        await using var node = new Node();
+        var id = await node.Ok("ADD generator {\"name\":\"Snow\",\"kind\":\"particles.field\"}");
+        await Node.Until(() => node.Main.Play.Generators.Any(g => g.Id == id), "the generator");
+        DeskAction Unbind() => Flat(node.Main.ExtrasFor(node.Main.Play.Generators.Single(g => g.Id == id))).Single(a => a.Id == "gen.mod.none");
+        Assert.False(Unbind().IsEnabled);
+        await node.Ok("BLIND ON");
+        await node.Ok($"MOD BIND {id} {FirstNumber()} beat");
+        Assert.Empty(node.Engine.Store.Project.FindGenerator(id)!.Bindings);
+        await Node.Until(() => Unbind().IsEnabled, "the draft");
+        var reply = await node.Press(Unbind());
+        Assert.True(reply.Ok, reply.Text);
+        // With the draft gone the show alone is meant, and it has none.
+        await node.Ok("BLIND DISCARD");
+        await Node.Until(() => !Unbind().IsEnabled, "the draft's end");
+    }
+
+    private static string FirstNumber() => GeneratorCatalog.Find("particles.field")!.Params.First(p => p.Type == ParamType.Number).Name;
+
     [AvaloniaFact]
     public async Task AnArmedShowHoldsAnObjectByWhatItIsHoweverItsIdIsSpelled()
     {
