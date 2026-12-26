@@ -49,9 +49,10 @@ of it.
             "more": 3}
 ```
 
-`counts` is empty until the drawing is read. `layers` and `rows` hold 64 at most, the rows the screens and projectors first, then what
-differs from the stage, what is gone from the drawing and what is not offered; `more` counts the rows that are not shown, which
-`DRAWING LIST` has. A row's or a layer's `state` is `new`, `here`, `changed`, `moved`, `byHand`, `copied`, `inLayer` (a row
+`words` begin with how the last taking in ended, for as long as the first surface it added is on the stage (an UNDO takes both away), and go
+on with what there is. `counts` is empty until the drawing is read. `layers` and `rows` hold 64 at most, the rows the screens and projectors
+first, then what differs from the stage, what is gone from the drawing and what is not offered; `more` counts the rows that are not shown,
+which `DRAWING LIST` has. A row's or a layer's `state` is `new`, `here`, `changed`, `moved`, `byHand`, `copied`, `inLayer` (a row
 that is here in a layer taken as one), `place` (a projector), `gone` (a surface no longer in the drawing; one that is still in it with no
 shape, or as a truss, a fixture and the like, is `changed`, counted in `differ`) or `notOffered`. `take` is what ACCEPT takes it by, null
 where ACCEPT would refuse it; `to` the place this drawing has for a surface it moved, as JSON text, and `line` the whole line; `note` why

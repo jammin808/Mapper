@@ -8,7 +8,11 @@ namespace PlayMap.Engine;
 
 /// <summary>A stage drawing (MVR) as the node sees it: the file by its name, <c>reading</c>, <c>ready</c> (its proposal can be listed and
 /// taken from), <c>accepting</c> or <c>refused</c>, how far, and in words. <paramref name="Path"/> is told to nobody.</summary>
-public sealed record DrawingView(string File, string Path, string ProjectId, string State, double Progress, string Words, DrawingProposal? Proposal);
+public sealed record DrawingView(string File, string Path, string ProjectId, string State, double Progress, string Words, DrawingProposal? Proposal)
+{
+    /// <summary>The first surface <paramref name="Words"/> say was added, and name the line that shows; "" when they say so of none.</summary>
+    public string Added { get; init; } = "";
+}
 
 /// <summary>DRAWING READ, LIST, ACCEPT and DISCARD. READ checks the line and the node as SURVEY IMPORT does and answers accepted; a worker below
 /// the lane's priority hashes, reads and measures the drawing, one shape at a time, and makes a proposal held in memory only: the project

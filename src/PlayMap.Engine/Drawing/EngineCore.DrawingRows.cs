@@ -96,7 +96,9 @@ public sealed partial class EngineCore
         w.WriteString("file", v.File);
         w.WriteString("state", v.State);
         w.WriteNumber("progress", Math.Round(v.Progress, 2));
-        w.WriteString("words", v.Words.Length > 0 && plan is not null ? v.Words + " — " + plan.Words : v.Words.Length > 0 ? v.Words : plan?.Words ?? "");
+        // What was added is said while it is there: an UNDO, or a hand, takes it away.
+        var ended = v.Added.Length == 0 || Store.Project.FindSurface(v.Added) is not null ? v.Words : "";
+        w.WriteString("words", ended.Length > 0 && plan is not null ? ended + " — " + plan.Words : ended.Length > 0 ? ended : plan?.Words ?? "");
         w.WriteStartObject("counts");
         if (plan is not null)
         {

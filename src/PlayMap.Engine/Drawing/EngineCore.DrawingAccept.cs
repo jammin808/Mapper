@@ -45,7 +45,7 @@ public sealed partial class EngineCore
             return CommandReply.Fail(locked);
         var project = Store.Project;
         var words = $"taking {Surfaces(take.Pieces.Length)} in from {proposal.File}";
-        var view = Drawing! with { State = "accepting", Progress = 0, Words = words };
+        var view = Drawing! with { State = "accepting", Progress = 0, Words = words, Added = "" };
         if (BeginDrawing(view, project.Id) is not { } run)
             return CommandReply.Fail(DrawingRunning());
         var asked = new DrawingAccepted(view, proposal, take, plan, project.Stage.Site, folder);
@@ -213,6 +213,7 @@ public sealed partial class EngineCore
             });
             if (!r.Changed)
                 return ("", r.Effect);
+            SetDrawing(v => v with { Added = first }, shown: false);
             var words = $"{Surfaces(made.Count)} added" + (hidden ? $", hidden: this stage is in use, and an empty surface is black — SURFACE SHOW {first} ON{(made.Count > 1 ? " shows the first" : "")}" : "")
                 + string.Concat(asked.Take.Words.Concat(made.SelectMany(m => m.Said)).Take(DrawingWordsMost).Select(s => "; " + s));
             Journal.Add("verb", $"{words} (from {file}, {asked.Proposal.Mark})", session.ClientName, "DRAWING ACCEPT " + asked.Proposal.Mark, true);
