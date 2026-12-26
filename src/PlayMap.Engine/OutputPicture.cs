@@ -163,11 +163,12 @@ internal sealed class OutputPicture
         return false;
     }
 
-    // An item's picture is followed only where the render routes the playlist to it: a canvas or another playlist. A live input is live
-    // whatever its playlist's transport does.
+    // An item's picture is followed only where the render routes the playlist to it: a canvas, another playlist or a generator, which is
+    // drawn from the show's time and not from its item's, and is a still picture or a moving one whatever its playlist's transport does. So
+    // is a live input.
     private void Through(SourceRef item, int canvases)
     {
-        if (item.Kind is SourceKind.Canvas or SourceKind.Playlist)
+        if (item.Kind is SourceKind.Canvas or SourceKind.Playlist or SourceKind.Generator)
             Walk(item, canvases);
         else
             Moves |= item.Kind == SourceKind.Live;

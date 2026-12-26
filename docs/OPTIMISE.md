@@ -229,7 +229,8 @@ sender's dropped and skipped frames and its late nodes); its thresholds are `Nod
 
 What moves is judged from what the node puts out, not from its playlists alone: a playlist that plays, and on an output that is on, a
 send that is on, a panic's safe look or the LEDs this machine sends, a live input, a clip, a sequence, a stream or a timer; a
-generator that moves (one with `animate` when it is on); an effect that reads the show's time, live sound or the frame before; and
+generator that moves (one with `animate` when it is on), as a playlist's item while it is paused, cued or held at its end too, for it is
+drawn from the show's time; an effect that reads the show's time, live sound or the frame before; and
 a parameter an LFO or sound drives. Stills, colours and static patterns do not move, and what is hidden, transparent or on an
 output that is off does not count.
 
