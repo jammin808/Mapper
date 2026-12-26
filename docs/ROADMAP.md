@@ -237,7 +237,10 @@ The lab checks still to do:
 - A scan from one place cannot see everything it cannot know (docs/MAPPING.md, "What a scan from one place can and cannot know"). Measured on
   the pictures of `tests/fixtures/calibration-truth`, which PlayMap did not make, and, for the shifts, the knocked projector, the camera not as
   told and the 30 m wall, on pairs worked out over the same surfaces with 0.1 px of noise (`ComputedScan`); projector pixels, 95 % of the
-  picture; half a pixel is the mark:
+  picture; half a pixel is the mark. "The grid" is 1,767 more worked-out scans of one camera: a box, a corner, a step and walls of 3.5, 8 and
+  30 m radius and flat, the projector and the camera in chance places, 320 or 480 px pictures read to 0.05 to 0.5 px, half of them told the
+  truth. Told the truth, 19 of 751 right answers were doubted and 23 of 133 wrong ones were not said; told one thing wrong, 182 of 329
+  wrong answers went unsaid with no model and 170 of 366 into it, and 9 of 188 right ones were doubted:
   - *A camera or a projector knocked between the column and the row pictures* mostly leaves a perfect fit, so nothing in the scan's own
     pictures shows it. A camera lifted 40 mm was 5.0 px off on the box and 3.5 px on the curved wall into the stage's model, wherever it
     stood (photographed, above the projector: 3.39 px), and 1.3 and 0.9 px lifted 10 mm. Solved alone the answer is often right as seen
@@ -252,23 +255,35 @@ The lab checks still to do:
     its picture, 5, 10 and 20 % up put the zoom 9.6, 18.2 and 33.7 % out, the picture right on the wall to 0.01 px and 1.45, 2.52 and 4.08
     px off half a metre nearer, with no doubt. The scan says which projectors have no shift typed. Finding the shift needs a second camera
     place or a model with depth, which the scan uses already when it has them.
-  - *A camera that is not as told.* A calibrated camera's zoom 2 % off: 0.78 px, 5 % off: 2.08 px, on the box alone. Into a model of 3.5 m
-    radius 2 % off was 2.6 to 2.7 px with no doubt, and 5 % off, with the camera above, 6.5 px. Its place 40 mm off, into the model: 1.4 to
-    5.0 px over the box and the curved wall, wherever it was not doubted. The scan says it took these as given. The project keeps no error
-    of a camera's calibration and no mark for a place nobody measured; both, and a camera re-solved from the scan's own pairs where the
-    model has depth, would close it.
+  - *A camera that is not as told.* On the grid, into the model, wrong and unsaid of 37 scans each, with the worst of them: its zoom 2 % off
+    21 (3.5 px), 5 % off 13 (8.1 px), 10 % off 3 (14.1 px); its place 20 mm off 31 (2.1 px), 40 mm off 26 (4.1 px), 100 mm off 22 (10.4
+    px). No surface is safe, the box included: 2 of 6 there at 2 % and 2 of 6 at 5 % (6.7 px). With no model its zoom 2, 5 and 10 % off was
+    up to 1.0, 2.0 and 5.2 px, mostly unsaid; its place is not used there but for the scale. That the leftovers run on from tile to tile
+    (`ScanDoubt.RunsOn`) says 28 of the 198 wrong answers the half pixel alone left unsaid, for no sound scan doubted; a lower bar for all
+    would doubt sound ones. The scan says it took these as given. The project keeps no error of a camera's calibration and no mark for a
+    place nobody measured; both, and a camera re-solved from the scan's own pairs where the model has depth, would close it.
   - *Part of a lens typed wrong*, alone: p2 with its sign turned 0.82 px, p1 or p2 left out 0.4 px (0.61 px half a metre nearer), no doubt.
-    A bend of a tenth (k1) nobody typed was said everywhere but on the curved wall into its model: 1.43 px, no doubt.
+    A camera's bend of a tenth (k1) nobody typed: with no model 4 of 35 wrong answers on the grid went unsaid, into the model 17 of 36
+    (up to 2.4 px).
   - *Several projectors with no model, one of whose pictures does not overlap the first projector's*, are in doubt of their distance (one of
     four stood 44 px off) and are not mended. `SelfCalibration.LinkScales` ties each to the first alone; tied to any already tied, a row
     whose neighbours overlap would hold together. Without an overlap each could be scaled by where its own project place and the camera's
     are typed, as the first is.
   - *The ± in a scan's words* counts the noise of the pairs and nothing else, so it is far too small where an answer is in doubt: "±2.84 %"
     beside a zoom 22 % off on a flat wall. The doubt now stands beside it. A ± worked out from the error the pairs share would close it.
-  - *A scan of many views* is not judged: `doubt` is absent, or `camera` alone where only one view was solved and its zoom was a guess.
-  - *A flat or gently curved wall met at an angle, into the model*, can be called in doubt while it is right. Of the right answers over 40
-    chance places and noises each, 5 of 39 on a wall of 30 m radius were, all read to 0.25 px or worse, and 7 of 35 on a flat one, one of
-    them read to 0.1 px. Of 60 on surfaces with more relief, none was.
+  - *A scan of many views* is not judged: `doubt` is absent, or `camera` alone where the camera's zoom was a guess and the views did not
+    measure it. Its answers are often wrong with a good fit. Of 471 worked out with a guessed camera, with nothing to 3 m between the views,
+    one projector or two, and up to half a pixel of noise, 18 were right to half a pixel both on the surface and half a metre nearer; the
+    projector's zoom came out 2 to 5 % off as a rule, without noise too, so the reading is not the cause. Not looked into yet:
+    `MultiViewBundle` and what it starts from. From one place the camera's zoom was 4 % off in the middle and up to 10 % where the surface has
+    relief, 8 % and up to 60 % of a flat wall. What clears the guess (docs/MAPPING.md) is therefore strict: 6 of the 471 did, all with the
+    camera's zoom within 0.3 % and a right answer. Mending the solve comes before judging it.
+  - *A wall that is not flat, alone, told the truth and read to a quarter of a pixel or worse*, has now and then a wrong answer that fits as
+    well as the right one. Solving once more from another zoom was tried, and is not used: where the two disagreed enough to win back 6 of
+    154 silent wrong answers it doubted 19 of 340 right ones.
+  - *A flat or gently curved wall, into the model*, can be called in doubt while it is right. On the grid 6 of 60 right answers on a wall of
+    30 m radius were and 2 of 49 on a flat one, all read to 0.25 px or worse; 2 of 117 on walls of 8 and 3.5 m; and none of 190 on the box,
+    the corner and the step.
   - *The doubt's readers*: the assistant's `EXPLAIN` of a scan (`StateExplainer`), the outliner's camera row and its right-click menu
     (`MapViewModel`) say nothing of a doubt or of a guessed zoom, and `SCAN SUGGEST` puts its own message in the place of the scan's, whose
     doubt then stands only in `qualityWords`. `SET <camera> opticsGuessed` is refused as no field while the camera has no guess to clear.

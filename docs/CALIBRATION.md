@@ -78,14 +78,17 @@ Every calibration result carries one explainable `QualityScore`, in one vocabula
   plausibility (square pixels, a principal point within reach, a throw a lens has, mild distortion) add penalties. A pin behind
   the projector, too few inliers or no optics is a hard failure: 99.9 and F.
 - **Scans**: the dense fit is the base; a poorly decoded picture and a single view add. A scan in doubt (docs/MAPPING.md, "What a scan
-  from one place can and cannot know") gains a conditioning term of one point whose words are the doubt's, so a doubted scan of one view
-  is C at best however well it fits, and preflight reads amber. The term offers no line: the pins' fix, a pin solve with the zoom locked,
+  from one place can and cannot know") gains a conditioning term whose words are the doubt's, one point, or one and a half where several
+  views left the camera's zoom a guess and earned no single view's point, so a doubted scan is C at best however well it fits, and preflight
+  reads amber. The term offers no line: the pins' fix, a pin solve with the zoom locked,
   has no pins to work on after a scan. `ScanDoubt` works the doubt out: the projector's picture as the camera sees it is cut into tiles a
   sixth of its size, larger where the points are few, the root mean square of the tiles' middle residuals, each tile counted by its points,
   less what the points' own noise leaves in them, is the error the pairs share, and the solve's Jacobian says how far an error of that size
   carries the picture on the surface and half a metre nearer. Into the model, what one more step of the solve would still take out is
-  counted apart, as far as it moves the picture and no further. Over half a projector pixel there is a doubt. Too few points for that is a
-  doubt too, and so is a distance not tied to the first projector's.
+  counted apart, as far as it moves the picture and no further. Over half a projector pixel there is a doubt; over a quarter with no model,
+  for the error on the surface; and over a quarter half a metre nearer into the model, where the tiles' residuals run on from each tile to
+  its neighbours, as noise does not. A flat wall solved alone is in doubt whatever the sums say. Too few points for that is a doubt too, and
+  so is a distance not tied to the first projector's.
 - **Alignments** (points, higher is better): 100 less coverage, seam, stack, uniformity and colour deductions.
 
 Grades: px A ≤ 1.0, B ≤ 1.5, C ≤ 4, else F; points A ≥ 85, B ≥ 70, C ≥ 50, else F. The words give the grade, the value and the two

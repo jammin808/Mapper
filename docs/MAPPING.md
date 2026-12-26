@@ -98,25 +98,32 @@ is applied all the same: only a person decides. The assistant's explanation of a
 
 It says a doubt of:
 
-- *A flat wall, or nearly, with no model of the stage* (`zoom`): the picture fits the wall, but zoom and distance are not known, and whatever
-  stands in front of the wall is hit wrongly. Give it the stage's model, or put something that stands out from the wall in the picture.
+- *A flat wall, or nearly, with no model of the stage* (`zoom`): said always, however well the picture fits, for a flat wall has more than
+  one answer. Zoom and distance are not known, and whatever stands in front of the wall is hit wrongly. Give it the stage's model, or put
+  something that stands out from the wall in the picture.
 - *A flat wall the projector meets squarely*, model or not (`zoom`): the same. Measure the projector's distance or its zoom.
 - *A zoom told too loosely on any other surface* (`zoom`, in words of its own): the picture is small in the camera or read roughly, or a
   lens shift, the camera's zoom or its place is not as typed. Such an answer may be right. Fill more of the camera's view with the picture,
   or measure the projector's distance.
 - *A camera nobody calibrated* (`camera`): zoom and distance are a guess, always said. A scan that places such a camera marks it calibrated,
   for a re-solve and a scan into the model go through a placed camera, and keeps "zoom guessed" beside it (`opticsGuessed`), so the next scan
-  through it says so too, until a scan of two places or more solved together has measured it, or a person who has measured it presses *Zoom
-  measured* on the camera, or types `SET <camera> opticsGuessed false`. That vouches for the place too: a scan into the model believes both.
+  through it says so too, until views solved together have measured the zoom, or a person who has measured it presses *Zoom measured* on the
+  camera, or types `SET <camera> opticsGuessed false`. That vouches for the place too: a scan into the model believes both. Views measure it
+  only when they see the light of two projectors or more, from places a fifth of the distance to the wall apart or more, on a surface that
+  is not flat, and their own solve holds the zoom to 1.5 % once the noise is smoothed out of the surface. Views from one place, a hand's
+  breadth apart, of a flat wall or of one projector leave the guess, the doubt and the score as they were.
 - *A picture that shares too little with the first projector's* (`distance`): of several projectors scanned at once with no model, each
   takes its distance from the first one named in the scan and from no other, so one whose picture shares little of the camera's view with
   the first's may be right in itself and stand metres wrong. In a row of three or more the far ones do not reach the first, however well
   each overlaps its neighbour: give the stage's model, or scan them so that every picture overlaps the first.
 - *Too little read* (`little`): too few points to judge the answer by.
 - *A lens shift nobody typed, a lens left out, a camera or projector that moved between the pictures* (`disagrees`), when part of the picture
-  then disagrees with the rest. Often it does not: below. Into the model there is one more cause: *something stands there that the model has
-  not*, a lectern or a person. The rest of the answer is then as good as ever, and where the solve threw out one part of the picture and the
-  rest agrees, the words say which part.
+  then disagrees with the rest. Often it does not: below. With no model it takes a quarter of a pixel shared by neighbours on the surface, as
+  a right answer leaves far less. Into the model there is one more cause: *something stands there that the model has not*, a lectern or a
+  person. The rest of the answer is then as good as ever, and where the solve threw out one part of the picture and the rest agrees, the
+  words say which part. Into the model a fainter mark counts too: *what the answer does not fit runs smoothly across the picture*, neighbour
+  like neighbour, as noise does not. That is what a camera's zoom, a place or a lens told wrong leaves once the projector has been moved to
+  hide it.
 
 It cannot see, and **says nothing of**, a mistake that looks just like another depth or another place of the projector. The fit is then as
 good as a right answer's, and the grade can be A:
@@ -130,25 +137,27 @@ good as a right answer's, and the grade can be A:
 - *The projector knocked sideways during the scan*, wherever the camera stands, model or not (40 mm: 3.5 to 5 pixels), and *the camera
   knocked*, most ways: into the model, one lifted 40 mm was 3.5 to 5 pixels off wherever it stood, and one lifted a centimetre about 1. A
   camera beside the projector and above it, moved sideways 40 mm, is said on a box, and on a curved wall alone not always.
-- *A calibrated camera whose zoom or lens is not what the project holds*: a zoom 2 % off is 0.8 pixel off with no model. Into the model a
-  box shows it, though 2 % was not said with the camera above the projector (2.6 pixels off); a flat wall met at an angle, or a curved one,
-  does not until about 5 %, and with the camera above the projector not then either: 2 % was 2.7 pixels off on a wall of 3.5 m radius, 5 %
-  was 6.5, with no doubt.
-- *A scan into the model through a camera that does not stand where the project says*, or with a model that is not the room: the answer
-  moves with the camera (40 mm: 1.4 to 5 pixels with no doubt), and is said for some directions of the mistake and not for others.
-- *Part of a bent lens typed wrong*: one of its terms left out or turned was 0.4 to 0.8 pixel off, half as much again half a metre nearer.
-- *A small picture read roughly*: with half a pixel of noise in each point, a picture that filled a small part of a wide camera's view was
-  1.1 to 1.3 pixels off half a metre nearer. Let it fill more of the view. Read to a tenth of a pixel, as in a dark room, it was right.
+- *A calibrated camera whose zoom or lens is not what the project holds*. With no model, a zoom 2 % off was up to 1 pixel off on the
+  surface, 5 % up to 2 and 10 % up to 5.2, and most were not said. Into the model no surface shows it always, a box included: of 37 scans
+  each, 21 went unsaid at 2 % (up to 3.5 pixels off), 13 at 5 % (up to 8.1) and 3 at 10 % (up to 14).
+- *A scan into the model through a camera that does not stand where the project says*, or with a model that is not the room: the answer moves
+  with the camera, and most such answers were not said: 20 mm up to 2.1 pixels off, 40 mm up to 4.1, 100 mm up to 10.4.
+- *Part of a bent lens typed wrong*: one of its terms left out or turned was 0.4 to 0.8 pixel off, half as much again half a metre nearer. A
+  camera's bend of a tenth nobody typed was up to 2.4 pixels off into the model, unsaid in 17 of 36.
+- *A picture read roughly*, told the truth and with no model: read to a quarter of a pixel or worse, 15 of 185 on walls that are not flat were
+  wrong with no doubt, mostly 0.5 to 1 pixel off half a metre nearer and right on the surface, the worst 1.0 and 2.6. A finer reading makes it
+  rarer and does not end it: 2 of 193 read to a tenth or better, 0.6 pixel nearer, and in a harder set of gently curved walls alone, up to
+  1.8. Let the picture fill more of the view.
 
 So the scan names what it took as it was told, in its words and above the wizard's Apply: "taken as given: the camera's zoom and lens, no lens
 shift for Left, as none is typed". A lens shift the project holds is named too, whether a person typed it or an earlier scan left it there.
 Check those by hand. Type the lens shift, or centre it; stand the camera and the projector on something that cannot be knocked; and look at
 the picture on the wall afterwards.
 
-A flat or gently curved wall met at an angle, into the model, is near the limit: read to a quarter of a pixel or worse, and now and then
-read better, it is called in doubt while it is right. "No doubt" means that none of the doubts was found, not that the answer is right. A
-scan of many views is not judged (its `doubt` is absent), save that one of whose views only one could be solved still says `camera` when
-nobody had measured the zoom.
+A flat or gently curved wall into the model is near the limit: read to a quarter of a pixel or worse it is now and then called in doubt
+while it is right. "No doubt" means that none of the doubts was found, not that the answer is right. An answer of many views is not judged
+(its `doubt` is absent), save that it says `camera` when nobody had measured the camera's zoom and the views did not either. It is no surer
+for that: it was often half a pixel or more off half a metre nearer, with a good fit (docs/ROADMAP.md).
 
 A scan can take more views: `SCAN START <camera> … INTO <scan>` from wherever the camera sees the light — a capture camera, a
 phone, a folder a tethered camera shoots into. Every view of every projector is then solved together, anchored on the projectors'

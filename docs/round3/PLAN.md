@@ -2232,11 +2232,12 @@ above, to its commits being pushed once they are reviewed, and to their merge on
 with (`Core/Scan/ScanSimulator.cs`, the one for many views, the tests' own) shares the solver's camera model and ray caster, so a mistake
 both make cancels out and never shows. The scan of one camera is judged here on pictures another author's renderer made
 (`tests/fixtures/calibration-truth`), to one rule: an answer that says "solved" and names no doubt is right to half a projector pixel, and a
-sound scan of a box or a curved wall is not doubted. (With each pair read to a tenth of a pixel, as those pictures are; read to half a
-pixel, a small picture can be past the mark unsaid.) The confident wrong answers it found are mended by saying the doubt
+sound scan of a box or a curved wall is not doubted. (On those pictures, whose pairs read to a tenth of a pixel. Worked out in many more
+places, told the truth, the rule broke in a few scans of a hundred, nearly all read to a quarter of a pixel or worse.) The confident wrong
+answers it found are mended by saying the doubt
 (`Core/Calibration/ScanDoubt.cs`) and not by a cleverer solve: beside the answer before it is applied, in the apply's reply, and in the
-score, where a doubted scan of one view is C at best. The rule holds for a scan that is told the truth and stands still. It is broken, with
-a perfect fit and no doubt, by a mistake that looks like another depth or another place of the projector: a lens shift nobody typed along
+score, where a doubted scan is C at best. A camera's guessed zoom stays a guess until views solved together have measured it, which few do;
+the answer of many views is not judged. The rule is for a scan that is told the truth and stands still. It is broken, with a perfect fit and no doubt, by a mistake that looks like another depth or another place of the projector: a lens shift nobody typed along
 the line from the camera to the projector, the projector or the camera knocked during the scan, a camera whose zoom, lens or place is not as
 told, part of a lens typed wrong. Each is measured in `docs/ROADMAP.md`'s open fixes and named in `docs/MAPPING.md`, and the scan says what
 it took as given. One coarse picture with edges both ways, shown before a camera's scan and again after it, would show what moved, and is
