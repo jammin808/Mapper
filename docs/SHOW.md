@@ -137,6 +137,7 @@ no plan uses the show's default, black over one second):
 | HARD | black at once | pause at once | as BLACK |
 
 When outputs showing one playlist disagree, the most conservative transport outcome wins (HARD, BLACK, REWIND, NEXT, RUN).
+From an item taken out of its list, NEXT cues the one now in its place.
 
 **A panic's transport outcome holds whatever drives the playlist.** A step that moves a playlist's transport (BLACK, HARD, REWIND,
 NEXT) first disengages the playlist's timecode chase, at the step's instant, then runs: the code rolls on and the playlist stays
@@ -208,9 +209,32 @@ that also changed live since `BLIND ON`.
 | `NEXT [<pl>]` | the playlist's next switch (the focused playlist when none is named), read again until it lands: a GO on the playlist pins it to the GO's own switch, a clip verb moves it with the lane; refused "nothing ends on Show — use ON GO or AT" |
 | `ON GO [<pl>]` | the next accepted GO, NEXT, PREV, VIDEO PLAY or RESTART (on that playlist): its own start instant |
 
+**What a playing list shows next** is read from the list as it is now: an edit of the next item (its source, in and out,
+transition), of the order, or of what an item's end does reaches the next step, and an item added after the last one is followed to
+(a clip added in the last 2 s has 2 s to open, the last frame held). STATE's `playlists[].next` is that item, a fade a GO began
+included. The item on the air stays as it was loaded; taken out of the list it still holds or stops if its end says so, else goes on
+to the item it named, or to the one now in its place, by itself or by `NEXT`; its place is kept through what is edited after, and it
+keeps its effects. An item whose end goes to one that has left the list goes on in the list's order. One
+that looped and no longer does ends with the pass it is in, or with the next when less than 2 s are left, on its last frame. An item
+that repeats, by its own loop or by the list's, shows its new picture when its next pass begins. A clip whose length is not known
+yet ends where its media does as soon as it is. A step due within 2 s is already being made ready and stays too, as does the item a
+GO chose and its instant, and a list a timecode drives. A draft waiting on `NEXT`, or on a GO already given, brings its version of
+the next item, in its own order, at that very step, by the clock or by `NEXT`; a cut given for later holds the live version of its
+item until the GO's instant, or what is on the air when only the draft has the item. A step for before that instant is made in the
+live list, and one from it on in the draft's. `BLIND COMMIT NEXT` is refused when the draft
+changes the next item less than 2 s before the step ("too late to change what Show plays next — it is made ready 2 s ahead and comes
+in 1500 ms; the next one, ON GO or AT"). A clip that is only in the draft's library is opened as the commit lands, so its first
+frame may be late.
+
 On a sync group's member, the leader's GO on a playlist of the group reaches it as that playlist's anchor: an anchor that sets it
 playing on another item than the one on the air here at its instant, or from a standstill, is a GO here — it lands an `ON GO`
-commit on its instant and pins a `NEXT` commit to the switch it makes, as on the leader.
+commit on its instant and pins a `NEXT` commit to the switch it makes, as on the leader. An anchor says the picture the
+leader shows (`source`), and a member shows that one, whatever its own list has by now; one whose library does not have it keeps its
+own. An anchor names its item by id: one that left the list is followed while the member still has it on the air or next, and never
+taken for the item now in its place. An id the member's list never had (the shows were made apart, or the title was added on each
+node) is followed by its place in the list, with the member's own picture: keep such lists in the same order. A title followed so stays
+that title for as long as it is on the air, through any edit of either list. What left a list is known for as long as the engine runs,
+the last 256 of each list: on a member restarted since, a title that had left is an id it never had, followed by its place.
 
 The commit is published as (root, leader instant) in the engine's snapshot, so the render thread draws the new root **from the
 boundary's frame on** — the same frame on every node holding it — and the lane promotes it on the tick that reaches it. A step of

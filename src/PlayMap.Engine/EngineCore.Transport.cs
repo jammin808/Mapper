@@ -54,7 +54,7 @@ public sealed partial class EngineCore
                 _ => $"{verb} is not a clip verb",
             });
         var moved = isGo ? BlindOnGo(list.Id, now, switches: false) : null;
-        var (ok, words) = Playback.Transport(list, op, now);
+        var (ok, words) = Playback.Transport(AsCommitted(list, -1, moved is not null).List, op, now);
         if (ok && isGo)
             NoteGo(list, session);
         else
@@ -196,32 +196,44 @@ public sealed partial class EngineCore
         var list = ResolvePlaylist(args[0]);
         if (list is null)
             return CommandReply.Fail($"no playlist {args[0]}");
+        var stepped = SteppedIn(list, at!.Value);
         int index;
         if (args.Count > 1)
         {
             index = ItemIndex(list, args[1]);
             if (index < 0)
                 return CommandReply.Fail($"{list.Name} has no item {args[1]}");
+            stepped = list;
         }
         else
         {
             var lane = Playback.Lane(list.Id);
-            var onAir = lane is null ? -1 : PlaybackLanes.OnAirIndex(lane, at!.Value);
-            index = lane is null || lane.IsIdle ? 0
-                : lane.Clip.State is TransportState.Cued && onAir == lane.Index ? lane.Index
-                : PlaylistCursor.StepIndex(list, onAir, 1);
+            var onAir = lane is { IsIdle: false, Clip.State: TransportState.Cued } ? list.Items.IndexOfId(lane.ItemId) : -1;
+            (stepped, index) = onAir >= 0 ? (list, onAir) : (stepped, PlaybackLanes.StepTarget(stepped, lane, 1, at.Value, list));
             if (index < 0)
                 return CommandReply.Fail($"{list.Name} is at its last item");
         }
-        if (GoFence(list, expect, index, "next item") is { } fenced)
+        if (GoFence(stepped, expect, index, "next item") is { } fenced)
             return CommandReply.Fail(fenced);
-        var moved = BlindOnGo(list.Id, at!.Value, switches: true);
-        var (ok, words) = Playback.Go(list, index, at.Value);
-        if (ok)
-            NoteGo(list, session);
-        else
+        return GoTo(list, stepped, index, at.Value, session);
+    }
+
+    /// <summary>Plays an item of a playlist from an instant, as a waiting commit that lands on that GO, or before it, has it; until an
+    /// instant still to come the live list's version of the item is held.</summary>
+    private CommandReply GoTo(Playlist list, Playlist from, int index, long atLeaderNs, SessionInfo session)
+    {
+        var moved = BlindOnGo(list.Id, atLeaderNs, switches: true);
+        var lands = _blind?.Commit is { PlaylistId: { } id } commit && id == list.Id && commit.EffectiveLeaderNs <= atLeaderNs;
+        (from, index) = AsCommitted(from, index, lands);
+        var (ok, words) = Playback.Go(from, index, atLeaderNs, lands && atLeaderNs > LeaderNowNs ? list : null);
+        if (!ok)
+        {
             BlindGoRefused(moved);
-        return ok ? CommandReply.Success(effect: words) : CommandReply.Fail(words);
+            return CommandReply.Fail(words);
+        }
+        AimPlayback(LeaderNowNs);
+        NoteGo(list, session);
+        return CommandReply.Success(effect: words);
     }
 
     private CommandReply PlaylistCue(List<string> args)
@@ -247,17 +259,12 @@ public sealed partial class EngineCore
         var list = ResolvePlaylist(args.Count > 0 ? args[0] : null);
         if (list is null)
             return CommandReply.Fail(args.Count > 0 ? $"no playlist {args[0]}" : "no playlist is focused");
-        var lane = Playback.Lane(list.Id);
-        var target = lane is null || lane.IsIdle ? (step > 0 ? 0 : -1) : PlaylistCursor.StepIndex(list, PlaybackLanes.OnAirIndex(lane, at!.Value), step);
-        if (GoFence(list, expect, target, step > 0 ? "next item" : "previous item") is { } fenced)
+        var stepped = SteppedIn(list, at!.Value);
+        var target = PlaybackLanes.StepTarget(stepped, Playback.Lane(list.Id), step, at.Value, list);
+        if (GoFence(stepped, expect, target, step > 0 ? "next item" : "previous item") is { } fenced)
             return CommandReply.Fail(fenced);
-        var moved = target >= 0 ? BlindOnGo(list.Id, at!.Value, switches: true) : null;
-        var (ok, words) = Playback.Step(list, step, at!.Value);
-        if (ok)
-            NoteGo(list, session);
-        else
-            BlindGoRefused(moved);
-        return ok ? CommandReply.Success(effect: words) : CommandReply.Fail(words);
+        return target >= 0 ? GoTo(list, stepped, target, at.Value, session)
+            : CommandReply.Fail(Playback.GuardOf(list.Id) ?? (step > 0 ? $"{list.Name} is at its last item" : $"{list.Name} is at its first item"));
     }
 
     /// <summary>"EXPECT it_b" or "EXPECT #2" anywhere in the words: the item the caller's key showed, removed from the list.</summary>

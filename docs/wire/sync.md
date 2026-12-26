@@ -42,7 +42,7 @@ With the sync part, the round-one rows `SYNC LEAD`, `SYNC FOLLOW` and `LINK PATT
 ## The feed's lines (leader → member, in order)
 
 ```
-ANCHOR show pl_show {"index":0,"itemId":"it_a","state":"Playing","mediaNs":0,"leaderNs":1007300000000,"rate":1,"running":true,"inNs":0,"outNs":10000000000,"loop":false,"seq":1}
+ANCHOR show pl_show {"index":0,"itemId":"it_a","state":"Playing","mediaNs":0,"leaderNs":1007300000000,"rate":1,"running":true,"inNs":0,"outNs":10000000000,"loop":false,"seq":1,"source":"color:#202020"}
 ANCHOR show @air {"feed":"5c1e9a07","seq":3,"line":"PANIC FADE 1000","leaderNs":1007300000000}
 ANCHOR show @lock {"apply":true,"swapGroup":1,"barrier":1,"counter":{"count24":1193046,"leaderNs":987654321000,"periodPs":16666666667,"effectiveAt24":1193166,"seq":5}}
 ANCHOR show @latency {"ms":50}
