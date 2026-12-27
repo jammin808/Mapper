@@ -10,9 +10,13 @@ namespace PlayMap.Render.Led;
 public interface ILedPictures
 {
     GpuTexture? Picture(LedGroup group);
+
+    /// <summary>True on the frame a group's output drew the picture it holds from then on: a frozen frame samples it once.</summary>
+    bool Took(LedGroup group) => false;
 }
 
-/// <summary>The renderer's pictures as LED groups see them.</summary>
+/// <summary>The renderer's pictures as LED groups see them: an output that holds one gives it at full level, for the fixtures take the
+/// air's gain of their own.</summary>
 public sealed class RendererPictures(RenderEngine renderer) : ILedPictures
 {
     public GpuTexture? Picture(LedGroup group)
@@ -21,10 +25,16 @@ public sealed class RendererPictures(RenderEngine renderer) : ILedPictures
         return group.Binding switch
         {
             LedBinding.Canvas => renderer.CanvasPicture(group.Key),
-            LedBinding.Output => renderer.OutputPicture(group.Key),
+            LedBinding.Output => renderer.HeldPicture(group.Key) ?? renderer.OutputPicture(group.Key),
             LedBinding.Source => renderer.SourcePicture(group.Source, group.Width, group.Height),
             _ => null,
         };
+    }
+
+    public bool Took(LedGroup group)
+    {
+        ArgumentNullException.ThrowIfNull(group);
+        return group.Binding == LedBinding.Output && renderer.TookPicture(group.Key);
     }
 }
 
@@ -153,7 +163,7 @@ public sealed class LedPass : IFramePass
         // (pass 2 still sends the black frame, constants kept).
         if (plan.Pixels > 0 && !(frame.Blackout && _allFollowBlackout))
         {
-            Sample(list, plan, frame.Freeze, rigHeld);
+            Sample(list, plan, frame.Freeze, rigHeld, frame.Takes);
             _hasColors = true;
         }
         Frames++;
@@ -183,7 +193,7 @@ public sealed class LedPass : IFramePass
                 continue;
             any = true;
             gain = MathF.Min(gain, levels.Gain(o.Id, frame.LeaderNs));
-            if (levels.Override(o.Id, frame.LeaderNs) is { IsNone: false })
+            if (frame.Look(o.Id) is { IsNone: false })
                 gain = 0f;
             held |= levels.Hold(o.Id, frame.LeaderNs);
         }
@@ -194,12 +204,15 @@ public sealed class LedPass : IFramePass
     public string? Problem { get; private set; }
 
     /// <summary>Pass 1. A frozen frame keeps every pixel's colour; a held air keeps the colours of every group but an output's
-    /// (whose final picture the renderer holds).</summary>
-    private void Sample(ICommandList list, LedPlan plan, bool freeze, bool rigHeld)
+    /// (whose final picture the renderer holds). What is kept is sampled on the frame the outputs draw the picture they hold.</summary>
+    private void Sample(ICommandList list, LedPlan plan, bool freeze, bool rigHeld, bool takes)
     {
         foreach (var g in plan.Groups)
         {
-            if (g.Count == 0 || (_hasColors && (freeze || (rigHeld && g.Binding != LedBinding.Output))))
+            if (g.Count == 0)
+                continue;
+            var keeps = g.Binding == LedBinding.Output ? freeze && !_pictures.Took(g) : (freeze || rigHeld) && !takes;
+            if (_hasColors && keeps)
                 continue;
             // An output on a raw frame shows a pattern: its fixtures are dark (their air is 0), so its picture is not sampled.
             if (_hasColors && g.Binding == LedBinding.Output && Raw?.For(g.Key) is { IsNone: false })

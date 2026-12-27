@@ -217,6 +217,13 @@ public class ShowStripTests
         // No press on it: nothing lifts a hold but its line's turn.
         Assert.True(banner.Actions.IsEmpty);
         Assert.False(desk.Main.ShowModule.Strip.IsPanic);
+        // A PANIC whose own instant is still to come has darkened nothing yet.
+        desk.Link.SetSection("air", """
+            {"blackout":false,"held":{"words":"goes dark at its own instant, waiting for its turn","line":"PANIC AT +15000","by":"OSC 10.0.0.5:9000",
+             "since":1760000000000,"lines":1,"outputs":"all","kind":"dark","stage":"due"}}
+            """);
+        DeskHarness.Pump();
+        Assert.Empty(desk.Main.Banners);
         desk.Link.SetSection("air", "{\"blackout\":false,\"held\":null}");
         DeskHarness.Pump();
         Assert.Empty(desk.Main.Banners);

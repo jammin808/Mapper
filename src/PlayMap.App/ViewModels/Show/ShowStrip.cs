@@ -60,16 +60,19 @@ public sealed record BlindState(string Owner, string Session, string Transport, 
     }
 }
 
-/// <summary>STATE.air.held as the desk says it (null: nothing holds the air for a line that waits).</summary>
+/// <summary>STATE.air.held as the desk says it (null: nothing holds the air for a line that waits, or none does yet).</summary>
 public sealed record HeldAir(string Words)
 {
     public static HeldAir? Read(JsonElement? e)
     {
         if (e is not { ValueKind: JsonValueKind.Object } air || air.Obj("held") is not { } held)
             return null;
+        var stage = held.Str("stage");
+        if (stage == "due")
+            return null;
         var lines = held.Long("lines");
         var more = lines > 1 ? string.Create(CultureInfo.InvariantCulture, $" and {lines - 1} more") : "";
-        var ends = held.Str("stage") == "waiting"
+        var ends = stage == "waiting"
             ? " — it runs once the line before it ends: to bring that forward, stop that line from another connection (a scan: SCAN CANCEL)"
             : "";
         return new HeldAir($"{held.Str("words")}: {held.Str("line")} by {held.Str("by")}{more}{ends}");

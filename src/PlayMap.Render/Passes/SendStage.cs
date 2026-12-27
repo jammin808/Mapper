@@ -61,7 +61,7 @@ public sealed class SendPlanEntry
     /// <summary>The leader-time frame index last sent (render thread).</summary>
     internal long LastK { get; set; } = long.MinValue;
 
-    /// <summary>Its last packed frame is older than the air: a frame fell due while nobody watched and the air was not one the send
+    /// <summary>The picture it keeps is older than the air: a frame fell due while nobody watched and the air was not one the send
     /// holds, so a hold that begins packs once rather than repeat that older picture (render thread).</summary>
     internal bool Stale { get; set; }
 
@@ -140,11 +140,13 @@ public sealed class SendStage(Engine.RenderEngine renderer) : Engine.IFramePass
     private readonly List<Video.SendReadbackRing> _retiring = [];
     private readonly HashSet<SendPlanEntry> _live = new(ReferenceEqualityComparer.Instance);
     private bool _disposed;
-    private float _airGain = 1;
-    private SourceRef? _airSafe;
-    private SourceRef? _airPattern;
-    private bool _airBlack;
-    private bool _airHeld;
+    private Air _air = new(1, null, null, false, false);
+    /// <summary>What the outputs that drew the picture they hold on this frame drew: a send keeps the same. Null on every other frame.</summary>
+    private Air? _taken;
+
+    /// <summary>What the air does to the show for a send: the gain, the safe look or the pattern every output shows instead, black, and
+    /// whether it holds.</summary>
+    private readonly record struct Air(float Gain, SourceRef? Safe, SourceRef? Pattern, bool Black, bool Held);
 
     public string Name => "videoio.sends";
 
@@ -174,7 +176,8 @@ public sealed class SendStage(Engine.RenderEngine renderer) : Engine.IFramePass
             return;
         }
         _pack.BeginFrame(frame.Frame);
-        ReadAir(in frame);
+        _air = ReadAir(in frame, taken: false);
+        _taken = _air.Held && !frame.Blackout && ReadAir(in frame, taken: true) is { Held: false } took ? took : null;
         foreach (var entry in plan)
         {
             if (!_rings.TryGetValue(entry, out var ring))
@@ -188,10 +191,28 @@ public sealed class SendStage(Engine.RenderEngine renderer) : Engine.IFramePass
             // receiver connects — and never thrown on the render thread.
             if (entry.Refused.Length > 0 || TooLarge(entry, frame.Device))
                 continue;
+            // The hold's own picture is taken as the outputs take it, whether or not a frame of the send's is due (black under a blackout,
+            // which is what they keep). A send that keeps none yet, with nobody watching, makes none for it.
+            var follows = entry.Kind != SendTapKind.Output && entry.FollowAir;
+            var watched = !entry.OnlyWhenWatched || sink is { Connections: > 0 };
+            if (follows && (watched || _pack.HasKept(entry)))
+            {
+                if (_air.Held && frame.Blackout)
+                {
+                    _pack.Keep(frame.List, entry, null, entry.Width, entry.Height, entry.Fit);
+                    entry.Stale = false;
+                }
+                else if (_taken is { } taken)
+                {
+                    var met = Tap(entry, in frame, in taken, out var metFit);
+                    _pack.Keep(frame.List, entry, met, entry.Width, entry.Height, metFit);
+                    entry.Stale = false;
+                }
+            }
             if (!entry.Due(frame.LeaderNs) || sink is null)
                 continue;
-            var holds = _airHeld && !frame.Blackout;
-            if (entry.OnlyWhenWatched && sink.Connections == 0)
+            var holds = _air.Held && !frame.Blackout;
+            if (!watched)
             {
                 entry.CountUnwatched();
                 if (!holds)
@@ -204,23 +225,18 @@ public sealed class SendStage(Engine.RenderEngine renderer) : Engine.IFramePass
                 continue;
             }
             // When no output shows the live show and one holds (FREEZE, or a FREEZE outcome), a send that follows the air holds as the
-            // output does: its last packed frame goes out again, unchanged — when that frame is the air's. A send first packed during
-            // the hold, or whose last frame is older than the air (nobody watched as the hold began), packs once and holds that.
-            var follows = entry.Kind != SendTapKind.Output && entry.FollowAir;
-            var held = follows && holds && !entry.Stale
-                ? _pack.Last(entry, entry.Width, entry.Height, entry.Format)
+            // output does: the picture it keeps goes out again at the held outputs' gain, unchanged while that has not moved — when that
+            // picture is the air's. A send first packed during the hold, or whose picture is older than the air (nobody watched as the
+            // hold began), packs once and holds that.
+            var packed = follows && holds && !entry.Stale
+                ? _pack.Repeat(frame.List, entry, entry.Width, entry.Height, entry.Format, _air.Gain)
                 : null;
-            RenderTarget packed;
-            if (held is not null)
+            if (packed is null)
             {
-                packed = held;
-            }
-            else
-            {
-                var picture = Tap(entry, in frame, out var fit);
+                var picture = Tap(entry, in frame, in _air, out var fit);
                 if (picture is null)
                     entry.CountBlank();
-                packed = _pack.Pack(frame.List, entry, picture, entry.Width, entry.Height, entry.Format, fit, follows ? _airGain : 1f);
+                packed = _pack.Pack(frame.List, entry, picture, entry.Width, entry.Height, entry.Format, fit, follows ? _air.Gain : 1f, keep: follows);
                 entry.Stale = false;
             }
             var (bytes, stride) = Video.PackPass.WireShape(entry.Format, entry.Width, entry.Height);
@@ -233,21 +249,18 @@ public sealed class SendStage(Engine.RenderEngine renderer) : Engine.IFramePass
     /// hold first (FREEZE
     /// or a FREEZE outcome: the output keeps its last picture), then a safe look, then the test pattern (on every output or on this
     /// one), else the live show — and then for the send: the live show at the brightest gain of the outputs that show it, while any
-    /// does; else a hold, while any output holds; else the pattern while every output shows it, or the safe look while every output
-    /// shows the same one, at the brightest of their gains; else black (a mixed panic plan). With no output to decide (none enabled,
-    /// or every one on a raw frame) the send takes the master alone, and FREEZE. Allocation-free.</summary>
-    private void ReadAir(in Engine.PassFrame frame)
+    /// does; else a hold, while any output holds, at the brightest gain of those; else the pattern while every output shows it, or the
+    /// safe look while every output shows the same one, at the brightest of their gains; else black (a mixed panic plan). With no output
+    /// to decide (none enabled, or every one on a raw frame) the send takes the master alone, and FREEZE. With <paramref name="taken"/> an
+    /// output that drew the picture it holds on this frame counts by what it drew, not as held. Allocation-free.</summary>
+    private Air ReadAir(in Engine.PassFrame frame, bool taken)
     {
-        _airGain = 1;
-        _airSafe = null;
-        _airPattern = null;
-        _airBlack = false;
-        _airHeld = frame.Freeze;
         var levels = frame.Levels;
         var any = false;
         var showing = false;
         var showGain = 0f;
         var anyHeld = false;
+        var heldGain = 0f;
         var lookGain = 0f;
         SourceRef? safe = null;
         var oneLook = true;
@@ -259,13 +272,14 @@ public sealed class SendStage(Engine.RenderEngine renderer) : Engine.IFramePass
             if (!o.Enabled || Raw?.For(o.Id) is { IsNone: false })
                 continue;
             any = true;
-            if (frame.Held(o.Id))
+            var gain = levels?.Gain(o.Id, frame.LeaderNs) ?? 1f;
+            if (frame.Held(o.Id) && !(taken && renderer.TookPicture(o.Id)))
             {
                 anyHeld = true;
+                heldGain = Math.Max(heldGain, gain);
                 continue;
             }
-            var gain = levels?.Gain(o.Id, frame.LeaderNs) ?? 1f;
-            if (levels?.Override(o.Id, frame.LeaderNs) is { IsNone: false } look)
+            if (frame.Look(o.Id) is { IsNone: false } look)
             {
                 anySafe = true;
                 lookGain = Math.Max(lookGain, gain);
@@ -284,28 +298,17 @@ public sealed class SendStage(Engine.RenderEngine renderer) : Engine.IFramePass
             showing = true;
             showGain = Math.Max(showGain, gain);
         }
+        // No output decides (none on, or every one on a raw frame): the master is the air's one level, as the LED rig takes it.
         if (!any)
-        {
-            // No output decides (none on, or every one on a raw frame): the master is the air's one level, as the LED rig takes it.
-            if (levels is not null)
-                _airGain = Math.Clamp(levels.Gain("", frame.LeaderNs), 0f, 1f);
-            return;
-        }
-        _airHeld = !showing && anyHeld;
+            return new Air(Math.Clamp(levels?.Gain("", frame.LeaderNs) ?? 1f, 0f, 1f), null, null, false, frame.Freeze);
         if (showing)
-        {
-            _airGain = Math.Clamp(showGain, 0f, 1f);
-            return;
-        }
+            return new Air(Math.Clamp(showGain, 0f, 1f), null, null, false, false);
         if (anyHeld)
-            return;
-        _airGain = Math.Clamp(lookGain, 0f, 1f);
+            return new Air(Math.Clamp(heldGain, 0f, 1f), null, null, false, true);
+        var level = Math.Clamp(lookGain, 0f, 1f);
         if (anyPattern && !anySafe)
-            _airPattern = frame.PatternOverride;
-        else if (anySafe && !anyPattern && oneLook)
-            _airSafe = safe;
-        else
-            _airBlack = true;
+            return new Air(level, null, frame.PatternOverride, false, false);
+        return anySafe && !anyPattern && oneLook ? new Air(level, safe, null, false, false) : new Air(level, null, null, true, false);
     }
 
     /// <summary>Whether this entry's targets (its packed target, and the picture scaled to its size) are larger than this GPU's
@@ -326,16 +329,16 @@ public sealed class SendStage(Engine.RenderEngine renderer) : Engine.IFramePass
     /// the send exactly as they reach the output; a disabled output, and one on a raw frame, sends black. A canvas or source tap that
     /// follows the air is black in blackout and shows the air's test pattern or safe look while it covers every output, drawn as the
     /// outputs draw it: as its source is, through no pass.</summary>
-    private GpuTexture? Tap(SendPlanEntry entry, in Engine.PassFrame frame, out SendFit fit)
+    private GpuTexture? Tap(SendPlanEntry entry, in Engine.PassFrame frame, in Air air, out SendFit fit)
     {
         fit = entry.Fit;
         if (entry.Kind != SendTapKind.Output && entry.FollowAir)
         {
-            if (frame.Blackout || _airBlack)
+            if (frame.Blackout || air.Black)
                 return null;
             // What every output shows instead of the show, drawn as the outputs draw it (through no pass) and stretched over the whole
             // picture as the output stage stretches it.
-            if ((_airSafe ?? _airPattern) is { IsNone: false } look)
+            if ((air.Safe ?? air.Pattern) is { IsNone: false } look)
             {
                 fit = SendFit.Stretch;
                 return renderer.LookPicture(look, entry.Width, entry.Height);

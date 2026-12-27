@@ -153,8 +153,9 @@ public sealed class SendReadbackRing : IDisposable
 /// <see cref="SendFormat.Uyva"/>: w/2 × (h + ⌈h/2⌉), the alpha plane in the rows below h; <see cref="SendFormat.P216"/> and
 /// <see cref="SendFormat.Pa16"/>: w/2 × 2h and 3h, one plane row a target row, 16-bit samples as byte pairs; <see cref="SendFormat.Bgra8"/>:
 /// w × h).
-/// Each send keeps its own packed target (keyed by the caller's key), so a send that holds re-reads its last frame unchanged; the
-/// scaling targets are shared per size. Every draw is a pass of its own on the frame's list. Nothing is allocated per frame once warm.
+/// Each send keeps its own packed target (keyed by the caller's key), and one that follows the air its scaled picture too, before the
+/// air's gain: a send that holds re-reads its last frame unchanged, or packs what it keeps again at another gain. The other scaling
+/// targets are shared per size. Every draw is a pass of its own on the frame's list. Nothing is allocated per frame once warm.
 /// Render thread.</summary>
 public sealed class PackPass : IDisposable
 {
@@ -171,10 +172,29 @@ public sealed class PackPass : IDisposable
 
     private static readonly PassDesc Black = FrameLists.Clear(0, 0, 0, 1);
 
+    /// <summary>What is kept of one send: its wire frame, and with it the picture it was packed from.</summary>
+    private sealed class Sent : IDisposable
+    {
+        public RenderTarget? Packed;
+        /// <summary>The kept picture scaled to the send, at full level (made with the send's first kept frame, so a hold makes none).</summary>
+        public RenderTarget? Kept;
+        public bool HasKept;
+        /// <summary>What is kept is black: no picture.</summary>
+        public bool IsBlack;
+        /// <summary>The gain <see cref="Packed"/> was made at, NaN once what is kept is another picture.</summary>
+        public float Gain = float.NaN;
+
+        public void Dispose()
+        {
+            Packed?.Dispose();
+            Kept?.Dispose();
+        }
+    }
+
     private readonly IGpuDevice _device;
     private readonly ProgramId _packProgram;
     private readonly ProgramId _blit;
-    private readonly Dictionary<object, RenderTarget> _packed = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<object, Sent> _sent = new(ReferenceEqualityComparer.Instance);
     // Shared per size and kept while used: a size no pack has used for KeepFrames render frames (half a minute at 60 Hz, longer than
     // any send's own period but the slowest) is let go, so a send resized while dragged leaves nothing behind.
     private const long KeepFrames = 1_800;
@@ -202,18 +222,58 @@ public sealed class PackPass : IDisposable
         _ => (4 * width * height, 4 * width),
     };
 
-    /// <summary>The send's packed target as last packed (null before its first pack, or when its shape changed since).</summary>
-    public RenderTarget? Last(object key, int width, int height, SendFormat format)
+    /// <summary>True when a picture of the send's is kept.</summary>
+    public bool HasKept(object key) => _sent.TryGetValue(key, out var s) && s.HasKept;
+
+    /// <summary>The send's kept picture packed at <paramref name="gain"/>: its last wire frame as it is while the gain has not moved. Null
+    /// when nothing is kept, or its shape changed since.</summary>
+    public RenderTarget? Repeat(ICommandList list, object key, int width, int height, SendFormat format, float gain)
     {
+        ArgumentNullException.ThrowIfNull(list);
+        if (!_sent.TryGetValue(key, out var s) || !s.HasKept || (!s.IsBlack && (s.Kept!.Width != width || s.Kept.Height != height)))
+            return null;
         var (tw, th) = TargetSize(format, width, height);
-        return _packed.TryGetValue(key, out var t) && t.Width == tw && t.Height == th ? t : null;
+        if (s.Packed is { } packed && packed.Width == tw && packed.Height == th && s.Gain == gain)
+            return packed;
+        return PackInto(list, s, s.IsBlack ? Scale(list, null, width, height, SendFit.Stretch) : s.Kept!.Color, width, height, format, gain);
     }
 
-    /// <summary>Lets go of a send's packed target (the send left the plan).</summary>
+    /// <summary>Keeps a picture (null = black) for the send, at full level, packing nothing.</summary>
+    public void Keep(ICommandList list, object key, GpuTexture? picture, int width, int height, SendFit fit)
+    {
+        ArgumentNullException.ThrowIfNull(list);
+        ArgumentNullException.ThrowIfNull(key);
+        KeepIn(list, SentOf(key), picture, width, height, fit);
+    }
+
+    private Sent SentOf(object key)
+    {
+        if (!_sent.TryGetValue(key, out var s))
+            _sent[key] = s = new Sent();
+        return s;
+    }
+
+    private GpuTexture? KeepIn(ICommandList list, Sent s, GpuTexture? picture, int width, int height, SendFit fit)
+    {
+        s.HasKept = true;
+        s.IsBlack = picture is null;
+        s.Gain = float.NaN;
+        if (picture is null)
+            return null;
+        if (s.Kept is null || s.Kept.Width != width || s.Kept.Height != height)
+        {
+            s.Kept?.Dispose();
+            s.Kept = _device.CreateTarget(new TargetDesc(width, height, TextureFormat.Rgba16F, Filter: TextureFilter.Nearest));
+        }
+        Fit(list, s.Kept, picture, fit);
+        return s.Kept.Color;
+    }
+
+    /// <summary>Lets go of a send's targets (the send left the plan).</summary>
     public void Forget(object key)
     {
-        if (_packed.Remove(key, out var t))
-            t.Dispose();
+        if (_sent.Remove(key, out var s))
+            s.Dispose();
     }
 
     /// <summary>The packed target's size for a send of this shape (its planes stacked in rows).</summary>
@@ -228,19 +288,27 @@ public sealed class PackPass : IDisposable
 
     /// <summary>Scales <paramref name="picture"/> (null = black) to the send's size and packs it into the send's own target
     /// (<paramref name="key"/>), its colour times <paramref name="gain"/> (the air's, for a send that follows it; alpha untouched),
-    /// through the frame's <paramref name="list"/>; answers the packed target to read.</summary>
+    /// through the frame's <paramref name="list"/>; answers the packed target to read. With <paramref name="keep"/> the scaled picture is
+    /// kept, for <see cref="Repeat"/>.</summary>
     public RenderTarget Pack(ICommandList list, object key, GpuTexture? picture, int width, int height, SendFormat format, SendFit fit,
-        float gain = 1f)
+        float gain = 1f, bool keep = false)
     {
         ArgumentNullException.ThrowIfNull(list);
         ArgumentNullException.ThrowIfNull(key);
-        var source = Scale(list, picture, width, height, fit);
+        var s = SentOf(key);
+        var source = keep ? KeepIn(list, s, picture, width, height, fit) : null;
+        return PackInto(list, s, source ?? Scale(list, picture, width, height, fit), width, height, format, gain);
+    }
+
+    private RenderTarget PackInto(ICommandList list, Sent s, GpuTexture source, int width, int height, SendFormat format, float gain)
+    {
         var (tw, th) = TargetSize(format, width, height);
-        if (!_packed.TryGetValue(key, out var target) || target.Width != tw || target.Height != th)
+        var target = s.Packed;
+        if (target is null || target.Width != tw || target.Height != th)
         {
             target?.Dispose();
             target = _device.CreateTarget(new TargetDesc(tw, th, TextureFormat.Rgba8, Filter: TextureFilter.Nearest));
-            _packed[key] = target;
+            s.Packed = target;
         }
         using (list.Pass(target, PassDesc.Keep))
             list.Draw(_packProgram, Drawn)
@@ -250,6 +318,7 @@ public sealed class PackPass : IDisposable
                 .Set("uGain", Math.Clamp(gain, 0f, 1f))
                 .Texture("uPicture", source)
                 .Fullscreen();
+        s.Gain = gain;
         return target;
     }
 
@@ -276,6 +345,14 @@ public sealed class PackPass : IDisposable
             ? scaled.Target
             : _device.CreateTarget(new TargetDesc(width, height, TextureFormat.Rgba16F, Filter: TextureFilter.Nearest));
         _scaled[(width, height)] = (target, _frame);
+        Fit(list, target, picture, fit);
+        return target.Color;
+    }
+
+    /// <summary>A picture drawn into a target of the send's size.</summary>
+    private void Fit(ICommandList list, RenderTarget target, GpuTexture picture, SendFit fit)
+    {
+        var (width, height) = (target.Width, target.Height);
         var src = new Vector4(0, 0, 1, 1);
         int vx = 0, vy = 0, vw = width, vh = height;
         var srcAspect = picture.Width / (double)picture.Height;
@@ -309,14 +386,13 @@ public sealed class PackPass : IDisposable
         // The whole target cleared black, the picture drawn into its rectangle.
         using (list.Pass(target, Black with { X = vx, Y = vy, Width = Math.Max(1, vw), Height = Math.Max(1, vh) }))
             list.Draw(_blit, Drawn).Set("uSrc", src).Texture("uTex", picture).Fullscreen();
-        return target.Color;
     }
 
     public void Dispose()
     {
-        foreach (var t in _packed.Values)
-            t.Dispose();
-        _packed.Clear();
+        foreach (var s in _sent.Values)
+            s.Dispose();
+        _sent.Clear();
         foreach (var t in _scaled.Values)
             t.Target.Dispose();
         _scaled.Clear();

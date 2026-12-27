@@ -99,6 +99,129 @@ public sealed class HeldAirRenderTests
         Assert.Equal(Green, await Centre(rig));
     }
 
+    /// <summary>What is sent behind a freeze is not on the air: the picture kept is the one the freeze met in its own turn, whatever ran
+    /// before the next frame was drawn.</summary>
+    [Theory]
+    [InlineData("FREEZE ON", "OUTPUT SOURCE op_1 color:#00FF00")]
+    [InlineData("PANIC FREEZE", "PATTERN GRID")]
+    [InlineData("PANIC FREEZE", "OUTPUT SOURCE op_1 color:#00FF00")]
+    [InlineData("FREEZE ON", "PATTERN GRID")]
+    public async Task ALookSentBehindAFreezeThatWaitedIsNotInThePictureItKeeps(string freeze, string look)
+    {
+        await using var rig = One();
+        Assert.Equal(Red, await Centre(rig));
+        var lit = await rig.Read("op_1");
+        var still = Hear(rig.Engine, freeze);
+        await Pass(rig, 102);
+        await Pass(rig, 10);
+        await Turn(rig, still);
+        await rig.Ok(look);
+        await Pass(rig, 1000);
+        Assert.Equal(lit, await rig.Read("op_1"));
+    }
+
+    /// <summary>One person's freeze while the air is dark for another's line that waits, and a look after it: what comes back with the light
+    /// is what the freeze met.</summary>
+    [Theory]
+    [InlineData("BLACKOUT ON", "BLACKOUT OFF", "FREEZE ON")]
+    [InlineData("BLACKOUT ON", "BLACKOUT OFF", "PANIC FREEZE")]
+    [InlineData("MASTER 0", "MASTER 100", "FREEZE ON")]
+    [InlineData("PANIC HARD", "PANIC CLEAR FADE 0", "FREEZE ON")]
+    public async Task AFreezeUnderAnothersDarkHoldKeepsWhatItMet(string dark, string back, string freeze)
+    {
+        await using var rig = One();
+        Assert.Equal(Red, await Centre(rig));
+        var waits = Hear(rig.Engine, dark);
+        await Pass(rig, 102);
+        await Pass(rig, 10);
+        Assert.Equal(Black, await Centre(rig));
+        await rig.Ok(freeze);
+        await Pass(rig, 100);
+        await rig.Ok("OUTPUT SOURCE op_1 color:#00FF00");
+        await Pass(rig, 100);
+        Assert.Equal(Black, await Centre(rig));
+        await Turn(rig, waits);
+        await rig.Ok(back);
+        await Pass(rig, 1000);
+        Assert.Equal(Red, await Centre(rig));
+    }
+
+    /// <summary>A freeze whose own turn came under a blackout keeps its black, as it does with nothing slow before it.</summary>
+    [Fact]
+    public async Task AFreezeThatMetABlackoutStaysBlack()
+    {
+        await using var rig = One();
+        Assert.Equal(Red, await Centre(rig));
+        var black = Hear(rig.Engine, "BLACKOUT ON");
+        var still = Hear(rig.Engine, "FREEZE ON");
+        await Pass(rig, 102);
+        await Pass(rig, 10);
+        await Turn(rig, black);
+        await Turn(rig, still);
+        await Pass(rig, 200);
+        await rig.Ok("BLACKOUT OFF");
+        await Pass(rig, 1000);
+        Assert.Equal(Black, await Centre(rig));
+        await rig.Ok("FREEZE OFF");
+        await Pass(rig, 100);
+        Assert.Equal(Red, await Centre(rig));
+    }
+
+    /// <summary>A blackout and its way back have run and the freeze still waits: the room is lit and still, not left black.</summary>
+    [Fact]
+    public async Task AFreezeThatStillWaitsAfterABlackoutLeavesTheLightOn()
+    {
+        await using var rig = One();
+        Assert.Equal(Red, await Centre(rig));
+        var black = Hear(rig.Engine, "BLACKOUT ON");
+        var still = Hear(rig.Engine, "FREEZE ON");
+        await Pass(rig, 102);
+        await Turn(rig, black);
+        await Pass(rig, 50);
+        await rig.Ok("BLACKOUT OFF");
+        await Pass(rig, 1000);
+        Assert.Equal(Red, await Centre(rig));
+        still.Dispose();
+    }
+
+    /// <summary>The same on a room the master has darkened, with nothing waiting at all.</summary>
+    [Fact]
+    public async Task AFreezeOnADimmedRoomKeepsWhatItMet()
+    {
+        await using var rig = One();
+        await rig.Ok("MASTER 50");
+        await Pass(rig, 100);
+        Assert.InRange((await Centre(rig)).R, 126, 129);
+        await rig.Ok("FREEZE ON");
+        await rig.Ok("OUTPUT SOURCE op_1 color:#00FF00");
+        await Pass(rig, 100);
+        await rig.Ok("MASTER 100");
+        await Pass(rig, 100);
+        Assert.Equal(Red, await Centre(rig));
+    }
+
+    /// <summary>A scan's own frame is black under a blackout that waits, as it is under one that ran, and is shown again if the line is
+    /// refused; the scan is told nothing.</summary>
+    [Fact]
+    public async Task AScansOwnFrameIsBlackUnderABlackoutThatWaits()
+    {
+        await using var rig = One();
+        var gray = new byte[64 * 48];
+        Array.Fill(gray, (byte)200);
+        await rig.Host.ShowAsync("op_1", gray, 64, 48, CancellationToken.None).WaitAsync(HostRig.Patience);
+        Assert.Equal((200, 200, 200), await Centre(rig));
+        var black = Hear(rig.Engine, "BLACKOUT ON");
+        await Pass(rig, 102);
+        await Pass(rig, 10);
+        Assert.Equal(Black, await Centre(rig));
+        // The next frame of the same scan is taken and answered, and lights nothing.
+        await rig.Host.ShowAsync("op_1", gray, 64, 48, CancellationToken.None).WaitAsync(HostRig.Patience);
+        Assert.Equal(Black, await Centre(rig));
+        black.Dispose();
+        await Pass(rig, 1000);
+        Assert.Equal((200, 200, 200), await Centre(rig));
+    }
+
     [Fact]
     public async Task APictureFrozenBeforeTheHoldComesBackAsItWas()
     {
@@ -174,46 +297,112 @@ public sealed class HeldAirRenderTests
         Assert.Contains(await rig.Read("op_1"), b => b is > 0 and < 255);
     }
 
+    /// <summary>A canvas sent as the air is, beside an output that shows it.</summary>
+    private sealed class SendRig : IAsyncDisposable
+    {
+        private readonly FakeVideoProvider _provider;
+        private readonly FakeSink _sink;
+
+        public SendRig()
+        {
+            var clock = new PlayMap.Core.Time.ManualClock(5_000_000_000);
+            _provider = new FakeVideoProvider(LiveProtocol.Omt, clock);
+            var canvas = new Canvas("cv_main", "Main", 64, 36, "#C0C0C0", []);
+            var send = new VideoSend("sd_air", "Air", SendProtocol.Omt, "canvas:cv_main", 0, 0, 0, SendFormat.Uyvy, true) { OnlyWhenWatched = false };
+            Rig = HostRig.Start(HostRig.WithOutputs(HostRig.Screen("op_1", SourceRef.Canvas("cv_main"), 64, 36)) with { Canvases = [canvas], Sends = [send] },
+                clock: clock, services: s => s with { SendProviders = [_provider] });
+            Rig.Engine.VideoIo.Reconcile(Rig.Engine.Store.Project);
+            _sink = Assert.Single(_provider.Sinks);
+        }
+
+        public HostRig Rig { get; }
+
+        public async Task<byte> Luma()
+        {
+            var sent = _sink.Stats.Sent;
+            for (var i = 0; i < 200 && _sink.Stats.Sent < sent + 4; i++)
+                await Pass(Rig, 20);
+            lock (_sink.Frames)
+                return _sink.Frames[^1][1];
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            await Rig.DisposeAsync();
+            _provider.Dispose();
+        }
+    }
+
     /// <summary>A canvas sent as the air is, with nobody else's levels: lit at the end, as the output is.</summary>
     [Theory]
     [InlineData("FREEZE ON")]
     [InlineData("PANIC FREEZE")]
     public async Task ASendThatFollowsTheAirIsLitAtTheEndToo(string freeze)
     {
-        var clock = new PlayMap.Core.Time.ManualClock(5_000_000_000);
-        using var provider = new FakeVideoProvider(LiveProtocol.Omt, clock);
-        var canvas = new Canvas("cv_main", "Main", 64, 36, "#C0C0C0", []);
-        var send = new VideoSend("sd_air", "Air", SendProtocol.Omt, "canvas:cv_main", 0, 0, 0, SendFormat.Uyvy, true) { OnlyWhenWatched = false };
-        await using var rig = HostRig.Start(HostRig.WithOutputs(HostRig.Screen("op_1", SourceRef.Canvas("cv_main"), 64, 36)) with { Canvases = [canvas], Sends = [send] },
-            clock: clock, services: s => s with { SendProviders = [provider] });
-        rig.Engine.VideoIo.Reconcile(rig.Engine.Store.Project);
-        var sink = Assert.Single(provider.Sinks);
-        async Task<byte> Luma()
-        {
-            var sent = sink.Stats.Sent;
-            for (var i = 0; i < 200 && sink.Stats.Sent < sent + 4; i++)
-                await Pass(rig, 20);
-            lock (sink.Frames)
-                return sink.Frames[^1][1];
-        }
-        var lit = await Luma();
+        await using var send = new SendRig();
+        var rig = send.Rig;
+        var lit = await send.Luma();
         Assert.True(lit > 150, $"the send began at luma {lit}");
         var black = Hear(rig.Engine, "BLACKOUT ON");
         var still = Hear(rig.Engine, freeze);
         await Pass(rig, 102);
-        Assert.Equal(16, await Luma());
+        Assert.Equal(16, await send.Luma());
         await Turn(rig, black);
         await rig.Ok("BLACKOUT OFF");
         await Turn(rig, still);
         await Pass(rig, 1000);
-        Assert.Equal(lit, await Luma());
+        Assert.Equal(lit, await send.Luma());
     }
 
-    /// <summary>A strip that samples an output and one that samples a canvas: both lit at the end.</summary>
+    /// <summary>A send whose air was still before the hold goes dark with the outputs, half dark with them, and comes back as it was.</summary>
     [Theory]
-    [InlineData("FREEZE ON")]
-    [InlineData("PANIC FREEZE")]
-    public async Task TheLedsAreLitAtTheEndToo(string freeze)
+    [InlineData("FREEZE ON", "BLACKOUT ON")]
+    [InlineData("PANIC FREEZE", "BLACKOUT ON")]
+    [InlineData("FREEZE ON", "MASTER 0")]
+    [InlineData("FREEZE ON", "PANIC HARD")]
+    public async Task ASendStillBeforeTheHoldGoesDarkWithTheOutputs(string freeze, string dark)
+    {
+        await using var send = new SendRig();
+        var rig = send.Rig;
+        var lit = await send.Luma();
+        await rig.Ok(freeze);
+        await Pass(rig, 50);
+        await rig.Ok("SET cv_main background \"#400000\"");
+        Assert.Equal(lit, await send.Luma());
+        var waits = Hear(rig.Engine, dark);
+        await Pass(rig, 102);
+        await Pass(rig, 10);
+        Assert.Equal(16, await send.Luma());
+        waits.Dispose();
+        await Pass(rig, 1000);
+        Assert.Equal(lit, await send.Luma());
+    }
+
+    /// <summary>The picture a send keeps is the freeze's own too: not the dark of the hold it came under, nor a look sent after it.</summary>
+    [Fact]
+    public async Task ASendsFreezeUnderAnothersDarkHoldKeepsWhatItMet()
+    {
+        await using var send = new SendRig();
+        var rig = send.Rig;
+        var lit = await send.Luma();
+        var waits = Hear(rig.Engine, "BLACKOUT ON");
+        await Pass(rig, 102);
+        Assert.Equal(16, await send.Luma());
+        await rig.Ok("FREEZE ON");
+        await rig.Ok("SET cv_main background \"#400000\"");
+        await Pass(rig, 100);
+        waits.Dispose();
+        await Pass(rig, 1000);
+        Assert.Equal(lit, await send.Luma());
+    }
+
+    /// <summary>A strip that samples an output and one that samples a canvas: both lit at the end, with nothing sent after the freeze.</summary>
+    [Theory]
+    [InlineData("FREEZE ON", false)]
+    [InlineData("PANIC FREEZE", false)]
+    [InlineData("FREEZE ON", true)]
+    [InlineData("PANIC FREEZE", true)]
+    public async Task TheLedsAreLitAtTheEndToo(string freeze, bool look)
     {
         const string Node = "ln00000001";
         LedFixture Strip(string id, LedSpace space, string of, int first) =>
@@ -257,6 +446,8 @@ public sealed class HeldAirRenderTests
         await LedVerbTests.Ok(rig.Engine, "BLACKOUT OFF");
         still.Begin();
         await LedVerbTests.Ok(rig.Engine, freeze);
+        if (look)
+            await LedVerbTests.Ok(rig.Engine, "SET cv_main background \"#00FF00\"");
         still.Dispose();
         await Step(1000);
         await Step(100);

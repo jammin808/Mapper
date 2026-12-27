@@ -568,7 +568,7 @@ public sealed partial class EngineCore : IShowDecisions
     {
         if (_snapshot.Air.Panic is { } panic)
             return $"PANIC {PanicMath.Json(panic.Outcome)} · {headline}";
-        var held = HeldNow() is { } h ? HoldWords(h.Parts).ToUpperInvariant() + " · " : "";
+        var held = HeldNow() is { Stage: not "due" } h ? HoldWords(h.Parts).ToUpperInvariant() + " · " : "";
         return held + (_showMode.Armed ? "ARMED · " + headline : headline);
     }
 

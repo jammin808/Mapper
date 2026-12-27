@@ -281,6 +281,57 @@ public sealed class AirHoldTests
         Assert.DoesNotContain(rig.Engine.Journal.Recent(50), r => r.Kind == "hold");
     }
 
+    /// <summary>A PANIC pressed on a room already black holds it black all the same: a way back that runs before its turn, from another
+    /// connection or sent before it on its own, lights nothing.</summary>
+    [Theory]
+    [InlineData("PANIC", false)]
+    [InlineData("PANIC HARD", false)]
+    [InlineData("PANIC ON op_1", false)]
+    [InlineData("PANIC NEXT", false)]
+    [InlineData("PANIC", true)]
+    public async Task AWayBackBeforeAPressOnABlackRoomLightsNothing(string press, bool own)
+    {
+        await using var rig = new ShowRig();
+        await rig.Ok(press + " FADE 0");
+        await Pass(rig, 50);
+        await Pass(rig, 2000);
+        Assert.Equal(0f, Gain(rig));
+        var ticket = await Held(rig, press);
+        await Pass(rig, 1);
+        await rig.Ok("PANIC CLEAR FADE 0", own ? ShowRig.Remote : ShowRig.Companion);
+        Assert.Null(rig.Engine.Air.Panic);
+        for (var i = 0; i < 20; i++)
+        {
+            Assert.Equal(0f, Gain(rig));
+            await Pass(rig, 100);
+        }
+        Assert.Equal("all", rig.State().GetProperty("air").GetProperty("held").GetProperty("outputs").GetString());
+        Assert.True((await Turn(rig, ticket)).Ok);
+        for (var i = 0; i < 20; i++)
+        {
+            Assert.Equal(0f, Gain(rig));
+            await Pass(rig, 100);
+        }
+        Assert.NotNull(rig.Engine.Air.Panic);
+    }
+
+    /// <summary>An output that stands as the waiting PANIC leaves it, lit, is held once a way back has moved it.</summary>
+    [Fact]
+    public async Task ALookThatStandsIsHeldOnceAWayBackHasTakenItOff()
+    {
+        await using var rig = new ShowRig(Two(PanicOutcome.Safe, SourceRef.Solid("#FF0000")));
+        await rig.Ok("PANIC FADE 200 ON op_1");
+        await Pass(rig, 500);
+        using var again = await Held(rig, "PANIC FADE 0 ON op_1");
+        await Pass(rig, 10);
+        Assert.Equal(1f, Gain(rig));
+        await rig.Ok("PANIC CLEAR FADE 0", ShowRig.Companion);
+        await Pass(rig, 1);
+        await Pass(rig, 1);
+        Assert.Equal((0f, 1f), (Gain(rig), Gain(rig, "op_2")));
+        Assert.StartsWith("held dark", rig.State().GetProperty("air").GetProperty("held").GetProperty("words").GetString(), StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task ATogglesHoldFollowsTheFact()
     {
@@ -524,7 +575,7 @@ public sealed class AirHoldTests
         for (var i = 0; i < times; i++)
         {
             var t = now + i;
-            sum += levels.Gain("op_1", t) + levels.AudioGain(t) + (levels.Hold("op_2", t) ? 1 : 0) + (levels.AnyWaits(t) ? 1 : 0) + (levels.IsBlack(t) ? 1 : 0)
+            sum += levels.Gain("op_1", t) + levels.AudioGain(t) + (levels.Hold("op_2", t) ? 1 : 0) + (levels.IsBlack(t) ? 1 : 0)
                 + (levels.Override("op_1", t) is null ? 0 : 1);
         }
         return sum;

@@ -628,9 +628,8 @@ public sealed partial class EngineCore : IWireEndpoint, IAsyncDisposable
             return;
         var before = _air;
         _air = next with { Revision = _air.Revision + 1 };
-        if (before.Frozen != next.Frozen)
-            FreezeMoved();
         Republish();
+        FreezeMoved(before);
         RaiseAirEvents(before, _air);
     }
 

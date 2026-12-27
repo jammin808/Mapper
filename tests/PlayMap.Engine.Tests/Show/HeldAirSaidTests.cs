@@ -86,6 +86,55 @@ public sealed class HeldAirSaidTests
         Assert.DoesNotContain("HELD", State(rig).GetProperty("headline").GetString(), StringComparison.Ordinal);
     }
 
+    /// <summary>A PANIC with a later instant of its own leaves the room lit until then, and nothing says it is dark before.</summary>
+    [Fact]
+    public async Task ARoomThatIsLitUntilThePanicsInstantIsNotSaidToBeDark()
+    {
+        await using var rig = Two();
+        using var ticket = await HeldAsync(rig, "PANIC FADE 0 AT +15000");
+        await PassAsync(rig, 1);
+        await PassAsync(rig, 5_000);
+        Assert.Equal(1f, rig.Engine.AirGain("op_1", rig.Now));
+        var held = Held(rig);
+        Assert.Equal(("goes dark at its own instant, waiting for its turn", "due", "dark", "all"),
+            (held.GetProperty("words").GetString(), held.GetProperty("stage").GetString(), held.GetProperty("kind").GetString(), held.GetProperty("outputs").GetString()));
+        Assert.DoesNotContain("HELD", State(rig).GetProperty("headline").GetString(), StringComparison.Ordinal);
+        Assert.Equal(("amber", "goes dark at its own instant, waiting for its turn: PANIC FADE 0 AT +15000 by Remote desk"), ShowItem(rig));
+        Assert.DoesNotContain(rig.Engine.Journal.Recent(50), r => r.Text.StartsWith("held dark", StringComparison.Ordinal));
+
+        await PassAsync(rig, 10_000);
+        await PassAsync(rig, 1);
+        Assert.Equal(0f, rig.Engine.AirGain("op_1", rig.Now));
+        Assert.Equal(("held dark, waiting for its turn", "waiting"), (Held(rig).GetProperty("words").GetString(), Held(rig).GetProperty("stage").GetString()));
+        Assert.StartsWith("HELD DARK · ", State(rig).GetProperty("headline").GetString(), StringComparison.Ordinal);
+        Assert.Single(rig.Engine.Journal.Recent(50), r => r.Text.StartsWith("held dark", StringComparison.Ordinal));
+    }
+
+    /// <summary>A line that is not due yet says nothing of the outputs another holds now.</summary>
+    [Fact]
+    public async Task AHoldThatIsDueLaterDoesNotWidenWhatIsSaidToBeDarkNow()
+    {
+        await using var rig = Two();
+        using var now = await HeldAsync(rig, "FREEZE ON");
+        using var later = await HeldAsync(rig, "PANIC FADE 0 AT +15000");
+        await PassAsync(rig, 1);
+        Assert.Equal(("held still, waiting for its turn", "FREEZE ON", 1, "still"),
+            (Held(rig).GetProperty("words").GetString(), Held(rig).GetProperty("line").GetString(), Held(rig).GetProperty("lines").GetInt32(), Held(rig).GetProperty("kind").GetString()));
+    }
+
+    /// <summary>A hold with no output of the show under it is not said to hold any.</summary>
+    [Fact]
+    public async Task ALineWithNothingLeftToDarkenIsNotSaidToHoldTheRoom()
+    {
+        await using var rig = Two();
+        await rig.Ok("PANIC FREEZE FADE 0");
+        await PassAsync(rig, 50);
+        using var again = await HeldAsync(rig, "PANIC FREEZE");
+        await PassAsync(rig, 1);
+        Assert.Equal(JsonValueKind.Null, Held(rig).ValueKind);
+        Assert.DoesNotContain(rig.Engine.Journal.Recent(50), r => r.Kind == "hold");
+    }
+
     /// <summary>A panic on the air is said before a hold: it is the fact, and the graver of the two.</summary>
     [Fact]
     public async Task APanicOnTheAirIsSaidFirst()

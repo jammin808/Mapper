@@ -647,6 +647,8 @@ public sealed partial class RenderHost : IRenderHost
     {
         var renderer = _renderer!;
         var windows = _windows!;
+        // The freeze whose picture this frame draws is read before the snapshot, which then is never older than it.
+        var take = engine.TakeNow;
         var snap = engine.Snapshot;
         var project = snap.Project.Project;
         var air = snap.Air;
@@ -664,7 +666,17 @@ public sealed partial class RenderHost : IRenderHost
         if (windows.Pump())
             WindowsChanged();
 
-        _sources!.BeginFrame(snap, renderer.Frame + 1);
+        // A freeze's own frame draws the show as the freeze met it, at the levels the air has now, so nothing sent behind the freeze is in the
+        // picture it keeps. A blackout since then has taken that picture's place.
+        if (take is not null && air.EffectiveBlackout && !take.Snapshot.Air.EffectiveBlackout)
+        {
+            take.Done();
+            take = null;
+        }
+        var drawn = take?.Snapshot ?? snap;
+        var show = drawn.Project.Project;
+        var met = drawn.Air;
+        _sources!.BeginFrame(drawn, renderer.Frame + 1);
         _scan.BeginFrame(project, air.EffectiveBlackout);
         // Show time is a pure function of the vblank the frame is for: under the lock, the anchor's time of the pacer's next count
         // (the same on every node); otherwise the leader's now plus the time to the pacer's next vblank.
@@ -681,20 +693,22 @@ public sealed partial class RenderHost : IRenderHost
         }
         var inputs = new FrameInputs
         {
-            Project = air.PatternKind is { } kind ? PatternProject(project, kind) : project,
+            Project = met.PatternKind is { } kind ? PatternProject(show, kind) : show,
             LeaderNs = leaderNs,
             Sources = _sources,
             Stage = _stage,
-            Blackout = air.EffectiveBlackout,
-            Freeze = air.Frozen,
-            PatternOverride = air.PatternKind is null ? null : PatternSource,
-            PatternOutputs = air.PatternOutputs,
+            Blackout = met.EffectiveBlackout,
+            Freeze = met.Frozen,
+            PatternOverride = met.PatternKind is null ? null : PatternSource,
+            PatternOutputs = met.PatternOutputs,
             Raw = _scan,
+            Take = take?.Picture,
             Identify = air.IdentifyUntilLeaderNs != 0 && leaderNs < air.IdentifyUntilLeaderNs,
             Impulse = _options.Impulses?.Current ?? EffectImpulse.None,
         };
-        ComposeModules(engine, snap, ref inputs);
+        ComposeModules(engine, drawn, ref inputs);
         renderer.Render(in inputs);
+        take?.Done();
         lock (_frameMsGate)
             _presentMs[(int)(renderer.Frame % FrameRing)] = renderer.LastPresentMs;
         _lock.Step(renderer, project, windows.Pacer, MonoClock.Instance.NowNs, engine.LeaderNowNs, engine.Services.ShowGate.Armed,
