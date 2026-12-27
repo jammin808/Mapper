@@ -1,0 +1,31 @@
+{
+  "camera": {
+    "width": 320,
+    "height": 240,
+    "fieldOfViewDegrees": 42.913,
+    "calibratedFieldOfViewDegrees": 46.0,
+    "lens": [0.0, 0.0, 0.0, 0.0, 0.0],
+    "position": [-1.5, 1.75, 4.8],
+    "rotation": [3.040104447, -0.045200428, 0.464987201]
+  },
+  "projector": {
+    "width": 256,
+    "height": 160,
+    "throwRatio": 1.3505,
+    "lensShiftUp": 0.15625,
+    "position": [0.7, 1.1, 4.2]
+  },
+  "exact": ["camera.calibratedFieldOfViewDegrees", "camera.lens", "camera.position", "camera.rotation", "projector.lensShiftUp", "projector.position", "model"],
+  "model": {
+    "vertices": [
+[-3.0,-0.5,0.0],
+[3.0,-0.5,0.0],
+[3.0,3.5,0.0],
+[-3.0,3.5,0.0]
+],
+    "triangles": [
+[0,1,2],
+[0,2,3]
+]
+  }
+}

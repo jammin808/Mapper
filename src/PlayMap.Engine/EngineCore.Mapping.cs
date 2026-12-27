@@ -34,7 +34,7 @@ public sealed partial class EngineCore
         var longThrow = await Compute.RunAsync(() => LongThrowSolve.Solve(pj with { Locks = locks }, PoseSolveOptions.Default with { Locks = locks, InitialPose = pj.Pose }, retest),
             c.Ct).ConfigureAwait(false);
         var solution = longThrow.Solution;
-        if (solution.Inliers.Count(x => x) < 4 || double.IsNaN(solution.RmsPx))
+        if (solution.Inliers.Count(x => x) < 4 || !double.IsFinite(solution.RmsPx))
             return CommandReply.Fail($"{pj.Name}: no solve — {solution.Words}");
         var solved = pj with { Intrinsics = solution.Intrinsics, Lens = solution.Lens, Pose = solution.Pose, Locks = longThrow.LocksUsed, FocalLock = longThrow.FocalLockBy };
         var (score, uncertainty) = CalibrationScoring.ForPins(solved, solution, analysed: longThrow.Analysis);
@@ -205,6 +205,8 @@ public sealed partial class EngineCore
             return CommandReply.Fail("the project has no folder yet — PROJECT SAVE it first: the scan's mesh is written beside it");
         if (OutcomeOf(scan) is not { } outcome)
             return CommandReply.Fail(NoData(scan));
+        if (!outcome.Solution.Projectors.Any(x => x.Solved))
+            return CommandReply.Fail($"{scan.Name} has no projector solved: there is nothing to put on the stage — {outcome.Solution.Words}");
         if (outcome.Solution.Mesh is not { } mesh)
             return CommandReply.Fail($"{scan.Name} has no mesh — nothing was triangulated; scan again with the camera seeing more of the projection");
 
@@ -227,6 +229,7 @@ public sealed partial class EngineCore
         var rig = p.Stage.Cameras.Find(outcome.CameraId);
         var cameraId = rig?.Id ?? p.NewId(Ids.Camera);
         string surfaceId = "";
+        var opticsGuessed = outcome.ZoomGuessed;
         var suggestions = new List<(string Id, Scanning.PlaneSuggestion Plane)>();
         var snapshots = new Dictionary<string, (string Id, QualityScore Score)>(StringComparer.Ordinal);
         var r = Edits.Apply($"apply {scan.Name}", project =>
@@ -256,8 +259,18 @@ public sealed partial class EngineCore
                     });
                 }
                 var c = solution.Camera;
+                // Calibrated says placed: a scan into the model and the camera's re-solve go through this camera. That its zoom was only
+                // guessed is kept beside it, so that the next scan through it is in doubt too. The zoom put here is the scan's, so what the
+                // scan knew of it is what counts, and not what was known of the zoom it replaces.
                 var cameras = rig is not null
-                    ? st.Cameras.Update(rig.Id, cam => cam with { Intrinsics = c.Intrinsics, Lens = c.Lens, Pose = c.Pose, Calibrated = true })
+                    ? st.Cameras.Update(rig.Id, cam => cam with
+                    {
+                        Intrinsics = c.Intrinsics,
+                        Lens = c.Lens,
+                        Pose = c.Pose,
+                        Calibrated = true,
+                        OpticsGuessed = opticsGuessed,
+                    })
                     : st.Cameras.Add(new CameraRig(cameraId, "Simulated camera", CameraSourceKind.Simulated, outcome.Scene, c.Intrinsics, c.Lens, c.Pose, true));
                 var surfaces = st.Surfaces.Add(new Surface(surfaceId, scan.Name, meshId, Transform3.Identity, [], SurfaceContent.Empty, 1, [], true, false, "#3AA0FF", ["scan"]));
                 foreach (var (id, plane) in suggestions)
@@ -282,7 +295,8 @@ public sealed partial class EngineCore
         var words = string.Create(CultureInfo.InvariantCulture,
             $"applied {scan.Name}: mesh {meshId} ({mesh.TriangleCount:N0} triangles), {applyTo.Count} projector{(applyTo.Count == 1 ? "" : "s")} placed ({string.Join(", ", applyTo.Select(x => $"{x.Name} {x.RmsPx:0.00} px"))}), surface {surfaceId}")
             + (suggestions.Count > 0 ? $"; {suggestions.Count} plane{(suggestions.Count == 1 ? "" : "s")} offered as hidden surfaces ({string.Join(", ", suggestions.Select(x => $"{x.Plane.Name} {x.Id}"))}) — SURFACE SHOW makes one real" : "")
-            + (locked.Count > 0 ? $"; locked, left as they were: {string.Join(", ", locked)}" : "");
+            + (locked.Count > 0 ? $"; locked, left as they were: {string.Join(", ", locked)}" : "")
+            + (ScanDoubt.WordsOfEach(applyTo.Select(x => (x.Name, outcome.DoubtOf(x)))) is { Length: > 0 } doubted ? "; " + doubted : "");
         return CommandReply.Success(JsonOut(w =>
         {
             w.WriteStartObject();
@@ -304,8 +318,11 @@ public sealed partial class EngineCore
                 w.WriteString("name", x.Name);
                 w.WriteBoolean("applied", applyTo.Contains(x));
                 w.WriteBoolean("solved", x.Solved);
-                w.WriteNumber("rmsPx", Math.Round(x.RmsPx, 3));
-                w.WriteNumber("throwRatio", Math.Round(x.Intrinsics.ThrowRatio, 4));
+                // A projector the scan did not solve has no error, and 0 would say it fits.
+                if (x.Solved && double.IsFinite(x.RmsPx))
+                    w.WriteNumber("rmsPx", Math.Round(x.RmsPx, 3));
+                if (double.IsFinite(x.Intrinsics.ThrowRatio))
+                    w.WriteNumber("throwRatio", Math.Round(x.Intrinsics.ThrowRatio, 4));
                 if (snapshots.TryGetValue(x.ProjectorId, out var recorded))
                 {
                     w.WriteString("snapshot", recorded.Id);
@@ -316,6 +333,18 @@ public sealed partial class EngineCore
                     w.WriteEndObject();
                 }
                 w.WriteString("words", x.Words);
+                if (outcome.DoubtOf(x) is { } doubt)
+                {
+                    w.WriteStartArray("doubt");
+                    foreach (var d in doubt)
+                    {
+                        w.WriteStartObject();
+                        w.WriteString("reason", d.Reason);
+                        w.WriteString("words", d.Words);
+                        w.WriteEndObject();
+                    }
+                    w.WriteEndArray();
+                }
                 w.WriteEndObject();
             }
             w.WriteEndArray();

@@ -147,6 +147,19 @@ public class CanvasAndStageTests(BackendFixture backends)
         Assert.Equal((0, 0, 0), Pixels.At(px, PW, 1, 1));
     }
 
+    /// <summary>A projector placed at no number is nowhere: its output is black, never a picture that looks placed.</summary>
+    [Fact]
+    public void AProjectorPlacedAtNoNumberLightsNothing()
+    {
+        var pose = Pose.LookAt(new Vec3d(0.3, 0.2, 2.5), new Vec3d(0, 0, 0), new Vec3d(0, 1, 0));
+        var lit = Surf("ms1", SurfaceContent.Empty with { Source = SourceRef.Solid("#FFFFFF") });
+        Assert.Contains(ProjectorView(Lamp(pose), lit, Quad()).Chunk(4), p => p[0] > 128);
+        const double none = double.NaN;
+        Pose[] nowhere = [pose with { Position = new Vec3d(none, none, none) }, pose with { Rotation = new Vec3d(none, none, none) }];
+        foreach (var at in nowhere)
+            Assert.All(ProjectorView(Lamp(at), lit, Quad()).Chunk(4), p => Assert.Equal((0, 0, 0), (p[0], p[1], p[2])));
+    }
+
     [Fact]
     public void ATopLeftMarkerInTheContentLandsAtTheMeshesUvOrigin()
     {

@@ -62,14 +62,14 @@ public sealed class MultiViewChangeTests(ThreeViewScan scan, ITestOutputHelper o
         var views = JsonDocument.Parse(await rig.Ok("SCAN VIEWS " + id)).RootElement;
         Assert.Equal("v4", views.GetProperty("disagreeing").GetString());
 
-        // SCAN APPLY records each projector's score: the dense fit, the decoded share and the views, each with its words; the knocked
-        // view's fit names SCAN DROP as its fix.
+        // SCAN APPLY records each projector's score: the dense fit, the decoded share, the views and the doubt, each with its words; the
+        // knocked view's fit names SCAN DROP as its fix. The camera's zoom was a guess, and views that disagree by so much do not measure it.
         await rig.Ok("SCAN APPLY " + id);
         var p = rig.Engine.Store.Project;
         var snapshot = p.Stage.Calibrations.Last(c => c.TargetId == MultiViewScanKit.Pj2 && c.Source == CalibrationSource.Scan);
         Assert.Equal(id, snapshot.ScanId);
         Assert.Equal("scan", snapshot.Score.Source);
-        Assert.Equal([ScoreTermCodes.DenseRms, ScoreTermCodes.Decoded, ScoreTermCodes.Views], snapshot.Score.Terms.Select(t => t.Code));
+        Assert.Equal([ScoreTermCodes.DenseRms, ScoreTermCodes.Decoded, ScoreTermCodes.Views, ScoreTermCodes.Conditioning], snapshot.Score.Terms.Select(t => t.Code));
         Assert.All(snapshot.Score.Terms, t => Assert.False(string.IsNullOrWhiteSpace(t.Words)));
         Assert.Equal("4 views", snapshot.Score.Terms.Single(t => t.Code == ScoreTermCodes.Views).Words);
         var raised = DenseRms(p, MultiViewScanKit.Pj2);
@@ -97,6 +97,9 @@ public sealed class MultiViewChangeTests(ThreeViewScan scan, ITestOutputHelper o
         output.WriteLine($"dropped: {lowered.Words} — {lowered.Fix}");
         Assert.True(lowered.Value < raised.Value, $"{lowered.Value} against {raised.Value}");
         Assert.DoesNotContain("SCAN DROP", lowered.Fix, StringComparison.Ordinal);
+        // The three that agree do measure the zoom, and the doubt goes with the knocked view.
+        Assert.DoesNotContain(rig.Engine.Store.Project.Stage.Calibrations.Last(c => c.TargetId == MultiViewScanKit.Pj2 && c.Source == CalibrationSource.Scan).Score.Terms,
+            t => t.Code == ScoreTermCodes.Conditioning);
         await rig.Ok("UNDO");
 
         // A dropped view cannot be dropped again; nor can the last views go.

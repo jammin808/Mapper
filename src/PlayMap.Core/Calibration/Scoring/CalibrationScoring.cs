@@ -18,6 +18,9 @@ public sealed record ScanScoreInputs(string TargetId, double DenseRmsPx, int Poi
     public string ScanId { get; init; } = "";
 
     public string DropView { get; init; } = "";
+
+    /// <summary>Why the scan's answer is in doubt (empty when it was judged and is not, or was not judged).</summary>
+    public IReadOnlyList<ScanDoubtReason> Doubt { get; init; } = [];
 }
 
 /// <summary>What a camera alignment measured, for its score: the share of the canvas its outputs cover, the seam
@@ -170,20 +173,33 @@ public static class CalibrationScoring
         var holes = new Dictionary<string, string>(StringComparer.Ordinal) { ["target"] = s.TargetId, ["camera"] = s.CameraId };
         var failed = !double.IsFinite(s.DenseRmsPx) || s.Points <= 0;
         var rms = failed ? 99.9 : s.DenseRmsPx;
+        var share = double.IsFinite(s.DecodedShare) ? s.DecodedShare : 0;
         var terms = new List<ScoreTerm>
         {
             Term(ScoreTermCodes.DenseRms, ScoreVocabulary.Of(ScoreTermCodes.DenseRms).Words(s.Points, rms), rms, Ceil01(rms), "", holes,
                 light: Light(QualityScore.GradeOf(Ceil01(rms), "px", failed))),
-            Term(ScoreTermCodes.Decoded, ScoreVocabulary.Of(ScoreTermCodes.Decoded).Words(s.DecodedShare * 100), s.DecodedShare * 100,
-                Math.Max(0, 0.85 - s.DecodedShare) / 0.2, "", holes),
+            Term(ScoreTermCodes.Decoded, ScoreVocabulary.Of(ScoreTermCodes.Decoded).Words(share * 100), share * 100,
+                Math.Max(0, 0.85 - share) / 0.2, "", holes),
             Term(ScoreTermCodes.Views, ScoreVocabulary.Of(ScoreTermCodes.Views).Words(s.Views, s.Views == 1 ? "" : "s"), s.Views,
                 0.5 * Math.Max(0, 2 - s.Views), "", holes),
         };
+        if (s.Doubt.Count > 0)
+        {
+            // Whatever the fit says, a doubted scan is C at best, and views that left it in doubt earn it nothing. The pins' fixes would
+            // solve pins the scan has none of, or put a pin solve over the scan's answer, so there is no line to run and the next term's
+            // is offered.
+            terms.Add(Term(ScoreTermCodes.Conditioning, string.Join("; ", s.Doubt.Select(d => d.Words)), s.Doubt.Count, s.Views < 2 ? 1 : 1.5, "", holes) with
+            {
+                Unit = "reasons",
+                Fix = "",
+                Hint = "calibrate the camera, keep it and the projector still, and scan something that stands out from the wall",
+            });
+        }
         if (s.Views >= 2)
             terms[2] = terms[2] with { Words = string.Create(CultureInfo.InvariantCulture, $"{s.Views} views") };
         if (s.DropView.Length > 0 && s.ScanId.Length > 0)
             terms[0] = terms[0] with { Where = s.DropView, Fix = $"SCAN DROP {s.ScanId} {s.DropView}", Hint = "that view disagrees with the others: the camera moved during it" };
-        return Compose(terms, "px", failed, failed ? double.PositiveInfinity : s.DenseRmsPx, 0, s.DecodedShare, "scan");
+        return Compose(terms, "px", failed, failed ? double.PositiveInfinity : s.DenseRmsPx, 0, share, "scan");
     }
 
     /// <summary>An alignment's score (points, 100 less each deduction): coverage, seams, a stack's spread, uniformity, colour.</summary>
@@ -234,18 +250,21 @@ public static class CalibrationScoring
         var words = string.Create(CultureInfo.InvariantCulture, $"{grade} {value:0.0} — ")
             + (extras.Count > 0 ? string.Join("; ", extras) : terms[0].Words);
         return new QualityScore(value, unit, grade, double.IsFinite(rms) ? Math.Round(rms, 3) : 99.9, double.IsFinite(p95) ? Math.Round(p95, 3) : 99.9,
-            Math.Round(confidence, 3), [.. terms], words)
+            double.IsFinite(confidence) ? Math.Round(confidence, 3) : 0, [.. terms], words)
         {
             Source = source,
         };
     }
 
+    /// <summary>A term's number. One that is none is a hard failure's, never a good score and never left for a reader to choke on.</summary>
+    private static double Number(double v) => double.IsFinite(v) ? v : 99.9;
+
     private static ScoreTerm Term(string code, string words, double value, double penalty, string where, IReadOnlyDictionary<string, string> holes,
         string? light = null)
     {
         var v = ScoreVocabulary.Of(code);
-        penalty = Math.Round(penalty, 3);
-        return new ScoreTerm(code, words, Math.Round(value, 3), v.Unit, penalty, light ?? (penalty <= 0.2 ? "green" : penalty <= 1 ? "amber" : "red"),
+        penalty = Math.Round(Number(penalty), 3);
+        return new ScoreTerm(code, words, Math.Round(Number(value), 3), v.Unit, penalty, light ?? (penalty <= 0.2 ? "green" : penalty <= 1 ? "amber" : "red"),
             where, ScoreVocabulary.Fill(v.Fix, holes), ScoreVocabulary.Fill(v.Hint, holes));
     }
 
@@ -253,8 +272,8 @@ public static class CalibrationScoring
         IReadOnlyDictionary<string, string> holes, string unit)
     {
         var v = ScoreVocabulary.Of(code);
-        deduction = Math.Round(deduction, 2);
-        return new ScoreTerm(code, words, Math.Round(value, 3), unit, deduction, deduction <= 5 ? "green" : deduction <= 15 ? "amber" : "red", "",
+        deduction = Math.Round(Number(deduction), 2);
+        return new ScoreTerm(code, words, Math.Round(Number(value), 3), unit, deduction, deduction <= 5 ? "green" : deduction <= 15 ? "amber" : "red", "",
             ScoreVocabulary.Fill(fixOverride ?? v.Fix, holes), v.Hint);
     }
 

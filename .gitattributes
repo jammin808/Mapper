@@ -1,2 +1,5 @@
 # Patterns' palette is carried byte for byte (CompanionContractTests hashes it): never converted to CRLF on checkout.
 integrations/companion-module-playmap/src/palette/palette.js text eol=lf
+# The calibration truth is judged as it was made, on every machine: its pictures are never read as text, its numbers never converted to CRLF.
+tests/fixtures/calibration-truth/**/*.png binary
+tests/fixtures/calibration-truth/**/*.json text eol=lf

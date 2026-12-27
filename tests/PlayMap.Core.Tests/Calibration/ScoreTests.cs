@@ -189,6 +189,26 @@ public class ScoreTests
         Assert.Equal("C 2.8 — 55 % of the projector's picture decoded; 1 view: depth from one camera position", poor.Words);
     }
 
+    /// <summary>A perfect fit of one view that names a doubt is C and never better, says the doubt in the score's own words, and offers no
+    /// line that solves pins: a scan has none, and one would be solved over the scan's answer.</summary>
+    [Fact]
+    public void ADoubtedScanIsNeverGoodAndOffersNoPinSolve()
+    {
+        var asked = new ScanScoreInputs("pj_s", 0.02, 48_000, 0.99, 1) { CameraId = "cm_s", ScanId = "sc_s" };
+        Assert.Equal("A", CalibrationScoring.ForScan(asked).Grade);
+
+        var doubted = CalibrationScoring.ForScan(asked with { Doubt = [new ScanDoubtReason(ScanDoubt.Camera, "one thing"), new ScanDoubtReason(ScanDoubt.Zoom, "another")] });
+        Assert.Equal("C", doubted.Grade);
+        Assert.Equal(1.6, doubted.Value, 6);
+        var term = TermOf(doubted, ScoreTermCodes.Conditioning);
+        Assert.Equal(("one thing; another", "reasons", 2.0, 1.0, ""), (term.Words, term.Unit, term.Value, term.Penalty, term.Fix));
+        Assert.DoesNotContain("pin", term.Hint, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("one thing; another", doubted.Words, StringComparison.Ordinal);
+        Assert.DoesNotContain(doubted.Terms, t => t.Fix.StartsWith("PROJECTOR SOLVE", StringComparison.Ordinal));
+        // The next line that would help is still offered: a view from another side.
+        Assert.StartsWith("SCAN START cm_s", TermOf(doubted, ScoreTermCodes.Views).Fix, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void AnAlignSourcedScoreGradesAndWordsInPoints()
     {
@@ -210,5 +230,23 @@ public class ScoreTests
         Assert.Equal(42, poor.Value, 6);
         Assert.Equal("F", poor.Grade);
         Assert.StartsWith("F 42 — neighbours disagree by 1.5 px", poor.Words, StringComparison.Ordinal);
+    }
+
+    /// <summary>What a scan could not say is no number, and a score that is read off the wire holds only numbers: the worst, never a good one.</summary>
+    [Theory]
+    [InlineData(double.NaN)]
+    [InlineData(double.PositiveInfinity)]
+    [InlineData(double.NegativeInfinity)]
+    public void AScoreHoldsOnlyNumbers(double none)
+    {
+        var good = CalibrationScoring.ForScan(new ScanScoreInputs("pj_s", 0.42, 48_000, 0.96, 2) { CameraId = "cm_s" });
+        foreach (var asked in new[] { new ScanScoreInputs("pj_s", none, 48_000, 0.96, 2) { CameraId = "cm_s" }, new ScanScoreInputs("pj_s", 0.42, 48_000, none, 2) { CameraId = "cm_s" } })
+        {
+            var score = CalibrationScoring.ForScan(asked);
+            Assert.True(double.IsFinite(score.Value) && double.IsFinite(score.RmsPx) && double.IsFinite(score.P95Px) && double.IsFinite(score.Confidence), score.ToString());
+            Assert.All(score.Terms, t => Assert.True(double.IsFinite(t.Value) && double.IsFinite(t.Penalty), t.ToString()));
+            Assert.True(score.Value > good.Value, $"{score.Value} beside {good.Value}");
+            Assert.DoesNotContain("NaN", System.Text.Json.JsonSerializer.Serialize(score), StringComparison.Ordinal);
+        }
     }
 }

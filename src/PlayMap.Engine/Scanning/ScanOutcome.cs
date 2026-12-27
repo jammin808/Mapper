@@ -1,6 +1,9 @@
+using System.Collections.Concurrent;
 using System.Collections.Immutable;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
+using PlayMap.Core.Calibration;
 using PlayMap.Core.Geometry;
 using PlayMap.Core.Model;
 using PlayMap.Core.Scan;
@@ -44,8 +47,49 @@ public sealed record ScanOutcome(
     /// <summary>The views solved together, when the scan has more than one (wp2-multiscan).</summary>
     public MultiViewOutcome? Multi { get; init; }
 
-    /// <summary>The worst solved projector's reprojection RMS (pixels), 0 when none solved.</summary>
-    public double WorstResidualPx => Solution.Projectors.Where(p => p.Solved).Select(p => p.RmsPx).DefaultIfEmpty(0).Max();
+    /// <summary>The camera's zoom is still a guess: nobody had measured it, and no views solved together did (<see cref="ScanDoubt.ZoomMeasured"/>).</summary>
+    /// <remarks>What the views measured takes a good part of a second to say, and readers ask on the control lane and in the middle of an edit.
+    /// It rests on the solve alone, so it is said once of a solve and kept with it; a solve made again, or read back, is another.</remarks>
+    public bool ZoomGuessed => (!Solution.Camera.Calibrated || Solution.Camera.OpticsGuessed)
+        && !(Multi is { ViewIds.Length: > 1 } m && Measured.GetOrCreateValue(m.Result).Of(m.Result, Solution.Camera.Id));
+
+    /// <summary>The scan with what its readers ask of it worked out, for whoever made it off the control lane to hand over.</summary>
+    internal ScanOutcome Answered()
+    {
+        _ = ZoomGuessed;
+        return this;
+    }
+
+    /// <summary>How many times it was worked out whether this solve measured its cameras' zooms.</summary>
+    internal static int Workings(Core.Scan.MultiView.MultiViewResult solved) => Measured.TryGetValue(solved, out var kept) ? kept.Workings : 0;
+
+    private static readonly ConditionalWeakTable<Core.Scan.MultiView.MultiViewResult, ZoomsMeasured> Measured = [];
+
+    /// <summary>Which cameras' zooms one solve measured, each worked out once however many ask at the same time.</summary>
+    private sealed class ZoomsMeasured
+    {
+        private readonly ConcurrentDictionary<string, Lazy<bool>> _byCamera = new(StringComparer.Ordinal);
+        private int _workings;
+
+        public int Workings => Volatile.Read(ref _workings);
+
+        public bool Of(Core.Scan.MultiView.MultiViewResult solved, string cameraId) => _byCamera.GetOrAdd(cameraId, id => new Lazy<bool>(() =>
+        {
+            Interlocked.Increment(ref _workings);
+            return ScanDoubt.ZoomMeasured(solved, id);
+        })).Value;
+    }
+
+    /// <summary>Why a projector's answer is in doubt, as everybody who reads the scan hears it: what its solve was judged to be, or, where
+    /// nothing judged it, that it rests on a guessed zoom.</summary>
+    public IReadOnlyList<ScanDoubtReason>? DoubtOf(ScannedProjector projector)
+    {
+        ArgumentNullException.ThrowIfNull(projector);
+        return projector.Doubt ?? (projector.Solved && ZoomGuessed ? [ScanDoubt.CameraGuessed] : null);
+    }
+
+    /// <summary>The worst solved projector's reprojection RMS (pixels), 0 when none solved. A number, whatever the scan holds.</summary>
+    public double WorstResidualPx => Solution.Projectors.Where(p => p.Solved && double.IsFinite(p.RmsPx)).Select(p => p.RmsPx).DefaultIfEmpty(0).Max();
 
     /// <summary>What the calibration ledger scores a solved projector of this scan by (wp2-wall): its dense fit over its inlier
     /// pairs, the share of its picture the decode judged good (the quality report's 0–100), and one camera view; null when the
@@ -59,6 +103,7 @@ public sealed record ScanOutcome(
             {
                 CameraId = CameraId,
                 ScanId = Id,
+                Doubt = DoubtOf(x) ?? [],
                 // Only the projectors the disagreeing view saw are owed its drop.
                 DropView = Multi?.Disagreeing is { } bad && Captured.Any(v => v.Id == bad && v.ProjectorIds.Contains(projectorId, StringComparer.Ordinal)) ? bad : "",
             }
@@ -143,7 +188,8 @@ public static class ScanArchive
         var folder = Path.Combine(projectFolder, Folder, outcome.Id);
         Directory.CreateDirectory(folder);
         var s = outcome.Solution;
-        var file = new ArchiveFile(1, outcome.Id, outcome.Name, outcome.CameraId, outcome.Simulated, outcome.Scene, s.Camera, s.Projectors, s.Planes,
+        var file = new ArchiveFile(1, outcome.Id, outcome.Name, outcome.CameraId, outcome.Simulated, outcome.Scene, s.Camera,
+            [.. s.Projectors.Select(p => p with { Doubt = outcome.DoubtOf(p) })], s.Planes,
             s.Points, s.Scale, s.Metric, s.Method, s.Words, outcome.Truth);
         WriteAtomically(Path.Combine(folder, "scan.json"), stream => JsonSerializer.Serialize(stream, file, ProjectJson.Options));
         if (s.Mesh is { } mesh)
@@ -192,15 +238,16 @@ public static class ScanArchive
             var cloud = ReadGrid(Path.Combine(folder, "grid.bin"));
             var cells = ReadInts(Path.Combine(folder, "cells.bin"));
             var image = ReadPpm(Path.Combine(folder, "camera.ppm"));
-            var solution = new ScanSolution(file.Camera, file.Projectors ?? [], cloud, mesh, file.Points, file.Planes ?? [], file.Scale, file.Metric, file.Method, file.Words)
+            var solution = new ScanSolution(file.Camera, [.. (file.Projectors ?? []).Select(p => p with { Doubt = ScanDoubt.Read(p.Doubt) })], cloud, mesh, file.Points, file.Planes ?? [], file.Scale, file.Metric, file.Method, file.Words)
             {
                 VertexCells = cells,
             };
-            var outcome = new ScanOutcome(file.Id, file.Name, file.CameraId, file.Simulated, file.Scene, solution, [], file.Truth ?? []);
+            // A file may hold a solve that has no numbers: what is read is what may be shown, and what is made of it is made of that.
+            var outcome = MultiViewScan.Kept(new ScanOutcome(file.Id, file.Name, file.CameraId, file.Simulated, file.Scene, solution, [], file.Truth ?? []));
             var geometry = GeometryOf(outcome, image);
             // The regions are made again from the geometry (deterministic: the same ids as when the scan was made).
-            var regions = geometry is null ? [] : ScanSurfaces.LitBy(ScanSurfaces.Regions(geometry), geometry, solution);
-            return ScanViewArchive.Load(folder, outcome with { Geometry = geometry, Regions = regions });
+            var regions = geometry is null ? [] : ScanSurfaces.LitBy(ScanSurfaces.Regions(geometry), geometry, outcome.Solution);
+            return MultiViewScan.Kept(ScanViewArchive.Load(folder, outcome with { Geometry = geometry, Regions = regions })).Answered();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or FormatException or NotSupportedException)
         {
