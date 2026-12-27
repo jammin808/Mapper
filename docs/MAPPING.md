@@ -177,7 +177,9 @@ happens to ordinary scans, a camera whose zoom is told 8 % wrong moved two metre
 say so and why ("view v2 failed: only 0 of the 1,280 points it saw fit the rest …"), it has no `rmsPx`, and the scan is what the other
 views say. A projector none of whose points fit is not solved and is not applied. A scan kept with such a solve in it is read back as not
 solved, every other view and its pictures kept: `SCAN SOLVE` solves it again, and `SCAN APPLY` refuses it until then. A project
-whose projector was put on the stage by such a solve opens with that projector not solved.
+whose projector was put on the stage by such a solve, and whose own error was no number, opens with that projector not solved. Another
+projector the same solve put there keeps the number the earlier build saved, which can read as a good one: solve and apply the scan again,
+or check it against pins, before trusting either.
 
 A scan's data lives in its folder, not in the project, so a site move does not reach it: a scan taken before `SITE ORIGIN` moved the
 stage keeps the old frame's points. Each view of a scan keeps the site frame its place was solved in, and the scan's next view `INTO`

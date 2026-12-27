@@ -99,4 +99,13 @@ public class SolveErrorNumberTests
             Assert.Null(ProjectJson.Deserialize(file).Stage.Projectors[0].Uncertainty);
         }
     }
+
+    [Fact]
+    public void AScanIsSavedInTheOrderItsReadersKnow()
+    {
+        using var saved = System.Text.Json.JsonDocument.Parse(ProjectJson.Serialize(Of(Lamp(0.4), Kept(0.4) with { MeshId = "ms1", Notes = "first light" })));
+        var scan = saved.RootElement.GetProperty("stage").GetProperty("scans")[0];
+        Assert.Equal(["id", "name", "kind", "createdUnixMs", "cameraId", "projectorIds", "dataPath", "meshId", "residual", "points", "notes"],
+            scan.EnumerateObject().Select(p => p.Name));
+    }
 }

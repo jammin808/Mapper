@@ -321,6 +321,12 @@ public sealed record ScanRecord(
 {
     /// <summary>Always a number: an error that is none is 0.</summary>
     public double Residual { get; init => field = SolveNumbers.Error(value); } = SolveNumbers.Error(Residual);
+
+    // A project's keys are written in the order the record declares them, and a member declared here is written after the rest:
+    // what follows the residual in a saved scan is declared after it.
+    public int Points { get; init; } = Points;
+
+    public string Notes { get; init; } = Notes;
 }
 
 /// <summary>The 3D world: what is lit, what lights it, what looked at it.</summary>
