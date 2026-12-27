@@ -1379,8 +1379,12 @@ public sealed partial class EngineCore
     /// <summary>The freezes whose picture the render thread has not drawn yet, the oldest first, each output in one at most.</summary>
     private volatile FreezeTake[] _takes = [];
 
-    /// <summary>The outputs a panic froze by the change of the air under way: said to the render thread once the levels hold them.</summary>
-    private ImmutableArray<string>? _takeDue;
+    /// <summary>What a panic froze by the change of the air under way: said to the render thread once the levels hold it.</summary>
+    private FrozenTake? _takeDue;
+
+    /// <summary>The outputs whose picture the air's freeze keeps, or will once it is drawn, and the size it is kept at. One switched off
+    /// meanwhile keeps its own; one that was off as the freeze began has none until it is on.</summary>
+    private readonly Dictionary<string, (int Width, int Height)> _frozenOutputs = new(StringComparer.Ordinal);
 
     /// <summary>The freeze whose picture is to be drawn next (null: none). Read by the render thread before it reads the snapshot, so the
     /// snapshot it then reads is never older than the freeze.</summary>
@@ -1395,39 +1399,90 @@ public sealed partial class EngineCore
         }
     }
 
-    /// <summary>The air's freeze moved (called with the new air in force and published): the outputs it took hold of keep the picture of
-    /// this turn, drawn from the show as it is now however many lines run before the next frame; an output it let go of keeps none.</summary>
-    private void FreezeMoved(AirState before)
+    /// <summary>What the air's freeze holds may have moved, by a change of the air or by an edit (called with both in force and published):
+    /// an output it takes hold of now, one switched on or resized under it included, keeps the picture of this turn, drawn from the show as
+    /// it is now however many lines run before the next frame; an output it let go of keeps none. The LED rig and the sends that follow the
+    /// air keep theirs of the turn their own hold began, which is not every output's: the rig holds with the first output that is frozen, a
+    /// send once no output shows the live show.</summary>
+    private void FreezeMoved(AirState before, Project from)
     {
-        if (before.Frozen == _air.Frozen && ReferenceEquals(before.Panic, _air.Panic))
+        if (!Freezes(before) && !Freezes(_air))
             return;
         var now = LeaderNowNs;
-        var every = before.Frozen != _air.Frozen;
+        var project = Store.Project;
+        // What a panic froze at its own instant, come since the last change, keeps the picture of that instant's frame.
+        foreach (var o in from.Outputs)
+            if (o.Enabled && IsFrozen(before, o.Id, now))
+                _frozenOutputs.TryAdd(o.Id, (o.Width, o.Height));
+        foreach (var id in _frozenOutputs.Keys.Where(id => !IsFrozen(_air, id, now)).ToList())
+            _frozenOutputs.Remove(id);
         var taken = ImmutableArray.CreateBuilder<string>();
-        foreach (var o in Store.Project.Outputs)
+        foreach (var o in project.Outputs)
         {
-            // A panic's freeze whose instant is still to come keeps the picture of that instant's frame, whatever runs until then. One that
-            // only had its instants moved by the show clock keeps what it has.
-            var had = before.Frozen || (every ? FreezeOf(before, o.Id) <= now : FreezeOf(before, o.Id) is not null);
-            if (!had && (_air.Frozen || FreezeOf(_air, o.Id) <= now))
-                taken.Add(o.Id);
+            var size = (o.Width, o.Height);
+            if (!o.Enabled || !IsFrozen(_air, o.Id, now) || (_frozenOutputs.TryGetValue(o.Id, out var kept) && kept == size))
+                continue;
+            _frozenOutputs[o.Id] = size;
+            taken.Add(o.Id);
         }
+        var (rig, sends) = (RigFrozen(_air, project, now), SendsFrozen(_air, project, now));
+        var took = new FrozenTake(taken.ToImmutable(), null)
+        {
+            Rig = rig && !RigFrozen(before, from, now),
+            Sends = sends && !SendsFrozen(before, from, now),
+        };
         _takes =
         [
             .. _takes.Where(t => !t.IsDone)
-                .Select(t => t.Without(id => taken.Contains(id) || (!_air.Frozen && FreezeOf(_air, id) is null)))
-                .Where(t => !t.Picture.Outputs.IsEmpty || (before.Frozen && _air.Frozen)),
+                .Select(t => t.Left(id => !taken.Contains(id) && IsFrozen(_air, id, now), rig && !took.Rig, sends && !took.Sends))
+                .Where(t => !t.Picture.IsEmpty),
         ];
-        // With no output in the show, FREEZE's own frame is still drawn: the sends and the LEDs keep it.
-        if (taken.Count == 0 && !(every && _air.Frozen && Store.Project.Outputs.IsEmpty))
+        if (took.IsEmpty)
             return;
-        if (every)
-            PublishTake(taken.ToImmutable());
+        if (ReferenceEquals(before.Panic, _air.Panic))
+            PublishTake(took);
         else
-            _takeDue = taken.ToImmutable();
+            _takeDue = took;
     }
 
-    private void PublishTake(ImmutableArray<string> outputs) => _takes = [.. _takes, new FreezeTake(_snapshot, new FrozenTake(outputs, _airLevels))];
+    private void PublishTake(FrozenTake took) => _takes = [.. _takes, new FreezeTake(_snapshot, took with { Look = _airLevels })];
+
+    private static bool Freezes(AirState air)
+    {
+        if (air.Frozen)
+            return true;
+        foreach (var o in air.Panic?.Outputs ?? [])
+        {
+            if (o.Outcome == PanicOutcome.Freeze)
+                return true;
+        }
+        return false;
+    }
+
+    private static bool IsFrozen(AirState air, string outputId, long now) => air.Frozen || FreezeOf(air, outputId) <= now;
+
+    /// <summary>Whether the LED fixtures bound to no output keep their colours: while any output that is on is frozen.</summary>
+    private static bool RigFrozen(AirState air, Project project, long now) =>
+        air.Frozen || project.Outputs.Any(o => o.Enabled && IsFrozen(air, o.Id, now));
+
+    /// <summary>Whether a send that follows the air keeps its picture: once an output that is on is frozen and none shows the live show.
+    /// With none on it holds with FREEZE.</summary>
+    private static bool SendsFrozen(AirState air, Project project, long now)
+    {
+        var (any, held) = (false, false);
+        foreach (var o in project.Outputs)
+        {
+            if (!o.Enabled)
+                continue;
+            any = true;
+            if (IsFrozen(air, o.Id, now))
+                held = true;
+            else if ((air.PatternKind is null || !(air.PatternOutputs.IsDefaultOrEmpty || air.PatternOutputs.Contains(o.Id)))
+                     && air.Panic?.Outputs.Any(x => x.OutputId == o.Id && x.Outcome == PanicOutcome.Safe) != true)
+                return false;
+        }
+        return any ? held : air.Frozen;
+    }
 
     /// <summary>The leader instant from which a panic freezes the output, null when none does.</summary>
     private static long? FreezeOf(AirState air, string outputId)
@@ -1472,11 +1527,12 @@ internal sealed class FreezeTake(EngineSnapshot snapshot, FrozenTake picture)
     /// <summary>The frame is drawn (render thread).</summary>
     public void Done() => _done = true;
 
-    /// <summary>The take without the outputs named: the same one while none of them is in it.</summary>
-    public FreezeTake Without(Func<string, bool> gone)
+    /// <summary>What is left of the take: the outputs that still keep its picture, and whether the LED rig and the sends do. The same one
+    /// while all do, so the render thread's word that it is drawn is not lost.</summary>
+    public FreezeTake Left(Func<string, bool> keeps, bool rig, bool sends)
     {
-        var left = Picture.Outputs.RemoveAll(id => gone(id));
-        return left.Length == Picture.Outputs.Length ? this : new FreezeTake(Snapshot, Picture with { Outputs = left });
+        var left = Picture with { Outputs = Picture.Outputs.RemoveAll(id => !keeps(id)), Rig = Picture.Rig && rig, Sends = Picture.Sends && sends };
+        return left.Outputs.Length == Picture.Outputs.Length && left.Rig == Picture.Rig && left.Sends == Picture.Sends ? this : new FreezeTake(Snapshot, left);
     }
 }
 

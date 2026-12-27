@@ -141,7 +141,8 @@ public sealed class SendStage(Engine.RenderEngine renderer) : Engine.IFramePass
     private readonly HashSet<SendPlanEntry> _live = new(ReferenceEqualityComparer.Instance);
     private bool _disposed;
     private Air _air = new(1, null, null, false, false);
-    /// <summary>What the outputs that drew the picture they hold on this frame drew: a send keeps the same. Null on every other frame.</summary>
+    /// <summary>What the show was as the hold the sends are in began, on the frame that draws it: a send keeps that. Null on every other
+    /// frame.</summary>
     private Air? _taken;
     /// <summary>The sends keep the picture of the hold the air is in, not a blackout's black.</summary>
     private bool _keeps;
@@ -181,7 +182,8 @@ public sealed class SendStage(Engine.RenderEngine renderer) : Engine.IFramePass
         _air = ReadAir(in frame, taken: false);
         if (frame.Take is { Dark: true })
             _air = _air with { Gain = 0 };
-        _taken = _air.Held && !frame.Blackout && ReadAir(in frame, taken: true) is { Held: false } took ? took : null;
+        // A freeze's own frame is the sends' too only when their hold began with it.
+        _taken = _air.Held && !frame.Blackout && frame.Take is not { Sends: false } ? Met(ReadAir(in frame, taken: true), in frame) : null;
         // A blackout over a frozen air lies over what the sends keep, as it does over what the outputs keep; a freeze that met one keeps black.
         _keeps = _air.Held && (!frame.Blackout || (_keeps && OutputsKeep(in frame)));
         foreach (var entry in plan)
@@ -265,8 +267,13 @@ public sealed class SendStage(Engine.RenderEngine renderer) : Engine.IFramePass
                 return true;
             any = true;
         }
-        return !any && frame.Take is null;
+        return !any && frame.Take is not { Sends: true };
     }
+
+    /// <summary>What the outputs that drew the picture they hold drew, or null when none did. A freeze that took hold of the sends and of no
+    /// output (the last that showed the live show went) met the live show.</summary>
+    private static Air? Met(Air took, in Engine.PassFrame frame) =>
+        !took.Held ? took : frame.Take is { Outputs.IsEmpty: true } ? took with { Held = false } : null;
 
     /// <summary>What the air does to the show this frame, decided per enabled output not on a raw frame as the output decides it — a
     /// hold first (FREEZE

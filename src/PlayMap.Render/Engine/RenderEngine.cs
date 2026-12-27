@@ -516,7 +516,7 @@ public sealed class RenderEngine : IDisposable
             if (st.Holding && st.LastFrame != Frame && (inputs.Take?.Covers(id) == true || !passFrame.Kept(id)))
                 st.Holding = false;
 
-        passFrame = passFrame with { Takes = took == held && (took > 0 || inputs.Take is not null) };
+        passFrame = passFrame with { Takes = inputs.Take is { } own ? own.Rig : took > 0 && took == held };
         foreach (var pass in _passes)
             pass.FrameEnd(in passFrame);
 

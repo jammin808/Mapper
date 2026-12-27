@@ -541,7 +541,7 @@ public sealed partial class EngineCore
                     SafeUntilLeaderNs = At(o.SafeUntilLeaderNs, delta),
                 })],
             },
-        });
+        }, stepped: true);
         _returns = [.. _returns.Select(r => r with { Level = Fade(r.Level, delta), SafeUntilLeaderNs = At(r.SafeUntilLeaderNs, delta) })];
         for (var i = 0; i < _panicSteps.Count; i++)
             _panicSteps[i] = _panicSteps[i] with { AtLeaderNs = At(_panicSteps[i].AtLeaderNs, delta) };

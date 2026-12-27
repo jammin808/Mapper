@@ -156,6 +156,17 @@ public sealed class AirPlumbingTests(BackendFixture backends)
         Assert.Equal(Green, Render(Show(0, "#FF0000"), Frozen(1, "#FF0000"), Own(2, "#00FF00") with { Levels = dark }, Frozen(3, "#0000FF")).One);
     }
 
+    /// <summary>Two freezes with no frame between them, the first output let go of since: the second's own frame draws the show of its turn,
+    /// in which the first output was frozen, so that output shows nothing of it.</summary>
+    [Fact]
+    public void AnOutputLetGoOfSinceShowsNothingOfAFreezesOwnFrame()
+    {
+        var got = Render(Show(0, "#FF0000"),
+            Show(1, "#00FF00") with { Levels = new Levels(holdOutput: "op2"), Take = new FrozenTake(["op2"], new Levels(holdOutput: "op1")) });
+
+        Assert.Equal((Red, Green), (got.One, got.Two));
+    }
+
     /// <summary>What lies over a frozen output, a blackout or a scan's own frame, leaves the picture it keeps: once it goes the air is
     /// frozen and nothing else, and that picture is what the output shows. A freeze that began under the blackout keeps its black.</summary>
     [Fact]

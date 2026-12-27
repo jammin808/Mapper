@@ -244,15 +244,25 @@ public sealed class HeldAirRenderTests
     [InlineData("FREEZE ON", "OUTPUT SOURCE op_1 color:#00FF00; BLACKOUT ON; BLACKOUT OFF", 255, 0, 0)]
     [InlineData("", "BLACKOUT ON; FREEZE ON; BLACKOUT OFF", 0, 0, 0)]
     [InlineData("BLACKOUT ON", "BLACKOUT OFF; FREEZE ON", 255, 0, 0)]
+    // An output switched on, or resized, under a freeze keeps the picture of that turn; off and on within one freeze, the one it had.
+    [InlineData("OUTPUT ENABLE op_1 OFF; FREEZE ON", "OUTPUT ENABLE op_1 ON; OUTPUT SOURCE op_1 color:#00FF00", 255, 0, 0)]
+    [InlineData("OUTPUT ENABLE op_1 OFF; PANIC FREEZE", "OUTPUT SOURCE op_1 color:#00FF00; OUTPUT ENABLE op_1 ON; OUTPUT SOURCE op_1 color:#0000FF", 0, 255, 0)]
+    [InlineData("BLACKOUT ON; OUTPUT ENABLE op_1 OFF; FREEZE ON", "OUTPUT ENABLE op_1 ON; BLACKOUT OFF", 0, 0, 0)]
+    [InlineData("OUTPUT ENABLE op_1 OFF; FREEZE ON", "OUTPUT ENABLE op_1 ON; BLACKOUT ON; OUTPUT SOURCE op_1 color:#00FF00; BLACKOUT OFF", 255, 0, 0)]
+    [InlineData("FREEZE ON", "OUTPUT SOURCE op_1 color:#00FF00; OUTPUT ENABLE op_1 OFF; OUTPUT ENABLE op_1 ON", 255, 0, 0)]
+    [InlineData("FREEZE ON; OUTPUT ENABLE op_1 OFF", "FREEZE OFF; OUTPUT SOURCE op_1 color:#00FF00; FREEZE ON; OUTPUT ENABLE op_1 ON; OUTPUT SOURCE op_1 color:#0000FF", 0, 255, 0)]
+    [InlineData("FREEZE ON", "OUTPUT SOURCE op_1 color:#00FF00; SET op_1 height 50; OUTPUT SOURCE op_1 color:#0000FF", 0, 255, 0)]
     public async Task ABurstEndsAsTheSameLinesDoOneAtATime(string before, string burst, int r, int g, int b)
     {
         foreach (var paced in (bool[])[true, false])
         {
             await using var rig = One();
             Assert.Equal(Red, await Centre(rig));
-            if (before.Length > 0)
-                await rig.Ok(before);
-            await Pass(rig, 100);
+            foreach (var line in before.Split("; ", StringSplitOptions.RemoveEmptyEntries))
+            {
+                await rig.Ok(line);
+                await Pass(rig, 100);
+            }
             foreach (var line in burst.Split("; "))
             {
                 await rig.Ok(line);
@@ -419,13 +429,14 @@ public sealed class HeldAirRenderTests
         private readonly FakeVideoProvider _provider;
         private readonly FakeSink _sink;
 
-        public SendRig(bool screen = true)
+        public SendRig(bool screen = true, bool two = false)
         {
             var clock = new PlayMap.Core.Time.ManualClock(5_000_000_000);
             _provider = new FakeVideoProvider(LiveProtocol.Omt, clock);
             var canvas = new Canvas("cv_main", "Main", 64, 36, "#C0C0C0", []);
             var send = new VideoSend("sd_air", "Air", SendProtocol.Omt, "canvas:cv_main", 0, 0, 0, SendFormat.Uyvy, true) { OnlyWhenWatched = false };
-            Rig = HostRig.Start(HostRig.WithOutputs(screen ? [HostRig.Screen("op_1", SourceRef.Canvas("cv_main"), 64, 36)] : []) with { Canvases = [canvas], Sends = [send] },
+            Rig = HostRig.Start(HostRig.WithOutputs(two ? [HostRig.Screen("op_1", SourceRef.Canvas("cv_main"), 64, 36), HostRig.Screen("op_2", SourceRef.Canvas("cv_main"), 64, 36)]
+                : screen ? [HostRig.Screen("op_1", SourceRef.Canvas("cv_main"), 64, 36)] : []) with { Canvases = [canvas], Sends = [send] },
                 clock: clock, services: s => s with { SendProviders = [_provider] });
             Rig.Engine.VideoIo.Reconcile(Rig.Engine.Store.Project);
             _sink = Assert.Single(_provider.Sinks);
@@ -549,6 +560,47 @@ public sealed class HeldAirRenderTests
         Assert.Equal(own, await send.Luma());
     }
 
+    /// <summary>A send holds from the turn at which no output shows the live show any more, whichever line that was: it keeps the look of
+    /// that turn, and an output that comes on frozen later changes nothing of it.</summary>
+    [Theory]
+    [InlineData("PANIC FREEZE ON op_1", "LOOK; OUTPUT ENABLE op_2 OFF; NEXT", true)]
+    [InlineData("PANIC FREEZE ON op_1", "LOOK; PATTERN GRID ON op_2; NEXT", true)]
+    [InlineData("PANIC FREEZE ON op_1", "LOOK; PANIC FREEZE ON op_2; NEXT", true)]
+    [InlineData("OUTPUT ENABLE op_1 OFF; FREEZE ON", "LOOK; OUTPUT ENABLE op_1 ON; NEXT", false)]
+    [InlineData("PATTERN GRID ON op_1", "PANIC FREEZE; LOOK; SET op_2 height 40; PANIC CLEAR FADE 0 ON op_1; NEXT", false)]
+    [InlineData("MASTER 50; OUTPUT ENABLE op_1 OFF; FREEZE ON", "LOOK; OUTPUT ENABLE op_1 ON; MASTER 100; NEXT", false)]
+    public async Task ASendKeepsTheLookOfTheTurnItsOwnHoldBegan(string before, string burst, bool look)
+    {
+        foreach (var paced in (bool[])[true, false])
+        {
+            await using var send = new SendRig(two: true);
+            var rig = send.Rig;
+            var lit = await send.Luma();
+            foreach (var line in before.Split("; "))
+            {
+                await rig.Ok(line);
+                await Pass(rig, 100);
+            }
+            foreach (var line in burst.Split("; "))
+            {
+                await rig.Ok(line switch
+                {
+                    "LOOK" => "SET cv_main background \"#606060\"",
+                    "NEXT" => "SET cv_main background \"#202020\"",
+                    _ => line,
+                });
+                if (paced)
+                    await Pass(rig, 100);
+            }
+            await Pass(rig, 300);
+            var kept = await send.Luma();
+            if (look)
+                Assert.InRange(kept, 80, lit - 40);
+            else
+                Assert.Equal(lit, kept);
+        }
+    }
+
     /// <summary>A send whose air was frozen before a blackout, or with no frame between them, goes dark with it and comes back as it was;
     /// one whose freeze met the blackout keeps its black, as the outputs do.</summary>
     [Theory]
@@ -648,6 +700,57 @@ public sealed class HeldAirRenderTests
         Assert.Equal([0, 255, 0], own[12..15]);
     }
 
+    private const string Green1 = "SET cv_main background \"#00FF00\"";
+    private const string Blue1 = "SET cv_main background \"#0000FF\"";
+
+    /// <summary>A strip bound to no output holds from the turn the first output froze, whatever froze or came on after it: the outputs taken
+    /// one by one, a waiting line holding the others meanwhile, a freeze partly taken back before a frame was drawn.</summary>
+    [Theory]
+    [InlineData("", $"HEAR; {Green1}; PANIC FREEZE ON op_2; TURN", 0, 255, 0)]
+    [InlineData("", $"HEAR; {Green1}; PANIC FREEZE ON op_1; TURN; {Blue1}", 0, 255, 0)]
+    [InlineData("", $"HEAR; {Green1}; PANIC FREEZE ON op_2; {Blue1}; TURN", 0, 255, 0)]
+    [InlineData("", $"HEAR; {Green1}; PANIC FREEZE ON op_2 AT +150; TURN; {Blue1}", 0, 255, 0)]
+    [InlineData("FREEZE ON", $"HEAR; {Green1}; FREEZE OFF; PANIC FREEZE ON op_2; TURN", 0, 255, 0)]
+    [InlineData("PANIC FREEZE ON op_1", $"HEAR; {Green1}; PANIC CLEAR FADE 0; PANIC FREEZE ON op_2; TURN", 0, 255, 0)]
+    [InlineData("PANIC FREEZE ON op_1", $"{Green1}; FREEZE ON; PANIC FREEZE ON op_2; PANIC CLEAR FADE 0; FREEZE OFF; FREEZE TOGGLE; PANIC FREEZE ON op_1; FREEZE OFF; {Blue1}", 0, 255, 0)]
+    [InlineData("OUTPUT ENABLE op_1 OFF; PANIC FREEZE ON op_1", $"{Green1}; OUTPUT ENABLE op_1 ON; {Blue1}", 0, 255, 0)]
+    [InlineData("OUTPUT ENABLE op_1 OFF; FREEZE ON", $"{Green1}; OUTPUT ENABLE op_1 ON; {Blue1}", 255, 0, 0)]
+    [InlineData("OUTPUT ENABLE op_1 OFF; FREEZE ON; BLACKOUT ON", $"{Green1}; OUTPUT ENABLE op_1 ON; {Blue1}; BLACKOUT OFF", 255, 0, 0)]
+    [InlineData("FREEZE ON", $"{Green1}; SET op_1 height 50; {Blue1}", 255, 0, 0)]
+    [InlineData("PANIC FREEZE", $"{Green1}; SET op_1 height 50; {Blue1}", 255, 0, 0)]
+    public async Task AStripOnACanvasKeepsTheLookOfTheTurnTheFirstOutputFroze(string before, string script, int r, int g, int b)
+    {
+        foreach (var paced in (bool[])[true, false])
+        {
+            await using var leds = await Strips.Start(two: true);
+            var rig = leds.Rig;
+            foreach (var line in before.Split("; ", StringSplitOptions.RemoveEmptyEntries))
+            {
+                await LedVerbTests.Ok(rig.Engine, line);
+                await leds.Step(100);
+            }
+            HeldLine? waits = null;
+            foreach (var line in script.Split("; "))
+            {
+                // Paced, nothing waits: the freeze runs in its own turn.
+                if (line == "HEAR")
+                    waits = paced ? null : Hear(rig.Engine, "FREEZE ON");
+                else if (line == "TURN")
+                {
+                    waits?.Begin();
+                    await LedVerbTests.Ok(rig.Engine, "FREEZE ON");
+                    waits?.Dispose();
+                }
+                else
+                    await LedVerbTests.Ok(rig.Engine, line);
+                if (paced || waits is not null)
+                    await leds.Step(line.Contains(" AT ", StringComparison.Ordinal) ? 300 : 110);
+            }
+            await leds.Step(300);
+            Assert.Equal([(byte)r, (byte)g, (byte)b], (await leds.Slots())[12..15]);
+        }
+    }
+
     /// <summary>A strip on an output that was off as its freeze ended shows what the output does once it is on under the next.</summary>
     [Fact]
     public async Task AStripFollowsAnOutputSwitchedOnInALaterFreeze()
@@ -727,13 +830,14 @@ public sealed class HeldAirRenderTests
 
         public LedHostRig Rig { get; }
 
-        public static async Task<Strips> Start(bool screen = true)
+        public static async Task<Strips> Start(bool screen = true, bool two = false)
         {
             static LedFixture Strip(string id, LedSpace space, string of, int first) =>
                 new(id, id, "builtin:rgb", space, of, Transform3.Identity with { Position = new Vec3d(0, 16, 0) },
                     new LedLayout(LedShape.Line, 4, 1, new Vec3d(63, 0, 0), LedStart.TopLeft, false, false, []), new LedPatch(Node, 0, first), LedSampling.Point, 0,
                     LedColor.Neutral, true, false, false, "#FF8800", []);
-            var project = HostRig.WithOutputs(screen ? [HostRig.Screen("op_1", SourceRef.Canvas("cv_main"), 64, 36)] : []) with
+            var project = HostRig.WithOutputs(two ? [HostRig.Screen("op_1", SourceRef.Canvas("cv_main"), 64, 36), HostRig.Screen("op_2", SourceRef.Canvas("cv_main"), 64, 36)]
+                : screen ? [HostRig.Screen("op_1", SourceRef.Canvas("cv_main"), 64, 36)] : []) with
             {
                 Canvases = [new Canvas("cv_main", "Main", 64, 36, "#FF0000", [])],
                 Leds = new LedRig
