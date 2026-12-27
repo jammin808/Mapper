@@ -88,9 +88,9 @@ The lab checks still to do:
   as objects (MVR says no direction, lens or raster), an MVR's fixtures (LED's), materials, a drop on MAP, replacing a piece whose
   shape has changed, MVR out and the live MVR exchange. No drawing with a video screen or a projector in it has been read, and on
   the show laptop none at all.
-- A calibrated scan's bridge to the model (`BridgeModel.Of` in `ScanOutcome.cs`) reads the stage's mesh files with the plain reader, so the
-  import's rules that hold everywhere else a show's mesh is loaded (docs/FACADE.md) do not hold there. It should take the meshes the stage
-  has loaded, or read them by `MeshIO.LoadOfShow` with the show's folder.
+- A scan's own folder is read back as this node wrote it (`ScanArchive.Load` in `ScanOutcome.cs`): its `mesh.ply` is held to the
+  bytes of its file but to no import's rules, and a scan's `dataPath` in a project is followed wherever it leads. A show folder or
+  a backup from elsewhere brings both.
 - A project whose text holds half a pair of UTF-16 (`"\ud800"`), in a name, a key or anywhere else, does not open: `ProjectJson` reads the
   whole text before any part of it can be read as none, a drawing's record among them, and the refusal is not one `PROJECT OPEN` and a
   restart's recovery expect. No build writes one. It should be refused, or mended, where the text is read.

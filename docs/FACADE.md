@@ -99,8 +99,7 @@ The result lands as one edit, so one UNDO takes the whole import back.
   no buffer holds, which glTF reads as zeros, are refused past 65,536, and so is a buffer view whose elements lie over each other. For
   every reader, an accessor is held to its buffer before memory is taken for it.
 - **A mesh a show names by its path** (`ADD mesh`, `SET` on a mesh's `path`, a project opened, an undo) is held to the same limits
-  whichever road named it, wherever the stage loads it. One reader is not held to them yet: a calibrated scan that is bridged to the
-  model reads the stage's mesh files itself, without these rules, the ones the stage refused among them (`docs/ROADMAP.md`). A line is
+  whichever road named it, wherever the stage loads it and where a calibrated scan is bridged to the model. A line is
   refused with the reason where that is known while it waits: a glTF's names and declared counts, and the whole of a file of up to 128 KB. A
   larger one, one on another machine and one that is not there yet are taken, and judged where the mesh is loaded; the surface then has no
   mesh and says why, in STATE and in preflight, as one whose file is missing does. A line that changes neither the file nor whether the mesh
@@ -193,7 +192,8 @@ XYZ, PTS) with the `SURVEY IMPORT` line that reads it.
 ## Scans bridge into the stage as placed
 
 A scan with a calibrated camera bridges into the stage's model as it stands: every visible surface on an imported mesh, through its
-placement — never a mesh file's raw coordinates.
+placement — never a mesh file's raw coordinates. The files are read as the stage reads them: one the stage refuses is left out of the
+model, as one that is missing is, and its surface says why. With none left the scan calibrates itself.
 
 ## Coordinate systems
 
