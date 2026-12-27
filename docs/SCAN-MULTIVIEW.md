@@ -210,14 +210,19 @@ registered to the world on its track points (as registering a scan to a surveyed
   tool. While a scan's suggestions are made no solve or view lands on it, and none is made while it takes a view or is solved;
   a solve withdraws the ones still waiting, since they name the regions of the solve they came from.
 - **While a view is taken.** STATE.scan is the scan with the views, coverage and regions it has and the view being taken; a view
-  that fails or is cancelled leaves the scan as it was.
+  that fails or is cancelled leaves the scan as it was. The outputs of the scan that wait their turn are black, for the camera sees them.
+- **Whether anything moved.** Each view keeps, for each projector, whether it and the camera stood still from the first picture of its
+  patterns to the last (docs/MAPPING.md): `stillness` in the view's `view.json`, the words in `SCAN VIEWS`. A streaming camera looks at every
+  projector again once the last has had its turn, so a camera moved between two projectors is seen too. All the projectors of a view were
+  solved together, so a move in it leaves each of them in doubt, the scan's words name the view, and `SCAN DROP` of it takes the doubt away.
+  A view kept before this was asked has no `stillness` and says nothing.
 - **The cameras.** A view comes through any scan camera: a capture device or stream (its latency measured by white flashes), a
   phone (paired by the tags its pictures show), or a folder a tethered camera or a person shoots into (docs/PHONESCAN.md).
 
 Measured through the engine (simulator, `tests/PlayMap.Engine.Tests/Phone/MultiViewScanTests.cs`): the same scene, priors and three
 views as Core's, each view a `SCAN START … INTO` — every projector within 5 mm, 0.05° and 0.2 % of throw after registering the track
 points to the scene (as Core's bar is measured), the phone's focal length within 0.5 %, residual under 0.5 px, each projector seen
-over 90 %. A fourth view taken with the phone knocked 2 px between its projectors' runs raises the residual tenfold and is named;
+over 90 %. A fourth view taken with the phone knocked 2 px between its projectors' runs says so, raises the residual tenfold and is named;
 dropping it brings it back under half a pixel.
 
 ## Next

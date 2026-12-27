@@ -87,9 +87,12 @@ acknowledged and dropped. A phone that sends nothing for ten seconds (its page p
   chosen site, found again in it by zero-mean correlation with the run's own all-lit picture (its window sized along each of its
   own axes), standing more than a pixel from where it was means the phone moved, and the view fails — observed, never assumed. A
   site too near the picture's edge for the search is left out; without any site to measure, the two pictures are compared level by
-  level. The phone's motion sensor reporting a movement starting, cue or no cue, any time after the scan's first view began —
-  within a projector's run or between two — fails the scan at once: one scan is one camera place. A picture whose size is not the
-  rig's fails the view with words.
+  level. A smaller move, of half a camera pixel or more, does not stop the scan: the same two pictures, laid over each other mark by
+  mark, say how far it was, and the scan is done and in doubt (docs/MAPPING.md). The phone's motion sensor reporting a movement
+  starting, cue or no cue, any time after the scan's first view began — within a projector's run or between two — fails the scan at
+  once: one scan is one camera place. A picture whose size is not the rig's fails the view with words. A folder of photographs is
+  checked the same way but has no motion sensor, so a scan of several projectors
+  from one says that nobody checked whether the camera moved between them.
 - **Timing** is the cross-check (a picture taken before its pattern was presented is counted, `timingDisagrees`) and, where the
   camera sees no tag place, the pairing (`mode:"timing"`, with words to keep the phone very still).
 - The tags are not the pattern: their footprint, and anything decoded within 2 px of a tag place, is left out of the decode.

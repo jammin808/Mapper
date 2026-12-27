@@ -250,14 +250,19 @@ The lab checks still to do:
   30 m radius and flat, the projector and the camera in chance places, 320 or 480 px pictures read to 0.05 to 0.5 px, half of them told the
   truth. Told the truth, 19 of 751 right answers were doubted and 23 of 133 wrong ones were not said; told one thing wrong, 182 of 329
   wrong answers went unsaid with no model and 170 of 366 into it, and 9 of 188 right ones were doubted:
-  - *A camera or a projector knocked between the column and the row pictures* mostly leaves a perfect fit, so nothing in the scan's own
-    pictures shows it. A camera lifted 40 mm was 5.0 px off on the box and 3.5 px on the curved wall into the stage's model, wherever it
-    stood (photographed, above the projector: 3.39 px), and 1.3 and 0.9 px lifted 10 mm. Solved alone the answer is often right as seen
-    from one of the camera's two places, and not always: a camera beside the projector at its height, lifted 40 mm, 5.0 px on the box from
-    either. *A projector knocked sideways* is the same from every camera place: 40 mm was 3.5 px off on the curved wall and 5.1 px on the
-    box. The next piece closes both, if it compares places and not only brightness: one coarse picture with edges both ways, shown before
-    the column pictures and again after the row pictures, and the two read against each other (a column picture alone shows no lift). White
-    shown once more sees a camera that moved, and a projector only by its edges.
+  - *A camera or a projector knocked between the column and the row pictures* mostly leaves a perfect fit, so nothing in the patterns shows
+    it, and a picture of marks shown before them and after them does (`ScanStillness`, docs/MAPPING.md). A camera lifted 40 mm was 5.0 px
+    off on the box and 3.5 px on the curved wall into the stage's model, wherever it stood (photographed, above the projector: 3.39 px), and
+    1.3 and 0.9 px lifted 10 mm. Solved alone the answer is often right as seen from one of the camera's two places, and not always: a
+    camera beside the projector at its height, lifted 40 mm, 5.0 px on the box from either. *A projector knocked sideways* is the same from
+    every camera place: 40 mm was 3.5 px off on the curved wall and 5.1 px on the box. Both are now said, over half a projector pixel and a
+    third of a camera pixel. It takes about 0.15 s at 1920 × 1080 (a debug build on four shared cores), on the scan's own task. Still open:
+    a camera and a projector that move together, into the stage's model (5 to 9.5 px wrong for 10 mm or 0.1°, 8 of 72 said; the columns'
+    mean picture laid over the rows' sees 35 of 36 of them on a brick wall and none on a plain one, and is not built); a move under the mark
+    (0.7 px wrong as a rule, 1.4 at worst, at 1.9 projector pixels a camera pixel); a knock that springs back before the last picture; a
+    folder's camera moved between two projectors' turns, which the scan says was not checked. A camera moved sideways into the model, or
+    lifted when solved alone, is said though it may do no harm. No real camera, lamp or person has been in front of it: the marks were set
+    on simulated pictures.
   - *A lens shift nobody typed along the line from the camera to the projector* fits as another depth. On the box, 5 % up with the camera
     above was 5.1 px off and 10 % sideways with the camera beside 7.5 px, no doubt in either; 5 % up with the camera beside was 0.56 px
     off, just past the mark, and not said. Into a flat wall's own model the shift is held and not found: with the projector straight below

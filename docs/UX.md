@@ -175,7 +175,7 @@ One live screen, modelled on Apple Object Capture's dial and live warnings ([WWD
 1. **Camera probe on plug-in.** Chips: manual exposure yes/no, focus lock yes/no, white-balance lock yes/no, format (raw or MJPEG), and banding risk with this projector. The probe recommends Fast, Robust or "use a different camera". Many UVC webcams expose no manual exposure on Windows and compress to MJPEG under USB bandwidth limits; browsers cannot reliably lock exposure or focus, especially iOS Safari (estimate, to confirm per device). The tested camera list (ROADMAP R1.13) backs this.
 2. **Projector settings card.** Dynamic contrast and auto iris off, eco or laser dimming off, frame interpolation off, auto keystone and auto-fit off, a fixed picture mode, internal geometry reset. Set over the control protocol where possible; otherwise a checklist with the menu path for that model.
 3. **Pre-flight runs itself,** one chip per check: exposure locked from an HDR probe frame, **exposure set to a multiple of the projector refresh period** (DLP colour wheels and PWM dimming band otherwise), latency measured from white flashes, ambient light, focus score.
-4. **Capture.** A dial with an ETA per projector. Live chips: "camera moved", "too bright", "projector 2 contributes no light". The scan pauses when a check fails.
+4. **Capture.** A dial with an ETA per projector. Live chips: "camera moved", "too bright", "projector 2 contributes no light". The scan pauses when a check fails. (As built, a phone that moved by more than a pixel stops the scan; with any other camera it finishes, and says above Apply that the camera or the projector moved and by how much.)
 5. **Review.** Coverage and confidence overlay plus one score with its reasons. Every red area links to a fix ("raise exposure", "add a view here"). **Press P to project the confidence map onto the object,** with numbered problem areas, so the operator sees on the wall where the scan is weak.
 6. **Re-scan only what changed.** "Re-solve projector 2" replays that projector's plan.
 7. **Phone as camera.** The engine serves the `/scan` page. Expect it to need Robust mode because of exposure control (estimate).
@@ -240,7 +240,7 @@ The flat guide's target is the lab's pass mark for it (`docs/round3/PLAN.md` §7
 
 1. Plug in the webcam aimed at the box. Desk: camera tile with live thumbnail and capability chips. Wall: unchanged. Error: "No manual exposure: Robust mode, or use another camera". (10 s)
 2. Press **Scan**. Desk: projector settings card and pre-flight chips. Wall: geometry reset, then latency flashes. Error: a red chip with its fix; Scan waits. (15 s)
-3. Patterns play. Desk: dial with ETA. Wall: patterns, then "scanning" text. Error: "camera moved" pauses and offers restart. (10–40 s, estimate)
+3. Patterns play. Desk: dial with ETA. Wall: patterns, then "scanning" text. Error: "camera moved" pauses and offers restart (as built: the finished scan says so above Apply, and to scan again). (10–40 s, estimate)
 4. Review. Desk: "Score 86, Good. Top face low confidence: raise exposure or accept." Wall: confidence map on request (P). (5 s)
 5. Hover the projector-view image; the faces glow on the real box. Click three faces, Alt-click the table, Enter. Error: a low-confidence face offers "finish by hand". (15 s)
 6. Drag three clips onto the faces, or tell the assistant "fill the box with the nebula loop" and approve the diff. (10–20 s)
