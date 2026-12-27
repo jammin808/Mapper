@@ -256,7 +256,14 @@ The lab checks still to do:
     1.3 and 0.9 px lifted 10 mm. Solved alone the answer is often right as seen from one of the camera's two places, and not always: a
     camera beside the projector at its height, lifted 40 mm, 5.0 px on the box from either. *A projector knocked sideways* is the same from
     every camera place: 40 mm was 3.5 px off on the curved wall and 5.1 px on the box. Both are now said, over half a projector pixel and a
-    third of a camera pixel. It takes about 0.15 s at 1920 × 1080 (a debug build on four shared cores), on the scan's own task. Still open:
+    third of a camera pixel, whatever is on the wall: the two pictures are laid over each other as they are, and again with the wall taken out
+    by the scan's own white and black, since bricks or paint stand still when the projector alone is knocked. On brick and on a painted
+    picture, in rooms from dark to four fifths as bright as the projector's white, all 448 knocks of one and a half times the mark or more
+    were said, all but one read no less than four fifths of the middle camera pixel's true shift and little over the largest, and none of
+    226 of half the mark was. It takes about 0.3 s at 1920 × 1080 (a debug build on four shared cores), on the scan's own task. Still open,
+    with nothing knocked: a lens that spreads edges by 3 camera pixels more after the columns than before reads 0.1 to 0.7 of a camera pixel
+    (the mark is 0.33), one that zooms by a thousandth as it focuses 0.25 to 0.4, light in standing bands half as deep as itself 0.16 to
+    0.35. Still open too: a projector knocked between two views of one scan, which is said to be unchecked (`docs/SCAN-MULTIVIEW.md`);
     a camera and a projector that move together, into the stage's model (5 to 9.5 px wrong for 10 mm or 0.1°, 8 of 72 said; the columns'
     mean picture laid over the rows' sees 35 of 36 of them on a brick wall and none on a plain one, and is not built); a move under the mark
     (0.7 px wrong as a rule, 1.4 at worst, at 1.9 projector pixels a camera pixel); a knock that springs back before the last picture; a

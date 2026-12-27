@@ -2267,7 +2267,9 @@ the wizard before Apply and in the score after it.
 things: a phone that moved by more than a pixel stops the scan as before; every other camera finishes, can still be applied, and is in
 doubt, C at best; and an output of the scan that waits its turn is black instead of playing on, since the camera sees it. Beyond the files
 the owner approved it changes `src/PlayMap.Engine/Scanning/CuedCapture.cs`, which alone holds a phone's and a folder's first and last
-picture. Judged on simulated pictures only. On the show laptop: tap the camera's stand half way through a scan and read, before Apply, that
+picture, and `tests/PlayMap.Engine.Tests/Rendering/OpsRenderScanTests.cs`, where a scan meets the real render host. A second look at it by
+two attackers added what the wall itself hides, a phone moved between two projectors, and an output switched off before its last look; a
+projector knocked between two views stays unseen and is said to be unchecked. Judged on simulated pictures only. On the show laptop: tap the camera's stand half way through a scan and read, before Apply, that
 something moved; then scan again with nobody near it and read nothing of the kind.
 
 ---

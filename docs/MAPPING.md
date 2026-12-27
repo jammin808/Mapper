@@ -121,16 +121,23 @@ It says a doubt of:
 - *Too little read* (`little`): too few points to judge the answer by.
 - *The camera or a projector moved while the patterns ran* (`moved`). The columns are then read from one place and the rows from another, and
   the fit can be perfect all the same, so this is not worked out from the answer: a picture with marks all over it is shown before the
-  patterns and again after them, and the two are laid over each other mark by mark. A move of half a projector pixel and a third of a camera
+  patterns and again after them, and the two are laid over each other mark by mark: once as they are, and once with the wall's own bricks and
+  paint taken out, for those stand still when the projector alone is knocked. A move of half a projector pixel or a third of a camera
   pixel, whichever is the larger, is said with how far it was, and the scan is C at best; with several views, `SCAN DROP` of that view is the
-  line offered. A phone's scan stops by itself for a move of more than a camera pixel, and says a smaller one, of half a pixel or more, in
-  this way.
+  line offered where every projector it saw keeps a view in which nothing moved, and else "scan that view again". A phone's scan stops by
+  itself for a move of more than a camera pixel, and says a smaller one, of half a pixel or more, in this way.
 - *The picture changed while the patterns ran* (`changed`): the marks are gone from where they were, so something moved a long way, or stood
   in the light at one end of the scan and not at the other. A person who walked through and left is no doubt.
 
   What could not be judged is no doubt and is not passed as still either: the finished scan's words, and the wizard's line above Apply, begin
   it "standing still:". That is said when the camera sent no picture after the patterns, when it sees too little of the projector's, when it is
-  so coarse that a move of more than a projector pixel would not show, and of the time between two projectors of a folder of photographs.
+  so coarse that a move of more than a projector pixel would not show, when an output was switched off, resized or blacked out before its
+  last look (the patterns are all taken by then, so the scan is done), of the time between two projectors of a folder of photographs, or of a
+  phone that did not look again, and of a projector between two views (`docs/SCAN-MULTIVIEW.md`).
+
+  A lamp switched on or off and a camera that changes its exposure are no move. A lens that focuses anew can be read as one: edges spread by
+  three camera pixels more than before were read as 0.1 to 0.7 of a pixel, and a lens that zooms as it focuses did move the picture. Lock the
+  camera's focus.
 - *A lens shift nobody typed, a lens left out, a camera or projector that moved between the pictures* (`disagrees`), when part of the picture
   then disagrees with the rest. Often it does not: below. With no model it takes a quarter of a pixel shared by neighbours on the surface, as
   a right answer leaves far less. Into the model there is one more cause: *something stands there that the model has not*, a lectern or a
@@ -152,11 +159,12 @@ good as a right answer's, and the grade can be A:
   the model so was a camera lifted 40 mm; one lifted a centimetre, about 1. The answer does not show it, so the marks shown before the
   patterns and after them do (`moved`, above). What that does not see: a move under its mark, worked out to be 0.7 projector pixel off as a
   rule and 1.4 at worst where a camera pixel covers 1.9 of the projector's (a camera of 320 × 240 pixels, about 3 and at worst 5.7; the words
-  then name how small a move would not show); a knock that springs back before the last picture; and *the camera and the projector moved
+  then name how small a move would not show); a knock that springs back before the last picture; *a projector knocked between two views of one
+  scan*, which is said to be unchecked (`docs/SCAN-MULTIVIEW.md` has the sizes); and *the camera and the projector moved
   together*, on one table or one truss. Between themselves nothing moved, so alone the answer is under 0.7 pixel off; into the stage's model
   it is 5 to 9.5 for a centimetre or a tenth of a degree, and mostly nothing is said. **Into a model, do not stand the camera on the
   projector's table.** The camera of a scan from a folder of photographs is judged within each projector's turn and not between two, which the
-  scan says.
+  scan says; a phone looks at each projector once more after the last one's turn, whether or not it shares its motion.
 - *A calibrated camera whose zoom or lens is not what the project holds*. With no model, a zoom 2 % off was up to 1 pixel off on the
   surface, 5 % up to 2 and 10 % up to 5.2, and most were not said. Into the model no surface shows it always, a box included: of 37 scans
   each, 21 went unsaid at 2 % (up to 3.5 pixels off), 13 at 5 % (up to 8.1) and 3 at 10 % (up to 14).
