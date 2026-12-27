@@ -169,8 +169,7 @@ public sealed class ScanStillnessTests(ITestOutputHelper output)
         Assert.StartsWith("nothing moved that this camera could see: a move under about ", r.Words, StringComparison.Ordinal);
     }
 
-    /// <summary>One corner of the picture in view, on the grey a phone is shown: a tile that sees one straight edge slides along it, so none is
-    /// asked. And a small picture, whose marks repeat every few pixels: the tile went to the nearest of them that is like it.</summary>
+    /// <summary>One corner of the picture in view, on the grey a phone is shown; and a small picture, whose marks repeat every few pixels.</summary>
     [Fact]
     public void AnAwkwardFramingInventsNoMove()
     {
@@ -183,6 +182,40 @@ public sealed class ScanStillnessTests(ITestOutputHelper output)
         var up = Say("small, the camera 20 mm up", (small with { CameraBy = new Vec3d(0, 0.02, 0) }).Shoot().Read());
         Assert.Equal(ScanStillness.Moved, up.Answer);
         Assert.InRange(up.CameraPx, 0.5, 2);
+    }
+
+    /// <summary>A picture made by hand, on which every camera pixel is the projector's own.</summary>
+    private static Picture Drawn(Func<int, int, double> before, Func<int, int, double> after)
+    {
+        const int W = 320, H = 240;
+        var map = new CorrespondenceMap(W, H, W, H, new PixelRect(0, 0, W, H), ScanAxes.Both, true);
+        for (var k = 0; k < map.Flags.Length; k++)
+            (map.Flags[k], map.ProjectorX[k], map.ProjectorY[k]) = (DecodeStatus.Valid, k % W + 0.5f, k / W + 0.5f);
+        byte[] Draw(Func<int, int, double> level, ulong seed)
+        {
+            var noise = new Pcg32(seed);
+            return [.. Enumerable.Range(0, W * H).Select(k => (byte)Math.Clamp(level(k % W, k / W) + 2 * noise.NextGaussian(), 0, 255))];
+        }
+        return new Picture(Draw(before, 1), Draw(after, 2), map);
+    }
+
+    /// <summary>Stripes one way slide along themselves and nobody can tell: what they show is not judged, neither moved nor still.</summary>
+    [Fact]
+    public void StripesOneWayAreNotAsked()
+    {
+        static double Stripes(int x, int y) => (x + y) / 12 % 2 == 0 ? 180 : 30;
+        var r = Say("stripes, slid along themselves", Drawn(Stripes, (x, y) => Stripes(x + 5, y - 5)).Read());
+        Assert.Equal((ScanStillness.Unchecked, 0), (r.Answer, r.Asked));
+    }
+
+    /// <summary>Marks all alike, one every sixteen pixels: the move is to the nearest place that looks so and not to another mark's.</summary>
+    [Fact]
+    public void OfMarksAllAlikeTheNearestIsTheOne()
+    {
+        static double Marks(int x, int y) => x % 16 < 8 && y % 16 < 8 ? 180 : 30;
+        var r = Say("marks, 2 px sideways", Drawn(Marks, (x, y) => Marks(x + 2, y)).Read());
+        Assert.Equal(ScanStillness.Moved, r.Answer);
+        Assert.InRange(r.CameraPx, 1.9, 2.1);
     }
 
     /// <summary>A shift made by hand: the mean of a few pictures is held to a third of a camera pixel, a single one to half of one.</summary>
