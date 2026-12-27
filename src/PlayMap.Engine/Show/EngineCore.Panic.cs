@@ -881,6 +881,9 @@ public sealed partial class EngineCore
 
         public long LaidMonoNs { get; } = laidMonoNs;
 
+        /// <summary>When it was laid, on the node's wall clock.</summary>
+        public long SinceUnixMs { get; init; }
+
         /// <summary>When its line's turn was seen over; null while the line waits or runs.</summary>
         public long? OverNs { get; set; }
     }
@@ -924,7 +927,7 @@ public sealed partial class EngineCore
                 _holds.Add(hold);
                 changed = true;
                 if (hold.Parts.Count > 0)
-                    Journal.Add("hold", $"{HoldWords(hold)}: {ShownLine(hold)} by {w.Ticket.Session.ClientName} waits for its turn");
+                    Journal.Add("hold", $"{HoldWords(hold.Parts)}: {ShownLine(hold)} by {w.Ticket.Session.ClientName} waits for its turn");
             }
         }
         changed |= BringBack(now);
@@ -937,7 +940,52 @@ public sealed partial class EngineCore
 
     private static string ShownLine(HeldAir h) => VerbCatalog.Redacted(h.Ticket.Line);
 
-    private static string HoldWords(HeldAir h) => h.Parts.All(p => p.Hold.Still) ? "held still" : "held dark";
+    private static string HoldWords(IEnumerable<HeldPart> parts) => parts.All(p => p.Hold.Still) ? "held still" : "held dark";
+
+    /// <summary>What the air is held for, as its readers say it: the line laid last of those that wait, or of those whose light still comes
+    /// back, and what all of them together make of the room. Null when nothing holds the air.</summary>
+    private (HeldAir Line, List<HeldPart> Parts, int Lines, bool Waiting, string Words)? HeldNow()
+    {
+        var holds = _holds.Where(h => h.Parts.Count > 0).ToList();
+        if (holds.Count == 0)
+            return null;
+        var last = holds.LastOrDefault(h => h.OverNs is null) ?? holds[^1];
+        var waiting = last.OverNs is null;
+        var parts = holds.SelectMany(h => h.Parts).ToList();
+        var words = HoldWords(parts) + (waiting ? ", waiting for its turn" : ", its line has run")
+            + (waiting && Services.GroupSync is { Leads: true } ? " (this node only)" : "");
+        return (last, parts, holds.Count, waiting, words);
+    }
+
+    /// <summary>STATE's <c>air.held</c>, the last key of air: null while nothing holds the air for a line that waits.</summary>
+    private void WriteHeld(Utf8JsonWriter w)
+    {
+        if (HeldNow() is not { } held)
+        {
+            w.WriteNull("held");
+            return;
+        }
+        w.WriteStartObject("held");
+        w.WriteString("words", held.Words);
+        w.WriteString("line", ShownLine(held.Line));
+        w.WriteString("by", held.Line.Ticket.Session.ClientName);
+        w.WriteNumber("since", held.Line.SinceUnixMs);
+        w.WriteNumber("lines", held.Lines);
+        if (held.Parts.Any(p => p.Hold is { Others: true, Outputs.IsEmpty: true }) || Store.Project.Outputs.All(o => held.Parts.Any(p => p.Hold.Covers(o.Id))))
+        {
+            w.WriteString("outputs", "all");
+        }
+        else
+        {
+            w.WriteStartArray("outputs");
+            foreach (var o in Store.Project.Outputs.Where(o => held.Parts.Any(p => p.Hold.Covers(o.Id))))
+                w.WriteStringValue(o.Id);
+            w.WriteEndArray();
+        }
+        w.WriteString("kind", held.Parts.All(p => p.Hold.Still) ? "still" : "dark");
+        w.WriteString("stage", held.Waiting ? "waiting" : "ending");
+        w.WriteEndObject();
+    }
 
     private AirHold[] HoldsNow() => [.. _holds.SelectMany(h => h.Parts).Select(p => p.Hold)];
 
@@ -970,7 +1018,7 @@ public sealed partial class EngineCore
                 return null;
         }
 
-        HeldAir Of(HeldPart part) => new(ticket, false, [], true, [part], Services.Mono.NowNs);
+        HeldAir Of(HeldPart part) => new(ticket, false, [], true, [part], Services.Mono.NowNs) { SinceUnixMs = Services.Wall.UnixMs };
     }
 
     /// <summary>The door and the gates a line meets, asked without running it: true when it would run now.</summary>
@@ -1030,7 +1078,7 @@ public sealed partial class EngineCore
             every |= before.Any(h => h.Every);
             named = [.. named.Concat(before.SelectMany(h => h.Named)).Concat(fading.Select(o => o.OutputId)).Distinct(StringComparer.Ordinal)];
             var all = AirHold.Dark(every ? [] : named, every, start, 0, silent: true);
-            return new HeldAir(ticket, true, named, every, [new HeldPart(all, HeldFor.Air)], laid);
+            return new HeldAir(ticket, true, named, every, [new HeldPart(all, HeldFor.Air)], laid) { SinceUnixMs = Services.Wall.UnixMs };
         }
 
         var rules = p.Show.Rules;
@@ -1059,7 +1107,7 @@ public sealed partial class EngineCore
                 var oc => oc,
             }, fadeMs ?? rules.DefaultFadeMs, instant) is { } others)
             parts.Add(others);
-        return new HeldAir(ticket, true, named, every, parts, laid);
+        return new HeldAir(ticket, true, named, every, parts, laid) { SinceUnixMs = Services.Wall.UnixMs };
     }
 
     /// <summary>An outcome's hold over some outputs: dark over the panic's fade (SAFE over the half its dip takes, never its look), still

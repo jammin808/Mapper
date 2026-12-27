@@ -70,7 +70,10 @@ engine implements.
 ## STATE
 
 `air` gains, after today's keys: `"master":{"level":1.0,"to":1.0,"untilLeaderNs":0}`, `"panic":null|{"outcome","hard","by",
-"since","outputs":[{"id","outcome","level","settled"}],"devices":[{"id","stage"}]}`.
+"since","outputs":[{"id","outcome","level","settled"}],"devices":[{"id","stage"}]}`, and at its end `"held":null|{"words","line","by",
+"since","lines","outputs":"all"|[id…],"kind":"dark"|"still","stage":"waiting"|"ending"}` while the air is held for a line that waits for its turn
+(`docs/WIRE.md`): the last such line, who sent it, since when (Unix ms), how many lines hold, and the outputs and the kind of all of them
+together; `ending` once every line has run and the light comes back. The words end "(this node only)" on a sync group's leader.
 
 Top-level `show` (after `cameras`):
 
@@ -111,11 +114,12 @@ fills `{path}` holes.
 ## Context
 
 - `show` (kind `show`, always present, first): red "PANIC black since 21:04:05 — PANIC CLEAR"; green "ARMED by Desk since 20:31";
+  amber "held dark, waiting for its turn: PANIC by …" while the air is held for a line that waits;
   amber "rehearsal while playing — SHOW ARM before doors" (only with EXPECT-ARMED ON); grey "rehearsal".
 - `preflight` (kind `preflight`), once a preflight ran: its worst light, "3 green · 0 amber · 1 red · show-ready 4/5 · just now".
 - Links: `show` **controls** `output:<id>` (red in panic, amber under the master, else green); `link:patterns` **controls** `show`
   (no link points at `air`); `link:stagewatch` **feeds** `show`.
-- Headline: "ARMED · …" armed, "PANIC black · …" in panic.
+- Headline: "ARMED · …" armed, "PANIC black · …" in panic, "HELD DARK · …" or "HELD STILL · …" while the air is held.
 
 ## Events
 

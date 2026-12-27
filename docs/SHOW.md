@@ -156,6 +156,15 @@ leader sends its lead in the panic's `AT` and a member adds none of its own, so 
 **The second press** while any fade of the first is running is the hard stop: every panicked output black at once, every transport
 it shows paused, `hard:true`. A press after every fade has settled changes nothing and says so.
 
+**A PANIC behind a slow line** runs in its turn, once, and until then the room is held as dark, or as still, as it would make it, 0.1 s
+after it was heard (`docs/WIRE.md`, "The air is held…"). The desk says so in amber ("held dark, waiting for its turn: PANIC by …"), STATE in
+`air.held`, the headline with `HELD DARK`; PANIC's own banner and light come with its turn. No line gives the light back sooner: end the slow
+line. The playlists run on until the turn.
+
+**Lab line, not run**: a projector's blades after its answer. A PJLink projector and a Barco or a Christie, each lit white with a photodiode on its
+light; `PANIC SHUTTER` behind a slow line, ten times each. Pass: the light is gone within the 1 s (`MakeSafe.ShutterBladesMs`) the hold waits
+after the projector's answer, on every try; the longest time is recorded, and the 1 s, which is a guess until then, is set by it.
+
 **Pure functions of show time.** Every level is an `AirFade` of the leader instant — a dropped frame heals and every node agrees.
 The render thread reads `AirLevels`, built on the lane once per change and allocation-free per frame: each output's gain is master
 × panic level × degrade gain (`IOutputGains`), multiplied last in the output stage (`uAir`) so 0 is true black; the SAFE look rides

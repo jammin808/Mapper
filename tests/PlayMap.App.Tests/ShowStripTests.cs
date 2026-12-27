@@ -198,6 +198,31 @@ public class ShowStripTests
     }
 
     [AvaloniaFact]
+    public async Task ARoomHeldForALineThatWaitsIsSaidInAmberUntilItIsNot()
+    {
+        await using var desk = new DeskHarness();
+        StateFixtures.Load(desk.Link, "show");
+        await desk.Session.SendAsync("PANIC CLEAR", Ct);
+        DeskHarness.Pump();
+        Assert.Empty(desk.Main.Banners);
+        desk.Link.SetSection("air", """
+            {"blackout":false,"held":{"words":"held dark, waiting for its turn","line":"PANIC","by":"OSC 10.0.0.5:9000","since":1760000000000,"lines":2,
+             "outputs":"all","kind":"dark","stage":"waiting"}}
+            """);
+        DeskHarness.Pump();
+        var banner = Assert.Single(desk.Main.Banners);
+        Assert.Equal(("held", "amber"), (banner.Id, banner.Light));
+        Assert.StartsWith("held dark, waiting for its turn: PANIC by OSC 10.0.0.5:9000 and 1 more — ", banner.Words, StringComparison.Ordinal);
+        Assert.Contains("SCAN CANCEL", banner.Words, StringComparison.Ordinal);
+        // No press on it: nothing lifts a hold but its line's turn.
+        Assert.True(banner.Actions.IsEmpty);
+        Assert.False(desk.Main.ShowModule.Strip.IsPanic);
+        desk.Link.SetSection("air", "{\"blackout\":false,\"held\":null}");
+        DeskHarness.Pump();
+        Assert.Empty(desk.Main.Banners);
+    }
+
+    [AvaloniaFact]
     public async Task F12SendsPanicAndThePanicBannersClearSendsPanicClearFade1000()
     {
         await using var desk = new DeskHarness();

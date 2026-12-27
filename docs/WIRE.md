@@ -118,6 +118,35 @@ The router journals who did what and the transports fence by it. The transport i
 7. Limits: 64 connections, 16 per address; a started line must end within 10 s; one writer per connection,
    replies in order (≤ 256 queued, then closed), pushes latest-wins.
 
+**The air is held while a line that makes the room safe waits.** A connection's lines run one at a time, in the order they were sent,
+each once, and are answered in that order. Some are slow (`SYNC APPLY`, a device's answer, a scan step), so the node reads on while one
+runs, and when `PANIC` (every form but `CLEAR`), `BLACKOUT ON`, `FREEZE ON`, `MASTER 0` or `DEVICE SHUTTER … CLOSE` has waited 0.1 s
+for its turn, the node lays a **hold** over the air: the room goes as dark, or as still, as that line would make it, with the fade it
+would have had, and its sound with it. A burst with nothing slow before it is through sooner and lays none.
+
+- **A hold is not the line.** Nothing else changes: `air.panic`, `air.blackout`, `air.master` and the playlists say what is so, and a
+  playlist runs on until the line's own turn does to it what it does. STATE says the hold apart, in `air.held` (`docs/wire/show.md`).
+- **What each line holds.** Dark with its sound: `PANIC` at BLACK, HARD, RUN, REWIND, NEXT and SAFE (black, never the look), and
+  `MASTER 0`. Dark with the sound left on: `BLACKOUT ON` (the identify card with it), `PANIC SHUTTER` and `DEVICE SHUTTER … CLOSE` on
+  the outputs whose projector it closes. Still and lit: `FREEZE ON`, `PANIC FREEZE`, `PANIC FX-OFF`. A `TOGGLE` holds as `ON` when the
+  fact is off. An output a waiting `PANIC` names and the show does not have holds every output, for a line before it may make it. A second
+  `PANIC` behind a first is the second press: black at once on the outputs of both.
+- **When it goes.** Once the line's turn is over and what it did is on the air, so the room does not flash as it takes over: a fade's
+  end, a safe look's start, a projector's answer and 1 s more for its blades (30 s at most; `DEVICE SHUTTER … CLOSE` the same 1 s, taken or
+  refused). If the line was refused, or a way back behind it has run, the light comes back over half a second.
+- **Nothing lifts it early.** A `PANIC CLEAR` behind the line has its turn after it, and one from another connection runs at once in the
+  air's own state while the room stays dark. To end a hold sooner end the slow line: its own stop from another connection (`SCAN CANCEL`),
+  or, on `/ws`, close the socket, which cancels the line that runs.
+- **Who lays one.** A line on the wire, `/ws`, OSC or a bound control (`docs/CONTROL.md`), from a paired peer, that this node would run
+  as it stands: one that Show Mode would refuse, or a hot backup's gate, holds nothing. Neither does a line fired at second hand (`APPROVE`, a cue, a macro,
+  `CONTROL INJECT`), a single HTTP request, or MCP. A sync group's members wait for the leader's line to have its turn (`docs/wire/sync.md`).
+- **When the connection ends** what it had sent still runs, in order, and what it held is let go with each line. On `/ws` the slow line is
+  cancelled with the socket, as it always was, so what waited has its turn at once.
+- **What stays lit**, as it does under a `PANIC` that ran: a video send that follows the air, and an LED fixture bound to an output, when
+  the air was frozen before the hold; a scan's own frame; the edit overlay in rehearsal.
+- **Bounds**: 16 384 lines (1 Mi characters) wait on a connection, then the node reads no further until one is answered; 16 of them may
+  hold the air at once, and a line past that has its turn like any other. Of an unpaired peer the node reads one line at a time.
+
 ## STATE
 
 Compact JSON, top-level keys in this order (new keys are added at the end of their object; tests match some

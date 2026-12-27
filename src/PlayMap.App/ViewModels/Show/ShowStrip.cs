@@ -60,6 +60,22 @@ public sealed record BlindState(string Owner, string Session, string Transport, 
     }
 }
 
+/// <summary>STATE.air.held as the desk says it (null: nothing holds the air for a line that waits).</summary>
+public sealed record HeldAir(string Words)
+{
+    public static HeldAir? Read(JsonElement? e)
+    {
+        if (e is not { ValueKind: JsonValueKind.Object } air || air.Obj("held") is not { } held)
+            return null;
+        var lines = held.Long("lines");
+        var more = lines > 1 ? string.Create(CultureInfo.InvariantCulture, $" and {lines - 1} more") : "";
+        var ends = held.Str("stage") == "waiting"
+            ? " — it runs once the line before it ends: to bring that forward, stop that line from another connection (a scan: SCAN CANCEL)"
+            : "";
+        return new HeldAir($"{held.Str("words")}: {held.Str("line")} by {held.Str("by")}{more}{ends}");
+    }
+}
+
 /// <summary>STATE.show as the desk reads it (absent: the node has no Show Mode, and the strip hides).</summary>
 public sealed record ShowSection(bool Present, bool Armed, string By, long SinceUnixMs, string? PanicOutcome, string PanicBy,
     long PanicSinceUnixMs, bool PanicHard, ImmutableArray<PanicOutputState> PanicOutputs, ImmutableArray<ShowLockState> Locks,
@@ -350,6 +366,9 @@ public sealed class ShowStripModule : DeskModule
             var outputs = show.PanicOutputs.IsDefaultOrEmpty ? "" : " — " + string.Join(" · ", show.PanicOutputs.Select(o => o.Id + ": " + o.Outcome));
             yield return new Banner("panic", "red", $"PANIC {(show.PanicHard ? "hard " : "")}{outcome}{since}{by}{outputs}", _panicActions, 0);
         }
+        // The room is dark or still for a line that has not run yet: what holds it, and what ends it, since no line lifts it early.
+        if (state.Section("air", HeldAir.Read) is { } held)
+            yield return new Banner("held", "amber", held.Words, [], 5);
         if (show.Present && show.ExpectArmed && !show.Armed && state.Playlists.Any(p => p.IsPlaying))
             yield return new Banner("rehearsal", "amber", "rehearsal while playing — SHOW ARM before doors", _rehearsalActions, 40);
         // A hot backup's or a fenced node's show is another node's: its edits are refused with these words (FAILOVER is on its card).
