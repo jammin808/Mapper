@@ -96,8 +96,8 @@ public static partial class MeshIO
     /// <summary>Meshes each structured station on its own grid (<see cref="GridMesher"/>), its points placed by <paramref name="place"/>.
     /// Under <paramref name="rules"/> the meshes hold no more triangles together than an import takes: where every point would make more,
     /// the triangles are shared out, a station that needs less than its share keeps all of its own, and each of the others leaves rows
-    /// or columns out until it is under (<see cref="StepWithin"/>). UVs are the scanner's grid over the whole of what it names, whatever
-    /// is taken of it.</summary>
+    /// or columns out until it is under (<see cref="StepWithin"/>). UVs are the scanner's grid over the whole of what it names, or the
+    /// station's own where the numbers run past what the UVs' floats tell apart, whatever is taken of it.</summary>
     public static E57Meshes MeshE57(E57File file, Func<Vec3d, Vec3d> place, ModelImportRules? rules = null, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(file);
@@ -145,7 +145,7 @@ public static partial class MeshIO
                     + (thinned.Max() > thinned.Min() ? string.Create(inv, $" to {thinned.Max()}") : ""));
             }
             if (lost > 0)
-                what.Add(Of(lost, "has no mesh, as fewer of its points make none", "have no mesh, as fewer of their points make none"));
+                what.Add(Of(lost, "has no mesh, as none was found under its share", "have no mesh, as none was found under their share"));
             if (what.Count > 0)
             {
                 words = string.Create(inv, $"the stations' grids make up to {cells:N0} triangles, more than the {most:N0} an import takes, so ") + string.Join(" and ", what)
@@ -159,17 +159,17 @@ public static partial class MeshIO
             ct.ThrowIfCancellationRequested();
             if (steps[i].Row == 0)
                 continue;
-            var mesh = MeshStation(stations[i], steps[i], place);
+            var mesh = MeshStation(stations[i], steps[i], place, ct);
             if (mesh.TriangleCount > 0)
                 meshes.Add(mesh);
         }
         return new E57Meshes(meshes, words);
     }
 
-    private static MeshData MeshStation(E57Scan scan, (int Row, int Column) step, Func<Vec3d, Vec3d> place)
+    private static MeshData MeshStation(E57Scan scan, (int Row, int Column) step, Func<Vec3d, Vec3d> place, CancellationToken ct)
     {
         int width = scan.Points.GridWidth, height = scan.Points.GridHeight;
-        var taken = Taken(scan, step, 0, Steps(height, step.Row), place);
+        var taken = Taken(scan, step, (0, Steps(height, step.Row)), (0, Steps(width, step.Column)), place, ct);
         var w = taken.GridWidth;
         var built = GridMesher.Build(taken);
         var cells = built.VertexCells;
@@ -190,41 +190,60 @@ public static partial class MeshIO
     /// <summary>How many are taken of a grid's rows or columns at one in <paramref name="step"/>, from the first.</summary>
     private static int Steps(int count, int step) => (count + step - 1) / step;
 
-    /// <summary>The rows from <paramref name="from"/> up to <paramref name="to"/> of those a station's grid has at the step, its points
-    /// placed. One whose place a mesh's floats do not hold is no point.</summary>
-    private static PointCloud Taken(E57Scan scan, (int Row, int Column) step, int from, int to, Func<Vec3d, Vec3d> place)
+    /// <summary>Some of the rows and columns that a station's grid has at the step, each from one up to another, its points placed. One whose
+    /// place a mesh's floats do not hold is no point.</summary>
+    private static PointCloud Taken(E57Scan scan, (int Row, int Column) step, (int From, int To) rows, (int From, int To) columns,
+        Func<Vec3d, Vec3d> place, CancellationToken ct)
     {
         var width = scan.Points.GridWidth;
-        var w = Steps(width, step.Column);
-        var points = new Vec3d[w * (to - from)];
-        for (var y = from; y < to; y++)
+        var w = columns.To - columns.From;
+        var points = new Vec3d[w * (rows.To - rows.From)];
+        for (var y = rows.From; y < rows.To; y++)
             for (var x = 0; x < w; x++)
             {
-                var p = scan.Points.Points[y * step.Row * width + x * step.Column];
+                if ((x & 0xFFFF) == 0)
+                    ct.ThrowIfCancellationRequested();
+                var p = scan.Points.Points[y * step.Row * width + (columns.From + x) * step.Column];
                 if (PointCloud.IsValid(p))
                     p = place(p);
-                points[(y - from) * w + x] = float.IsFinite((float)p.X) && float.IsFinite((float)p.Y) && float.IsFinite((float)p.Z) ? p : PointCloud.Invalid;
+                points[(y - rows.From) * w + x] = float.IsFinite((float)p.X) && float.IsFinite((float)p.Y) && float.IsFinite((float)p.Z) ? p : PointCloud.Invalid;
             }
-        return new PointCloud(points, null, null, w, to - from);
+        return new PointCloud(points, null, null, w, rows.To - rows.From);
     }
 
     /// <summary>The step at which a station makes no more than <paramref name="share"/> triangles, taking as many of its points as the
-    /// search finds, or null when none that is under makes any.</summary>
+    /// search finds, or null when it finds none that is under and makes any.</summary>
     private static (int Row, int Column)? StepWithin(E57Scan scan, Func<Vec3d, Vec3d> place, long share, CancellationToken ct)
     {
         if (share < 1)
             return null;
         var runs = new E57Runs(scan.Points.GridWidth, scan.Points.GridHeight);
         var whole = Triangles(scan, (1, 1), place, long.MaxValue, ct, runs);
-        // One point in `over` is known to make too many and one in `under` not to; each count says where between them the share is met.
-        long over = 1, under = long.MaxValue, one = Math.Max(2, (whole + share - 1) / share);
         (int Row, int Column)? within = null;
+        long most = 0;
+        var chance = true;
+        ((int Row, int Column) Step, long Triangles, bool Sure) Try(long one)
+        {
+            var step = runs.Step(one, out var sure);
+            var triangles = Triangles(scan, step, place, long.MaxValue, ct);
+            if (triangles <= share && triangles > most)
+                (within, most, chance) = (step, triangles, !sure);
+            return (step, triangles, sure);
+        }
+        // One point in `over` is known to make too many and one in `under` not to; each count says where between them the share is met.
+        // Where the share is no whole part of them, the step just under it is tried beside the search: a grid's edges can bring even that one
+        // under the share.
+        long over = 1, under = long.MaxValue, one = Math.Max(2, (whole + share - 1) / share);
+        var first = Math.Max(2, whole / share);
+        if (first < one)
+            Try(first);
         while (one > over && one < under)
         {
-            var step = runs.Step(one);
-            var triangles = Triangles(scan, step, place, long.MaxValue, ct);
-            var met = triangles == 0 ? over + (one - over) / 2 : (long)Math.Ceiling((double)step.Row * step.Column * triangles / share);
-            if (triangles > share)
+            var (step, triangles, sure) = Try(one);
+            // What a step makes that is sure to keep nothing is chance, too many as well as few, and tells nothing of the steps beside it: the
+            // search goes on toward finer ones as from a step that made none.
+            var met = triangles == 0 || !sure ? over + (one - over) / 2 : (long)Math.Ceiling((double)step.Row * step.Column * triangles / share);
+            if (triangles > share && sure)
             {
                 over = one;
                 one = Math.Min(Math.Max(met, one + 1), under - 1);
@@ -232,11 +251,14 @@ public static partial class MeshIO
             else
             {
                 under = one;
-                if (triangles > 0)
-                    within = step;
                 one = met < one ? Math.Max(met, over + 1) : under;
             }
         }
+        // Where nothing sure is under the share, the surfaces are pieces shorter than the steps that are, and how the points taken fall on
+        // them is chance: the steps past the first are tried in turn until one makes half of it, each further on by a sixteenth, so all of
+        // them together cost a few counts.
+        for (one = first; chance && most <= share / 2 && one < scan.Points.Points.Length; one += Math.Max(1, one / 16))
+            Try(one);
         return within;
     }
 
@@ -274,8 +296,9 @@ public static partial class MeshIO
 
         /// <summary>The step that takes one point in <paramref name="one"/>, or the fewest more that whole rows and columns allow. Of the ways
         /// to share it between rows and columns the most even is taken, but for one that keeps <see cref="LopsidedGain"/> more of the cells;
-        /// and none leaves a single row or column, which is no mesh, unless every one does.</summary>
-        public (int Row, int Column) Step(long one)
+        /// where none is <paramref name="sure"/> to keep any, the most even; and none leaves a single row or column, which is no mesh, unless
+        /// every one does.</summary>
+        public (int Row, int Column) Step(long one, out bool sure)
         {
             if (!_summed)
             {
@@ -294,13 +317,15 @@ public static partial class MeshIO
                 if (column == 1)
                     break;
             }
-            var (best, most) = ((Row: height, Column: width), 0.0);
-            foreach (var step in steps.OrderBy(s => (double)Math.Max(s.Row, s.Column) / Math.Min(s.Row, s.Column)))
+            var even = steps.OrderBy(s => (double)Math.Max(s.Row, s.Column) / Math.Min(s.Row, s.Column)).ToList();
+            var (best, most) = (even.Count > 0 ? even[0] : (Row: height, Column: width), 0.0);
+            foreach (var step in even)
             {
                 var kept = (double)_across[step.Column] * _down[step.Row];
                 if (kept > most * (step == (best.Column, best.Row) ? 1 : 1 + LopsidedGain))
                     (best, most) = (step, kept);
             }
+            sure = most > 0;
             return best;
         }
 
@@ -319,31 +344,36 @@ public static partial class MeshIO
     }
 
     /// <summary>The triangles <see cref="MeshStation"/> makes at a step, or some number past <paramref name="most"/> when they are more.
-    /// The mesher itself is asked, some rows at a time and nothing kept, so what it leaves out where the depth jumps is not counted; every
-    /// row of cells is told to <paramref name="runs"/> as it is counted.</summary>
+    /// The mesher itself is asked, a piece of the grid at a time and nothing kept, so what it leaves out where the depth jumps is not
+    /// counted; every row of cells is told to <paramref name="runs"/> as it is counted.</summary>
     private static long Triangles(E57Scan scan, (int Row, int Column) step, Func<Vec3d, Vec3d> place, long most, CancellationToken ct, E57Runs? runs = null)
     {
         int w = Steps(scan.Points.GridWidth, step.Column), h = Steps(scan.Points.GridHeight, step.Row);
-        var band = Math.Max(CountedRows, CountedCells / w);
+        var across = Math.Min(w, CountedCells / CountedRows);
+        var band = CountedCells / across;
         var made = runs is null ? [] : new bool[Math.Min(band, h) * w];
         long triangles = 0;
         for (var top = 0; top + 1 < h && w > 1 && triangles <= most; top += band)
         {
-            ct.ThrowIfCancellationRequested();
-            // A triangle is judged by the spacing at its corners, which reaches a row past them: the band is built with a row more on each
-            // side, and only the triangles that begin in it are its own.
-            var from = Math.Max(0, top - 1);
-            var built = GridMesher.Build(Taken(scan, step, from, Math.Min(h, top + band + 2), place));
-            var (cells, corners) = (built.VertexCells, built.Mesh.Indices);
-            for (var i = 0; i < corners.Length; i += 3)
+            for (var left = 0; left + 1 < w; left += across)
             {
-                int a = cells[corners[i]], b = cells[corners[i + 1]], c = cells[corners[i + 2]];
-                var row = from + Math.Min(a, Math.Min(b, c)) / w;
-                if (row < top || row >= top + band)
-                    continue;
-                triangles++;
-                if (runs is not null)
-                    made[(row - top) * w + Math.Min(a % w, Math.Min(b % w, c % w))] = true;
+                ct.ThrowIfCancellationRequested();
+                // A triangle is judged by the spacing at its corners, which reaches a point past them: the piece is built with a row and a
+                // column more on each side, and only the triangles that begin in it are its own.
+                int y0 = Math.Max(0, top - 1), x0 = Math.Max(0, left - 1), x1 = Math.Min(w, left + across + 2);
+                var built = GridMesher.Build(Taken(scan, step, (y0, Math.Min(h, top + band + 2)), (x0, x1), place, ct));
+                var (cells, corners, wide) = (built.VertexCells, built.Mesh.Indices, x1 - x0);
+                for (var i = 0; i < corners.Length; i += 3)
+                {
+                    int a = cells[corners[i]], b = cells[corners[i + 1]], c = cells[corners[i + 2]];
+                    var row = y0 + Math.Min(a, Math.Min(b, c)) / wide;
+                    var column = x0 + Math.Min(a % wide, Math.Min(b % wide, c % wide));
+                    if (row < top || row >= top + band || column < left || column >= left + across)
+                        continue;
+                    triangles++;
+                    if (runs is not null)
+                        made[(row - top) * w + column] = true;
+                }
             }
             if (runs is null)
                 continue;
@@ -354,7 +384,8 @@ public static partial class MeshIO
         return triangles;
     }
 
-    /// <summary>The cells of a grid that are meshed at a time to count its triangles, and the fewest rows: three more are built with them.</summary>
+    /// <summary>The cells of a grid that are meshed at a time to count its triangles, and the fewest rows of them: a row and a column more
+    /// are built on each side.</summary>
     private const int CountedCells = 1 << 18;
     private const int CountedRows = 8;
 

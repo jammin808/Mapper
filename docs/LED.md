@@ -87,7 +87,7 @@ send thread's timer on Windows; ArtPollReply offsets against a capture from a re
 
 ## Next round
 
-GDTF and MVR import; `LED DISCOVER` (ArtPoll broadcast, WLED by mDNS); world sampling (nearest surface, viewpoint); the power
+GDTF import and an MVR's fixtures (its screens and objects are the stage's, taken in by `DRAWING READ`: docs/DRAWING.md); `LED DISCOVER` (ArtPoll broadcast, WLED by mDNS); world sampling (nearest surface, viewpoint); the power
 cap; camera auto-locate; redundancy; sACN discovery; temporal dither; the desk's LED tool, patch editor, DMX monitor and previs;
 ArtSync as a directed broadcast (sent to each node's address this round); off-lane plan builds for very large rigs; surface chains
 (a surface's effects are not on its LED pixels this round).

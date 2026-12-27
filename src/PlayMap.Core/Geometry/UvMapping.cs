@@ -17,6 +17,9 @@ public enum UvFit
 public sealed record UvProjection(MeshData Mesh, double Width, double Height)
 {
     public double Aspect => Height > 0 ? Width / Height : 0;
+
+    /// <summary>The way a closed shape's front was taken to face, as nothing in it says (null: its own faces told).</summary>
+    public Vec3d? FrontTaken { get; init; }
 }
 
 /// <summary>UVs for a face set that has none — what a scanned region gets when it becomes a surface. Each
@@ -31,11 +34,17 @@ public static class UvMapping
 
     /// <summary>Planar UVs: the best-fit plane (area-weighted principal axes), the in-plane rectangle of
     /// least area around the region (rotating calipers on its hull, so a square region aligns with its
-    /// sides, not its diagonal), turned upright.</summary>
-    public static UvProjection Planar(MeshData mesh, IReadOnlyCollection<int>? faces = null, UvFit fit = UvFit.Contain)
+    /// sides, not its diagonal), turned upright. The faces of a closed shape cancel, and which of its two sides is the front is then
+    /// chance; <paramref name="closedFront"/> takes one by rule (<see cref="ClosedFront"/>).</summary>
+    public static UvProjection Planar(MeshData mesh, IReadOnlyCollection<int>? faces = null, UvFit fit = UvFit.Contain, bool closedFront = false,
+        CancellationToken ct = default)
     {
         var sub = SubsetOf(mesh, faces);
-        var frame = PlaneFrame(sub);
+        var frame = PlaneFrame(sub, ct);
+        var front = closedFront ? ClosedFront(sub, frame.Normal, ct) : null;
+        // The side turned to is the same plane seen from behind: what was right is left.
+        if (front is { } toward && Vec3d.Dot(frame.Normal, toward) < 0)
+            frame = frame with { Right = -frame.Right, Normal = -frame.Normal };
         var n = sub.VertexCount;
         var u = new double[n];
         var v = new double[n];
@@ -46,11 +55,42 @@ public static class UvMapping
             v[i] = Vec3d.Dot(d, frame.Down);
         }
         var (uvs, w, h) = Fit(u, v, fit);
-        return new UvProjection(new MeshData(sub.Positions, sub.Normals, uvs, sub.Indices), w, h);
+        return new UvProjection(new MeshData(sub.Positions, sub.Normals, uvs, sub.Indices), w, h) { FrontTaken = front };
+    }
+
+    /// <summary>How much of a shape's area its faces may be out of balance by and the shape still be closed.</summary>
+    private const double ClosedWithin = 0.01;
+
+    /// <summary>The way a closed shape's front is taken to face, by the plane it lies nearest: up for one that lies flat, or else toward the
+    /// stage's front (+Z), or +X for one that stands edge-on to it. Null for a shape whose faces do not cancel: they say themselves.</summary>
+    private static Vec3d? ClosedFront(MeshData mesh, Vec3d normal, CancellationToken ct)
+    {
+        var (sum, area) = (Vec3d.Zero, 0.0);
+        for (var t = 0; t < mesh.TriangleCount; t++)
+        {
+            Look(t, ct);
+            var (a, b, c) = mesh.Triangle(t);
+            var cross = Vec3d.Cross(mesh.Position(b) - mesh.Position(a), mesh.Position(c) - mesh.Position(a));
+            sum += cross;
+            area += cross.Length;
+        }
+        if (sum.Length > area * ClosedWithin)
+            return null;
+        return Math.Abs(normal.Y) >= Flat ? Vec3d.UnitY : Math.Abs(normal.Z) > ClosedWithin ? Vec3d.UnitZ : Vec3d.UnitX;
+    }
+
+    /// <summary>A plane whose normal is this near the world's up or down lies flat; any other stands.</summary>
+    private const double Flat = 0.9;
+
+    /// <summary>Asks the token once in every few thousand steps.</summary>
+    private static void Look(int step, CancellationToken ct)
+    {
+        if ((step & 0xFFF) == 0)
+            ct.ThrowIfCancellationRequested();
     }
 
     /// <summary>The upright plane frame of a face set (see <see cref="Planar"/>).</summary>
-    public static Frame PlaneFrame(MeshData mesh)
+    public static Frame PlaneFrame(MeshData mesh, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(mesh);
         // Area-weighted moments of the triangles (each vertex carries a third of its triangle's area).
@@ -59,6 +99,7 @@ public static class UvMapping
         var faceNormal = Vec3d.Zero;
         for (var t = 0; t < mesh.TriangleCount; t++)
         {
+            Look(t, ct);
             var (a, b, c) = mesh.Triangle(t);
             var pa = mesh.Position(a);
             var pb = mesh.Position(b);
@@ -75,6 +116,7 @@ public static class UvMapping
         var cov = new DenseMatrix(3, 3);
         for (var t = 0; t < mesh.TriangleCount; t++)
         {
+            Look(t, ct);
             var (a, b, c) = mesh.Triangle(t);
             var pa = mesh.Position(a);
             var pb = mesh.Position(b);
@@ -95,48 +137,20 @@ public static class UvMapping
         var e1 = new Vec3d(vectors[0, 2], vectors[1, 2], vectors[2, 2]).Normalized();
         var e2 = Vec3d.Cross(normal, e1).Normalized();
 
-        // The least-area rectangle in the plane: one of its sides lies along an edge of the hull.
         var pts = new List<Vec2d>(mesh.VertexCount);
         for (var i = 0; i < mesh.VertexCount; i++)
         {
             var d = mesh.Position(i) - mean;
             pts.Add(new Vec2d(Vec3d.Dot(d, e1), Vec3d.Dot(d, e2)));
         }
-        var hull = ConvexHull(pts);
-        var bestAngle = 0.0;
-        var bestArea = double.MaxValue;
-        for (var i = 0; i < hull.Count; i++)
-        {
-            var edge = hull[(i + 1) % hull.Count] - hull[i];
-            if (edge.LengthSquared < 1e-24)
-                continue;
-            var angle = Math.Atan2(edge.Y, edge.X);
-            var (s, c) = Math.SinCos(angle);
-            double minA = double.MaxValue, maxA = double.MinValue, minB = double.MaxValue, maxB = double.MinValue;
-            foreach (var p in hull)
-            {
-                var a = p.X * c + p.Y * s;
-                var b = -p.X * s + p.Y * c;
-                minA = Math.Min(minA, a);
-                maxA = Math.Max(maxA, a);
-                minB = Math.Min(minB, b);
-                maxB = Math.Max(maxB, b);
-            }
-            var area = (maxA - minA) * (maxB - minB);
-            if (area < bestArea - 1e-12)
-            {
-                bestArea = area;
-                bestAngle = angle;
-            }
-        }
-        var (sa, ca) = Math.SinCos(bestAngle);
+        var (sa, ca) = Math.SinCos(LeastRectangle(ConvexHull(pts, ct), ct));
         var axisA = (e1 * ca + e2 * sa).Normalized();
         var axisB = Vec3d.Cross(normal, axisA).Normalized();
 
         // Upright: on anything standing, "up" is the rectangle axis nearer the world's up; on a floor or a
         // ceiling, "down" is the axis nearer the front (+Z).
         Vec3d down;
-        if (Math.Abs(normal.Y) < 0.9)
+        if (Math.Abs(normal.Y) < Flat)
         {
             var up = Math.Abs(axisA.Y) >= Math.Abs(axisB.Y) ? axisA : axisB;
             if (up.Y < 0)
@@ -152,6 +166,69 @@ public static class UvMapping
         // right = up × normal = normal × down: for a wall facing +Z, (+X, −Y, +Z).
         var right = Vec3d.Cross(normal, down).Normalized();
         return new Frame(mean, right, down, normal);
+    }
+
+    /// <summary>The angle of the least-area rectangle round a convex hull, counter-clockwise: one of its sides lies along an edge of the hull.
+    /// The point furthest along each of the other three only moves on round the hull as the edge does, so all of them together cost a few
+    /// walks of it, and not one for every edge.</summary>
+    internal static double LeastRectangle(IReadOnlyList<Vec2d> outline, CancellationToken ct = default)
+    {
+        var hull = Apart(outline, ct);
+        var n = hull.Count;
+        if (n < 2)
+            return 0;
+        var bestAngle = 0.0;
+        var bestArea = double.MaxValue;
+        int right = 1, far = 1, left = 1;
+        for (var i = 0; i < n; i++)
+        {
+            Look(i, ct);
+            var edge = hull[(i + 1) % n] - hull[i];
+            var angle = Math.Atan2(edge.Y, edge.X);
+            var (s, c) = Math.SinCos(angle);
+            var (along, across) = (new Vec2d(c, s), new Vec2d(-s, c));
+            // The furthest from one place on, by how the hull's own edges run against the direction; none is looked for past a whole turn.
+            int Furthest(int from, Vec2d toward)
+            {
+                var at = Math.Max(from, i + 1);
+                while (at < i + n && Vec2d.Dot(hull[(at + 1) % n] - hull[at % n], toward) > 0)
+                    at++;
+                return at;
+            }
+            right = Furthest(right, along);
+            far = Furthest(Math.Max(far, right), across);
+            left = Furthest(Math.Max(left, far), -along);
+            var area = Vec2d.Dot(hull[right % n] - hull[left % n], along) * Vec2d.Dot(hull[far % n] - hull[i], across);
+            if (area < bestArea - 1e-12)
+            {
+                bestArea = area;
+                bestAngle = angle;
+            }
+        }
+        return bestAngle;
+    }
+
+    /// <summary>A hull without the points that lie on the one before them but for rounding, as a closed shape's front and back do seen flat:
+    /// the edge between two of those runs any way, and a walk that goes by the edges would end at it.</summary>
+    private static List<Vec2d> Apart(IReadOnlyList<Vec2d> hull, CancellationToken ct)
+    {
+        const double rounding = 1e-9;
+        var reach = 0.0;
+        for (var i = 0; i < hull.Count; i++)
+        {
+            Look(i, ct);
+            reach = Math.Max(reach, (hull[i] - hull[0]).LengthSquared);
+        }
+        var least = reach * rounding * rounding;
+        var apart = new List<Vec2d>(hull.Count);
+        foreach (var p in hull)
+        {
+            if (apart.Count == 0 || (p - apart[^1]).LengthSquared > least)
+                apart.Add(p);
+        }
+        while (apart.Count > 1 && (apart[^1] - apart[0]).LengthSquared <= least)
+            apart.RemoveAt(apart.Count - 1);
+        return apart;
     }
 
     /// <summary>Box UVs: each triangle projected along the axis its normal is nearest (faces seen from
@@ -365,14 +442,16 @@ public static class UvMapping
     }
 
     /// <summary>Andrew's monotone chain; counter-clockwise, no repeated end point.</summary>
-    private static List<Vec2d> ConvexHull(List<Vec2d> points)
+    private static List<Vec2d> ConvexHull(List<Vec2d> points, CancellationToken ct)
     {
         var pts = points.Distinct().OrderBy(p => p.X).ThenBy(p => p.Y).ToList();
         if (pts.Count < 3)
             return pts;
         var hull = new List<Vec2d>(pts.Count * 2);
-        foreach (var p in pts)
+        for (var i = 0; i < pts.Count; i++)
         {
+            Look(i, ct);
+            var p = pts[i];
             while (hull.Count >= 2 && Vec2d.Cross(hull[^1] - hull[^2], p - hull[^2]) <= 0)
                 hull.RemoveAt(hull.Count - 1);
             hull.Add(p);
@@ -380,6 +459,7 @@ public static class UvMapping
         var lower = hull.Count + 1;
         for (var i = pts.Count - 2; i >= 0; i--)
         {
+            Look(i, ct);
             var p = pts[i];
             while (hull.Count >= lower && Vec2d.Cross(hull[^1] - hull[^2], p - hull[^2]) <= 0)
                 hull.RemoveAt(hull.Count - 1);

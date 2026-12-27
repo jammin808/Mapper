@@ -6,9 +6,9 @@ namespace PlayMap.Core.Site;
 
 /// <summary>A rigid move of the stage, x ↦ R·x + t (R a rotation, in double): what a change of the site frame does to everything
 /// placed in stage coordinates, so every grid position stays where it is. Projectors, cameras and viewpoints keep their optics;
-/// their poses, the pins' world points, the surfaces' placements, the projectors' position priors, the calibration ledger's poses
-/// and the LED fixtures placed in the world move together, so every pin's reprojection is unchanged. Mesh files are never
-/// rewritten: surfaces carry the move.</summary>
+/// their poses, the pins' world points, the surfaces' placements and where a drawing put them, the zero of each drawing, the projectors'
+/// position priors, the calibration ledger's poses and the LED fixtures placed in the world move together, so every pin's reprojection
+/// is unchanged. Mesh files are never rewritten: surfaces carry the move.</summary>
 public readonly record struct StageMove(Mat3d R, Vec3d T)
 {
     public static readonly StageMove None = new(Mat3d.Identity, Vec3d.Zero);
@@ -76,7 +76,11 @@ public readonly record struct StageMove(Mat3d R, Vec3d T)
         var self = this;
         return stage with
         {
-            Surfaces = [.. stage.Surfaces.Select(s => s.Pixel is not null ? s : s with { Transform = self.Apply(s.Transform) })],
+            Surfaces = [.. stage.Surfaces.Select(s => s.Pixel is not null ? s : s with
+            {
+                Transform = self.Apply(s.Transform),
+                Drawing = s.Drawing is { } d ? d with { Placed = self.Apply(d.Placed) } : null,
+            })],
             Projectors = [.. stage.Projectors.Select(pj => pj with
             {
                 Pose = self.Apply(pj.Pose),
@@ -88,6 +92,7 @@ public readonly record struct StageMove(Mat3d R, Vec3d T)
             Calibrations = [.. stage.Calibrations.Select(c => c.Projector is { } pc
                 ? c with { Projector = pc with { Pose = self.Apply(pc.Pose), Pins = self.Apply(pc.Pins) } }
                 : c)],
+            Drawings = stage.Drawings is { } drawings ? [.. drawings.Select(d => d with { Zero = self.Apply(d.Zero) })] : null,
         };
     }
 }

@@ -1,5 +1,6 @@
 using Avalonia.Controls;
 using Avalonia.Interactivity;
+using Avalonia.Platform.Storage;
 using PlayMap.App.Controls;
 using PlayMap.App.ViewModels;
 
@@ -14,13 +15,28 @@ public partial class MapView : UserControl
         InitializeComponent();
         DataContextChanged += (_, _) =>
         {
-            if (DataContext is MapViewModel vm)
-                vm.PropertyChanged += (_, e) =>
-                {
-                    if (e.PropertyName == nameof(MapViewModel.IsPatternMenuOpen) && vm.IsPatternMenuOpen)
-                        OpenPatterns(vm);
-                };
+            if (DataContext is not MapViewModel vm)
+                return;
+            vm.PropertyChanged += (_, e) =>
+            {
+                if (e.PropertyName == nameof(MapViewModel.IsPatternMenuOpen) && vm.IsPatternMenuOpen)
+                    OpenPatterns(vm);
+            };
+            vm.PickDrawing = PickDrawingAsync;
         };
+    }
+
+    private async Task<string?> PickDrawingAsync(CancellationToken ct)
+    {
+        if (TopLevel.GetTopLevel(this)?.StorageProvider is not { CanOpen: true } storage)
+            throw new InvalidOperationException(MapViewModel.NoPicker);
+        var files = await storage.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = "Read a stage drawing",
+            AllowMultiple = false,
+            FileTypeFilter = [new FilePickerFileType("Stage drawing (MVR)") { Patterns = ["*.mvr"] }],
+        });
+        return files.Count > 0 ? files[0].TryGetLocalPath() : null;
     }
 
     private void OnAddClick(object? sender, RoutedEventArgs e)

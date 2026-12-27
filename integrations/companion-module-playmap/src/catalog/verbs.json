@@ -12211,6 +12211,197 @@
     "press": "instant"
   },
   {
+    "name": "DRAWING READ",
+    "syntax": "DRAWING READ \u003Cpath\u003E",
+    "words": "Reads a stage drawing (MVR) off the control lane and proposes what it holds: screens, objects, projectors\u0027 places; changes nothing",
+    "category": "site",
+    "risk": "review",
+    "mutates": true,
+    "aliases": [],
+    "show": "heavy",
+    "riskWhen": [],
+    "ephemeral": false,
+    "gesture": false,
+    "pairedOnly": false,
+    "forms": [
+      "DRAWING READ \u003Cpath\u003E"
+    ],
+    "available": false,
+    "params": [
+      {
+        "name": "path",
+        "kind": "text"
+      }
+    ],
+    "formParams": [
+      [
+        {
+          "name": "path",
+          "kind": "text"
+        }
+      ]
+    ],
+    "press": "instant"
+  },
+  {
+    "name": "DRAWING LIST",
+    "syntax": "DRAWING LIST [LAYER \u003Cn\u003E] [FROM \u003Crow\u003E]",
+    "words": "The rows of the drawing read, 100 at a time, each with how it stands to the stage",
+    "category": "site",
+    "risk": "low",
+    "mutates": false,
+    "aliases": [],
+    "show": "query",
+    "riskWhen": [],
+    "ephemeral": false,
+    "gesture": false,
+    "pairedOnly": false,
+    "forms": [
+      "DRAWING LIST [LAYER \u003Cn\u003E] [FROM \u003Crow\u003E]"
+    ],
+    "available": false,
+    "params": [
+      {
+        "name": "layer",
+        "kind": "integer",
+        "optional": true,
+        "keyword": "LAYER"
+      },
+      {
+        "name": "from",
+        "kind": "integer",
+        "optional": true,
+        "keyword": "FROM"
+      }
+    ],
+    "formParams": [
+      [
+        {
+          "name": "layer",
+          "kind": "integer",
+          "optional": true,
+          "keyword": "LAYER"
+        },
+        {
+          "name": "from",
+          "kind": "integer",
+          "optional": true,
+          "keyword": "FROM"
+        }
+      ]
+    ],
+    "press": "instant"
+  },
+  {
+    "name": "DRAWING ACCEPT",
+    "syntax": "DRAWING ACCEPT \u003Cmark\u003E ALL | DRAWING ACCEPT \u003Cmark\u003E SCREENS | DRAWING ACCEPT \u003Cmark\u003E LAYER \u003Cn\u003E | DRAWING ACCEPT \u003Cmark\u003E ROWS \u003Crow\u003E\u2026",
+    "words": "Adds what the drawing proposes as one edit, at most 200 surfaces: every new piece, the screens, a layer as one surface, or the rows named; replaces nothing",
+    "category": "site",
+    "risk": "review",
+    "mutates": true,
+    "aliases": [],
+    "show": "heavy",
+    "riskWhen": [],
+    "ephemeral": false,
+    "gesture": false,
+    "pairedOnly": false,
+    "forms": [
+      "DRAWING ACCEPT \u003Cmark\u003E ALL",
+      "DRAWING ACCEPT \u003Cmark\u003E SCREENS",
+      "DRAWING ACCEPT \u003Cmark\u003E LAYER \u003Cn\u003E",
+      "DRAWING ACCEPT \u003Cmark\u003E ROWS \u003Crow\u003E\u2026"
+    ],
+    "available": false,
+    "params": [
+      {
+        "name": "mark",
+        "kind": "text"
+      },
+      {
+        "name": "all",
+        "kind": "enum",
+        "values": [
+          "ALL"
+        ]
+      }
+    ],
+    "formParams": [
+      [
+        {
+          "name": "mark",
+          "kind": "text"
+        },
+        {
+          "name": "all",
+          "kind": "enum",
+          "values": [
+            "ALL"
+          ]
+        }
+      ],
+      [
+        {
+          "name": "mark",
+          "kind": "text"
+        },
+        {
+          "name": "screens",
+          "kind": "enum",
+          "values": [
+            "SCREENS"
+          ]
+        }
+      ],
+      [
+        {
+          "name": "mark",
+          "kind": "text"
+        },
+        {
+          "name": "layer",
+          "kind": "integer",
+          "keyword": "LAYER"
+        }
+      ],
+      [
+        {
+          "name": "mark",
+          "kind": "text"
+        },
+        {
+          "name": "rows",
+          "kind": "integer",
+          "keyword": "ROWS",
+          "repeats": true
+        }
+      ]
+    ],
+    "press": "instant"
+  },
+  {
+    "name": "DRAWING DISCARD",
+    "syntax": "DRAWING DISCARD",
+    "words": "Drops the drawing read, or stops the reading or the taking in that runs",
+    "category": "site",
+    "risk": "low",
+    "mutates": true,
+    "aliases": [],
+    "show": "perform",
+    "riskWhen": [],
+    "ephemeral": false,
+    "gesture": false,
+    "pairedOnly": false,
+    "forms": [
+      "DRAWING DISCARD"
+    ],
+    "available": false,
+    "params": [],
+    "formParams": [
+      []
+    ],
+    "press": "instant"
+  },
+  {
     "name": "PROJECTOR PRIOR",
     "syntax": "PROJECTOR PRIOR \u003Cprojector\u003E THROW \u003Cratio\u003E [\u00B1\u003Cpct\u003E] | PROJECTOR PRIOR \u003Cprojector\u003E AT \u003Ccontrol\u003E [\u00B1\u003Cm\u003E] | PROJECTOR PRIOR \u003Cprojector\u003E AT \u003Cx\u003E \u003Cy\u003E \u003Cz\u003E [\u00B1\u003Cm\u003E] | PROJECTOR PRIOR \u003Cprojector\u003E CLEAR",
     "words": "What a solve may assume about a projector\u0027s lens and position",

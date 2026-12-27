@@ -404,7 +404,7 @@ public sealed class SurveyImportTests(ITestOutputHelper log)
         Assert.Equal(revision, rig.Engine.Store.Current.Revision);
         var row = rig.State().GetProperty("stage").GetProperty("surveys")[0];
         Assert.StartsWith("failed: ", row.GetProperty("state").GetString(), StringComparison.Ordinal);
-        Assert.Contains("no file", await rig.Refused("SURVEY IMPORT /nowhere/at/all.ply"), StringComparison.Ordinal);
+        Assert.Equal("all was not imported: no file all.ply on this machine", (await rig.Import("/nowhere/at/all.ply")).Words);
         Assert.Contains("LAZ", await rig.Refused($"SURVEY IMPORT {WireGrammar.Quote(rig.File("a.laz"))}"), StringComparison.Ordinal);
     }
 

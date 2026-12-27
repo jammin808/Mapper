@@ -83,6 +83,24 @@ The lab checks still to do:
   stretch with no tick charged to an interrupt, so a slice the stopwatch reads over the budget passes on its ticks unproven, and
   the Perf twin's 10 ms fails on a stall inside a slice; the Windows job runs the tick measure and passes both slice tests. A
   precise Windows thread time (L22) closes it.
+- A stage drawing (docs/DRAWING.md) is taken in with its zero at the stage's zero: a drawing read onto a stage that is already
+  scanned or calibrated needs an `AT <x> <y> <z> TURN <deg>` on `DRAWING READ`, which is not built. Left out besides: projectors
+  as objects (MVR says no direction, lens or raster), an MVR's fixtures (LED's), materials, a drop on MAP, replacing a piece whose
+  shape has changed, MVR out and the live MVR exchange. No drawing with a video screen or a projector in it has been read, and on
+  the show laptop none at all.
+- A scan's own folder is read back as this node wrote it (`ScanArchive.Load` in `ScanOutcome.cs`): its `mesh.ply` is held to the
+  bytes of its file but to no import's rules, and a scan's `dataPath` in a project is followed wherever it leads. A show folder or
+  a backup from elsewhere brings both.
+- A project whose text holds half a pair of UTF-16 (`"\ud800"`), in a name, a key or anywhere else, does not open: it is refused as a
+  malformed text, with the place it stands at, on every road that reads one (`ProjectJson`). Only a drawing's record that holds one is
+  read as none, and the show opens. No build writes one, and nothing mends one.
+- `SURVEY IMPORT` brings its surface in visible and empty, and an empty visible surface is black: on a stage that is in use it can stand
+  in front of a picture on the air. A drawing's pieces come in hidden there; the survey's should too.
+- `SURVEY IMPORT` and `DRAWING READ` leave the disk to a worker. Two others still ask on the lane whether a file is there: `MEDIA IMPORT`, and
+  a mesh's path (`ADD mesh`, `SET`) that does not read as another machine's (a mapped drive, a mounted share). On a share whose machine has
+  gone each holds every other line, BLACKOUT too, until the system gives up.
+- A node that closes waits for the mesh file its stage is loading: the stage's builder calls the load with no stop (`StageResources.cs`). A
+  file at the most a stage takes is a minute of that (docs/FACADE.md).
 - A node's first survey import holds the lane 12 to 22 ms in its slices in a Debug build (their first-call compilation), past the
   10 ms slice; Release is not measured cold.
 - Whether the Windows job's Spout test takes the real WARP round trip or its fallback is not verified.

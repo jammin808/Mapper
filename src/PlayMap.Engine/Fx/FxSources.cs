@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using PlayMap.Core.Effects;
+using PlayMap.Core.Model;
 using PlayMap.Render.Effects;
 
 namespace PlayMap.Engine.Fx;
@@ -90,7 +91,7 @@ internal static class FxSources
         JsonObject obj;
         try
         {
-            obj = JsonNode.Parse(json) as JsonObject ?? throw new JsonException("not an object");
+            obj = ProjectJson.ParseTree(json) as JsonObject ?? throw new JsonException("not an object");
         }
         catch (JsonException ex)
         {

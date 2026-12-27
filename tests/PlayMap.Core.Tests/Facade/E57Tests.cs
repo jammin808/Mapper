@@ -169,18 +169,23 @@ public sealed class E57Tests
         }])));
     }
 
-    [Fact]
-    public void WhatTheDepthLeavesOutOfAStationsMeshIsNotCountedAgainstIt()
+    [Theory]
+    [InlineData(610, 600, 3, 3)]
+    [InlineData(4, 70_001, 3, 3)]
+    [InlineData(4, 70_001, 4, 1)]
+    public void WhatTheDepthLeavesOutOfAStationsMeshIsNotCountedAgainstIt(int rows, int columns, int near, int far)
     {
-        // Posts of three columns in every six: a third of the cells span the two metres and make nothing. The grid is counted in pieces.
-        var file = Parts(610, 600, (_, column) => column % 6 < 3);
+        // Posts, and gaps between them two metres deeper: the two cells in each post and gap that span the depth make nothing. The grid is
+        // counted in pieces, of its rows and, where they are long, of its columns, which one of the posts' edges falls on.
+        var file = Parts(rows, columns, (_, column) => column % (near + far) < near);
         var whole = Assert.Single(MeshIO.MeshE57(file, p => p).Stations).TriangleCount;
-        Assert.InRange(whole, 480_000, 490_000);
+        var cells = 2 * (rows - 1) * (columns - 1);
+        Assert.InRange((double)whole / cells, (near + far - 2.0) / (near + far) - 0.01, (near + far - 2.0) / (near + far) + 0.01);
         var every = MeshIO.MeshE57(file, p => p, new ModelImportRules(whole));
         Assert.Equal((whole, ""), (Assert.Single(every.Stations).TriangleCount, every.Words));
         var fewer = MeshIO.MeshE57(file, p => p, new ModelImportRules(whole - 1));
         Assert.InRange(Assert.Single(fewer.Stations).TriangleCount, whole / 3, whole - 1);
-        Assert.Contains("make up to 729,", fewer.Words, StringComparison.Ordinal);
+        Assert.Contains(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"make up to {cells - 4:N0} triangles"), fewer.Words, StringComparison.Ordinal);
     }
 
     [Theory]
@@ -226,19 +231,78 @@ public sealed class E57Tests
     }
 
     [Fact]
+    public void AStationJustPastAWholeStepIsNotThinnedBeyondIt()
+    {
+        // A little over four times what is taken, and one row and column in two is under it by the row and the column left at the edge.
+        var file = MeshIO.ReadE57(new MemoryStream(E57TestWriter.Write([Wall("Station 1", 40, 40) with { Invalid = null }])));
+        Assert.Equal(2 * 19 * 19, Assert.Single(MeshIO.MeshE57(file, p => p, new ModelImportRules(2 * 19 * 19)).Stations).TriangleCount);
+    }
+
+    [Theory]
+    [InlineData(900)]
+    [InlineData(100)]
+    [InlineData(30)]
+    public void AStationInPiecesSmallerThanTheStepStillHasAMesh(int most)
+    {
+        // Two points in five have a return, so no run is as long as the step a fiftieth of the triangles asks for.
+        var rng = new Pcg32(5, 7);
+        var broken = Wall("Station 1", 240, 320) with { Invalid = [.. Enumerable.Range(0, 240 * 320).Select(_ => rng.Range(0.0, 1.0) > 0.4)] };
+        var meshes = MeshIO.MeshE57(MeshIO.ReadE57(new MemoryStream(E57TestWriter.Write([broken]))), p => p, new ModelImportRules(most));
+        Assert.InRange(Assert.Single(meshes.Stations).TriangleCount, most / 2, most);
+        Assert.Contains("so the station is meshed from one point in ", meshes.Words, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void WhatAChanceStepMakesDoesNotEndTheSearchForAFinerOne()
+    {
+        // Patches of six rows by three columns: the first steps tried lose every one of them for sure but for what they happen to meet, and
+        // finer ones keep far more under the share.
+        var patches = Wall("Station 1", 55, 200) with { Invalid = [.. Enumerable.Range(0, 55 * 200).Select(i => i / 200 % 12 > 5 || i % 200 % 5 > 2)] };
+        var meshes = MeshIO.MeshE57(MeshIO.ReadE57(new MemoryStream(E57TestWriter.Write([patches]))), p => p, new ModelImportRules(210));
+        Assert.Equal(200, Assert.Single(meshes.Stations).TriangleCount);
+        Assert.Contains("so the station is meshed from one point in 8; ", meshes.Words, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void AStationThatEndsWithNoMeshIsSaidToHaveNone()
     {
-        // Patches of two points by two with no return between them: one point in two makes no triangle anywhere.
+        // Patches of two points by two with no return between them: one point in two makes no triangle anywhere, and one row in four
+        // with one column in three meets some of them.
         var patches = Wall("Station 1", 40, 40) with { Invalid = [.. Enumerable.Range(0, 1600).Select(i => i / 40 % 4 > 1 || i % 40 % 4 > 1)] };
-        var alone = MeshIO.MeshE57(MeshIO.ReadE57(new MemoryStream(E57TestWriter.Write([patches]))), p => p, new ModelImportRules(100));
+        var met = MeshIO.MeshE57(MeshIO.ReadE57(new MemoryStream(E57TestWriter.Write([patches]))), p => p, new ModelImportRules(100));
+        Assert.Equal(54, Assert.Single(met.Stations).TriangleCount);
+        Assert.Contains("so the station is meshed from one point in 12; ", met.Words, StringComparison.Ordinal);
+
+        // Twelve patches down a diagonal, no two in one row or column: whatever is left out, no three of the points taken make a triangle.
+        var apart = Wall("Station 1", 48, 48) with { Invalid = [.. Enumerable.Range(0, 48 * 48).Select(i => i / 48 / 4 != i % 48 / 4 || i / 48 % 4 > 1 || i % 48 % 4 > 1)] };
+        var alone = MeshIO.MeshE57(MeshIO.ReadE57(new MemoryStream(E57TestWriter.Write([apart]))), p => p, new ModelImportRules(20));
         Assert.Empty(alone.Stations);
-        Assert.Equal("the stations' grids make up to 200 triangles, more than the 100 an import takes, so the station has no mesh, as fewer of its points make none; "
+        Assert.Equal("the stations' grids make up to 24 triangles, more than the 20 an import takes, so the station has no mesh, as none was found under its share; "
             + "the cloud is thinned from every point", alone.Words);
-        var file = MeshIO.ReadE57(new MemoryStream(E57TestWriter.Write([patches, Wall("Station 2", 40, 40) with { Invalid = null }])));
-        var both = MeshIO.MeshE57(file, p => p, new ModelImportRules(300));
-        Assert.InRange(Assert.Single(both.Stations).TriangleCount, 100, 150);
+        var file = MeshIO.ReadE57(new MemoryStream(E57TestWriter.Write([apart, Wall("Station 2", 40, 40) with { Invalid = null }])));
+        var both = MeshIO.MeshE57(file, p => p, new ModelImportRules(40));
+        Assert.InRange(Assert.Single(both.Stations).TriangleCount, 10, 20);
         Assert.Contains("so 1 of the 2 stations are meshed from one point in ", both.Words, StringComparison.Ordinal);
-        Assert.Contains(" and 1 of the 2 stations have no mesh, as fewer of their points make none; thin parts", both.Words, StringComparison.Ordinal);
+        Assert.Contains(" and 1 of the 2 stations have no mesh, as none was found under their share; thin parts", both.Words, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ACancelIsHeardInsideAVeryLongRow(bool counted)
+    {
+        var file = MeshIO.ReadE57(new MemoryStream(E57TestWriter.Write([Wall("Station 1", 2, 300_000) with { PerPacket = 2000 }])));
+        using var stop = new CancellationTokenSource();
+        long after = 0;
+        Assert.ThrowsAny<OperationCanceledException>(() => MeshIO.MeshE57(file, p =>
+        {
+            if (stop.IsCancellationRequested)
+                after++;
+            else if (p.X > 1)
+                stop.Cancel();
+            return p;
+        }, counted ? new ModelImportRules(1000) : null, stop.Token));
+        Assert.InRange(after, 1, 70_000);
     }
 
     [Theory]

@@ -1,11 +1,13 @@
 using PlayMap.Core.Geometry;
 using PlayMap.Core.Model;
+using PlayMap.Engine.Site;
 
 namespace PlayMap.Engine.Rendering;
 
 /// <summary>The project's meshes, loaded once per asset and shared by the solvers and the render host's stage
 /// resources: a primitive is made from its parameters (<see cref="Primitives.FromAsset"/>), a file is read
-/// with <see cref="MeshIO.Load"/> from the project folder. An asset is the same while its record is equal
+/// with <see cref="MeshIO.LoadOfShow"/> from the project folder, held to the rules an import's files are, whichever line, file or undo
+/// named it. An asset is the same while its record is equal
 /// (the model shares unchanged branches, so an untouched asset is the same instance); a changed asset loads
 /// again. A load that fails is remembered with its reason until the asset changes, never retried per frame.
 /// The reason is shown to people and other programs, so it names the file and never its folder.
@@ -133,36 +135,78 @@ public sealed class StageMeshes
         }
     }
 
+    /// <summary>Why the file an asset names cannot be its mesh, for a line that is about to name it: null when nothing is wrong with it, and
+    /// when only the load can tell. What is not there yet is no fault, for a show may name what is still to come; and a file that is large,
+    /// or on another machine, is left to the load, since nothing may wait here. A glTF is held to its own folder alone.</summary>
+    public string? Refusal(MeshAsset asset)
+    {
+        ArgumentNullException.ThrowIfNull(asset);
+        return !IsMade(asset) && Find(asset, out var problem) is { } path && problem is null && !IsAcrossTheNetwork(path) && File.Exists(path)
+            ? Read(asset, path, at => MeshIO.LoadOfShowAtOnce(at, SurveyImporter.Most)).Problem
+            : null;
+    }
+
+    private static bool IsMade(MeshAsset asset) => asset.Origin == MeshOrigin.Primitive || (asset.Path.Length == 0 && asset.Primitive.Length > 0);
+
+    private static bool IsAcrossTheNetwork(string path)
+    {
+        if (path.StartsWith("//", StringComparison.Ordinal) || path.StartsWith(@"\\", StringComparison.Ordinal))
+            return true;
+        return OperatingSystem.IsWindows() && Path.GetPathRoot(Path.GetFullPath(path)) is { Length: > 0 } root && new DriveInfo(root).DriveType == DriveType.Network;
+    }
+
+    /// <summary>Where the file an asset names would be, or why there is no saying.</summary>
+    private string? Find(MeshAsset asset, out string? problem)
+    {
+        problem = null;
+        if (string.IsNullOrWhiteSpace(asset.Path))
+            problem = $"{asset.Name} names no file and no primitive";
+        else if (Path.IsPathRooted(asset.Path))
+            return asset.Path;
+        else if (_folder() is { Length: > 0 } folder)
+            return Path.Combine(folder, asset.Path);
+        else
+            problem = $"{asset.Name}'s file {Path.GetFileName(asset.Path)} is relative and the project has no folder yet — save the project first";
+        return null;
+    }
+
     private Loaded Load(MeshAsset asset)
     {
         lock (_gate)
             Loads++;
-        var path = asset.Path;
+        if (IsMade(asset))
+            return Read(asset, "", _ => new GeometryFile(Primitives.FromAsset(asset), null, []));
+        if (Find(asset, out var problem) is not { } path)
+            return new Loaded(null, problem);
+        return File.Exists(path)
+            ? Read(asset, path, at => MeshIO.LoadOfShow(at, SurveyImporter.Most, _folder()))
+            : new Loaded(null, $"{asset.Name}'s file {Path.GetFileName(path)} is missing");
+    }
+
+    /// <summary>What <paramref name="read"/> makes of the file: its mesh, or the reason it has none; neither where it does not say.</summary>
+    private static Loaded Read(MeshAsset asset, string path, Func<string, GeometryFile?> read)
+    {
         try
         {
-            if (asset.Origin == MeshOrigin.Primitive || (asset.Path.Length == 0 && asset.Primitive.Length > 0))
-                return new Loaded(Primitives.FromAsset(asset), null);
-            if (string.IsNullOrWhiteSpace(asset.Path))
-                return new Loaded(null, $"{asset.Name} names no file and no primitive");
-            if (!Path.IsPathRooted(path))
+            return read(path) switch
             {
-                var folder = _folder();
-                if (string.IsNullOrEmpty(folder))
-                    return new Loaded(null, $"{asset.Name}'s file {Path.GetFileName(path)} is relative and the project has no folder yet — save the project first");
-                path = Path.Combine(folder, path);
-            }
-            if (!File.Exists(path))
-                return new Loaded(null, $"{asset.Name}'s file {Path.GetFileName(path)} is missing");
-            var file = MeshIO.Load(path);
-            return file.Mesh is { TriangleCount: > 0 } mesh
-                ? new Loaded(mesh, null)
-                : new Loaded(null, $"{asset.Name}: {Path.GetFileName(path)} holds no triangles (a point cloud is meshed first)");
+                null => new Loaded(null, null),
+                { Mesh: { TriangleCount: > 0 } mesh } => new Loaded(mesh, null),
+                _ => new Loaded(null, $"{asset.Name}: {Path.GetFileName(path)} holds no triangles (a point cloud is meshed first)"),
+            };
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or NotSupportedException or ArgumentException or FormatException
-            or UnauthorizedAccessException or OverflowException or IndexOutOfRangeException)
+            or UnauthorizedAccessException or OverflowException or IndexOutOfRangeException
+            or System.Text.Json.JsonException or InvalidOperationException or KeyNotFoundException or OutOfMemoryException)
         {
-            // The system's own words for a file it could not read hold its whole path.
-            var why = ex is IOException or UnauthorizedAccessException ? "cannot be read" : ex.Message;
+            // The system's own words for a file it could not read hold its whole path; a reader's for one it could not follow mean nothing here.
+            var why = ex switch
+            {
+                IOException or UnauthorizedAccessException => "cannot be read",
+                OutOfMemoryException => "there is not the memory to read it",
+                System.Text.Json.JsonException or InvalidOperationException or KeyNotFoundException => "it is damaged",
+                _ => ex.Message,
+            };
             return new Loaded(null, $"{asset.Name}'s file {Path.GetFileName(path)}: {(path.Length > 0 ? why.Replace(path, Path.GetFileName(path), StringComparison.Ordinal) : why)}");
         }
     }
