@@ -609,8 +609,8 @@ public sealed class HeldAirRenderTests
         Assert.Equal(lit, await leds.Slots());
     }
 
-    /// <summary>The same two strips and a second freeze, that waited through the end of the first or came right behind it: the
-    /// one that samples the output shows the look of its own turn, as the output does.</summary>
+    /// <summary>The same two strips and a second freeze, that waited through the end of the first or came right behind it: both show the look
+    /// of its own turn, as the output does.</summary>
     [Theory]
     [InlineData("FREEZE ON", "FREEZE ON", true)]
     [InlineData("FREEZE ON", "PANIC FREEZE", true)]
@@ -645,6 +645,7 @@ public sealed class HeldAirRenderTests
         await leds.Step(100);
         var own = await leds.Slots();
         Assert.Equal([0, 255, 0], own[..3]);
+        Assert.Equal([0, 255, 0], own[12..15]);
     }
 
     /// <summary>A strip on an output that was off as its freeze ended shows what the output does once it is on under the next.</summary>
@@ -659,6 +660,28 @@ public sealed class HeldAirRenderTests
         }
         await leds.Step(200);
         Assert.Equal([0, 255, 0], (await leds.Slots())[..3]);
+    }
+
+    /// <summary>A freeze that met a blackout: the output keeps its black, and both strips are dark with it.</summary>
+    [Theory]
+    [InlineData("FREEZE ON")]
+    [InlineData("PANIC FREEZE")]
+    public async Task TheLedsAreDarkWhereAFreezeMetABlackout(string freeze)
+    {
+        await using var leds = await Strips.Start();
+        var rig = leds.Rig;
+        await LedVerbTests.Ok(rig.Engine, "BLACKOUT ON");
+        await leds.Step(100);
+        await LedVerbTests.Ok(rig.Engine, freeze);
+        await leds.Step(100);
+        await LedVerbTests.Ok(rig.Engine, "BLACKOUT OFF");
+        await leds.Step(200);
+        Assert.All(await leds.Slots(), b => Assert.Equal(0, b));
+        // Let go of, they are lit again.
+        await LedVerbTests.Ok(rig.Engine, Off(freeze));
+        await leds.Step(200);
+        Assert.Equal([255, 0, 0], (await leds.Slots())[..3]);
+        Assert.Equal([255, 0, 0], (await leds.Slots())[12..15]);
     }
 
     /// <summary>A strip that samples the output op_1 (slots 0 to 11) and one that samples the canvas it shows (12 to 23), red.</summary>

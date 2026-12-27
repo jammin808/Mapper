@@ -62,7 +62,7 @@ device's last packet. A universe not sent for 900 ms is sent again with its last
 | Moment | What the LEDs do | Why |
 |---|---|---|
 | Blackout | One black frame each frame (colour and dimmer slots 0, constants kept); no picture is resolved or sampled while every fixture follows blackout | Blackout wins before any pass; a node set not to follow blackout keeps sampling |
-| Freeze, or a panic FREEZE on any output | The colours hold | As the outputs hold |
+| Freeze, or a panic FREEZE on any output | The colours hold, whatever is sent meanwhile; dark when it began under a blackout every node follows | As the outputs hold |
 | A panic SAFE look on any output | Fixtures that follow no single output go dark; an output's own fixtures sample its final picture (the safe look) | The rig has no safe look of its own: dark is the safe choice |
 | A scan or an align run (an output on a raw frame) | That output's fixtures go **dark**, and its picture is not sampled; the rest of the rig plays | The output shows a measurement pattern, not the show; holding would leave a stale look up for the run's length, and LED light near the surface would spoil the camera's capture |
 | `LED OUTPUT OFF` (machine or node) | One black frame, latched, then silence; sACN adds three terminations; `HOLD` skips both. No sampling while this machine sends nothing | The air rules |

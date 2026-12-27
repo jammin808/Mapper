@@ -89,6 +89,8 @@ public sealed class LedPass : IFramePass
     private RenderTarget? _slots;
     private float[] _airData = [];
     private bool _hasColors;
+    /// <summary>The colours held on the frame before.</summary>
+    private bool _still;
     private bool _allFollowBlackout;
     private IAirLevels? _levels;
     private long _leaderNs;
@@ -159,6 +161,15 @@ public sealed class LedPass : IFramePass
         _levels = frame.Levels;
         _leaderNs = frame.LeaderNs;
         var (rigGain, rigHeld) = RigAir(frame);
+        var still = frame.Freeze || rigHeld;
+        // A hold that met a blackout keeps its black, as the outputs do.
+        if (plan.Pixels > 0 && still && frame.Blackout && _allFollowBlackout && (!_still || frame.Take is not null))
+        {
+            list.BeginPass(_colors!, PassDesc.ClearBlack);
+            list.EndPass();
+            _hasColors = true;
+        }
+        _still = still;
         // Blackout wins before any pass: when it reaches every fixture nothing can light, so no picture is resolved or sampled
         // (pass 2 still sends the black frame, constants kept).
         if (plan.Pixels > 0 && !(frame.Blackout && _allFollowBlackout))
@@ -312,6 +323,9 @@ public sealed class LedPass : IFramePass
     private void Build(ICommandList list, LedPlan plan)
     {
         var d = _device;
+        // A new plan places pixels anew: colours held from the old one would land on the wrong pixels, unless each one samples what it did
+        // (a show edited while the air is held moves no light).
+        _hasColors &= _built is { } was && was.Groups.SequenceEqual(plan.Groups) && was.Attributes.AsSpan().SequenceEqual(plan.Attributes.AsSpan());
         _built = plan;
         if (_black is null)
         {
@@ -319,8 +333,6 @@ public sealed class LedPass : IFramePass
             list.Upload(_black, [0, 0, 0, 255], UploadFormat.Rgba8);
         }
         var colorRows = plan.ColorRows;
-        // A new plan places pixels anew: colours held from the old one would land on the wrong pixels.
-        _hasColors = false;
         _allFollowBlackout = plan.Fixtures.All(f => f.FollowBlackout);
         if (_colors is null || _colors.Height != colorRows)
         {
