@@ -100,6 +100,13 @@ public sealed class HeldLine : IDisposable
     /// <summary>The line still waits for its turn and nothing holds the air for it yet.</summary>
     public bool IsWaiting => Volatile.Read(ref _state) == Heard;
 
+    /// <summary>True for the ticket of this line, not over yet.</summary>
+    public bool IsHeardAs(WireLine line)
+    {
+        ArgumentNullException.ThrowIfNull(line);
+        return !IsOver && string.Equals(Line.Raw, line.Raw, StringComparison.Ordinal);
+    }
+
     /// <summary>The line's turn begins: a hold not laid by now is not laid.</summary>
     public void Begin() => Interlocked.CompareExchange(ref _state, Begun, Heard);
 
