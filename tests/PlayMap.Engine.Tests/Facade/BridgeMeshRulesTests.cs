@@ -61,6 +61,10 @@ public sealed class BridgeMeshRulesTests : IDisposable
         var meshes = new StageMeshes(() => Show);
         Assert.Null(meshes.Get(refused.Stage.Meshes[0]));
         Assert.Contains("outside its folder", meshes.Problem(refused.Stage.Meshes[0]), StringComparison.Ordinal);
+        // Whatever the show says of where it came from: a scan's mesh on the stage is held to the same rules.
+        var scanned = refused.Stage.Meshes[0] with { Id = "ms_scan", Origin = MeshOrigin.Scanned };
+        Assert.Null(meshes.Get(scanned));
+        Assert.Contains("outside its folder", meshes.Problem(scanned), StringComparison.Ordinal);
         Assert.Null(BridgeModel.Of(refused, Show));
         // Beside one that is taken it is left out, as a mesh that cannot be read is.
         Assert.Equal(1, BridgeModel.Of(Stage("meshes/outside.gltf", "meshes/wall.gltf", "meshes/missing.ply"), Show)!.Mesh.TriangleCount);
