@@ -220,12 +220,23 @@ public sealed record DrawingZero(string File, Transform3 Zero)
     /// <summary>The most a drawing is known by.</summary>
     public const int MostUuids = 64;
 
+    /// <summary>The most of its other files' names that are kept.</summary>
+    public const int MostFiles = 64;
+
     /// <summary>What the drawing is known by, whatever its file is called: its layers and the pieces that were taken in, by their UUIDs, and
     /// other pieces it holds where none of its layers has one.</summary>
     public ImmutableArray<string> Uuids { get; init; } = [];
 
+    /// <summary>What else its files were called, the newest last: a surface knows the drawing it came from by the name that the file had then.
+    /// A name of which nothing was left on the stage when something was last taken in is not among them.</summary>
+    public ImmutableArray<string> Files { get; init; } = [];
+
+    /// <summary>True for a name one of the drawing's files had.</summary>
+    public bool IsNamed(string file) => string.Equals(File, file, StringComparison.OrdinalIgnoreCase) || Files.Contains(file, StringComparer.OrdinalIgnoreCase);
+
     /// <summary>True when it names something and every number of it is one: only such a record is kept.</summary>
     public bool IsWhole => File is not null && Zero is not null && Uuids is { IsDefaultOrEmpty: false, Length: <= MostUuids } && Uuids.All(u => u is { Length: > 0 })
+        && Files is { IsDefault: false, Length: <= MostFiles } && Files.All(f => f is not null)
         && double.IsFinite((Zero.Position + Zero.Rotation + Zero.Scale).Length);
 
     /// <summary>The whole ones of a stage's, the newest of them last; null when there is none, and the same array when nothing is left out.</summary>

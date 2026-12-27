@@ -106,8 +106,16 @@ public sealed class DrawingPlan
     private readonly List<Surface>?[] _within;
     private readonly Project _project;
 
-    /// <summary>The stage's record of this drawing; null when it has none.</summary>
+    /// <summary>The names of the files that put pieces of this drawing here, whatever each version of it was called; empty when none is here. A
+    /// layer's identifier can be a template's, which every drawing made from it has, so a surface that this drawing shares no more than that with
+    /// is its own only under its own file's name.</summary>
+    private readonly HashSet<string> _files;
+
+    /// <summary>The stage's record that this drawing is put by; null when there is none.</summary>
     private readonly DrawingZero? _kept;
+
+    /// <summary>Whether that record is this drawing's own, and not one that shares a template's layers with it.</summary>
+    private readonly bool _isOwn;
     private readonly int[] _counts = new int[Enum.GetValues<DrawnState>().Length];
 
     private DrawingPlan(DrawingProposal proposal, Project project)
@@ -121,7 +129,10 @@ public sealed class DrawingPlan
             if (s.Drawing is { } d)
                 Hold(s, d);
         }
-        _kept = KeptOf();
+        _files = _held.Where(h => h.Origin.IsJoined || (h.IsOfThis && IsThisFile(h.From.File))).Select(h => h.From.File).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        (_kept, _isOwn) = KeptOf();
+        if (_kept is { } own && _isOwn && _files.Count > 0)
+            _files.UnionWith(own.Files.Append(own.File));
         (Frame, FrameFault) = FrameOf();
         Layers = [.. proposal.Layers.Select(l => Told(l, _keys.ObjectsOf(l.Number)))];
         Rows = [.. proposal.Rows.Select(Told)];
@@ -220,18 +231,22 @@ public sealed class DrawingPlan
     /// <summary>True for what this drawing has, with something of it to take in or not.</summary>
     private bool Has(string uuid) => _keys.Has(uuid);
 
-    /// <summary>The stage's record of this drawing: the one that shares most with it, of equal ones the last taken from.</summary>
-    private DrawingZero? KeptOf()
+    private bool IsThisFile(string file) => string.Equals(file, Proposal.File, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The stage's record that says most of this drawing: its own before one that only shares layers with it, then the one that shares
+    /// most, of equal ones the last taken from. Its own names a piece this drawing has, or besides a layer of it a file it was called.</summary>
+    private (DrawingZero? Record, bool IsOwn) KeptOf()
     {
         DrawingZero? kept = null;
-        var most = 1;
+        var most = (IsOwn: false, Shared: 1);
         foreach (var d in _project.Stage.Drawings ?? [])
         {
             var shared = d.Uuids.Count(Has);
-            if (shared >= most)
-                (kept, most) = (d, shared);
+            var says = (shared > 0 && (d.IsNamed(Proposal.File) || _files.Any(d.IsNamed) || d.Uuids.Any(_keys.HasPiece)), shared);
+            if (says.CompareTo(most) >= 0)
+                (kept, most) = (d, says);
         }
-        return kept;
+        return (kept, most.IsOwn);
     }
 
     /// <summary>True where something was taken in that no record speaks for, so this drawing may have been: a surface of a drawing the stage kept
@@ -240,8 +255,8 @@ public sealed class DrawingPlan
     private bool MayHaveBeenHere()
     {
         var kept = _project.Stage.Drawings ?? [];
-        bool Spoken(DrawnFrom d) => kept.Any(k => string.Equals(k.File, d.File, StringComparison.OrdinalIgnoreCase) || k.Uuids.Contains(d.Uuid, StringComparer.OrdinalIgnoreCase));
-        return kept.Length >= DrawingZero.Most || kept.Any(k => string.Equals(k.File, Proposal.File, StringComparison.OrdinalIgnoreCase)) || _held.Exists(h => !Spoken(h.From))
+        bool Spoken(DrawnFrom d) => kept.Any(k => k.IsNamed(d.File) || k.Uuids.Contains(d.Uuid, StringComparer.OrdinalIgnoreCase));
+        return kept.Length >= DrawingZero.Most || kept.Any(k => k.IsNamed(Proposal.File)) || _held.Exists(h => !Spoken(h.From))
             || _project.Stage.Meshes.Any(m => MarkOf(m) is { } mark && (kept.IsEmpty || string.Equals(mark, Proposal.Mark, StringComparison.OrdinalIgnoreCase)));
     }
 
@@ -259,18 +274,24 @@ public sealed class DrawingPlan
     }
 
     /// <summary>The stage's records once <paramref name="taken"/> of this drawing are on it: this drawing's says where its zero is, and is the
-    /// newest.</summary>
+    /// newest. Another drawing's stands as it was, though the two be made from one template.</summary>
     public ImmutableArray<DrawingZero> Keep(ImmutableArray<DrawingZero>? held, IEnumerable<TakenPiece> taken)
     {
         ArgumentNullException.ThrowIfNull(taken);
         var pieces = taken.ToArray();
+        var own = _isOwn ? _kept : null;
         var from = pieces.SelectMany(t => t.Rows).Select(r => r.Layer).ToHashSet();
         // The layers they were taken from come first, so they are among the most that are kept. A drawing none of whose layers can be known
         // again is known by what else it holds: the pieces that were taken may be in no later one.
-        var uuids = Proposal.Layers.OrderByDescending(l => from.Contains(l.Number)).Select(l => l.Uuid).Concat(pieces.Select(t => t.Uuid)).Concat(_kept?.Uuids ?? [])
+        var uuids = Proposal.Layers.OrderByDescending(l => from.Contains(l.Number)).Select(l => l.Uuid).Concat(pieces.Select(t => t.Uuid)).Concat(own?.Uuids ?? [])
             .Concat(Proposal.Layers.Any(l => MvrScene.Names(l.Uuid)) ? [] : Proposal.Rows.Select(r => r.Uuid))
             .Where(MvrScene.Names).Distinct(StringComparer.OrdinalIgnoreCase).Take(DrawingZero.MostUuids);
-        return [.. (held ?? []).Where(d => _kept is null || !d.Uuids.SequenceEqual(_kept.Uuids)).TakeLast(DrawingZero.Most - 1), new DrawingZero(Proposal.File, PlaceOf(Vec3d.Zero)) { Uuids = [.. uuids] }];
+        var here = _held.Select(h => h.From.File).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        // A name the record has let go comes first again, so it is still the first to go.
+        IEnumerable<string> names = own is null ? _files : [.. _files.Where(f => !own.IsNamed(f)), .. own.Files, own.File];
+        var files = names.Where(f => here.Contains(f) && !IsThisFile(f)).Distinct(StringComparer.OrdinalIgnoreCase).TakeLast(DrawingZero.MostFiles);
+        return [.. (held ?? []).Where(d => own is null || d.File != own.File || !d.Uuids.SequenceEqual(own.Uuids)).TakeLast(DrawingZero.Most - 1),
+            new DrawingZero(Proposal.File, PlaceOf(Vec3d.Zero)) { Uuids = [.. uuids], Files = [.. files] }];
     }
 
     private (StageMove Frame, string Fault) FrameOf()
@@ -451,14 +472,11 @@ public sealed class DrawingPlan
 
     private static string Named(List<Surface> on) => Say.Some([.. on.Select(s => $"'{s.Name}' ({s.Id})")]);
 
-    /// <summary>What this drawing put here that it has no row for now, by the names of the files that did, whatever each version of it was
-    /// called; nothing, unless something else of them is in it.</summary>
+    /// <summary>What this drawing put here that it has no row for now, by the names of the files that did; nothing, unless something else of them
+    /// is in it.</summary>
     private IEnumerable<GonePiece> GoneOf()
     {
-        var files = _held.Where(h => h.IsOfThis).Select(h => h.From.File).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        if (files.Count > 0 && _kept is { Uuids: var known })
-            files.UnionWith(_held.Where(h => known.Contains(h.From.Uuid, StringComparer.OrdinalIgnoreCase)).Select(h => h.From.File));
-        foreach (var (s, d, _) in _held.Where(h => files.Contains(h.From.File) && !_keys.IsDrawn(h.Origin.Own)))
+        foreach (var (s, d, _) in _held.Where(h => _files.Contains(h.From.File) && !_keys.IsDrawn(h.Origin.Own)))
         {
             if (Proposal.Bare.TryGetValue(d.Uuid, out var how))
             {
@@ -551,8 +569,10 @@ internal sealed class DrawingKeys
     /// <param name="Own">The number of the piece or the layer it is; −1 for one this drawing does not have.</param>
     /// <param name="Pieces">The pieces that went into it, by their numbers, each once whatever a line wrote in the record.</param>
     /// <param name="HasPiece">This drawing has one of its pieces, with something to take in or not.</param>
-    /// <param name="IsOfThis">It has that, or what the surface is.</param>
-    public sealed record Origin(int Own, int[] Pieces, bool HasPiece, bool IsOfThis);
+    /// <param name="IsJoined">It has that, or the piece the surface is: more than a layer's identifier, which two drawings made from one template
+    /// share.</param>
+    /// <param name="IsOfThis">It has that, or the layer the surface is.</param>
+    public sealed record Origin(int Own, int[] Pieces, bool HasPiece, bool IsJoined, bool IsOfThis);
 
     public DrawingKeys(DrawingProposal proposal)
     {
@@ -609,13 +629,16 @@ internal sealed class DrawingKeys
     /// <summary>True for what this drawing has, with something of it to take in or not.</summary>
     public bool Has(string uuid) => IsDrawn(Of(uuid)) || _bare.ContainsKey(uuid);
 
+    /// <summary>The same for a screen or an object alone.</summary>
+    public bool HasPiece(string uuid) => RowOf(Of(uuid)) is not null || _bare.ContainsKey(uuid);
+
     public Origin OriginOf(DrawnFrom from) => _origins.GetValue(from, Find);
 
     private Origin Find(DrawnFrom from)
     {
         var own = Of(from.Uuid);
         var has = from.Pieces.Any(Has);
-        return new Origin(own, [.. from.Pieces.Select(Of).Where(n => n >= 0).Distinct()], has, has || Has(from.Uuid));
+        return new Origin(own, [.. from.Pieces.Select(Of).Where(n => n >= 0).Distinct()], has, has || HasPiece(from.Uuid), has || Has(from.Uuid));
     }
 
     /// <summary>The objects of a layer, by its number.</summary>

@@ -126,6 +126,8 @@ public sealed class DrawingZeroTests
     [InlineData("[{\"file\":\"v\",\"zero\":{\"position\":{\"x\":1,\"y\":0,\"z\":0},\"rotation\":{\"x\":0,\"y\":0,\"z\":0},\"scale\":{\"x\":1,\"y\":1,\"z\":1}},\"uuids\":[]}]")]
     [InlineData("[{\"file\":\"v\",\"zero\":{\"position\":{\"x\":1,\"y\":0,\"z\":0},\"rotation\":{\"x\":0,\"y\":0,\"z\":0},\"scale\":{\"x\":1,\"y\":1,\"z\":1}},\"uuids\":[\"a\",null]}]")]
     [InlineData("[{\"file\":\"v\",\"zero\":{\"position\":\"here\"},\"uuids\":[\"a\"]}]")]
+    [InlineData("[{\"file\":\"v\",\"zero\":{\"position\":{\"x\":1,\"y\":0,\"z\":0},\"rotation\":{\"x\":0,\"y\":0,\"z\":0},\"scale\":{\"x\":1,\"y\":1,\"z\":1}},\"uuids\":[\"a\"],\"files\":null}]")]
+    [InlineData("[{\"file\":\"v\",\"zero\":{\"position\":{\"x\":1,\"y\":0,\"z\":0},\"rotation\":{\"x\":0,\"y\":0,\"z\":0},\"scale\":{\"x\":1,\"y\":1,\"z\":1}},\"uuids\":[\"a\"],\"files\":[null]}]")]
     public void ABrokenRecordIsNoneAndTheProjectOpens(string broken)
     {
         var whole = With(Zero("hall.mvr", -3, "c"));

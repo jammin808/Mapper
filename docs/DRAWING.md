@@ -60,7 +60,8 @@ none of them, and where a record of a drawing of the same file name is kept that
 gives everything in it new identifiers, exported under another name and with nothing of it left here, reads as one never taken in, and
 nothing says otherwise. A mesh left from a taking in with no record tells no more than the start of its file's hash. So where the project
 keeps a record of another drawing, and all that is left of this one is the mesh of an earlier version of it, that is not said. Two drawings
-made from one template can share a layer's identifier: the record that shares most with the drawing is taken for its own. A blind draft does
+made from one template can share their layers' identifiers. Each has a record of its own once something of it was taken in. Until then, one
+whose layers only another's record names is put by that one's zero. A blind draft does
 not carry the record: where `SITE ORIGIN` is staged and committed, the pieces move and the record does not, so a drawing of which nothing is
 left then comes in where its zero was before.
 
@@ -92,7 +93,7 @@ by row:
 | here more than once | it was copied here | nothing: which of them is the drawing's cannot be told |
 | here with the whole of its layer, or of the layer it was in | it went into a layer's one surface, whatever layer the drawing has it in now, and as a screen too | nothing: it is not taken a second time |
 | on the stage, and in this drawing as a truss (or with no shape, as a fixture, …) | the drawing still has it, and nothing of it that is taken in here | nothing is deleted |
-| on the stage, and not in this drawing | the drawing no longer has it, whatever its versions were called; said while something else of the drawing is here and in it | nothing is deleted |
+| on the stage, and not in this drawing | the drawing no longer has it, whatever its versions were called; said while something else of the drawing is here and in it, a layer's identifier alone not being enough | nothing is deleted |
 
 What can be told this way has limits:
 
@@ -105,6 +106,11 @@ What can be told this way has limits:
   the drawing, reads as another shape of the whole layer.
 - Where the drawing's zero stands is what the pieces here remember of it, and the project's record when none is here. When two of them
   disagree by more than 1 mm, both are named, and nothing new of the drawing is offered or taken in while they do.
+- Two drawings made from one template share its layers' identifiers, so what is gone is told by pieces: a surface is this drawing's to miss
+  when it came from a file of the drawing's name, or of one its versions had, and a version is known by a piece it shares with what is here or
+  was taken in before. One that shares only layers with it is another drawing, unless it has the same file name. So an object the template
+  itself holds, taken in from one of the two, makes them one, and so does one file name for both. The project keeps up to 64 names besides
+  the newest for a drawing, those that something on the stage came from; past them what came from the oldest is not said to be gone.
 - A program that gives its objects new identifiers at each export makes every row new. When the stage holds pieces of a drawing and none of
   them is in the one read, the proposal says so first, before `ALL` could lay a second stage over the first. So it does when the layers
   keep their identifiers and a layer taken in as one holds new objects and none of those it was made of. `ALL` takes them in all the same.
