@@ -606,6 +606,29 @@ public static class MultiViewScan
         return shares.Count > 0 ? shares.Average() : 0;
     }
 
+    /// <summary>Whether a view something moved in can go: every projector it saw is seen by another of the solve's views, one in which nothing
+    /// moved. Without it a projector would be left with no view, or with none to be trusted: such a view is scanned again.</summary>
+    /// <param name="solved">The views the solve was made from.</param>
+    public static bool CanGo(ScanViewData moved, IReadOnlyCollection<ScanViewData> solved)
+    {
+        ArgumentNullException.ThrowIfNull(moved);
+        ArgumentNullException.ThrowIfNull(solved);
+        return moved.ProjectorIds.All(id => solved.Any(v => v.Id != moved.Id && v.Moved is null && v.ProjectorIds.Contains(id, StringComparer.Ordinal)));
+    }
+
+    /// <summary>What nobody could judge of a solve's views: each view's own, and, where a projector was seen from more than one, whether it
+    /// stood still from one to the next. The views are solved as if it had, and take up the difference if it had not.</summary>
+    private static IEnumerable<string> Unjudged(IReadOnlyCollection<ScanViewData> solved)
+    {
+        foreach (var v in solved)
+        {
+            if (ViewStillness.Unjudged(v.Stillness) is { Length: > 0 } words)
+                yield return $"in view {v.Id} {words}";
+        }
+        if (solved.SelectMany(v => v.ProjectorIds).GroupBy(id => id, StringComparer.Ordinal).Any(seen => seen.Count() > 1))
+            yield return "whether a projector moved between the views was not checked";
+    }
+
     /// <summary>The solve in words: views, residual, coverage per projector, what was left out, the views something moved in and what nobody
     /// could judge of the others, the view to drop.</summary>
     public static string Words(MultiViewOutcome outcome, IReadOnlyList<ScanViewData> views)
@@ -623,10 +646,11 @@ public static class MultiViewScan
             parts.Add("held at their stage poses: " + string.Join(", ", outcome.Held));
         if (!r.LeftOut.IsDefaultOrEmpty)
             parts.Add(string.Join("; ", r.LeftOut.Select(l => l.Words)));
-        foreach (var v in views.Where(v => v.Moved is not null && outcome.ViewIds.Contains(v.Id)))
-            parts.Add($"in view {v.Id} {v.Moved!.Words}{(r.Views.Length > 1 ? " — SCAN DROP it" : "")}");
-        if (views.Where(v => outcome.ViewIds.Contains(v.Id)).Select(v => (v.Id, Words: ViewStillness.Unjudged(v.Stillness))).Where(v => v.Words.Length > 0).ToList() is { Count: > 0 } unjudged)
-            parts.Add(ScanStillness.Told(string.Join("; ", unjudged.Select(v => $"in view {v.Id} {v.Words}"))));
+        List<ScanViewData> solved = [.. views.Where(v => outcome.ViewIds.Contains(v.Id))];
+        foreach (var v in solved.Where(v => v.Moved is not null))
+            parts.Add($"in view {v.Id} {v.Moved!.Words}{(r.Views.Length < 2 ? "" : CanGo(v, solved) ? " — SCAN DROP it" : " — scan that view again")}");
+        if (string.Join("; ", Unjudged(solved)) is { Length: > 0 } unjudged)
+            parts.Add(ScanStillness.Told(unjudged));
         if (outcome.Disagreeing is { } bad)
             parts.Add($"view {bad} disagrees with the others — SCAN DROP it");
         return string.Join(". ", parts) + ".";

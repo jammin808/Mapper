@@ -158,6 +158,8 @@ public sealed class ScanMovedTests(ITestOutputHelper output)
             output.WriteLine(rig.Scanner.View!.Message);
             Assert.StartsWith("the camera or the projector moved about ", said, StringComparison.Ordinal);
             Assert.Contains($"in view v2 {said} — SCAN DROP it", rig.Scanner.View!.Message, StringComparison.Ordinal);
+            // Two views are solved as if the projectors had stood still from one to the other, and no picture says whether they did.
+            Assert.Equal("standing still: whether a projector moved between the views was not checked", ScanStillness.In(rig.Scanner.View!.Message));
             using (var applied = JsonDocument.Parse(await rig.Ok("SCAN APPLY " + id)))
             {
                 foreach (var row in applied.RootElement.GetProperty("projectors").EnumerateArray())
@@ -184,6 +186,44 @@ public sealed class ScanMovedTests(ITestOutputHelper output)
             var left = rig.Scanner.Find(id)!;
             Assert.DoesNotContain("moved about", left.Solution.Words, StringComparison.Ordinal);
             Assert.All(left.Solution.Projectors, p => Assert.DoesNotContain(left.DoubtOf(p) ?? [], d => d.Reason == ScanDoubt.Moved));
+        }
+        finally
+        {
+            await rig.DisposeAsync();
+            rig.DeleteFolder();
+        }
+    }
+
+    /// <summary>A view is offered up to be dropped only when that leaves every projector it saw with a view in which nothing moved: with both
+    /// views knocked there is none to fall back on, and the words and the score say to scan again.</summary>
+    [Fact]
+    public async Task AViewNobodyCanDoWithoutIsScannedAgainAndNotDropped()
+    {
+        var from = AfterTheColumns(MultiViewScanKit.ProjectorWidth, MultiViewScanKit.ProjectorHeight, ScanMode.Fast);
+        var rig = new OpsRig(project: MultiViewScanKit.Project(), scan: new ScanRunnerOptions
+        {
+            SimulatedKnock = (_, projector) => projector == MultiViewScanKit.Pj1 ? new SimulatedKnock(from) { Camera = c => MultiViewScanKit.Knocked(c, 4) } : null,
+        });
+        try
+        {
+            var line = $"SCAN START {MultiViewScanKit.Camera} {MultiViewScanKit.Pj1} {MultiViewScanKit.Pj2} MODE FAST";
+            var id = await MultiViewScanKit.ScanAsync(rig, line);
+            await MultiViewScanKit.ScanAsync(rig, line + " INTO " + id);
+            var message = rig.Scanner.View!.Message;
+            output.WriteLine(message);
+            var outcome = rig.Scanner.Find(id)!;
+            Assert.All(outcome.Captured, v => Assert.Contains($"in view {v.Id} {v.StillnessWords} — scan that view again", message, StringComparison.Ordinal));
+            Assert.All(outcome.Solution.Projectors, p => Assert.False(outcome.ScoreInputs(p.ProjectorId)!.DropMoved));
+
+            // Of three views, one knocked, and the only one to see a projector: it goes only where each of its projectors has another.
+            ScanViewData View(string name, bool moved, params string[] projectors) => outcome.Captured[0] with
+            {
+                Id = name, ProjectorIds = [.. projectors], Stillness = moved ? outcome.Captured[0].Stillness : [],
+            };
+            var (knocked, one, both) = (View("k", true, "a", "b"), View("1", false, "a"), View("2", false, "b", "a"));
+            Assert.False(MultiViewScan.CanGo(knocked, [knocked, one]));
+            Assert.True(MultiViewScan.CanGo(knocked, [knocked, one, both]));
+            Assert.False(MultiViewScan.CanGo(knocked, [knocked, one, both with { Stillness = knocked.Stillness }]));
         }
         finally
         {

@@ -96,16 +96,18 @@ public sealed record ScanOutcome(
         return knocked.Count > 0 ? [.. knocked, .. judged ?? []] : judged;
     }
 
-    /// <summary>The views a projector was solved from.</summary>
-    private List<ScanViewData> ViewsOf(string projectorId) => Captured.IsDefault ? []
-        : [.. Captured.Where(v => v.State == "done" && v.ProjectorIds.Contains(projectorId, StringComparer.Ordinal) && Multi?.ViewIds.Contains(v.Id) != false)];
+    /// <summary>The views the scan was solved from.</summary>
+    private List<ScanViewData> SolvedViews => Captured.IsDefault ? [] : [.. Captured.Where(v => v.State == "done" && Multi?.ViewIds.Contains(v.Id) != false)];
 
-    /// <summary>The view of a projector's to drop: the one something moved furthest in, where another saw the projector too, or else the one
-    /// that disagrees with the rest; "" when there is none.</summary>
+    /// <summary>The views a projector was solved from.</summary>
+    private List<ScanViewData> ViewsOf(string projectorId) => [.. SolvedViews.Where(v => v.ProjectorIds.Contains(projectorId, StringComparer.Ordinal))];
+
+    /// <summary>The view of a projector's to drop: the one something moved furthest in of those that can go (<see cref="MultiViewScan.CanGo"/>),
+    /// or else the one that disagrees with the rest; "" when there is none.</summary>
     private (string View, bool Moved) DropOf(string projectorId)
     {
-        var views = ViewsOf(projectorId);
-        if (views.Count > 1 && views.Where(v => v.Moved is not null).MaxBy(v => v.Moved!.ProjectorPx) is { } moved)
+        var solved = SolvedViews;
+        if (ViewsOf(projectorId).Where(v => v.Moved is not null && MultiViewScan.CanGo(v, solved)).MaxBy(v => v.Moved!.ProjectorPx) is { } moved)
             return (moved.Id, true);
         // Only the projectors the disagreeing view saw are owed its drop.
         return Multi?.Disagreeing is { } bad && Captured.Any(v => v.Id == bad && v.ProjectorIds.Contains(projectorId, StringComparer.Ordinal)) ? (bad, false) : ("", false);
