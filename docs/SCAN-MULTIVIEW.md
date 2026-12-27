@@ -83,7 +83,8 @@ tracks in the same order whatever order the views arrive in. `TrackSet.Without(v
 **Outputs** (`MultiViewResult`): per view its pose, RMS, observations, inliers and RMS per projector; per projector its pose,
 optics, RMS, tracks, inliers and the 1σ of its position along its axis (from the reduced system with the priors, scaled by the
 residual's own variance — a formal σ: on the simulator it is smaller than the true error, which comes from the edges, not the
-noise); per rig its optics and focal σ; per track its 3D point, RMS and views; the views left out and why.
+noise); per rig its optics and focal σ; per track its 3D point, RMS and views; the views left out and why. A view that failed is one of
+those left out: it has no error, and the result is the solve of the rest without it (section 5).
 
 ### 5. A bad view: `Influence` and `DropView`
 
@@ -98,6 +99,10 @@ residual most is the one to drop (what `SCAN DROP` is for).
 its scale do not jump (`Metric` is kept). The warm start is taken only when the previous solve held every projector the input
 holds, at the same stage pose and optics; otherwise the previous frame is not the stage's, and the drop starts afresh in the
 stage frame. Dropping a view the scan does not have, or its only view, is refused with the reason.
+
+A view the solve cannot fit is another matter: every point it saw lands more than 2 projector pixels from where the rest have it, and
+it has no error to give. Such a view failed. It is left out without anybody dropping it, its words say so and why, it has no `rmsPx`,
+and the scan is solved again without it: the result is what the other views say. A projector none of whose points fit is not solved.
 
 ### 6. Dense depth per projector (`ProjectorDepth`)
 
@@ -183,8 +188,10 @@ registered to the world on its track points (as registering a scan to a surveyed
 - **A bad view.** Every joint solve measures each view's influence; the view whose removal halves the residual (when it is at least
   0.1 px) is named in `SCAN VIEWS` (`disagreeing`), in the solve's words, and in `SCAN APPLY`'s score: the dense fit's fix is
   `SCAN DROP <scan> <view>`. `SCAN DROP` solves the rest warm from the last solve; the view stays in the folder, marked dropped.
-  A view the solve leaves out (it saw too little of the light) is listed "left out" with the solve's words; the same solve of the
-  same views leaves it out again, so `SCAN SOLVE` of them is refused as changing nothing, with those words.
+  A view the solve leaves out (it saw too little of the light, or it failed: none, or next to none, of its points fit the rest) is
+  listed "left out" with the solve's words and has no `rmsPx`, in STATE's scan and in `SCAN VIEWS`, nor has it one once dropped; the
+  scan is solved again without a view that failed. The same solve of the same views leaves it out again, so `SCAN SOLVE` of them is
+  refused as changing nothing, with those words.
 - **What SCAN APPLY reads.** The merged mesh (each surface once), every projector at the model's raster, the first view's camera
   (the rig's solved optics there), and the planar regions as plane suggestions.
 - **Regions.** Per projector on its own raster, joined across projectors; STATE lists each with `projector` (whose smart scan places
@@ -192,10 +199,11 @@ registered to the world on its track points (as registering a scan to a surveyed
   the region that projector lights (their centre on a cell of its part whose own depth agrees). A single-view scan's regions list
   the solved projectors whose picture holds a fifth of their points.
 - **On disk.** `scans/<id>/views/<view>/` (view.json and one `.pmcm` decode per projector), `multiview.json`, `depth/<projector>.bin`.
-  After a restart the scan reads back whole: INTO, SOLVE, DROP, SURFACE, SUGGEST and APPLY work on it as before. A view whose
-  view.json or every decode does not read is listed "unreadable" with the words why; it takes no part in a solve (whose words
-  say so) and its folder is never written over. A view missing one projector's decode takes part with the others and names
-  the decode it lacks.
+  After a restart the scan reads back whole: INTO, SOLVE, DROP, SURFACE, SUGGEST and APPLY work on it as before. A scan
+  kept with a view or a projector in it whose error is no number is read back as not solved, every other view and its pictures kept,
+  and has no `rmsPx`: `SCAN SOLVE` solves it again, and `SCAN APPLY` refuses it until then. A view whose view.json or every decode
+  does not read is listed "unreadable" with the words why; it takes no part in a solve (whose words say so) and its folder is never
+  written over. A view missing one projector's decode takes part with the others and names the decode it lacks.
 - **Suggestions.** `SCAN SUGGEST` ranks the measured regions (flatness, area, the projectors that light them) and queues each
   one's lines — its `SCAN SURFACE … REGION`, and a `SURFACE QUAD` for a plane — on the node's own approval list, one batch each;
   only a person's `APPROVE` runs one. An assistant asked to name them gets text descriptors only and answers through one naming

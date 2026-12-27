@@ -1,0 +1,23 @@
+{
+  "world": "right-handed, Z up, Y away from the audience, millimetres; pixels right and down from the picture's top-left corner",
+  "scene": "a wall at y = 0, a floor at z = 0, and a box 1000 x 700 x 1800 centred on (150, -1100, 900), turned 33 degrees about z",
+  "cameraAsBuilt": {
+    "width": 320,
+    "height": 240,
+    "stands": [-1660.63, -4895, 2095],
+    "aimsAt": [25, -300, 1195],
+    "up": [0.02, 0, 1],
+    "horizontalFieldOfViewDegrees": 46.0,
+    "lens": [0.0, 0.0, 0.0, 0.0, 0.0]
+  },
+  "projectorAsBuilt": {
+    "width": 256,
+    "height": 160,
+    "stands": [900, -4600, 1500],
+    "aimsAt": [100, -300, 1250],
+    "up": [-0.03, 0, 1],
+    "horizontalFieldOfViewDegrees": 38.0,
+    "rasterMovedUpRows": 25
+  },
+  "pictures": "the row pictures alone, taken after the camera was knocked; the points are the set's it was knocked in"
+}

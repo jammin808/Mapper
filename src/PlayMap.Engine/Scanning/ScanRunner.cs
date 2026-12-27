@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using System.Globalization;
 using System.Text.Json;
+using PlayMap.Core.Calibration;
 using PlayMap.Core.Geometry;
 using PlayMap.Core.Model;
 using PlayMap.Core.Scan;
@@ -429,8 +430,12 @@ public sealed partial class ScanRunner : IScanBackend, IAsyncDisposable
             {
                 _views = outcome.Captured;
                 _coverage = CoverageOf(outcome);
+                _doubt = outcome.Multi is null ? "" : ScanDoubt.WordsOfEach(outcome.Solution.Projectors.Select(p => (p.Name, outcome.DoubtOf(p))));
             }
         }
+
+        /// <summary>The doubt of views solved together, which their own words do not carry ("" with none).</summary>
+        private string _doubt = "";
 
         /// <summary>The camera's words while it waits for a picture (shown as the stage "waiting" over the step the scan is at), null
         /// when no wait is in force.</summary>
@@ -574,7 +579,7 @@ public sealed partial class ScanRunner : IScanBackend, IAsyncDisposable
         public void End(string state, string message)
         {
             lock (_gate)
-                _end = (state, message);
+                _end = (state, state == "done" && _doubt.Length > 0 ? message + " " + _doubt : message);
         }
 
         /// <summary>Publishes the ending kept by <see cref="End"/> (none kept: nothing).</summary>
@@ -672,7 +677,9 @@ public sealed partial class ScanRunner : IScanBackend, IAsyncDisposable
             captures = await CaptureRealAsync(engine, setup, track, views, notes, latencies, ct).ConfigureAwait(false);
         }
 
-        var view = NewView(setup, captures, track.PairingNow, engine.Services.Wall.UnixMs, latencies);
+        // A zoom a scan guessed is no measured one: solved with other places, it is free to be found.
+        var view = NewView(setup, captures, track.PairingNow, engine.Services.Wall.UnixMs, latencies)
+            with { Calibrated = setup.Camera.Calibrated && !setup.Camera.OpticsGuessed };
         if (setup.Into is { } into)
             return await AddViewAsync(engine, setup, track, into, view, notes, ct).ConfigureAwait(false);
 
@@ -761,7 +768,7 @@ public sealed partial class ScanRunner : IScanBackend, IAsyncDisposable
         ScanCameraView camera;
         if (rig is not null)
         {
-            camera = new ScanCameraView(rig.Id, rig.Name, rig.Intrinsics, rig.Lens, rig.Pose, rig.Calibrated);
+            camera = new ScanCameraView(rig.Id, rig.Name, rig.Intrinsics, rig.Lens, rig.Pose, rig.Calibrated) { OpticsGuessed = rig.OpticsGuessed };
         }
         else
         {
