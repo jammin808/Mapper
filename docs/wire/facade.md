@@ -34,14 +34,15 @@ keeps its own site.
 
 `SITE GUIDE` and the `STACK` verbs are in `docs/wire/stacks.md`.
 
-**Refusals** leave the project unchanged: a value that would change nothing ("the site is at … already", "the mains are 50 Hz
-already", "all 14 points are in the project as they are", "P1's priors are that already"); a coordinate system that is neither
-`EPSG:<code>` nor `LOCAL`; a file in another EPSG system than the site's ("reproject it in your survey software"); a file wider than
-2 km ("split the site"); a control file naming a point twice (both lines named); no project folder ("PROJECT SAVE it first"); a
-survey import from a session holding a blind draft, or under a lock that holds the stage (the lock's words); a
-second import while one runs; a file in another EPSG system than the site's, or 2 km or more from its origin; SITE ORIGIN from one
-EPSG system to another; a pin bound to a control point that is not there or not at it; a bound control point moved by SET. A stage drawing (`.mvr`) is not
-a survey: `DRAWING READ` reads it (docs/wire/drawing.md).
+**Refusals** leave the project unchanged: a value that would change nothing ("the site is at … already", "the mains are 50 Hz already", "all
+14 points are in the project as they are", "P1's priors are that already"); a coordinate system that is neither `EPSG:<code>` nor `LOCAL`; a
+file in another EPSG system than the site's ("reproject it in your survey software"); a file wider than 2 km ("split the site"); a control
+file naming a point twice (both lines named); no project folder ("PROJECT SAVE it first"); a survey import from a session holding a blind
+draft, or under a lock that holds the stage (the lock's words); a second import while one runs; a file in another EPSG system than the
+site's, or 2 km or more from its origin; SITE ORIGIN from one EPSG system to another; a pin bound to a control point that is not there or
+not at it; a bound control point moved by SET. A stage drawing (`.mvr`) is not a survey: `DRAWING READ` reads it (docs/wire/drawing.md). A
+survey's file that is not there, is empty or is no file is told by the import's worker, after "accepted", in the survey's row and the
+journal: the lane asks the disk nothing.
 
 **Generic edits.** `ADD controlpoint <json>`, `SET <cp…> enabled false` (takes a point out of SITE CHECK and preflight), `SET <pin> controlId
 "<cp…>"` (the control point must exist), `REMOVE`. `ADD survey` is refused: SURVEY IMPORT makes them.

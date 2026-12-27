@@ -38,12 +38,13 @@ public sealed record SurveyJobView(string Id, string Name, SurveyFormat Format, 
     };
 }
 
-/// <summary>SURVEY IMPORT and SURVEY LIST. The lane checks the line and the node and answers accepted at once; a worker reads,
-/// places, thins, decimates and writes (<see cref="SurveyImporter"/>); the lane then applies the result as one edit — the mesh asset,
-/// a surface over all of it, the survey with its provenance and, when the site was unset, the site the import picked — so one UNDO
-/// takes the whole import back, on the live stage (a session holding a blind draft is refused: heavy work is never staged), and only
-/// into the project it was asked for, in the folder it was asked in. One import runs at a time; a stopping node starts none, one
-/// running stops at its next step, and a node's disposal waits for it to have ended.
+/// <summary>SURVEY IMPORT and SURVEY LIST. The lane checks the line and the node and answers accepted at once, whether the file is there
+/// or not; a worker looks for it, reads, places, thins, decimates and writes (<see cref="SurveyImporter"/>); the lane then applies the
+/// result as one edit — the mesh asset, a surface over all of it, the survey with its provenance and, when the site was unset, the site
+/// the import picked — so one UNDO takes the whole import back, on the live stage (a session holding a blind draft is refused: heavy work
+/// is never staged), and only into the project it was asked for, in the folder it was asked in. One import runs at a time; a stopping node
+/// starts none, one running stops at its next step, and a node's disposal waits for it to have ended, for as long as
+/// <see cref="FileWorkEndsWithin"/>.
 /// While it runs, STATE.stage.surveys shows it "importing n %"; a failure is shown "failed: …" until the next import.</summary>
 public sealed partial class EngineCore
 {
@@ -158,8 +159,6 @@ public sealed partial class EngineCore
             return CommandReply.Fail("compressed LAS (LAZ) is not read on this node yet — decompress it to LAS (LASzip at run time is next)");
         if (SurveyFormatOf(path) is not { } format)
             return CommandReply.Fail($"no survey reader for '{Path.GetExtension(path)}' — OBJ, PLY, glTF, LAS, E57, XYZ, PTS or CSV");
-        if (!File.Exists(path))
-            return CommandReply.Fail($"no file {path} on this machine");
         if (ProjectFolderForFiles is not { } folder)
             return CommandReply.Fail("the project has no folder yet — PROJECT SAVE it first: the survey's mesh and cloud are written beside it");
         var site = Store.Project.Stage.Site;
@@ -220,20 +219,30 @@ public sealed partial class EngineCore
     }
 
     /// <summary>Once the lane has stopped: the running import has ended (failed with the stop's words, its files removed) before
-    /// disposal goes on, so no import outlives the node or writes beside the project after it; a drawing's work likewise, for as long as <see cref="DrawingEndsWithin"/>.</summary>
+    /// disposal goes on, so no import outlives the node or writes beside the project after it, and a drawing's work likewise. Both are
+    /// waited for at once and no longer than <see cref="FileWorkEndsWithin"/>: nothing stops a wait in the system.</summary>
     private async Task EndSurveyAsync()
     {
-        await WhenSurveyed.ConfigureAwait(false);
-        _surveyStop.Dispose();
+        var survey = EndedAsync(WhenSurveyed, Path.GetFileName(SurveyJob?.Path), "its file does not answer, or a step of it is long");
+        if (await EndedAsync(WhenDrawn, Drawing?.File, "its file does not answer").ConfigureAwait(false))
+            _drawingRun?.Dispose();
+        if (await survey.ConfigureAwait(false))
+            _surveyStop.Dispose();
+    }
+
+    /// <summary>False, with a row that says so, when a file's work has not ended in time. It is stopped, and what it stops by is left to it:
+    /// whenever the system lets it go it finds that, edits nothing and removes what it wrote.</summary>
+    private async Task<bool> EndedAsync(Task work, string? file, string why)
+    {
         try
         {
-            await WhenDrawn.WaitAsync(DrawingEndsWithin, CancellationToken.None).ConfigureAwait(false);
-            _drawingRun?.Dispose();
+            await work.WaitAsync(FileWorkEndsWithin, CancellationToken.None).ConfigureAwait(false);
+            return true;
         }
         catch (TimeoutException)
         {
-            // Its run stays with it, stopped: whenever the system lets it go it finds that, edits nothing and removes what it wrote.
-            Journal.Add("fault", string.Create(SiteInv, $"the work on {Drawing?.File} had not ended {DrawingEndsWithin.TotalSeconds:0.#} s after the node was told to close: its file does not answer"), "node", "", false);
+            Journal.Add("fault", string.Create(SiteInv, $"the work on {file} had not ended {FileWorkEndsWithin.TotalSeconds:0.#} s after the node was told to close: {why}"), "node", "", false);
+            return false;
         }
     }
 
@@ -293,7 +302,7 @@ public sealed partial class EngineCore
             Thread.CurrentThread.Priority = ThreadPriority.BelowNormal;
             try
             {
-                product = SurveyImporter.Run(request, progress, stop.Token);
+                product = NoFileAt(request.Path) is { Length: > 0 } none ? throw new FormatException(none) : SurveyImporter.Run(request, progress, stop.Token);
             }
             catch (OperationCanceledException)
             {

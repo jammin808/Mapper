@@ -14,8 +14,8 @@ public sealed record DrawingView(string File, string Path, string ProjectId, str
     public string Added { get; init; } = "";
 }
 
-/// <summary>DRAWING READ, LIST, ACCEPT and DISCARD. READ checks the line and the node as SURVEY IMPORT does and answers accepted; a worker below
-/// the lane's priority hashes, reads and measures the drawing, one shape at a time, and makes a proposal held in memory only: the project
+/// <summary>DRAWING READ, LIST, ACCEPT and DISCARD. READ checks the line and the node as SURVEY IMPORT does and answers accepted, whether the
+/// file is there or not: a worker below the lane's priority looks for it, hashes, reads and measures the drawing, one shape at a time, and makes a proposal held in memory only: the project
 /// is not touched, and a restart or another project drops it. One read or accept runs at a time. One that runs hears the show arm, the
 /// node stop and DISCARD at once, inside a large shape too, and ends without a trace but its words. Names from a drawing are a
 /// stranger's: they are shown cleaned, and the file's folder is told in no row this writes and in no STATE.</summary>
@@ -49,9 +49,13 @@ public sealed partial class EngineCore
         }
     }
 
-    /// <summary>How long a node that closes waits for a drawing's work to end: a stop is heard in a moment, but for one that waits in the
-    /// system for a file which does not answer.</summary>
-    internal TimeSpan DrawingEndsWithin { get; set; } = TimeSpan.FromSeconds(10);
+    /// <summary>How long a node that closes waits for a drawing's or a survey's work to end: a stop is heard in a moment, but for one that waits
+    /// in the system for a file which does not answer.</summary>
+    internal TimeSpan FileWorkEndsWithin { get; set; } = TimeSpan.FromSeconds(10);
+
+    /// <summary>Whether a drawing's or a survey's file is there. Asked on a worker only, as nothing stops what waits in it for a share whose
+    /// machine has gone; a test stands for such a share here.</summary>
+    internal Func<string, bool> FileIsThere { get; set; } = File.Exists;
 
     /// <summary>Called on the worker as it begins a step ("read", "shape 1", "piece 1"): a test holds it there.</summary>
     internal Action<string>? DrawingStepForTests { get; set; }
@@ -140,6 +144,16 @@ public sealed partial class EngineCore
         }
     }
 
+    /// <summary>Why the file at a path cannot be read, asked before it is opened; "" when it can. What is no file has no length: a pipe is not
+    /// opened, since that waits for its writer and nothing stops it.</summary>
+    private string NoFileAt(string path)
+    {
+        var shown = DrawingProposal.Shown(Path.GetFileName(path));
+        if (!FileIsThere(path))
+            return $"no file {shown} on this machine";
+        return ((FileInfo?)File.ResolveLinkTarget(path, returnFinalTarget: true) ?? new FileInfo(path)).Length > 0 ? "" : $"{shown} is empty, or is no file";
+    }
+
     /// <summary>What READ and ACCEPT are refused for alike, in SURVEY IMPORT's order: the node stopping, a blind draft, the show armed.</summary>
     private string? DrawingRefused(VerbCall call)
     {
@@ -173,8 +187,6 @@ public sealed partial class EngineCore
         var file = DrawingProposal.Shown(Path.GetFileName(path));
         if (!Path.GetExtension(path).Equals(".mvr", StringComparison.OrdinalIgnoreCase))
             return CommandReply.Fail($"no drawing reader for '{DrawingProposal.Shown(Path.GetExtension(path))}' — a stage drawing is an MVR file; a model on its own is SURVEY IMPORT's");
-        if (!File.Exists(path))
-            return CommandReply.Fail($"no file {file} on this machine");
         if (ProjectFolderForFiles is null)
             return CommandReply.Fail("the project has no folder yet — PROJECT SAVE it first: the drawing's meshes are written beside it");
         if (StageHeld() is { } locked)
@@ -296,11 +308,9 @@ public sealed partial class EngineCore
     }
 
     /// <summary>A drawing's file, open from its hash to its last shape: others may read it meanwhile and not write it, so the bytes hashed
-    /// are the bytes read. What is no file has no length: a pipe is not opened, since that waits for its writer and nothing stops it.</summary>
-    private static FileStream OpenDrawing(string path) =>
-        ((FileInfo?)File.ResolveLinkTarget(path, returnFinalTarget: true) ?? new FileInfo(path)).Length > 0
-            ? new(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16)
-            : throw new FormatException($"{DrawingProposal.Shown(Path.GetFileName(path))} is empty, or is no file");
+    /// are the bytes read.</summary>
+    private FileStream OpenDrawing(string path) =>
+        NoFileAt(path) is { Length: > 0 } why ? throw new FormatException(why) : new(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16);
 
     /// <summary>The worker of READ. A read nobody wants any more leaves nothing behind, asked where its end is shown, so that a DISCARD answered
     /// before that is kept; any other end is said until the next read or a DISCARD.</summary>

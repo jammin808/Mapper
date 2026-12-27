@@ -97,6 +97,11 @@ The lab checks still to do:
   restart's recovery expect. No build writes one. It should be refused, or mended, where the text is read.
 - `SURVEY IMPORT` brings its surface in visible and empty, and an empty visible surface is black: on a stage that is in use it can stand
   in front of a picture on the air. A drawing's pieces come in hidden there; the survey's should too.
+- `SURVEY IMPORT` and `DRAWING READ` leave the disk to a worker. Two others still ask on the lane whether a file is there: `MEDIA IMPORT`, and
+  a mesh's path (`ADD mesh`, `SET`) that does not read as another machine's (a mapped drive, a mounted share). On a share whose machine has
+  gone each holds every other line, BLACKOUT too, until the system gives up.
+- A node that closes waits for the mesh file its stage is loading: the stage's builder calls the load with no stop (`StageResources.cs`). A
+  file at the most a stage takes is a minute of that (docs/FACADE.md).
 - A node's first survey import holds the lane 12 to 22 ms in its slices in a Debug build (their first-call compilation), past the
   10 ms slice; Release is not measured cold.
 - Whether the Windows job's Spout test takes the real WARP round trip or its fallback is not verified.

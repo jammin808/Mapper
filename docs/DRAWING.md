@@ -145,8 +145,9 @@ than 2 km or further than that from the drawing's zero.
 These bounds are guards against a hostile or damaged file. They make a read end; they do not make it short: a file built to spend them
 can take tens of seconds before it is refused, on its own thread, and `DRAWING DISCARD` stops it at once. What nothing stops is a wait in
 the system for a file that does not answer, as on a share whose machine has gone: the read hears the `DISCARD`, or the show arming, once
-the system gives up, and no other drawing is read until then. A node that closes waits ten seconds for it, says so in the journal and
-goes on. A pipe or a device is no file and is not opened.
+the system gives up, and no other drawing is read until then. No other line waits for it: a drawing's file is looked for by its own thread too,
+so one that is not there is said in STATE and the journal and not in the line's reply. A node that closes waits ten seconds for it, says so
+in the journal and goes on. A pipe or a device is no file and is not opened.
 
 A surface of more than 400,000 triangles is reduced to about that many, moved by at most 5 mm, and the words say so. Nothing from the
 archive is written to disk under its own name, and nothing it names outside itself is opened.

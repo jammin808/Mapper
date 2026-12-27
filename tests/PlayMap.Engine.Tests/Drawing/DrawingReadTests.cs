@@ -149,7 +149,6 @@ public sealed class DrawingReadTests(ITestOutputHelper log)
         var venue = Venue().Write(rig.File("venue.mvr"));
         Assert.Equal("DRAWING READ <path>", await rig.Refused("DRAWING READ"));
         Assert.Equal("no drawing reader for '.dwg' — a stage drawing is an MVR file; a model on its own is SURVEY IMPORT's", await rig.Refused("DRAWING READ /stage/venue.dwg"));
-        Assert.Equal("no file nowhere.mvr on this machine", await rig.Refused("DRAWING READ " + WireGrammar.Quote(rig.File("nowhere.mvr"))));
         Assert.Equal("no drawing is read — DRAWING READ <path>", await rig.Refused("DRAWING LIST"));
         Assert.Equal("no drawing is read — DRAWING READ <path>", await rig.Refused("DRAWING DISCARD"));
         await rig.Ok("LOCK AREA mapping");
@@ -168,6 +167,8 @@ public sealed class DrawingReadTests(ITestOutputHelper log)
         Assert.StartsWith("not one.mvr was not read: not one.mvr is not an MVR file", await rig.Refused("DRAWING LIST"), StringComparison.Ordinal);
         await rig.Ok("DRAWING DISCARD");
         Assert.False(rig.State().GetProperty("stage").TryGetProperty("drawing", out _));
+        var missing = await Read(rig, rig.File("nowhere.mvr"));
+        Assert.Equal(("refused", "no file nowhere.mvr on this machine"), (missing.GetProperty("state").GetString(), Words(missing)));
 
         await rig.Ok("SHOW ARM");
         Assert.Contains("armed", await rig.Refused("DRAWING READ " + WireGrammar.Quote(venue)), StringComparison.Ordinal);

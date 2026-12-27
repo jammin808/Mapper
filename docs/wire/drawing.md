@@ -22,12 +22,14 @@ for the node itself, never staged in a blind draft, and one that runs as the sho
 wrote removed. `DRAWING DISCARD` is a performance line: it runs while armed, and an unpaired client's is refused. A sync group shares none of
 them.
 
-**Refusals** leave the project unchanged: the node stopping; a session that holds a blind draft; the show armed; a file that is no `.mvr`
-or is not there (the file named, never its folder); no project folder ("PROJECT SAVE it first"); a lock that holds the stage (the lock's
-words); a second read or taking in while one runs. ACCEPT besides: no proposal; another proposal's mark ("the proposal is now 5c0e91ab");
-nothing new; a row or a layer that is not there, is not new or is named twice; more than 200 surfaces. While it runs, and before the edit:
-the drawing's file changed since it was read; another project, folder or site by then; the piece already on the stage by then. Its state is
-then `ready` again, its words begin "nothing was taken in:", and the proposal is as it was.
+**Refusals** leave the project unchanged: the node stopping; a session that holds a blind draft; the show armed; a file that is no `.mvr` by
+its name; no project folder ("PROJECT SAVE it first"); a lock that holds the stage (the lock's words); a second read or taking in while one
+runs. ACCEPT besides: no proposal; another proposal's mark ("the proposal is now 5c0e91ab"); nothing new; a row or a layer that is not
+there, is not new or is named twice; more than 200 surfaces. While it runs, and before the edit: the drawing's file changed since it was
+read; another project, folder or site by then; the piece already on the stage by then. Its state is then `ready` again, its words begin
+"nothing was taken in:", and the proposal is as it was. A file that is not there, is empty or is no file is told by the worker, after
+"accepted", in STATE's words and a journal row (the file named, never its folder): the lane asks the disk nothing, so that a share which
+does not answer holds no other line. Like any read, that one drops the proposal that was held.
 
 `MEDIA IMPORT` of an `.mvr` and `LED IMPORT` of one, whatever its `AS` says, are refused before a byte is read, with the verb that reads the
 stage in it and the file by its name alone. A path quoted with a single
