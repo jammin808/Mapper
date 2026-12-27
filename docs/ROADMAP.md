@@ -84,11 +84,10 @@ The lab checks still to do:
   the Perf twin's 10 ms fails on a stall inside a slice; the Windows job runs the tick measure and passes both slice tests. A
   precise Windows thread time (L22) closes it.
 - A stage drawing (docs/DRAWING.md) is taken in with its zero at the stage's zero: a drawing read onto a stage that is already
-  scanned or calibrated needs an `AT <x> <y> <z> TURN <deg>` on `DRAWING READ`, which is not built. The record of where a
-  drawing's zero stands is not among what a blind draft carries (`ProjectDiff`), so a `SITE ORIGIN` committed from one leaves it
-  behind. Left out besides: projectors as objects (MVR says no direction, lens or raster), an MVR's fixtures (LED's), materials, a
-  drop on MAP, replacing a piece whose shape has changed, MVR out and the live MVR exchange. No drawing with a video screen or a
-  projector in it has been read, and on the show laptop none at all.
+  scanned or calibrated needs an `AT <x> <y> <z> TURN <deg>` on `DRAWING READ`, which is not built. Left out besides: projectors
+  as objects (MVR says no direction, lens or raster), an MVR's fixtures (LED's), materials, a drop on MAP, replacing a piece whose
+  shape has changed, MVR out and the live MVR exchange. No drawing with a video screen or a projector in it has been read, and on
+  the show laptop none at all.
 - A calibrated scan's bridge to the model (`BridgeModel.Of` in `ScanOutcome.cs`) reads the stage's mesh files with the plain reader, so the
   import's rules that hold everywhere else a show's mesh is loaded (docs/FACADE.md) do not hold there. It should take the meshes the stage
   has loaded, or read them by `MeshIO.LoadOfShow` with the show's folder.

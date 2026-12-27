@@ -54,9 +54,13 @@ nothing of the drawing but something of a taking in that no record speaks for, i
 the zero is put at the stage's zero as it is now, which `SITE ORIGIN` may have moved since; so they do once 32 drawings are kept and this
 is none of them. A mesh left from a taking in with no record tells no more than the start of its file's hash. So where the project keeps a
 record of another drawing, and all that is left of this one is the mesh of an earlier version of it, that is not said. Two drawings made
-from one template can share a layer's identifier: the record that shares most with the drawing is taken for its own. A blind draft does not
-carry the record: where `SITE ORIGIN` is staged and committed, the pieces move and the record does not, so a drawing of which nothing is
-left then comes in where its zero was before.
+from one template can share a layer's identifier: the record that shares most with the drawing is taken for its own.
+
+A blind draft carries where the zeros stand. A `SITE ORIGIN` staged and committed moves them with the pieces, a discard leaves both, and one
+UNDO takes both back. If a drawing was taken in live, or the site moved, after such a draft began, the commit is refused with the drawings'
+zeros among what changed on both sides. Forced, the draft's zeros stand for the drawings it knew and the live side's for any other, and a
+piece remembers the zero its drawing's record says, whichever side the piece came from. A piece, like anything else, that came onto the
+stage live after the draft began does not move with the draft's `SITE ORIGIN`: it stays where the live side put it.
 
 **A drawing whose zero is not the stage's** lands beside what was scanned or calibrated here, and nothing in this version moves the drawing
 as a whole onto it. UNDO takes the pieces away. Read the drawing first and scan after it, or place the pieces by hand.
