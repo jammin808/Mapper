@@ -120,9 +120,8 @@ public sealed class MeshFileWorkTests
         }
         finally
         {
-            // What still waits for the pipe is let go, so that the rig can close.
-            if (!add.IsCompleted)
-                await File.WriteAllBytesAsync(rig.File("p.bin"), []);
+            // So that the rig can close.
+            await DrawingFileTests.LetGo(add, rig.File("p.bin"));
         }
         Assert.Equal("Wall's file p.gltf: A glTF accessor reads past its buffer.", (await add).Payload);
         var asset = new MeshAsset("ms_p", "Wall", MeshOrigin.Imported, "p.gltf", "", "", ParamSet.Empty, 3, 1);

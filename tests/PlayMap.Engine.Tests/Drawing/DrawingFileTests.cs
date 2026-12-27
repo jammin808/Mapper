@@ -38,6 +38,17 @@ public sealed class DrawingFileTests
         Assert.Equal(0, made.ExitCode);
     }
 
+    /// <summary>Lets go whatever waits for a pipe, each time it opens it, until the work is done. Opened both ways a pipe waits for nobody, so
+    /// this ends where nothing had opened it too.</summary>
+    internal static async Task LetGo(Task work, string pipe)
+    {
+        while (!work.IsCompleted)
+        {
+            File.OpenHandle(pipe, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite).Dispose();
+            await Task.WhenAny(work, Task.Delay(20));
+        }
+    }
+
     [Fact]
     public async Task ANodeClosesWhateverADrawingWaitsFor()
     {
@@ -134,9 +145,8 @@ public sealed class DrawingFileTests
         }
         finally
         {
-            // What still waits for the pipe is let go each time it opens it, so that the rig can close.
-            while (!rig.Engine.WhenSurveyed.IsCompleted)
-                await Task.WhenAny(rig.Engine.WhenSurveyed, File.WriteAllBytesAsync(rig.File("p.gltf"), []));
+            // So that the rig can close.
+            await LetGo(rig.Engine.WhenSurveyed, rig.File("p.gltf"));
         }
         Assert.Equal(("failed", "p was not imported: p.gltf is empty, or is no file"), (rig.Engine.SurveyJob!.State, rig.Engine.SurveyJob.Words));
     }
