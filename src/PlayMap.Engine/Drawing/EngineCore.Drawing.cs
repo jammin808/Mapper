@@ -64,7 +64,7 @@ public sealed partial class EngineCore
     /// machine has gone; a test stands for such a share here.</summary>
     internal Func<string, bool> FileIsThere { get; set; } = File.Exists;
 
-    /// <summary>Called on the worker as it begins a step ("read", "shape 1", "piece 1"): a test holds it there.</summary>
+    /// <summary>Called on the worker as it begins a step ("open", "read", "shape 1", "piece 1"): a test holds it there.</summary>
     internal Action<string>? DrawingStepForTests { get; set; }
 
     private void RouteDrawing(VerbRoutes routes)
@@ -349,12 +349,19 @@ public sealed partial class EngineCore
             using (var stream = OpenDrawing(view.Path))
             {
                 run.Look();
-                run.Token.ThrowIfCancellationRequested();
+                DrawingStepForTests?.Invoke("open");
+                // A DISCARD is answered under the same gate, so it finds the proposal still held or the new file in its place, and never neither.
                 if (before is not null)
                 {
-                    before = null;
-                    SetDrawing(_ => view);
+                    SetDrawing(v =>
+                    {
+                        if (run.Token.IsCancellationRequested)
+                            return v;
+                        before = null;
+                        return view;
+                    });
                 }
+                run.Token.ThrowIfCancellationRequested();
                 DrawingStepForTests?.Invoke("read");
                 proposal = DrawingProposal.Read(stream, view.File, null, new DrawingProgress(this, run, 1), run.Token);
             }

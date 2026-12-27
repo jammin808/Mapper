@@ -234,6 +234,26 @@ public sealed class DrawingFileTests
         Assert.Null(rig.Engine.Drawing);
     }
 
+    /// <summary>However near a DISCARD comes to the moment the new file takes the proposal's place, one of the two is left.</summary>
+    [Fact]
+    public async Task ADiscardAsTheFileOpensLeavesTheProposalThatWasRead()
+    {
+        await using var rig = new SiteRig();
+        await Read(rig, DrawingReadTests.Venue().Write(rig.File("venue.mvr")));
+        var before = rig.Engine.Drawing!.Proposal;
+        using (var held = new DrawingReadTests.Held(rig.Engine, "open"))
+        {
+            await rig.Ok("DRAWING READ " + WireGrammar.Quote(DrawingReadTests.Venue().Write(rig.File("hall.mvr"))));
+            await held.Reached;
+            await rig.Ok("DRAWING DISCARD");
+            held.Go();
+            await rig.Engine.WhenDrawn.WaitAsync(TimeSpan.FromMinutes(1));
+            Assert.Equal("open", held.Steps[^1]);
+        }
+        Assert.Same(before, rig.Engine.Drawing!.Proposal);
+        Assert.Equal(("venue.mvr", "ready", ""), (rig.Engine.Drawing.File, rig.Engine.Drawing.State, rig.Engine.Drawing.Words));
+    }
+
     private static async Task Read(SiteRig rig, string path)
     {
         await rig.Ok("DRAWING READ " + WireGrammar.Quote(path));
