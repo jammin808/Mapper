@@ -19,7 +19,17 @@ public sealed record EditorCamera(
     bool ShowContent = false,
     IReadOnlySet<string>? Selected = null,
     bool ShowFrusta = true,
-    bool ShowFloor = true);
+    bool ShowFloor = true)
+{
+    /// <summary>With <see cref="ShowContent"/>, a surface that has no source shows its own colour, shaded, and not black.</summary>
+    public bool EmptyInColour { get; init; }
+
+    /// <summary>Hidden 3D surfaces are drawn too, in this view alone.</summary>
+    public bool ShowHidden { get; init; }
+
+    /// <summary>Nothing nearer to the eye than this is drawn, in metres; 0 lets the stage decide its near plane.</summary>
+    public double NearM { get; init; }
+}
 
 /// <summary>Draws the stage — each visible surface's mesh, placed by its transform, lit by its content — from
 /// a camera: a projector (the projector pass, what that lamp must emit) or the editor's eye.
@@ -119,9 +129,9 @@ internal sealed class StageRenderer : IDisposable
         return view * proj * FlipY;
     }
 
-    /// <summary>The surfaces' world bounds (visible ones with a loaded mesh; the mesh bounds come from the GPU
-    /// copy's, computed once at upload); false when there are none.</summary>
-    public bool WorldBounds(Project project, IStageResources resources, out Vec3d min, out Vec3d max)
+    /// <summary>The surfaces' world bounds (visible ones with a loaded mesh, and with <paramref name="hidden"/> the hidden ones too;
+    /// the mesh bounds come from the GPU copy's, computed once at upload); false when there are none.</summary>
+    public bool WorldBounds(Project project, IStageResources resources, out Vec3d min, out Vec3d max, bool hidden = false)
     {
         ArgumentNullException.ThrowIfNull(project);
         ArgumentNullException.ThrowIfNull(resources);
@@ -130,7 +140,7 @@ internal sealed class StageRenderer : IDisposable
         var any = false;
         foreach (var s in project.Stage.Surfaces)
         {
-            if (!s.Visible || resources.Mesh(s.MeshId) is not { } mesh || mesh.VertexCount == 0)
+            if (!(s.Visible || hidden) || resources.Mesh(s.MeshId) is not { } mesh || mesh.VertexCount == 0)
                 continue;
             var gpu = _caches.Mesh(mesh, s.Faces);
             var (lo, hi) = (gpu.Min, gpu.Max);
@@ -177,7 +187,7 @@ internal sealed class StageRenderer : IDisposable
         var (near, far) = Planes(projector.Pose, haveBounds, min, max);
         var viewProj = ViewProjection(k, projector.Pose, near, far);
         var list = _services.List;
-        var surfaces = Resolve(target, project, sources, context, tint: false, projector.Id);
+        var surfaces = Resolve(target.Width, target.Height, project, sources, context, tint: false, projector.Id);
         using (list.Pass(target, ProjectorClear))
         {
             DrawSurfaces(list, project, resources, sources, in frame, viewProj, projector.Pose.Position, haveBounds ? min : Vec3d.Zero,
@@ -203,8 +213,11 @@ internal sealed class StageRenderer : IDisposable
     }
 
     /// <summary>The editor's view: the floor, the surfaces (their content or their colour), the selection
-    /// in wireframe, and the projectors' frusta as lines in their colours.</summary>
-    public void RenderEditor(RenderTarget target, Project project, EditorCamera camera, IStageResources resources, SourceResolver sources, in GeneratorFrame frame)
+    /// in wireframe, and the projectors' frusta as lines in their colours. A generator on a surface draws at the target's size, or at
+    /// <paramref name="contentWidth"/> × <paramref name="contentHeight"/> where they are given (a target larger than the picture it is
+    /// averaged into asks for no more content than the picture shows).</summary>
+    public void RenderEditor(RenderTarget target, Project project, EditorCamera camera, IStageResources resources, SourceResolver sources, in GeneratorFrame frame,
+        int contentWidth = 0, int contentHeight = 0)
     {
         ArgumentNullException.ThrowIfNull(target);
         ArgumentNullException.ThrowIfNull(project);
@@ -213,11 +226,18 @@ internal sealed class StageRenderer : IDisposable
             ? camera.Intrinsics
             : camera.Intrinsics.Scaled(target.Width, target.Height);
         var haveBounds = WorldBounds(project, resources, out var min, out var max);
-        var (near, far) = Planes(camera.Pose, haveBounds, min, max);
+        // The planes hold what is drawn; a surface-aware effect keeps the visible stage's bounds, so it looks as it does on the air.
+        var (near, far) = camera.ShowHidden
+            ? Planes(camera.Pose, WorldBounds(project, resources, out var least, out var most, hidden: true), least, most)
+            : Planes(camera.Pose, haveBounds, min, max);
         far = Math.Max(far, 100);
+        if (camera.NearM > 0)
+            (near, far) = (camera.NearM, Math.Max(far, camera.NearM * 2));
         var viewProj = ViewProjection(k, camera.Pose, near, far);
         var context = new GeneratorContext("Editor", 0, "#3EC1F3", false);
-        var surfaces = Resolve(target, project, sources, context, tint: !camera.ShowContent, null);
+        var surfaces = contentWidth > 0 && contentHeight > 0
+            ? Resolve(contentWidth, contentHeight, project, sources, context, tint: !camera.ShowContent, null, camera.ShowHidden)
+            : Resolve(target.Width, target.Height, project, sources, context, tint: !camera.ShowContent, null, camera.ShowHidden);
 
         _lineCount = 0;
         if (camera.ShowFloor)
@@ -246,7 +266,7 @@ internal sealed class StageRenderer : IDisposable
         using (list.Pass(target, EditorClear))
         {
             DrawSurfaces(list, project, resources, sources, in frame, viewProj, camera.Pose.Position, haveBounds ? min : Vec3d.Zero,
-                haveBounds ? max : Vec3d.Zero, tint: !camera.ShowContent, camera.Selected);
+                haveBounds ? max : Vec3d.Zero, tint: !camera.ShowContent, camera.Selected, camera.EmptyInColour, camera.ShowHidden);
             DrawLines(list, viewProj);
         }
         Array.Clear(_textures, 0, surfaces);
@@ -255,8 +275,8 @@ internal sealed class StageRenderer : IDisposable
 
     /// <summary>Every surface's source the pass samples, resolved before the pass begins: a source may draw (a generator, a canvas)
     /// and must not do so between this pass's draws. Answers how many surfaces there are (the textures to clear after the pass).</summary>
-    private int Resolve(RenderTarget target, Project project, SourceResolver sources, GeneratorContext context, bool tint,
-        string? pixelProjector)
+    private int Resolve(int width, int height, Project project, SourceResolver sources, GeneratorContext context, bool tint,
+        string? pixelProjector, bool hidden = false)
     {
         var surfaces = project.Stage.Surfaces;
         if (_textures.Length < surfaces.Length)
@@ -269,25 +289,26 @@ internal sealed class StageRenderer : IDisposable
         for (var i = 0; i < surfaces.Length; i++)
         {
             var s = surfaces[i];
-            var drawn = s.Visible && s.Opacity > 0 && !tint && sources.EffectOf(s.Content.Source) is null
+            var drawn = (s.Visible || hidden) && s.Opacity > 0 && !tint && sources.EffectOf(s.Content.Source) is null
                 && (s.Pixel is null || string.Equals(s.Pixel.ProjectorId, pixelProjector, StringComparison.Ordinal));
             _textures[i] = !drawn ? null
                 : s.Pixel is not null && s.Content.Source.IsNone ? UvChecker()
-                : !FxChains.Draws(s.Fx) ? sources.Resolve(s.Content.Source, target.Width, target.Height, context)
-                : Chained(i, s, sources, target, context);
+                : !FxChains.Draws(s.Fx) ? sources.Resolve(s.Content.Source, width, height, context)
+                : Chained(i, s, sources, width, height, context);
         }
         return surfaces.Length;
     }
 
     /// <summary>The 3D surfaces into the open pass, each in surface-list order, from the textures <see cref="Resolve"/> made.</summary>
     private void DrawSurfaces(ICommandList list, Project project, IStageResources resources, SourceResolver sources, in GeneratorFrame frame,
-        Matrix4x4 viewProj, Vec3d eye, Vec3d boundsMin, Vec3d boundsMax, bool tint, IReadOnlySet<string>? selected)
+        Matrix4x4 viewProj, Vec3d eye, Vec3d boundsMin, Vec3d boundsMax, bool tint, IReadOnlySet<string>? selected,
+        bool emptyInColour = false, bool hidden = false)
     {
         var surfaces = project.Stage.Surfaces;
         for (var i = 0; i < surfaces.Length; i++)
         {
             var s = surfaces[i];
-            if (!s.Visible || s.Opacity <= 0 || resources.Mesh(s.MeshId) is not { } mesh || mesh.TriangleCount == 0)
+            if (!(s.Visible || hidden) || s.Opacity <= 0 || resources.Mesh(s.MeshId) is not { } mesh || mesh.TriangleCount == 0)
                 continue;
             var gpu = _caches.Mesh(mesh, s.Faces);
             if (gpu.IndexCount == 0)
@@ -300,7 +321,7 @@ internal sealed class StageRenderer : IDisposable
                 .Texture(ProgramIds.Stage.uMask, maskTexture)
                 .Set(ProgramIds.Stage.uProjector, Matrix4x4.Identity);
             var isSelected = selected?.Contains(s.Id) == true;
-            if (tint)
+            if (tint || (emptyInColour && s.Content.Source.IsNone))
             {
                 var c = ColorRgb.Parse(s.Color, new ColorRgb(0.6f, 0.6f, 0.6f));
                 draw.SetInt(ProgramIds.Stage.uMode, 5)
@@ -358,14 +379,14 @@ internal sealed class StageRenderer : IDisposable
     /// <summary>A chained surface's content this frame: made once (at the frame's chain size, with <see cref="ChainContext"/>) and
     /// passed through the frame's passes, then kept by its place in the surface list for the frame's other passes. Outside the
     /// frame's passes (a preview after the frame) a surface the frame did not draw is resolved as an unchained one is.</summary>
-    private GpuTexture Chained(int i, Surface s, SourceResolver sources, RenderTarget target, GeneratorContext context)
+    private GpuTexture Chained(int i, Surface s, SourceResolver sources, int width, int height, GeneratorContext context)
     {
         var frame = sources.FrameNumber;
         if (_chainedFrame[i] == frame && ReferenceEquals(_chainedFor[i], s))
             return _chained[i]!;
         if (!sources.RunsPasses)
-            return sources.Resolve(s.Content.Source, target.Width, target.Height, context);
-        var (w, h) = _chainWidth > 0 && _chainHeight > 0 ? (_chainWidth, _chainHeight) : (target.Width, target.Height);
+            return sources.Resolve(s.Content.Source, width, height, context);
+        var (w, h) = _chainWidth > 0 && _chainHeight > 0 ? (_chainWidth, _chainHeight) : (width, height);
         var picture = sources.SurfacePicture(s, sources.Resolve(s.Content.Source, w, h, ChainContext));
         _chained[i] = picture;
         _chainedFor[i] = s;
