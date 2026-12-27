@@ -103,6 +103,26 @@ public sealed class DrawingDraftCommitTests
         Assert.All(Stage(rig).Surfaces.Where(s => s.Drawing is not null), s => Near(zero.Apply(s.Drawing!.Drawn), s.Drawing.Placed.Position));
     }
 
+    [Fact]
+    public async Task TheFirstDrawingTakenInLiveSinceTheDraftBeganIsNoConflictAndStaysWhereItStandsOnTheStage()
+    {
+        await using var rig = new SiteRig();
+        await rig.Ok("SITE ORIGIN 100 200 5");
+        await rig.Ok("BLIND ON");
+        await rig.Ok("SITE ORIGIN 130 188 9 ROTATE 20");
+        await Read(rig);
+        await Accept(rig, 1);
+        var (piece, zeros) = (Stage(rig).Surfaces[^1], Stage(rig).Drawings!.Value);
+        Assert.Contains("\"conflicts\":[]", await rig.Ok("BLIND DIFF"), StringComparison.Ordinal);
+
+        await rig.Ok("BLIND COMMIT");
+        await Lands(rig);
+        Assert.Equal(130, Stage(rig).Site.Origin.X);
+        Assert.Equal(piece, Stage(rig).Surfaces[^1]);
+        Assert.Equal(zeros, Stage(rig).Drawings!.Value);
+        Near(new Vec3d(130, 188, 9), Grid(rig, zeros[0].Zero));
+    }
+
     private static DrawingFile Screens(int first)
     {
         var file = new DrawingFile().Layer("Set");

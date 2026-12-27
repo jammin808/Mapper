@@ -57,13 +57,15 @@ record of another drawing, and all that is left of this one is the mesh of an ea
 from one template can share a layer's identifier: the record that shares most with the drawing is taken for its own.
 
 A blind draft carries where the zeros stand. A `SITE ORIGIN` staged and committed moves them with the pieces, a discard leaves both, and one
-UNDO takes both back. If a drawing was taken in live, or the site moved, after such a draft began, the commit is refused with the drawings'
-zeros among what changed on both sides. Forced, the draft's zeros stand for the drawings it knew and the live side's for any other, and a
-piece remembers the zero its drawing's record says, whichever side the piece came from. A piece, like anything else, that came onto the
-stage live after the draft began does not move with the draft's `SITE ORIGIN`: it stays where the live side put it.
+UNDO takes both back. If the stage kept a drawing's zero when such a draft began, and a drawing was taken in live or the site moved since, the
+commit is refused with the drawings' zeros among what changed on both sides. Forced, the draft's zeros stand for the drawings it knew and the
+live side's for any other, and a piece remembers the zero its drawing's record says, whichever side the piece came from. A record names at
+most 64 identifiers. A piece past them is told by the zero it remembers, and by its file's name where that zero is more than one drawing's;
+where two could still be its own and the commit moves only one of them, it remembers what it did.
 
-A record names at most 64 identifiers. A piece past them is told by the zero it remembers, and by its file's name where that zero is more
-than one drawing's; where two could still be its own and the commit moves only one of them, it remembers what it did.
+A piece, like anything else, that came onto the stage live after the draft began does not move with the draft's `SITE ORIGIN`: it stays where
+the live side put it on the stage, which is another place of the grid once the site has moved, and its drawing's zero with it. The first
+drawing on a stage, taken in live after a draft with a `SITE ORIGIN` began, is no conflict, so that commit goes through without a word of it.
 
 **A drawing whose zero is not the stage's** lands beside what was scanned or calibrated here, and nothing in this version moves the drawing
 as a whole onto it. UNDO takes the pieces away. Read the drawing first and scan after it, or place the pieces by hand.
