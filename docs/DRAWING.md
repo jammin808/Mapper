@@ -19,7 +19,10 @@ reshaped, shown, hidden or deleted by a drawing. The wire is in `docs/wire/drawi
    layer that cannot be one surface is left out and named, and its objects are taken by rows.
    A line makes at most 200 surfaces, as one edit that one UNDO takes back. (The mesh files stay on disk after an UNDO, as a survey's do.)
    Measured on a build machine: 200 boxes of a drawing of 2,000 in a quarter of a second, the control lane held twice, for 2.3 ms at most.
-   A drawing of 10,000 rows, the most there may be, is told anew after an edit of the stage in 2 to 3 ms.
+   A drawing of 10,000 rows, the most there may be, is told anew after an edit of the stage while the lane is held. In a Debug build on the
+   build machine, with other work on it, that took 1 to 2 ms where the rows were projectors, 3 to 4 ms where they were objects, and 5 ms
+   where all but two of them had gone into a layer that is here, 13 to 17 ms the first time after that. A collection of the runtime that
+   falls into it comes on top: with a drawing of that size just read, up to 140 ms were seen.
 5. Give the new surfaces their content, then show them.
 
 `DRAWING DISCARD` drops the proposal, or stops the read or the taking in that runs. The proposal is held in memory only: a restart, or

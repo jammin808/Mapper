@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using PlayMap.Core.Model;
 using PlayMap.Core.Numerics;
 using PlayMap.Core.Site;
@@ -85,15 +86,24 @@ public sealed class DrawingPlan
     /// <summary>A surface turned by less than this has not been turned (0.05°).</summary>
     private const double TurnRad = 0.05 * Math.PI / 180;
 
-    /// <summary>What a surface was made of, by the UUID of its piece or its layer.</summary>
-    private readonly Dictionary<string, List<Surface>> _here = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>A surface that came from a drawing, whichever, and what of it this drawing has.</summary>
+    private sealed record Held(Surface Surface, DrawnFrom From, DrawingKeys.Origin Origin)
+    {
+        public bool IsOfThis => Origin.IsOfThis;
+    }
 
-    /// <summary>The layers taken whole, by the UUID of each piece that went into them.</summary>
-    private readonly Dictionary<string, List<Surface>> _within = new(StringComparer.OrdinalIgnoreCase);
+    private readonly DrawingKeys _keys;
 
-    /// <summary>What this drawing has that a surface can come from, by UUID: its layers (null), screens and objects. What is no UUID is in
-    /// none: two drawings that share nothing else may both have it.</summary>
-    private readonly Dictionary<string, DrawingRow?> _drawn = new(StringComparer.OrdinalIgnoreCase);
+    private readonly List<Held> _held = [];
+
+    /// <summary>The surfaces made of a piece or a layer of this drawing, by its number.</summary>
+    private readonly List<Surface>?[] _here;
+
+    /// <summary>Where the first of those is held.</summary>
+    private readonly int[] _firstHere;
+
+    /// <summary>The layers taken whole, by the number of each piece that went into them. The pieces of one surface share a list of it alone.</summary>
+    private readonly List<Surface>?[] _within;
     private readonly Project _project;
 
     /// <summary>The stage's record of this drawing; null when it has none.</summary>
@@ -104,27 +114,20 @@ public sealed class DrawingPlan
     {
         Proposal = proposal;
         _project = project;
+        _keys = proposal.Keys;
+        (_here, _firstHere, _within) = (new List<Surface>?[_keys.Count], new int[_keys.Count], new List<Surface>?[_keys.Count]);
         foreach (var s in project.Stage.Surfaces)
         {
-            if (s.Drawing is not { } d)
-                continue;
-            Add(_here, d.Uuid, s);
-            // Once each, whatever a line wrote in the record.
-            foreach (var piece in d.Pieces.Distinct(StringComparer.OrdinalIgnoreCase))
-                Add(_within, piece, s);
+            if (s.Drawing is { } d)
+                Hold(s, d);
         }
-        foreach (var layer in proposal.Layers.Where(l => MvrScene.Names(l.Uuid)))
-            _drawn[layer.Uuid] = null;
-        foreach (var row in proposal.Rows.Where(r => r.Kind != DrawnKind.Projector && MvrScene.Names(r.Uuid)))
-            _drawn[row.Uuid] = row;
         _kept = KeptOf();
         (Frame, FrameFault) = FrameOf();
-        var objects = proposal.Rows.Where(r => r.Kind == DrawnKind.Piece).ToLookup(r => r.Layer);
-        Layers = [.. proposal.Layers.Select(l => Told(l, objects[l.Number]))];
+        Layers = [.. proposal.Layers.Select(l => Told(l, _keys.ObjectsOf(l.Number)))];
         Rows = [.. proposal.Rows.Select(Told)];
         Gone = [.. GoneOf()];
         Before = BeforeOf();
-        ZeroNote = project.Stage.Site.IsSet && _kept is null && !project.Stage.Surfaces.Any(IsOfThis) && MayHaveBeenHere()
+        ZeroNote = project.Stage.Site.IsSet && _kept is null && !_held.Exists(h => h.IsOfThis) && MayHaveBeenHere()
             ? "nothing of this drawing is here, and the project does not say whether it was taken in before, so its zero is put at the stage's zero as it is now, which SITE ORIGIN may have moved since" : "";
         foreach (var row in Rows)
             _counts[(int)row.State]++;
@@ -187,18 +190,35 @@ public sealed class DrawingPlan
         return new StageMove(turn, d.Placed.Position - turn * d.Drawn);
     }
 
-    private static void Add(Dictionary<string, List<Surface>> to, string uuid, Surface s)
+    /// <summary>Counts a surface under what it came from, where this drawing has it.</summary>
+    private void Hold(Surface s, DrawnFrom d)
     {
-        if (!to.TryGetValue(uuid, out var on))
-            to[uuid] = on = [];
-        on.Add(s);
+        var alone = new List<Surface>(1) { s };
+        var origin = _keys.OriginOf(d);
+        if (origin.Own is var own and >= 0)
+        {
+            if (_here[own] is null)
+                _firstHere[own] = _held.Count;
+            Add(_here, own, alone);
+        }
+        foreach (var piece in origin.Pieces)
+            Add(_within, piece, alone);
+        _held.Add(new Held(s, d, origin));
+    }
+
+    /// <summary>One more surface for a number; a list of one is its surface's own, shared, and never written.</summary>
+    private static void Add(List<Surface>?[] to, int key, List<Surface> alone)
+    {
+        if (to[key] is not { } on)
+            to[key] = alone;
+        else if (on.Count > 1)
+            on.Add(alone[0]);
+        else
+            to[key] = [on[0], alone[0]];
     }
 
     /// <summary>True for what this drawing has, with something of it to take in or not.</summary>
-    private bool Has(string uuid) => _drawn.ContainsKey(uuid) || Proposal.Bare.ContainsKey(uuid);
-
-    /// <summary>True for a surface that came from something this drawing has.</summary>
-    private bool IsOfThis(Surface s) => s.Drawing is { } d && (Has(d.Uuid) || d.Pieces.Any(Has));
+    private bool Has(string uuid) => _keys.Has(uuid);
 
     /// <summary>The stage's record of this drawing: the one that shares most with it, of equal ones the last taken from.</summary>
     private DrawingZero? KeptOf()
@@ -221,7 +241,7 @@ public sealed class DrawingPlan
     {
         var kept = _project.Stage.Drawings ?? [];
         bool Spoken(DrawnFrom d) => kept.Any(k => string.Equals(k.File, d.File, StringComparison.OrdinalIgnoreCase) || k.Uuids.Contains(d.Uuid, StringComparer.OrdinalIgnoreCase));
-        return kept.Length >= DrawingZero.Most || kept.Any(k => string.Equals(k.File, Proposal.File, StringComparison.OrdinalIgnoreCase)) || _project.Stage.Surfaces.Any(s => s.Drawing is { } d && !Spoken(d))
+        return kept.Length >= DrawingZero.Most || kept.Any(k => string.Equals(k.File, Proposal.File, StringComparison.OrdinalIgnoreCase)) || _held.Exists(h => !Spoken(h.From))
             || _project.Stage.Meshes.Any(m => MarkOf(m) is { } mark && (kept.IsEmpty || string.Equals(mark, Proposal.Mark, StringComparison.OrdinalIgnoreCase)));
     }
 
@@ -257,10 +277,8 @@ public sealed class DrawingPlan
     {
         Surface? first = null;
         var frame = _kept is { Zero: var zero } ? new StageMove(Mat3d.FromRotationVector(zero.Rotation), zero.Position) : StageMove.None;
-        foreach (var s in _project.Stage.Surfaces)
+        foreach (var (s, d, _) in _held.Where(h => h.IsOfThis))
         {
-            if (s.Drawing is not { } d || !IsOfThis(s))
-                continue;
             var move = MoveOf(d);
             if (first?.Drawing is not { } from)
             {
@@ -291,8 +309,8 @@ public sealed class DrawingPlan
     {
         if (row.Kind == DrawnKind.Projector)
             return Projector(row);
-        _here.TryGetValue(row.Uuid, out var on);
-        _within.TryGetValue(row.Uuid, out var whole);
+        var key = _keys.Of(row);
+        var (on, whole) = (_here[key], _within[key]);
         if (row.Facts is not { } facts)
         {
             return new PlannedRow(row, DrawnState.NotOffered, (on ?? whole) is [var one] ? one.Id : "",
@@ -305,8 +323,21 @@ public sealed class DrawingPlan
         }
         if (whole is null)
             return new PlannedRow(row, DrawnState.New, "", "new");
-        var own = row.Layer >= 1 && row.Layer <= Layers.Length && whole.Exists(s => string.Equals(s.Drawing!.Uuid, Layers[row.Layer - 1].Layer.Uuid, StringComparison.OrdinalIgnoreCase));
-        return new PlannedRow(row, DrawnState.InLayer, whole.Count == 1 ? whole[0].Id : "", $"here with the whole of {(own ? "its layer" : "the layer it was in")}, on {Named(whole)}");
+        return new PlannedRow(row, DrawnState.InLayer, whole.Count == 1 ? whole[0].Id : "", WithTheWhole(whole, row.Layer));
+    }
+
+    /// <summary>The last words said of a row that is here in a layer: what the next row says too, in a layer of thousands.</summary>
+    private (List<Surface> Whole, int Layer, string Words) _withTheWhole = ([], 0, "");
+
+    private string WithTheWhole(List<Surface> whole, int layer)
+    {
+        var (last, of, words) = _withTheWhole;
+        if (of == layer && (ReferenceEquals(last, whole) || last.SequenceEqual(whole, ReferenceEqualityComparer.Instance)))
+            return words;
+        var own = layer >= 1 && layer <= Layers.Length && _here[_keys.Of(Layers[layer - 1].Layer)] is { } on && whole.Exists(on.Contains);
+        words = $"here with the whole of {(own ? "its layer" : "the layer it was in")}, on {Named(whole)}";
+        _withTheWhole = (whole, layer, words);
+        return words;
     }
 
     private PlannedRow Projector(DrawingRow row)
@@ -326,9 +357,10 @@ public sealed class DrawingPlan
         var (alone, elsewhere, bad) = (0, 0, 0);
         foreach (var row in objects)
         {
-            if (_here.ContainsKey(row.Uuid))
+            var key = _keys.Of(row);
+            if (_here[key] is not null)
                 alone++;
-            else if (_within.ContainsKey(row.Uuid))
+            else if (_within[key] is not null)
                 elsewhere++;
             else if (row.Facts is null)
                 bad++;
@@ -339,11 +371,11 @@ public sealed class DrawingPlan
         PlannedLayer As(DrawnState state, string surface, string words, Vec3d? to = null, DrawnFacts? facts = null) => new(layer, state, surface, rows, facts, alone, elsewhere, bad, words, to);
         if (layer.Fault.Length > 0)
             return As(DrawnState.NotOffered, "", "cannot be taken as one: " + layer.Fault);
-        if (_here.TryGetValue(layer.Uuid, out var on))
+        if (_here[_keys.Of(layer)] is { } on)
         {
             // Against what went into the surface, and not against what the layer holds now: an object drawn in since is told by its own row.
             var since = rows.Length == 0 ? "" : $"; {Say.Count(rows.Length, "object drawn in it is", "objects drawn in it are")} not in that surface";
-            rows = [.. on[0].Drawing!.Pieces.Distinct(StringComparer.OrdinalIgnoreCase).Select(p => _drawn.GetValueOrDefault(p)).OfType<DrawingRow>().Where(r => r.Facts is not null)];
+            rows = [.. _held[_firstHere[_keys.Of(layer)]].Origin.Pieces.Select(_keys.RowOf).OfType<DrawingRow>().Where(r => r.Facts is not null)];
             if (rows.IsEmpty)
                 return As(DrawnState.Changed, on[0].Id, $"here as {Named(on)}, and this drawing has nothing for it" + since);
             var now = Together(rows.Select(r => r.Facts!));
@@ -423,13 +455,11 @@ public sealed class DrawingPlan
     /// called; nothing, unless something else of them is in it.</summary>
     private IEnumerable<GonePiece> GoneOf()
     {
-        var files = _project.Stage.Surfaces.Where(IsOfThis).Select(s => s.Drawing!.File).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var files = _held.Where(h => h.IsOfThis).Select(h => h.From.File).ToHashSet(StringComparer.OrdinalIgnoreCase);
         if (files.Count > 0 && _kept is { Uuids: var known })
-            files.UnionWith(_project.Stage.Surfaces.Where(s => s.Drawing is { } d && known.Contains(d.Uuid, StringComparer.OrdinalIgnoreCase)).Select(s => s.Drawing!.File));
-        foreach (var s in _project.Stage.Surfaces)
+            files.UnionWith(_held.Where(h => known.Contains(h.From.Uuid, StringComparer.OrdinalIgnoreCase)).Select(h => h.From.File));
+        foreach (var (s, d, _) in _held.Where(h => files.Contains(h.From.File) && !_keys.IsDrawn(h.Origin.Own)))
         {
-            if (s.Drawing is not { } d || _drawn.ContainsKey(d.Uuid) || !files.Contains(d.File))
-                continue;
             if (Proposal.Bare.TryGetValue(d.Uuid, out var how))
             {
                 yield return new GonePiece(s.Id, s.Name, $"on the stage from {DrawingWords.Shown(d.File)}, and in this drawing {how}: there is nothing of it to take in, nor to compare it with") { State = DrawnState.Changed };
@@ -443,23 +473,23 @@ public sealed class DrawingPlan
 
     private string BeforeOf()
     {
-        if (_here.Count == 0 || _project.Stage.Surfaces.Any(IsOfThis))
+        if (_held.Count == 0 || _held.Exists(h => h.IsOfThis))
             return RemadeOf();
-        var held = _here.Values.SelectMany(h => h).ToArray();
-        var files = held.Select(s => DrawingWords.Shown(s.Drawing!.File)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-        return $"the stage already holds {Say.Count(held.Length, "surface", "surfaces")} from {Say.Some(files)}, and this drawing has none of what they are";
+        var files = _held.Select(h => DrawingWords.Shown(h.From.File)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        return $"the stage already holds {Say.Count(_held.Count, "surface", "surfaces")} from {Say.Some(files)}, and this drawing has none of what they are";
     }
 
     /// <summary>The layers that are here and hold new objects and none of those they were made of: what a program leaves that keeps its layers'
     /// identifiers and gives its objects new ones.</summary>
     private string RemadeOf()
     {
-        var remade = Layers.Where(l => l.IsHere && _here[l.Layer.Uuid].TrueForAll(s => !s.Drawing!.Pieces.IsEmpty && !s.Drawing.Pieces.Any(Has))).Select(l => l.Layer.Number).ToHashSet();
+        var kept = _held.Where(h => h.From.Pieces.IsEmpty || h.Origin.HasPiece).Select(h => h.Surface).ToHashSet(ReferenceEqualityComparer.Instance);
+        var remade = Layers.Where(l => l.IsHere && !_here[_keys.Of(l.Layer)]!.Exists(kept.Contains)).Select(l => l.Layer.Number).ToHashSet();
         var made = remade.Count == 0 ? [] : Rows.Where(r => r.State == DrawnState.New && r.Row.Kind == DrawnKind.Piece && remade.Contains(r.Row.Layer)).ToArray();
         remade.IntersectWith(made.Select(r => r.Row.Layer));
         if (remade.Count == 0)
             return "";
-        var on = remade.Order().SelectMany(n => _here[Layers[n - 1].Layer.Uuid]).ToList();
+        var on = remade.Order().SelectMany(n => _here[_keys.Of(Layers[n - 1].Layer)]!).ToList();
         var one = on.Count == 1;
         return $"{Named(on)} {(one ? "is here from a layer" : "are here from layers")} taken whole, and this drawing has none of the objects {(one ? "it was" : "they were")} made of: "
             + $"the {Say.Count(made.Length, "new object", "new objects")} in {(remade.Count == 1 ? "that layer" : "those layers")} would be laid over what is here";
@@ -470,9 +500,7 @@ public sealed class DrawingPlan
 
     private string WordsOf()
     {
-        var kinds = Proposal.Rows.ToLookup(r => r.Kind);
-        var (screens, pieces, projectors) = (kinds[DrawnKind.Screen].Count(), kinds[DrawnKind.Piece].Count(), kinds[DrawnKind.Projector].Count());
-        var layers = kinds[DrawnKind.Piece].Select(r => r.Layer).Distinct().Count();
+        var (screens, pieces, projectors, layers) = (_keys.Screens, _keys.Pieces, _keys.Projectors, _keys.LayersOfPieces);
         var parts = new List<string>();
         if (Before.Length > 0)
             parts.Add(Before);
@@ -501,4 +529,95 @@ public sealed class DrawingPlan
 
     /// <summary>How many rows, and surfaces this drawing has no row for, stand so.</summary>
     public int CountOf(DrawnState state) => _counts[(int)state];
+}
+
+/// <summary>What of a proposal is asked for each time it is told against a stage, worked out once: a number for every UUID its layers and rows
+/// have, and what each surface came from in those numbers, so that telling thousands of rows again looks nothing up by its letters. For any
+/// number of threads: what it answers does not change.</summary>
+internal sealed class DrawingKeys
+{
+    private readonly Dictionary<string, int> _numbers;
+    private readonly int[] _ofRow;
+    private readonly int[] _ofLayer;
+    private readonly bool[] _drawn;
+    private readonly DrawingRow?[] _rows;
+    private readonly ILookup<int, DrawingRow> _objects;
+    private readonly IReadOnlyDictionary<string, string> _bare;
+
+    /// <summary>By the record a surface keeps, which is another one when anything in it is; gone with it.</summary>
+    private readonly ConditionalWeakTable<DrawnFrom, Origin> _origins = new();
+
+    /// <summary>What this drawing has of what a surface came from.</summary>
+    /// <param name="Own">The number of the piece or the layer it is; −1 for one this drawing does not have.</param>
+    /// <param name="Pieces">The pieces that went into it, by their numbers, each once whatever a line wrote in the record.</param>
+    /// <param name="HasPiece">This drawing has one of its pieces, with something to take in or not.</param>
+    /// <param name="IsOfThis">It has that, or what the surface is.</param>
+    public sealed record Origin(int Own, int[] Pieces, bool HasPiece, bool IsOfThis);
+
+    public DrawingKeys(DrawingProposal proposal)
+    {
+        _numbers = new(proposal.Rows.Length + proposal.Layers.Length, StringComparer.OrdinalIgnoreCase);
+        int Number(string uuid)
+        {
+            if (!_numbers.TryGetValue(uuid, out var n))
+                _numbers[uuid] = n = _numbers.Count;
+            return n;
+        }
+        _ofLayer = [.. proposal.Layers.Select(l => Number(l.Uuid))];
+        _ofRow = [.. proposal.Rows.Select(r => Number(r.Uuid))];
+        (_drawn, _rows) = (new bool[_numbers.Count], new DrawingRow?[_numbers.Count]);
+        foreach (var (at, layer) in proposal.Layers.Index())
+            _drawn[_ofLayer[at]] |= MvrScene.Names(layer.Uuid);
+        foreach (var (at, row) in proposal.Rows.Index())
+        {
+            if (row.Kind != DrawnKind.Projector && MvrScene.Names(row.Uuid))
+                (_drawn[_ofRow[at]], _rows[_ofRow[at]]) = (true, row);
+        }
+        _bare = proposal.Bare;
+        _objects = proposal.Rows.Where(r => r.Kind == DrawnKind.Piece).ToLookup(r => r.Layer);
+        Screens = proposal.Rows.Count(r => r.Kind == DrawnKind.Screen);
+        Projectors = proposal.Rows.Count(r => r.Kind == DrawnKind.Projector);
+        Pieces = proposal.Rows.Length - Screens - Projectors;
+    }
+
+    /// <summary>How many UUIDs have a number, from none.</summary>
+    public int Count => _drawn.Length;
+
+    public int Screens { get; }
+
+    public int Pieces { get; }
+
+    public int Projectors { get; }
+
+    /// <summary>The layers that hold an object.</summary>
+    public int LayersOfPieces => _objects.Count;
+
+    /// <summary>The number of a UUID; −1 for one this drawing does not have.</summary>
+    public int Of(string uuid) => _numbers.TryGetValue(uuid, out var n) ? n : -1;
+
+    public int Of(DrawingRow row) => _ofRow[row.Number - 1];
+
+    public int Of(DrawnLayer layer) => _ofLayer[layer.Number - 1];
+
+    /// <summary>True for a layer, a screen or an object that a surface can come from. What is no UUID is none: two drawings that share nothing
+    /// else may both have it.</summary>
+    public bool IsDrawn(int key) => key >= 0 && _drawn[key];
+
+    /// <summary>The screen or object a surface can come from; null for a layer and for what is none.</summary>
+    public DrawingRow? RowOf(int key) => key >= 0 ? _rows[key] : null;
+
+    /// <summary>True for what this drawing has, with something of it to take in or not.</summary>
+    public bool Has(string uuid) => IsDrawn(Of(uuid)) || _bare.ContainsKey(uuid);
+
+    public Origin OriginOf(DrawnFrom from) => _origins.GetValue(from, Find);
+
+    private Origin Find(DrawnFrom from)
+    {
+        var own = Of(from.Uuid);
+        var has = from.Pieces.Any(Has);
+        return new Origin(own, [.. from.Pieces.Select(Of).Where(n => n >= 0).Distinct()], has, has || Has(from.Uuid));
+    }
+
+    /// <summary>The objects of a layer, by its number.</summary>
+    public IEnumerable<DrawingRow> ObjectsOf(int layer) => _objects[layer];
 }

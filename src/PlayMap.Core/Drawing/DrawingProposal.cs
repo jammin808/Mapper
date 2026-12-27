@@ -50,6 +50,18 @@ public sealed record DrawingProposal(string Hash, string File, ImmutableArray<Dr
     /// <summary>What it has and gives nothing of to take in, by UUID, each with how it stands there in words (<see cref="MvrScene.Bare"/>).</summary>
     public IReadOnlyDictionary<string, string> Bare { get; init; } = new Dictionary<string, string>();
 
+    private DrawingKeys? _keys;
+
+    /// <summary>What it is asked for each time it is told; the same whoever makes it first.</summary>
+    internal DrawingKeys Keys => Volatile.Read(ref _keys) ?? Made();
+
+    private DrawingKeys Made()
+    {
+        var keys = new DrawingKeys(this);
+        Volatile.Write(ref _keys, keys);
+        return keys;
+    }
+
     /// <summary>What a line that takes something in names the proposal by, so that it can only mean this one.</summary>
     public string Mark => Hash[..MarkLetters];
 

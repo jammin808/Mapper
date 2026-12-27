@@ -40,14 +40,34 @@ public sealed class DrawingBoundTests(ITestOutputHelper log)
         Assert.Equal("refused", (await Read(rig, drawing)).State);
     }
 
-    /// <summary>The most rows there may be, the stage edited since they were told: the lane is held no longer than a survey's slice.</summary>
-    [Fact]
-    public async Task TheMostRowsAreToldAgainstAnEditedStageInASlice()
+    /// <summary>The most rows there may be, the stage edited since they were told: the lane is held no longer than a survey's slice, whatever
+    /// the rows are and however many of them went into a layer that is here.</summary>
+    [Theory]
+    [InlineData("projectors with no name", false)]
+    [InlineData("objects", false)]
+    [InlineData("objects", true)]
+    public async Task TheMostRowsAreToldAgainstAnEditedStageInASlice(string rows, bool layerIsHere)
     {
         await using var rig = new SiteRig();
         var surface = await rig.Ok("ADD surface {\"name\":\"Plain\"}");
-        // The box is counted with its layer.
-        Assert.Equal("ready", (await Read(rig, new DrawingFile().Box(1, "Wall", (1000, 200, 500), (0, 0, 0)).Node(Many("<Projector/>", 9_998)))).State);
+        // The wall is counted with its layer, and the objects with theirs.
+        var drawing = new DrawingFile().Layer("Front").Box(1, "Wall", (1000, 200, 500), (0, 0, 0));
+        if (rows == "objects")
+        {
+            drawing.Layer("Set").Node(string.Concat(Enumerable.Range(2, 9_997).Select(i => string.Create(CultureInfo.InvariantCulture,
+                $"<SceneObject name=\"P{i}\" uuid=\"{DrawingFile.Id(i)}\"><Geometries><Geometry3D fileName=\"s0.3ds\"/></Geometries></SceneObject>"))));
+        }
+        else
+        {
+            drawing.Node(Many("<Projector/>", 9_998));
+        }
+        Assert.Equal("ready", (await Read(rig, drawing)).State);
+        if (layerIsHere)
+        {
+            await rig.Ok($"DRAWING ACCEPT {rig.Engine.Drawing!.Proposal!.Mark} LAYER 2");
+            await rig.Engine.WhenDrawn.WaitAsync(TimeSpan.FromMinutes(1));
+            Assert.Equal(9_997, rig.Engine.Store.Project.Stage.Surfaces[^1].Drawing!.Pieces.Length);
+        }
         var held = new List<double>();
         for (var i = 0; i < 9; i++)
         {

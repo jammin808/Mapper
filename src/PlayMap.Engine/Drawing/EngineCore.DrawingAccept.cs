@@ -180,9 +180,13 @@ public sealed partial class EngineCore
                     throw new EditRefusedException("the project was saved into another folder meanwhile, and the meshes are beside the old one — send the line again");
                 if (p.Stage.Site != asked.Site)
                     throw new EditRefusedException("the site changed meanwhile — send the line again");
-                var here = p.Stage.Surfaces.Where(s => s.Drawing is not null).SelectMany(s => s.Drawing!.Pieces.Prepend(s.Drawing.Uuid)).ToHashSet(StringComparer.OrdinalIgnoreCase);
-                if (made.Find(m => here.Contains(m.Piece.Uuid) || m.Piece.Rows.Any(row => here.Contains(row.Uuid))) is { } already)
-                    throw new EditRefusedException($"'{already.Piece.Name}' came onto the stage meanwhile — DRAWING LIST");
+                // On the stage the line was judged by, none of them is here: only another is looked through, piece by piece.
+                if (!asked.Plan.TellsOf(p))
+                {
+                    var here = p.Stage.Surfaces.Where(s => s.Drawing is not null).SelectMany(s => s.Drawing!.Pieces.Prepend(s.Drawing.Uuid)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                    if (made.Find(m => here.Contains(m.Piece.Uuid) || m.Piece.Rows.Any(row => here.Contains(row.Uuid))) is { } already)
+                        throw new EditRefusedException($"'{already.Piece.Name}' came onto the stage meanwhile — DRAWING LIST");
+                }
                 // An empty surface is black: on a stage that shows one, a new one could stand before a picture that is on the air.
                 hidden = p.Stage.Surfaces.Any(s => s.Visible);
                 var taken = new HashSet<string>(p.AllIds(), StringComparer.Ordinal);
