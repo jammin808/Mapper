@@ -158,8 +158,10 @@ public sealed class SurveyImportTests(ITestOutputHelper log)
     /// <summary>Imports the 2 M-triangle front while the lane is asked SITE every 20 ms: the job, the import's time, the worst answer,
     /// how many were asked and the most the collections paused the process from one answer to the next (ms). An answer's time is the
     /// lane's, read on the lane (<see cref="LaneProbe.AnsweredAsync"/>): how long the lane was held while SITE waited for it and through
-    /// SITE's own turn on it, never the test's own pace or continuation nor a collection's pause. A pause stops the asking test too, so
-    /// an answer meets one by chance only: the pauses are said as their own figure. Each SITE must be answered.</summary>
+    /// SITE's own turn on it, never the test's own pace or continuation, nor a collection's pause the lane was all but idle through
+    /// (<see cref="LaneAnswer.HeldMs"/>, which says the one hold it misses: under pauses for all of it but 40 ms). A pause stops the
+    /// asking test too, so an answer meets one by chance only: the pauses are said as their own figure. Each SITE must be
+    /// answered.</summary>
     internal static async Task<(SurveyJobView Job, double Seconds, LaneAnswer Worst, int Asked, double PausedMs)> ImportWhileAsking(SiteRig rig, string file)
     {
         var probe = new LaneProbe(rig.Engine.Lane);
@@ -202,7 +204,8 @@ public sealed class SurveyImportTests(ITestOutputHelper log)
         AssertReady(job);
         Assert.True(seconds <= 15 * 4, $"{seconds:0.0} s");
         // The lane answers SITE throughout, SITE's wait for the lane and its own turn read on the lane: held here to the 4× ceiling of
-        // its 50 ms budget (the Perf twin holds an optimised build to the budget), a collection's pause told apart from the lane's own.
+        // its 50 ms budget (the Perf twin holds an optimised build to the budget), less a collection's pause where the lane was
+        // all but idle through it.
         Assert.True(asked >= 2, $"{asked}");
         Assert.True(answer.HeldMs <= 4 * LaneAnswerBudgetMs, $"the lane was held {answer}");
         Assert.Equal(2, job.LaneSlices);
@@ -671,7 +674,7 @@ public sealed class SurveyImportTests(ITestOutputHelper log)
 
 /// <summary>The import's budgets, measured on this machine and run serially at integration: 2 M triangles in 15 s, and the control lane
 /// answering within 50 ms throughout (PING is the transport's own word, so the lane is asked SITE, a query it answers, and how long the
-/// lane is held from answering is read on the lane, a collection's pause told apart, <see cref="LaneProbe"/>). Both are
+/// lane is held from answering is read on the lane, <see cref="LaneProbe"/>). Both are
 /// budgets for optimised code: a Debug build of the solvers (the JIT's optimiser off) records its times against their 4× ceilings.
 /// The import never holds the lane for more than 10 ms of work in a slice once the lane has compiled the import's path (a small
 /// import first compiles it here; a node's first import compiles it in its slices, which this budget does not cover), by the lesser
@@ -719,15 +722,18 @@ public sealed class SurveyImportPerfTests(ITestOutputHelper log)
     }
 }
 
-/// <summary>What <see cref="LaneProbe"/> tells apart: a line that holds the lane reads as holding it whatever it does there (works, sleeps,
-/// waits for a lock, collects its own garbage), and a collection's pause does not. The held lines stay twice the import's ceiling, so a
-/// question posted behind one waits for more than the ceiling of it.</summary>
+/// <summary>What an answer of <see cref="LaneProbe"/>'s reads: a line that holds the lane a little longer than the import's ceiling reads
+/// over it by its whole span, whether it works, sleeps, waits for a lock, allocates or collects, and where it sleeps while another thread
+/// collects; a pause an all but idle lane met does not.</summary>
 [Collection(SurveyPerfCollection.Name)]
 public sealed class LaneProbeTests
 {
     private const double CeilingMs = 4 * SurveyImportTests.LaneAnswerBudgetMs;
 
-    public static TheoryData<string> Holds => ["works", "sleeps", "waits for a lock", "collects its own garbage"];
+    /// <summary>How long a line holds the lane by the stopwatch (ms): a quarter over the ceiling.</summary>
+    private const double HoldMs = 1.25 * CeilingMs;
+
+    public static TheoryData<string> Holds => ["works", "sleeps", "waits for a lock", "allocates", "collects", "sleeps while another thread collects"];
 
     [Theory]
     [MemberData(nameof(Holds))]
@@ -737,68 +743,129 @@ public sealed class LaneProbeTests
         var probe = new LaneProbe(lane);
         Assert.InRange((await probe.AnsweredAsync(() => lane.RunAsync(() => { }))).HeldMs, 0, CeilingMs);
 
-        // Held ahead of the question, then by the question's own line.
-        var ahead = lane.RunAsync(() => Hold(how));
-        var waited = await probe.AnsweredAsync(() => lane.RunAsync(() => { }));
-        await ahead;
-        Assert.True(waited.HeldMs > CeilingMs, $"a line that {how} ahead: {waited}");
-        var turn = await probe.AnsweredAsync(() => lane.RunAsync(() => Hold(how)));
-        Assert.True(turn.HeldMs > CeilingMs, $"a line that {how}: {turn}");
+        // Ahead of the question: the line holds from the instant the question behind it is posted, so the whole hold is in its wait.
+        using var asked = new ManualResetEventSlim();
+        var ahead = lane.RunAsync(() =>
+        {
+            asked.Wait();
+            return Hold(how);
+        });
+        var question = probe.AnsweredAsync(() => lane.RunAsync(() => { }));
+        asked.Set();
+        AssertHeld(await question, await ahead, $"a line that {how}, ahead");
+
+        // The question's own line.
+        var held = 0.0;
+        AssertHeld(await probe.AnsweredAsync(() => lane.RunAsync(() => { held = Hold(how); })), held, $"a line that {how}");
     }
 
-    [Fact]
-    public void ACollectionsPauseIsNotTheLanesButItsOwnWorkIs()
+    /// <summary>The answer reads the hold's whole span, over the ceiling.</summary>
+    private static void AssertHeld(LaneAnswer answer, double heldMs, string line)
     {
-        // Another thread's collection while the lane is idle, as an import's on a loaded machine.
-        Assert.Equal(6.1, new LaneSpan(388.1, 382, 0.01).HeldMs, 1e-9);
-        // The pause counted from before the span began.
-        Assert.Equal(0.1, new LaneSpan(208.1, 214.8, 0.1).HeldMs, 1e-9);
-        // A blocked line, and one a pause covers in part: all but the pause.
-        Assert.Equal(400, new LaneSpan(400, 0, 0.1).HeldMs, 1e-9);
-        Assert.Equal(300, new LaneSpan(400, 100, 0.1).HeldMs, 1e-9);
-        // A collection the lane's own line runs, and work read from before the span began.
-        Assert.Equal(390, new LaneSpan(400, 398, 390).HeldMs, 1e-9);
-        Assert.Equal(5, new LaneSpan(5, 0, 20).HeldMs, 1e-9);
+        Assert.True(answer.HeldMs >= heldMs, string.Create(CultureInfo.InvariantCulture, $"{line}, held the lane {heldMs:0.0} ms: {answer}"));
+        Assert.True(answer.HeldMs > CeilingMs, $"{line}: {answer}");
     }
 
-    private static void Hold(string how)
+    [Theory]
+    // Another thread's collection while the lane is idle, as an import's on a loaded machine.
+    [InlineData(388.1, 382, 0.01, 6.1)]
+    [InlineData(230, 215.1, 1.2, 14.9)]
+    // The pause counted from before the span began.
+    [InlineData(208.1, 214.8, 0.1, 0.1)]
+    // A blocked line, and ones a pause covers in part: the whole of it.
+    [InlineData(400, 0, 0.1, 400)]
+    [InlineData(259.7, 180.8, 0.1, 259.7)]
+    // A line that allocates, and one that collects, on a loaded machine: its collections waited for a processor.
+    [InlineData(257.5, 136.6, 95.6, 257.5)]
+    [InlineData(257.4, 256, 71, 257.4)]
+    // The most a pause is told apart from, by either reading, and the least it is not.
+    [InlineData(250, 210, 40, 40)]
+    [InlineData(250, 209, 0.1, 250)]
+    [InlineData(250, 250, 41, 250)]
+    // Work read from before the span began is no more than the span.
+    [InlineData(5, 0, 20, 5)]
+    public void APauseIsToldApartOnlyWhereTheLaneWasAllButIdle(double wallMs, double pauseMs, double workMs, double heldMs) =>
+        Assert.Equal(heldMs, new LaneAnswer(new LaneSpan(wallMs, pauseMs, workMs).OwnMs, wallMs).HeldMs, 1e-9);
+
+    /// <summary>Holds the lane for <see cref="HoldMs"/> by the stopwatch and answers how long it did (ms). A machine that keeps the
+    /// process waiting may put almost all of that under collections' pauses, which an answer cannot tell from an idle lane
+    /// (<see cref="LaneAnswer.HeldMs"/>), so the line goes on until more than <see cref="LaneAnswer.IdleMs"/> of it is outside them or
+    /// is the lane thread's work.</summary>
+    private static double Hold(string how)
     {
-        const double ms = 2 * CeilingMs;
-        var worked = ThreadTime.NowNs();
+        var (started, paused, worked) = (Stopwatch.GetTimestamp(), GC.GetTotalPauseDuration(), ThreadTime.NowNs());
+        double Wall() => Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+        // Read as an answer reads it: the pauses after the span, the work inside it.
+        bool Over() => Wall() is var wall && wall >= HoldMs
+            && new LaneSpan(wall, (GC.GetTotalPauseDuration() - paused).TotalMilliseconds, (ThreadTime.NowNs() - worked) / 1e6).OwnMs > 1.25 * LaneAnswer.IdleMs;
+        void Until(Action some)
+        {
+            while (!Over())
+                some();
+        }
         switch (how)
         {
             case "works":
-                while (ThreadTime.NowNs() - worked < ms * 1e6)
-                    Thread.SpinWait(100);
+                Until(() => Thread.SpinWait(100));
                 break;
             case "sleeps":
-                Thread.Sleep((int)ms);
+                Until(() => Thread.Sleep((int)HoldMs));
                 break;
             case "waits for a lock":
-                var gate = new object();
-                using (var taken = new ManualResetEventSlim())
+                Until(WaitForALock);
+                break;
+            case "allocates":
+                var kept = new byte[256][];
+                var k = 0;
+                Until(() => kept[k++ % kept.Length] = new byte[4000]);
+                GC.KeepAlive(kept);
+                break;
+            case "collects":
+                Until(GC.Collect);
+                break;
+            case "sleeps while another thread collects":
+                using (var stop = new ManualResetEventSlim())
                 {
-                    var holder = new Thread(() =>
+                    // Under pauses for half the time at most: each collection is followed by a wait as long.
+                    var collector = new Thread(() =>
                     {
-                        lock (gate)
+                        var took = 0.0;
+                        while (!stop.Wait((int)Math.Ceiling(took)))
                         {
-                            taken.Set();
-                            Thread.Sleep((int)ms);
+                            var from = Stopwatch.GetTimestamp();
+                            GC.Collect();
+                            took = Stopwatch.GetElapsedTime(from).TotalMilliseconds;
                         }
                     });
-                    holder.Start();
-                    taken.Wait();
-                    lock (gate)
-                        holder.Join();
+                    collector.Start();
+                    Until(() => Thread.Sleep((int)HoldMs));
+                    stop.Set();
+                    collector.Join();
                 }
-                break;
-            case "collects its own garbage":
-                while (ThreadTime.NowNs() - worked < ms * 1e6)
-                    GC.Collect();
                 break;
             default:
                 throw new ArgumentOutOfRangeException(nameof(how), how, "no such hold");
         }
+        return Wall();
+    }
+
+    /// <summary>Waits for a lock another thread holds for <see cref="HoldMs"/>.</summary>
+    private static void WaitForALock()
+    {
+        var gate = new object();
+        using var taken = new ManualResetEventSlim();
+        var holder = new Thread(() =>
+        {
+            lock (gate)
+            {
+                taken.Set();
+                Thread.Sleep((int)HoldMs);
+            }
+        });
+        holder.Start();
+        taken.Wait();
+        lock (gate)
+            holder.Join();
     }
 }
 

@@ -8,24 +8,37 @@ namespace PlayMap.Engine.Tests.Facade;
 /// time, at least what it worked in the span.</summary>
 internal readonly record struct LaneSpan(double WallMs, double PauseMs, double WorkMs)
 {
-    /// <summary>How long the lane was held (ms): the stopwatch's span less the collections' pauses, which stop every thread and are not
-    /// the lane's, and never less than the lane's own work, so a collection the lane's own line brings on, which runs on its thread, is
-    /// the lane's. A line that works, sleeps, or waits for a lock or a file holds the lane for all of it but what a pause covers; a
-    /// thread the machine keeps off the processor reads as held.</summary>
-    public double HeldMs => Math.Max(WallMs - PauseMs, Math.Min(WallMs, WorkMs));
+    /// <summary>What of the span is the lane's own for certain (ms): the longer of the stopwatch's span outside the collections' pauses
+    /// (work, a sleep, a wait for a lock or a file, a wait for a processor) and the lane thread's processor time, a collection's on its
+    /// own thread included. It is a floor, not the time the lane was held: a line held through a pause, or one whose own collection
+    /// waited for a processor, held the lane for longer.</summary>
+    public double OwnMs => Math.Max(WallMs - PauseMs, Math.Min(WallMs, WorkMs));
 }
 
-/// <summary>What an answer of the lane's took: how long the lane was held (<see cref="LaneSpan.HeldMs"/>) and the stopwatch's span,
-/// collections' pauses and all.</summary>
-internal readonly record struct LaneAnswer(double HeldMs, double WallMs)
+/// <summary>What an answer of the lane's took: what of it was the lane's own for certain (<see cref="LaneSpan.OwnMs"/>) and the
+/// stopwatch's span, collections' pauses and all.</summary>
+internal readonly record struct LaneAnswer(double OwnMs, double WallMs)
 {
-    public override string ToString() => string.Create(CultureInfo.InvariantCulture, $"{HeldMs:0.0} ms ({WallMs:0.0} ms with the collections' pauses in it)");
+    /// <summary>The most of an answer that may be the lane's own while a collection's pause in it is still told apart (ms). An idle
+    /// lane's answer, its waits for a processor on a loaded machine included, stays under it; a line that holds the lane for a quarter
+    /// of a second goes over it, by the time outside the pauses or by its own work.</summary>
+    public const double IdleMs = 40;
+
+    /// <summary>How long the lane was held (ms). Where the lane's own is at most <see cref="IdleMs"/>, the lane was idle or all but
+    /// idle when the pauses stopped the process, and it was held for its own alone. Where it is more, the lane was at something, a
+    /// pause cannot be told from it, and the stopwatch's whole span is the lane's. So a hold is missed only where all of it but
+    /// <see cref="IdleMs"/> is under pauses and the lane thread worked no more than that: of a line that sleeps for 250 ms, 210 ms
+    /// at least.</summary>
+    public double HeldMs => OwnMs > IdleMs ? WallMs : OwnMs;
+
+    public override string ToString() => string.Create(CultureInfo.InvariantCulture, $"{HeldMs:0.0} ms (the lane's own for certain {OwnMs:0.0} ms, {WallMs:0.0} ms by the stopwatch with the collections' pauses in it)");
 }
 
 /// <summary>How long the control lane keeps a line waiting or takes to answer one, read on the lane, by the stopwatch. Whatever holds
-/// the lane ahead of the line is in it — a slice's work, a wait inside a slice, the lane thread stopped — and the asking test's own
-/// pace and its continuation after the lane has answered never are. An answer
-/// tells the collections' pauses apart (<see cref="LaneSpan.HeldMs"/>).</summary>
+/// the lane ahead of the line is in it — a slice's work, a wait inside a slice, the lane thread kept off the processor — and the asking
+/// test's own pace and its continuation after the lane has answered never are. A collection's pause is in a wait
+/// (<see cref="WaitedMsAsync"/>) whatever the lane was at; an answer (<see cref="AnsweredAsync"/>) leaves it out where the lane was all
+/// but idle (<see cref="LaneAnswer.HeldMs"/>).</summary>
 internal sealed class LaneProbe(ControlLane lane)
 {
     /// <summary>The lane thread's processor time when the probe last read it on the lane (ns; before its first answer, none): what the
@@ -90,6 +103,6 @@ internal sealed class LaneProbe(ControlLane lane)
         await answer;
         _workedNs = reached.WorkedNs;
         var (waited, turn) = (started.Since(posted), reached.Since(ended));
-        return new LaneAnswer(waited.HeldMs + turn.HeldMs, waited.WallMs + turn.WallMs);
+        return new LaneAnswer(waited.OwnMs + turn.OwnMs, waited.WallMs + turn.WallMs);
     }
 }
