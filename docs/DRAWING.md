@@ -49,9 +49,10 @@ its card is what a tape measure should read. A stage that has a site takes a dra
 
 **The project remembers where the drawing's zero stands.** While pieces of a drawing are on the stage they say it. For when the last of them
 is deleted, the project keeps a record of each drawing something was taken in from: its file's name, where its zero stands, and what it is
-known by, the identifiers of its layers and of the pieces that were taken in, whatever its file is called. A layer whose identifier is
-missing, nil or malformed is not among them: another drawing can say the same. A drawing none of whose layers has one is known by the other
-pieces it holds besides, as many as make 64 identifiers in all. `SITE ORIGIN` moves the zero with everything else, so what is taken in next
+known by, the identifiers of its layers and of the pieces that were taken in, whatever its file is called. A layer taken whole is known by the
+largest piece in it too, and of the 64 identifiers a record has room for, half are kept for pieces. A layer whose identifier is missing, nil
+or malformed is not among them: another drawing can say the same. A drawing none of whose layers has one is known by the other pieces it
+holds besides, as many as make 64 in all. `SITE ORIGIN` moves the zero with everything else, so what is taken in next
 stands where the others would have stood. One UNDO takes the record back with the pieces. The project keeps the 32 drawings last taken from.
 
 A project of an earlier build has no such record until something is taken in with this one. Where such a project has a site, and holds
@@ -70,7 +71,8 @@ commit is refused with the drawings' zeros among what changed on both sides. For
 live side's for any other, and a piece remembers the zero its drawing's record says, whichever side the piece came from. A record names at
 most 64 identifiers. A piece past them is told by the zero it remembers, and where that zero is more than one drawing's by its file's name, the
 newest or one that the record keeps besides; where two could still be its own and the commit moves only one of them, it remembers what it
-did. The records of two drawings made from one template stay two here too, unless their files had the same name.
+did. The records of two drawings made from one template stay two here too, unless their files had the same name or a piece that the
+template itself holds is what both are known by.
 
 A piece, like anything else, that came onto the stage live after the draft began does not move with the draft's `SITE ORIGIN`: it stays where
 the live side put it on the stage, which is another place of the grid once the site has moved, and its drawing's zero with it. The first

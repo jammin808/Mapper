@@ -2,6 +2,8 @@ using System.Globalization;
 using PlayMap.Core.Drawing;
 using PlayMap.Core.Model;
 using PlayMap.Core.Numerics;
+using PlayMap.Core.Show;
+using PlayMap.Core.Site;
 
 namespace PlayMap.Core.Tests.Drawing;
 
@@ -104,6 +106,67 @@ public sealed class DrawingTemplateTests
         project = Take(project, hallA, "LAYER", "1").WithStage(st => st with { Surfaces = [] });
         Assert.Equal([("hall-b.mvr", 40.0), ("hall-a.mvr", 7.0)], project.Stage.Drawings!.Value.Select(d => (d.File, d.Zero.Position.X)));
         Assert.Equal((7, 40), (X(hallA), X(HallB)));
+    }
+
+    private static readonly SiteFrame Site = new("LOCAL", "", new Vec3d(100, 200, 5), 0, 1, 0);
+
+    private static Project OnSite => Empty.WithStage(st => st with { Site = Site });
+
+    /// <summary>The project once its site's origin stands 30 m further east, so everything on the stage 30 m to the west.</summary>
+    private static Project East(Project p)
+    {
+        var to = Site with { Origin = new Vec3d(130, 200, 5) };
+        return StageMove.Between(Site, to).Apply(p).WithStage(st => st with { Site = to });
+    }
+
+    private static (string File, double X)[] Zeros(Project p) => [.. p.Stage.Drawings!.Value.Select(d => (d.File, d.Zero.Position.X)).OrderBy(d => d.File, StringComparer.Ordinal)];
+
+    /// <summary>Hall A's zero 30 m to the west and hall B's where it was, and either drawing read again agrees with its own.</summary>
+    private static void StandApart(Project landed, DrawingProposal hallA, DrawingProposal hallB)
+    {
+        Assert.Equal([("hall-a.mvr", -30.0), ("hall-b.mvr", 0.0)], Zeros(landed));
+        foreach (var project in new[] { landed, landed.WithStage(st => st with { Surfaces = [] }) })
+        {
+            foreach (var (of, x) in new[] { (hallA, -30.0), (hallB, 0.0) })
+            {
+                var plan = DrawingPlan.Against(of, project);
+                Assert.Equal(("", x, 0), (plan.FrameFault, plan.PlaceOf(Vec3d.Zero).Position.X, plan.CountOf(DrawnState.ByHand)));
+            }
+        }
+    }
+
+    /// <summary>A SITE ORIGIN staged in a blind draft, and forced over what was taken in live since.</summary>
+    [Fact]
+    public void ADraftMovesTheZeroOfTheHallItKnewWhenThatWasTakenAsWholeLayers()
+    {
+        var hallA = Boxes(Of(1, 2).Layer("Loose"), 3).Read("hall-a.mvr");
+        var hallB = Boxes(Of(51).Layer("Loose"), 52).Read("hall-b.mvr");
+        var start = Take(Take(OnSite, hallA, "ALL"), hallB, Rows(hallB, 51));
+        var later = Boxes(Of(1, 2, 8, 9, 10).Layer("Loose"), 3).Read("hall-a.mvr");
+        var patch = ProjectDiff.Between(start, East(start), 1);
+        var landed = patch.ApplyTo(Take(start, later, Rows(later, 8, 9, 10)));
+        Assert.Equal([("hall-a.mvr", -30.0), ("hall-b.mvr", -30.0)], Zeros(landed));
+        foreach (var of in new[] { later, hallB })
+            Assert.Equal(("", -30.0), (DrawingPlan.Against(of, landed) is var plan ? plan.FrameFault : "", plan.PlaceOf(Vec3d.Zero).Position.X));
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(70)] // more layers than a record has room for
+    public void EachHallKeepsItsZeroHoweverManyLayersTheTemplateHas(int layers)
+    {
+        DrawingProposal Hall(string file, int id)
+        {
+            var drawing = Of(id);
+            for (var i = 2; i <= layers; i++)
+                drawing.Layer(string.Create(CultureInfo.InvariantCulture, $"L{i}"));
+            return drawing.Read(file);
+        }
+        var (hallA, hallB) = (Hall("hall-a.mvr", 1), Hall("hall-b.mvr", 51));
+        var start = Take(OnSite, hallA, Rows(hallA, 1));
+        StandApart(ProjectDiff.Between(start, East(start), 1).ApplyTo(Take(start, hallB, Rows(hallB, 51))), hallA, hallB);
+        // The one that the draft knew was undone live.
+        StandApart(ProjectDiff.Between(start, East(start), 1).ApplyTo(Take(OnSite, hallB, Rows(hallB, 51))), hallA, hallB);
     }
 
     [Fact]

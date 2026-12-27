@@ -281,9 +281,11 @@ public sealed class DrawingPlan
         var pieces = taken.ToArray();
         var own = _isOwn ? _kept : null;
         var from = pieces.SelectMany(t => t.Rows).Select(r => r.Layer).ToHashSet();
-        // The layers they were taken from come first, so they are among the most that are kept. A drawing none of whose layers can be known
-        // again is known by what else it holds: the pieces that were taken may be in no later one.
-        var uuids = Proposal.Layers.OrderByDescending(l => from.Contains(l.Number)).Select(l => l.Uuid).Concat(pieces.Select(t => t.Uuid)).Concat(own?.Uuids ?? [])
+        // The layers they were taken from come first, so they are among the most that are kept, and leave half the room to pieces: a template's
+        // layers are every drawing's made from it, and a piece is one's own. So a layer taken whole is known by its largest piece too. A drawing
+        // none of whose layers can be known again is known by what else it holds: the pieces that were taken may be in no later one.
+        string[] layers = [.. Proposal.Layers.OrderByDescending(l => from.Contains(l.Number)).Select(l => l.Uuid).Where(MvrScene.Names)];
+        var uuids = layers.Take(DrawingZero.MostUuids / 2).Concat(pieces.SelectMany(t => new[] { t.Uuid, t.Rows[0].Uuid })).Concat(own?.Uuids ?? []).Concat(layers)
             .Concat(Proposal.Layers.Any(l => MvrScene.Names(l.Uuid)) ? [] : Proposal.Rows.Select(r => r.Uuid))
             .Where(MvrScene.Names).Distinct(StringComparer.OrdinalIgnoreCase).Take(DrawingZero.MostUuids);
         var here = _held.Select(h => h.From.File).ToHashSet(StringComparer.OrdinalIgnoreCase);

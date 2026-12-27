@@ -217,7 +217,7 @@ public static class ProjectDiff
     /// <summary>Which of the records is <paramref name="z"/>'s drawing's, whatever its file is called: the one that shares most identifiers with
     /// it, of equal ones the one with fewest others, so a record that is there itself is found; -1 where none is. Drawings made from one
     /// template share their layers', so what is shared joins two records only where they share a name of a file too, or where one of them has
-    /// all that the other is known by: what is taken in later is added to a record.</summary>
+    /// all that the other is known by: what is taken in later is added to a record, and a record names a piece of its drawing besides its layers.</summary>
     private static int SameDrawing((DrawingZero Record, HashSet<string> Uuids)[] known, DrawingZero z)
     {
         var (at, most) = (-1, (Shared: 1, Others: int.MinValue));
