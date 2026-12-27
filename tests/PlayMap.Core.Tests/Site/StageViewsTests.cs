@@ -1,0 +1,281 @@
+using PlayMap.Core.Geometry;
+using PlayMap.Core.Model;
+using PlayMap.Core.Numerics;
+using PlayMap.Core.Site;
+
+namespace PlayMap.Core.Tests.Site;
+
+/// <summary>Where the pictures of a stage are taken from: what is framed, which side is the front, and that every corner of the frame is
+/// inside each picture. The numbers are worked out beside each test, or by the design's own calculation in another language.</summary>
+public sealed class StageViewsTests
+{
+    private static StageBox Box(double x0, double y0, double z0, double x1, double y1, double z1, bool screen = false) =>
+        new(new Vec3d(x0, y0, z0), new Vec3d(x1, y1, z1), screen);
+
+    private static StageBox Screen(double x0, double y0, double z0, double x1, double y1, double z1) => Box(x0, y0, z0, x1, y1, z1, screen: true);
+
+    private static readonly StageBox Deck14 = Box(-7, 0, -3, 7, 0.8, 3);
+    private static readonly StageBox Lectern = Box(3.2, 0.8, 1.4, 3.9, 2, 1.9);
+
+    /// <summary>A venue's back wall: 24 m of it.</summary>
+    private static readonly StageBox Wall24 = Box(-12, 0, -4, 12, 7, -4);
+
+    private static Viewpoint Eye(Vec3d at, Vec3d target, int width = 1920, int height = 1080, double degrees = 50) =>
+        new("vp_seat", "Row F", Intrinsics.FromFieldOfView(width, height, degrees), Pose.LookAt(at, target, Vec3d.UnitY));
+
+    private static StageCameras Cameras(params StageBox[] drawn) => StageViews.Of(drawn) ?? throw new InvalidOperationException("no cameras");
+
+    private static void Near(Vec3d expected, Vec3d actual, double within = 1e-3) =>
+        Assert.True(Vec3d.Distance(expected, actual) <= within, $"expected {expected}, got {actual}");
+
+    private static void SameBox(StageBox expected, StageBox actual)
+    {
+        Near(expected.Min, actual.Min, 1e-9);
+        Near(expected.Max, actual.Max, 1e-9);
+    }
+
+    /// <summary>The corner that comes nearest to the picture's edge, as a part of half the picture (1 is on the edge), and the depth of the
+    /// one nearest to the eye.</summary>
+    private static (double Reach, double Nearest) Corners(StageCamera camera, StageBox frame)
+    {
+        var (reach, nearest) = (0.0, double.MaxValue);
+        for (var i = 0; i < 8; i++)
+        {
+            var corner = new Vec3d((i & 1) == 0 ? frame.Min.X : frame.Max.X, (i & 2) == 0 ? frame.Min.Y : frame.Max.Y, (i & 4) == 0 ? frame.Min.Z : frame.Max.Z);
+            nearest = Math.Min(nearest, camera.Pose.WorldToCamera(corner).Z);
+            var pixel = CameraModel.Project(corner, camera.Intrinsics, LensDistortion.None, camera.Pose);
+            Assert.True(pixel is not null, $"{camera.View}: a corner of the frame is behind the eye");
+            reach = Math.Max(reach, Math.Max(Math.Abs(pixel.Value.X - 960) / 960, Math.Abs(pixel.Value.Y - 540) / 540));
+        }
+        return (reach, nearest);
+    }
+
+    [Fact]
+    public void AStageOffCentreIsSeenStraightOnFromTheNearestPointThatLeavesTheMargin()
+    {
+        var cameras = Cameras(Screen(20, 0, -14, 30, 5, -10));
+
+        // Half its width, 5 m, over tan(6°) × 0.92 = 0.0966959 is 51.7085 m; its nearer face stands at z = −10.
+        Near(new Vec3d(25, 2.5, 41.7085), cameras.FromFront.Pose.Position);
+        Near(-Vec3d.UnitZ, cameras.FromFront.Pose.Forward, 1e-6);
+        Assert.Equal(12, cameras.FromFront.Intrinsics.HorizontalFovDegrees, 6);
+        Near(new Vec3d(37.9541, 10.7202, 6.5004), cameras.FromOblique.Pose.Position);
+        Assert.Equal(40, cameras.FromOblique.Intrinsics.HorizontalFovDegrees, 6);
+        // 8 m in front of the frame: 0.8 of its 10 m is as much as 1.5 of its 5 m and more than 4 m.
+        Near(new Vec3d(25, 1.7, -2), cameras.FromAudience.Pose.Position);
+        Assert.Equal(69.467, cameras.FromAudience.Intrinsics.HorizontalFovDegrees, 3);
+        Assert.Equal("+Z", cameras.Front);
+        Assert.All(Enum.GetValues<StageView>(), view =>
+        {
+            var camera = cameras.Of(view);
+            Assert.Equal(view, camera.View);
+            Assert.Null(camera.ViewpointId);
+            Assert.Equal((1920, 1080), (camera.Intrinsics.Width, camera.Intrinsics.Height));
+        });
+    }
+
+    [Fact]
+    public void AComputedCameraDrawsNothingNearerThanAQuarterOfAMetreInFrontOfTheFrame()
+    {
+        var cameras = Cameras(Screen(20, 0, -14, 30, 5, -10));
+
+        // The nearest corner of the frame stands 51.7085 m, 18.9448 m and 7.839 m from the three eyes.
+        Assert.Equal(51.4585, cameras.FromFront.NearM, 1e-3);
+        Assert.Equal(18.6948, cameras.FromOblique.NearM, 1e-3);
+        Assert.Equal(7.589, cameras.FromAudience.NearM, 1e-3);
+    }
+
+    [Fact]
+    public void ASurfaceThatIsTurnedIsBoxedWhereItStands()
+    {
+        // A plane 4 m by 2 m, turned a quarter about the upright and set at (10, 3, −5): its width runs along Z.
+        var turned = new Surface("sf_1", "Side", "ms_1", new Transform3(new Vec3d(10, 3, -5), new Vec3d(0, Math.PI / 2, 0), new Vec3d(2, 1, 1)), [],
+            SurfaceContent.Empty, 1, [], true, false, "#808080", []);
+        var box = StageBox.Of(turned, new Vec3d(-1, -1, 0), new Vec3d(1, 1, 0));
+
+        SameBox(Box(10, 2, -7, 10, 4, -3), box);
+        Assert.False(box.Screen);
+        Assert.True(StageBox.Of(turned with { Tags = ["Screen"] }, Vec3d.Zero, Vec3d.Zero).Screen);
+        Assert.True(StageBox.Of(turned with { Content = SurfaceContent.Empty with { Source = SourceRef.Media("md_1") } }, Vec3d.Zero, Vec3d.Zero).Screen);
+    }
+
+    [Fact]
+    public void EveryCornerOfTheFrameIsInsideEachPictureByTheMargin()
+    {
+        var random = new Pcg32(20261227);
+        for (var i = 0; i < 4000; i++)
+        {
+            var size = new Vec3d(random.Range(0.5, 60), random.Range(0.5, 20), random.Range(0.0, 30));
+            var middle = new Vec3d(random.Range(-50.0, 50), random.Range(-3.0, 10), random.Range(-50.0, 50));
+            var around = random.Range(0, 2 * Math.PI);
+            var eye = Eye(middle + new Vec3d(Math.Sin(around), 0, Math.Cos(around)) * 100, middle);
+            var cameras = StageViews.Of([new StageBox(middle - size * 0.5, middle + size * 0.5, true)], eye)!;
+
+            // The side the eye is on, and AUDIENCE without it: the same stage turned so that this side is +Z.
+            foreach (var camera in new[] { cameras.FromFront, cameras.FromOblique, Cameras(cameras.Frame).FromAudience })
+            {
+                var frame = camera.View == StageView.Audience ? Cameras(cameras.Frame).Frame : cameras.Frame;
+                var (reach, nearest) = Corners(camera, frame);
+                Assert.True(reach <= 0.92 + 1e-6, $"{camera.View} {i}: a corner reaches {reach:0.0000} of the half picture ({frame})");
+                Assert.True(camera.View == StageView.Audience || reach > 0.92 - 1e-6, $"{camera.View} {i}: it could stand nearer ({reach:0.0000})");
+                Assert.Equal(nearest - 0.25, camera.NearM, 6);
+            }
+        }
+    }
+
+    [Fact]
+    public void TheDeckAndTheLecternAreFramedAndTheVenuesWallIsNot()
+    {
+        var cameras = Cameras(Screen(-5, 1.4, -2, 4, 4.6, -2), Screen(-9.5, 1.6, -1.6, -6.6, 3.6, 0.5), Screen(5.6, 1.6, -1.6, 8.5, 3.6, 0.5), Deck14, Lectern,
+            Box(-30, 0, -20, 30, 14, 25), Box(-8, 6, 0, 8, 6.4, 0.4));
+
+        SameBox(Box(-9.5, 0, -3, 8.5, 4.6, 3), cameras.Frame);
+    }
+
+    [Fact]
+    public void TheDeckIsKeptBehindOneSixMetreScreenAndTheHallIsNot()
+    {
+        var screen = Screen(-3, 1.5, -2, 3, 4.9, -2);
+
+        // 14 m is within 2.5 × 6 m; 24 m and 16 m are not, and the truss at 6.4 m is over 1.25 × 4.9 m as well.
+        SameBox(Box(-7, 0, -3, 7, 4.9, 3), Cameras(screen, Deck14, Lectern, Wall24, Box(-8, 6, 0, 8, 6.4, 0.4)).Frame);
+        // Width alone would let a hall round a 30 m wall in: its roof keeps it out. The deck stays.
+        SameBox(Box(-16, 0, -3, 16, 6, 6), Cameras(Screen(-15, 1, -2, 15, 6, -2), Box(-16, 0, -3, 16, 1, 6), Box(-17, 0, -5, 17, 12, 40)).Frame);
+        // And height alone would let a long low wall in: its width keeps it out.
+        SameBox(Box(-7, 0, -3, 7, 4.9, 3), Cameras(screen, Deck14, Box(-20, 0, -6, 20, 2, -6)).Frame);
+    }
+
+    [Fact]
+    public void HeightsAreFromTheFloorUnderTheScreens()
+    {
+        // The same screen and truss 5 m down: the truss stands 6.4 m over that floor and the screen's top 4.9 m, so it is still left out,
+        // and a tower as high as the screen is still in.
+        var frame = Cameras(Screen(-3, -5, -2, 3, -0.1, -2), Box(-3, 1, 0, 3, 1.4, 0.4), Box(4, -5, 0, 5, 0.5, 1)).Frame;
+
+        SameBox(Box(-3, -5, -2, 5, 0.5, 1), frame);
+    }
+
+    [Fact]
+    public void WithNothingShownEverythingDrawnIsFramed() =>
+        SameBox(Box(-12, 0, -4, 12, 7, 3), Cameras(Deck14, Lectern, Wall24).Frame);
+
+    [Fact]
+    public void AFlatSurfaceAloneIsFramedWithTheFloorUnderIt()
+    {
+        var cameras = Cameras(Screen(-2, 1, 0, 2, 3, 0));
+
+        SameBox(Box(-2, 0, 0, 2, 3, 0), cameras.Frame);
+        // 1.5 m of its 3 m over tan(6°) × 0.92 × 9/16 is 27.5778 m, more than 2 m over tan(6°) × 0.92.
+        Near(new Vec3d(0, 1.5, 27.5778), cameras.FromFront.Pose.Position);
+        Assert.All(Enum.GetValues<StageView>(), view => Assert.True(Corners(cameras.Of(view), cameras.Frame).Reach <= 0.92 + 1e-6, $"{view}"));
+    }
+
+    [Fact]
+    public void AStageBelowZeroHasItsFloorThere()
+    {
+        var cameras = Cameras(Screen(-4, -2, -1, 4, 3, 1));
+
+        Near(new Vec3d(0, 0.5, 46.9631), cameras.FromFront.Pose.Position);
+        // The eye is 1.7 m above −2.
+        Near(new Vec3d(0, -0.3, 8.5), cameras.FromAudience.Pose.Position);
+        Assert.Equal(65.384, cameras.FromAudience.Intrinsics.HorizontalFovDegrees, 3);
+    }
+
+    [Fact]
+    public void AViewpointBehindTheStageTurnsTheFrontToMinusZ()
+    {
+        var stage = Screen(-9.5, 0, -3, 9, 4.6, 3);
+        var eye = Eye(new Vec3d(3, 1.6, -20), new Vec3d(0, 2, 0));
+        var cameras = StageViews.Of([stage], eye)!;
+
+        Assert.Equal("-Z", cameras.Front);
+        Near(new Vec3d(-0.25, 2.3, -98.6607), cameras.FromFront.Pose.Position);
+        Near(Vec3d.UnitZ, cameras.FromFront.Pose.Forward, 1e-6);
+        // The audience's right is −X from behind.
+        Near(new Vec3d(-17.5402, 13.2717, -24.693), cameras.FromOblique.Pose.Position);
+        // Its own eye and lens, with nothing cut away in front of it.
+        Assert.Equal(eye.Pose, cameras.FromAudience.Pose);
+        Assert.Equal(eye.Intrinsics, cameras.FromAudience.Intrinsics);
+        Assert.Equal((0.0, "vp_seat"), (cameras.FromAudience.NearM, cameras.FromAudience.ViewpointId));
+
+        // From the side: +X, then −X.
+        var side = StageViews.Of([Screen(-3, 0, -9, 3, 4.6, 9.5)], Eye(new Vec3d(20, 1.6, 3), Vec3d.Zero))!;
+        Assert.Equal("+X", side.Front);
+        Near(new Vec3d(98.6607, 2.3, 0.25), side.FromFront.Pose.Position);
+        Near(new Vec3d(24.693, 13.2717, -17.0402), side.FromOblique.Pose.Position);
+        Assert.Equal("-X", StageViews.Of([stage], Eye(new Vec3d(-20, 1.6, 3), Vec3d.Zero))!.Front);
+    }
+
+    [Fact]
+    public void AViewpointsLensKeepsItsScaleAndAllItSeesInAPictureOfAnotherShape()
+    {
+        // A 4:3 viewpoint, 800 × 600: at 1.8 times its size it is 1440 × 1080, with 240 pixels free at each side.
+        var eye = Eye(new Vec3d(0, 1.6, 20), Vec3d.Zero, 800, 600);
+        var lens = StageViews.Of([Screen(-3, 0, -1, 3, 3, 1)], eye)!.FromAudience.Intrinsics;
+
+        Assert.Equal((1920, 1080), (lens.Width, lens.Height));
+        Assert.Equal(lens.Fx, lens.Fy, 9);
+        Assert.Equal(eye.Intrinsics.Fx * 1.8, lens.Fx, 9);
+        Assert.Equal((960.0, 540.0), (Math.Round(lens.Cx, 9), Math.Round(lens.Cy, 9)));
+        var corner = new Vec2d((0 - eye.Intrinsics.Cx) / eye.Intrinsics.Fx, 0);
+        Assert.Equal(240, corner.X * lens.Fx + lens.Cx, 9);
+    }
+
+    [Fact]
+    public void TheAudienceStepsBackWhereTheWidestLensDoesNotHoldTheStage()
+    {
+        // 12 m high and 30 m deep: at 18 m the near corners are outside 75°. One step of a tenth, 19.8 m, holds them.
+        var cameras = Cameras(Screen(-2, 0, -15, 2, 12, 15));
+
+        Near(new Vec3d(0, 1.7, 34.8), cameras.FromAudience.Pose.Position);
+        Assert.Equal(71.52, cameras.FromAudience.Intrinsics.HorizontalFovDegrees, 2);
+        Assert.True(Corners(cameras.FromAudience, cameras.Frame).Reach <= 0.92 + 1e-6);
+    }
+
+    [Fact]
+    public void TheAudienceLooksThroughNoNarrowerLensThanThirtyDegrees()
+    {
+        var cameras = Cameras(Screen(-0.2, 0.2, 0, 0.2, 0.5, 0.1));
+
+        Assert.Equal(30, cameras.FromAudience.Intrinsics.HorizontalFovDegrees, 6);
+        Assert.Equal(4.1, cameras.FromAudience.Pose.Position.Z, 6);
+    }
+
+    [Fact]
+    public void NoNumberOfACameraIsAnythingButANumber()
+    {
+        // Points, lines, what stands far out, and boxes that are none beside one that is.
+        StageBox[][] stages =
+        [
+            [Screen(0, 0, 0, 0, 0, 0)],
+            [Screen(1, 0, 1, 1, 3, 1)],
+            [Box(0, 0, 0, 1e-9, 1e-9, 1e-9)],
+            [Screen(9e6, 0, 9e6, 9.1e6, 10, 9.1e6)],
+            [Screen(-1, 0, -1, 1, 2, 1), Screen(double.NaN, 0, 0, 1, 1, 1), Screen(0, 0, 0, double.PositiveInfinity, 1, 1), Box(-1e300, 0, 0, 1e300, 1, 1)],
+        ];
+        foreach (var stage in stages)
+        {
+            var cameras = Cameras(stage);
+            foreach (var camera in new[] { cameras.FromFront, cameras.FromOblique, cameras.FromAudience })
+            {
+                var k = camera.Intrinsics;
+                var all = camera.Pose.Position.Length + camera.Pose.Rotation.Length + k.Fx + k.Fy + k.Cx + k.Cy + camera.NearM;
+                Assert.True(double.IsFinite(all) && k.Fx > 0 && camera.NearM > 0, $"{camera}");
+            }
+        }
+        SameBox(Box(-1, 0, -1, 1, 2, 1), Cameras(stages[^1]).Frame);
+
+        Assert.Null(StageViews.Of([]));
+        Assert.Null(StageViews.Of([Screen(double.NaN, 0, 0, 1, 1, 1)]));
+        // A viewpoint without a lens or a place is no seat: the pictures are taken as if there were none.
+        foreach (var broken in new[]
+                 {
+                     Eye(new Vec3d(0, 1, -20), Vec3d.Zero) with { Intrinsics = new Intrinsics(0, 0, 0, 0, 0, 0) },
+                     new Viewpoint("vp_seat", "Row F", Intrinsics.FromFieldOfView(1920, 1080, 50), new Pose(new Vec3d(0, double.NaN, -20), Vec3d.Zero)),
+                 })
+        {
+            var cameras = StageViews.Of([Screen(-1, 0, -1, 1, 2, 1)], broken)!;
+            Assert.Equal(("+Z", null), (cameras.Front, cameras.FromAudience.ViewpointId));
+        }
+    }
+}

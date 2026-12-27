@@ -1,0 +1,231 @@
+using System.Collections.Immutable;
+using PlayMap.Core.Model;
+using PlayMap.Core.Numerics;
+
+namespace PlayMap.Core.Site;
+
+/// <summary>Which picture of the stage: flat from the front, from the audience's right and above, or from a seat in the audience.</summary>
+public enum StageView
+{
+    Front,
+    Oblique,
+    Audience,
+}
+
+/// <summary>A surface's box in the world (metres, +Y up), and whether it shows something: a screen decides what is framed.</summary>
+public readonly record struct StageBox(Vec3d Min, Vec3d Max, bool Screen)
+{
+    /// <summary>The longest of its two horizontal sides.</summary>
+    public double Across => Math.Max(Max.X - Min.X, Max.Z - Min.Z);
+
+    /// <summary>True when every number of it is one, and none is farther out than a stage on this planet can be.</summary>
+    public bool IsSomewhere => IsNear(Min) && IsNear(Max);
+
+    private static bool IsNear(Vec3d p) => Math.Abs(p.X) <= FarthestM && Math.Abs(p.Y) <= FarthestM && Math.Abs(p.Z) <= FarthestM;
+
+    private const double FarthestM = 1e7;
+
+    /// <summary>The box of a surface whose mesh has the bounds given, where the surface stands.</summary>
+    public static StageBox Of(Surface surface, Vec3d min, Vec3d max)
+    {
+        ArgumentNullException.ThrowIfNull(surface);
+        var at = surface.Transform;
+        var (lo, hi) = (at.Apply(min), at.Apply(min));
+        foreach (var corner in StageViews.Corners(min, max))
+        {
+            var p = at.Apply(corner);
+            (lo, hi) = (Vec3d.Min(lo, p), Vec3d.Max(hi, p));
+        }
+        return new StageBox(lo, hi, StageViews.IsScreen(surface));
+    }
+}
+
+/// <summary>Where a picture of the stage is taken from.</summary>
+/// <param name="NearM">Nothing nearer to the eye than this is drawn; 0 for no such cut.</param>
+/// <param name="ViewpointId">The stage's own viewpoint it is taken from, or null when it was worked out.</param>
+public sealed record StageCamera(StageView View, Intrinsics Intrinsics, Pose Pose, double NearM, string? ViewpointId);
+
+/// <summary>What the pictures of a stage frame, which side of it is its front, and the three cameras.</summary>
+/// <param name="Front">The side the audience is on, as the pictures' words say it: "+Z", "-Z", "+X" or "-X".</param>
+public sealed record StageCameras(StageBox Frame, string Front, StageCamera FromFront, StageCamera FromOblique, StageCamera FromAudience)
+{
+    public StageCamera Of(StageView view) => view switch
+    {
+        StageView.Front => FromFront,
+        StageView.Oblique => FromOblique,
+        _ => FromAudience,
+    };
+}
+
+/// <summary>The cameras of the pictures of the stage, from the boxes of what is drawn and, where there is one, a viewpoint.
+///
+/// <para><b>The frame.</b> The surfaces that show something, and every other whose longest horizontal side is at most
+/// <see cref="FrameAcross"/> times theirs and whose top is no higher above the floor than <see cref="FrameTop"/> times theirs, down to
+/// the floor: the deck and the lectern are in it, the hall and the roof are not. With nothing shown, all of it. The frame decides where a camera
+/// stands and never what is drawn.</para>
+///
+/// <para><b>The front</b> is +Z, or with a viewpoint the side of the frame it stands on.</para>
+///
+/// <para><b>The cameras.</b> FRONT and OBLIQUE stand at the nearest point from which every corner of the frame is inside the picture by
+/// <see cref="Margin"/> of its half; AUDIENCE is the viewpoint's own eye and lens, or a seat in front of the frame that holds it. A camera
+/// that was worked out draws nothing nearer than <see cref="ClearM"/> in front of the frame's nearest corner, so a wall between it and the
+/// stage is cut away; a viewpoint is a person's own eye and has no such cut.</para></summary>
+public static class StageViews
+{
+    /// <summary>The size of every picture of the stage.</summary>
+    public const int Width = 1920;
+    public const int Height = 1080;
+
+    /// <summary>What is left free round the frame, as a part of half the picture.</summary>
+    public const double Margin = 0.08;
+
+    public const double FrameAcross = 2.5;
+    public const double FrameTop = 1.25;
+
+    /// <summary>What is left in front of the frame's nearest corner by a camera's near cut.</summary>
+    public const double ClearM = 0.25;
+
+    /// <summary>The nearest a computed eye comes to the frame, so the cut in front of the frame is in front of the eye.</summary>
+    private const double NearestM = 0.3;
+
+    private const double FrontDegrees = 12;
+    private const double ObliqueDegrees = 40;
+    private const double ObliqueRound = 35;
+    private const double ObliqueUp = 20;
+    private const double AudienceLeast = 30;
+    private const double AudienceMost = 75;
+    private const double EyeM = 1.7;
+
+    /// <summary>A surface shows something when it has content, or is said to be a screen (a drawing's screens have no content yet).</summary>
+    public static bool IsScreen(Surface surface)
+    {
+        ArgumentNullException.ThrowIfNull(surface);
+        return !surface.Content.Source.IsNone || surface.Tags.Contains("screen", StringComparer.OrdinalIgnoreCase);
+    }
+
+    /// <summary>The three cameras for the surfaces drawn; null when no box of them is one.</summary>
+    public static StageCameras? Of(IReadOnlyList<StageBox> drawn, Viewpoint? viewpoint = null)
+    {
+        ArgumentNullException.ThrowIfNull(drawn);
+        if (Frame(drawn) is not { } frame)
+            return null;
+        var eye = viewpoint is { } v && IsUsable(v) ? v : null;
+        var centre = (frame.Min + frame.Max) * 0.5;
+        var (front, words) = FrontOf(eye is null ? Vec3d.UnitZ : eye.Pose.Position - centre);
+        var side = Vec3d.Cross(Vec3d.UnitY, front);
+        var (round, up) = (Radians(ObliqueRound), Radians(ObliqueUp));
+        var oblique = (front * Math.Cos(round) + side * Math.Sin(round)) * Math.Cos(up) + Vec3d.UnitY * Math.Sin(up);
+        return new StageCameras(frame, words,
+            Nearest(StageView.Front, frame, front, FrontDegrees),
+            Nearest(StageView.Oblique, frame, oblique, ObliqueDegrees),
+            eye is null ? Seat(frame, front) : new StageCamera(StageView.Audience, Fitted(eye.Intrinsics), eye.Pose, 0, eye.Id));
+    }
+
+    /// <summary>What the pictures frame, down to the floor (the lower of 0 and its own lowest point); null when there is nothing.</summary>
+    public static StageBox? Frame(IReadOnlyList<StageBox> drawn)
+    {
+        ArgumentNullException.ThrowIfNull(drawn);
+        StageBox? shown = null;
+        foreach (var box in drawn)
+            if (box.Screen && box.IsSomewhere)
+                shown = Around(shown, box);
+        var frame = shown;
+        foreach (var box in drawn)
+        {
+            if (!box.IsSomewhere || (shown is { } s && !Belongs(box, s)))
+                continue;
+            frame = Around(frame, box);
+        }
+        return frame is { } f ? f with { Min = f.Min with { Y = Math.Min(0, f.Min.Y) } } : null;
+    }
+
+    /// <summary>Whether a surface that shows nothing is part of what the screens stand in, or the building round them. Heights are from the
+    /// floor under the screens.</summary>
+    private static bool Belongs(StageBox box, StageBox shown)
+    {
+        var floor = Math.Min(0, shown.Min.Y);
+        return box.Across <= FrameAcross * shown.Across && box.Max.Y - floor <= FrameTop * (shown.Max.Y - floor);
+    }
+
+    private static StageBox Around(StageBox? a, StageBox b) =>
+        a is { } have ? new StageBox(Vec3d.Min(have.Min, b.Min), Vec3d.Max(have.Max, b.Max), have.Screen || b.Screen) : b;
+
+    internal static ImmutableArray<Vec3d> Corners(Vec3d min, Vec3d max)
+    {
+        var corners = ImmutableArray.CreateBuilder<Vec3d>(8);
+        for (var i = 0; i < 8; i++)
+            corners.Add(new Vec3d((i & 1) == 0 ? min.X : max.X, (i & 2) == 0 ? min.Y : max.Y, (i & 4) == 0 ? min.Z : max.Z));
+        return corners.MoveToImmutable();
+    }
+
+    /// <summary>The axis nearest to a direction across the floor, and its words; +Z where it has none.</summary>
+    private static (Vec3d Direction, string Words) FrontOf(Vec3d towards) =>
+        Math.Abs(towards.X) > Math.Abs(towards.Z)
+            ? towards.X > 0 ? (Vec3d.UnitX, "+X") : (-Vec3d.UnitX, "-X")
+            : towards.Z < 0 ? (-Vec3d.UnitZ, "-Z") : (Vec3d.UnitZ, "+Z");
+
+    /// <summary>The nearest eye on the line from the frame's centre along <paramref name="back"/> that keeps every corner inside the margin.
+    /// A corner (x, y, z) in the camera's axes about the centre is inside from the distance |x| / tan(half) − z on, and |y| likewise, so
+    /// the largest of them over the corners is the answer.</summary>
+    private static StageCamera Nearest(StageView view, StageBox frame, Vec3d back, double degrees)
+    {
+        var centre = (frame.Min + frame.Max) * 0.5;
+        var turned = Pose.LookAt(centre + back, centre, Vec3d.UnitY).CameraToWorld.Transposed();
+        var across = Math.Tan(Radians(degrees) / 2) * (1 - Margin);
+        var down = across * Height / Width;
+        var (distance, nearest) = (double.MinValue, double.MaxValue);
+        foreach (var corner in Corners(frame.Min, frame.Max))
+        {
+            var p = turned * (corner - centre);
+            distance = Math.Max(distance, Math.Max(Math.Abs(p.X) / across, Math.Abs(p.Y) / down) - p.Z);
+            nearest = Math.Min(nearest, p.Z);
+        }
+        distance = Math.Max(distance, NearestM - nearest);
+        return new StageCamera(view, Intrinsics.FromFieldOfView(Width, Height, degrees), Pose.LookAt(centre + back * distance, centre, Vec3d.UnitY),
+            distance + nearest - ClearM, null);
+    }
+
+    /// <summary>A seat with the eye 1.7 m above the floor, in front of the frame by the greater of 0.8 of its width, 1.5 of its height and
+    /// 4 m, with the lens that holds the frame; where the widest does not, the seat goes back by tenths.</summary>
+    private static StageCamera Seat(StageBox frame, Vec3d front)
+    {
+        var centre = (frame.Min + frame.Max) * 0.5;
+        var size = frame.Max - frame.Min;
+        var (width, deep) = front.X == 0 ? (size.X, size.Z) : (size.Z, size.X);
+        var away = Math.Max(Math.Max(0.8 * width, 1.5 * size.Y), 4);
+        while (true)
+        {
+            var eye = (centre + front * (deep / 2 + away)) with { Y = frame.Min.Y + EyeM };
+            var pose = Pose.LookAt(eye, centre, Vec3d.UnitY);
+            var (half, nearest) = (0.0, double.MaxValue);
+            foreach (var corner in Corners(frame.Min, frame.Max))
+            {
+                var p = pose.WorldToCamera(corner);
+                nearest = Math.Min(nearest, p.Z);
+                half = Math.Max(half, Math.Max(Math.Abs(p.X), Math.Abs(p.Y) * Width / Height) / Math.Max(p.Z, 1e-9));
+            }
+            var degrees = 2 * Math.Atan(half / (1 - Margin)) * 180 / Math.PI;
+            if (nearest >= NearestM && degrees <= AudienceMost)
+            {
+                return new StageCamera(StageView.Audience, Intrinsics.FromFieldOfView(Width, Height, Math.Max(degrees, AudienceLeast)), pose,
+                    nearest - ClearM, null);
+            }
+            away *= 1.1;
+        }
+    }
+
+    /// <summary>A viewpoint's lens at the pictures' size: all it sees is in the picture, at one scale, whatever the shape of its own.</summary>
+    private static Intrinsics Fitted(Intrinsics k)
+    {
+        var scale = Math.Min(Width / (double)k.Width, Height / (double)k.Height);
+        return new Intrinsics(k.Fx * scale, k.Fy * scale, k.Cx * scale + (Width - k.Width * scale) / 2, k.Cy * scale + (Height - k.Height * scale) / 2,
+            Width, Height);
+    }
+
+    /// <summary>A viewpoint a picture can be taken from: its numbers are numbers, and its lens has a length and a size.</summary>
+    private static bool IsUsable(Viewpoint v) =>
+        v.Intrinsics is { Fx: > 0, Fy: > 0, Width: > 0, Height: > 0 } k && double.IsFinite(k.Fx + k.Fy + k.Cx + k.Cy)
+        && double.IsFinite(v.Pose.Position.Length + v.Pose.Rotation.Length);
+
+    private static double Radians(double degrees) => degrees * Math.PI / 180;
+}
