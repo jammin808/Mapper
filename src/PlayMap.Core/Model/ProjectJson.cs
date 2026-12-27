@@ -1,11 +1,13 @@
 using System.Collections;
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
+using System.Globalization;
 using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
+using System.Text.RegularExpressions;
 
 namespace PlayMap.Core.Model;
 
@@ -17,7 +19,7 @@ public sealed record ProjectRead(Project Project, ImmutableArray<string> MovedOu
 /// []), read leniently — an older or hand-written file with a list missing reads as empty, never as a
 /// broken model. The same options serialise one entity for GET and read one back for SET, so the field
 /// paths an AI sees are the ones it writes.</summary>
-public static class ProjectJson
+public static partial class ProjectJson
 {
     /// <summary>The model as it is, an output's blend γ included: what <see cref="OutputJson"/> writes from and reads into.</summary>
     private static readonly JsonSerializerOptions Inner = Create(indented: false, outputs: false);
@@ -108,7 +110,7 @@ public static class ProjectJson
     /// <summary>The model a text holds, as it holds it: no reading rule of an older schema applied (the node's own project, a test's).
     /// A file being opened into a store is read by <see cref="Read"/>.</summary>
     public static Project Deserialize(string json) =>
-        Sanitize(Read<Project>(ParseTree(json), refuseNulls: false) ?? throw new JsonException("The file holds no project."));
+        Sanitize(Read<Project>(ParseTree(json, ofShow: true), refuseNulls: false) ?? throw new JsonException("The file holds no project."));
 
     /// <summary>A project file read as this build reads it: the model the text holds and, for a file of a schema before
     /// <see cref="Project.CurrentSchema"/>, that schema's reading rules applied (<see cref="ReadGammaAsTheHands"/>) and the schema
@@ -168,37 +170,95 @@ public static class ProjectJson
     private static readonly JsonDocumentOptions DocumentOptions = new() { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true };
 
     /// <summary>A JSON text as a tree, read as the model reader reads text: comments and trailing commas are allowed, keys match
-    /// in any case, and a key given twice keeps its last value. A malformed text throws <see cref="JsonException"/>.</summary>
-    public static JsonNode? ParseTree(string json)
+    /// in any case, and a key given twice keeps its last value. A malformed text throws <see cref="JsonException"/>, and one that holds half
+    /// of a UTF-16 pair, written out or escaped, is malformed.</summary>
+    public static JsonNode? ParseTree(string json) => ParseTree(json, ofShow: false);
+
+    /// <param name="ofShow">The text is a whole project's: a drawing's record in it that holds half of a pair is none.</param>
+    private static JsonNode? ParseTree(string json, bool ofShow)
     {
         ArgumentNullException.ThrowIfNull(json);
-        return Copy(JsonElement.Parse(json, DocumentOptions));
+        for (var i = json.AsSpan().IndexOfAnyInRange('\ud800', '\udfff'); i >= 0 && i < json.Length; i++)
+        {
+            if (!char.IsSurrogate(json[i]))
+                continue;
+            if (!char.IsSurrogatePair(json, i))
+                throw new HalfPairException(string.Create(CultureInfo.InvariantCulture, $"on line {json.AsSpan(0, i).Count('\n') + 1}"));
+            i++;
+        }
+        // A text that escapes no part of a pair holds no half of one, so its places need not be told.
+        return Copy(JsonElement.Parse(json, DocumentOptions), EscapedSurrogate.IsMatch(json) ? "" : null, ofShow);
     }
 
-    private static JsonNode? Copy(JsonElement element)
+    /// <summary>Half of a UTF-16 pair, which is no character, in a text: said with where it stands.</summary>
+    private sealed class HalfPairException(string where) : JsonException("the text is malformed: half of a UTF-16 pair, which is no character, stands " + where);
+
+    [GeneratedRegex(@"\\u[dD][89a-fA-F]", RegexOptions.CultureInvariant)]
+    private static partial Regex EscapedSurrogate { get; }
+
+    /// <summary>The places of what a show remembers of a drawing (<see cref="Surface.Drawing"/>, <see cref="Stage.Drawings"/>), which never
+    /// keeps it from opening.</summary>
+    [GeneratedRegex("^stage/(surfaces/[0-9]+/drawing|drawings/[0-9]+)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex DrawingRecord { get; }
+
+    /// <param name="at">The value's place, its keys and numbers from the root; null where the text can hold no half of a pair.</param>
+    private static JsonNode? Copy(JsonElement element, string? at, bool ofShow)
     {
+        if (ofShow && at is not null && DrawingRecord.IsMatch(at))
+        {
+            try
+            {
+                return Copy(element, at, ofShow: false);
+            }
+            catch (HalfPairException)
+            {
+                return null;
+            }
+        }
         switch (element.ValueKind)
         {
             case JsonValueKind.Object:
                 var obj = new JsonObject(NodeOptions);
                 foreach (var prop in element.EnumerateObject())
                 {
-                    obj.Remove(prop.Name);
-                    obj[prop.Name] = Copy(prop.Value);
+                    string name;
+                    try
+                    {
+                        name = prop.Name;
+                    }
+                    catch (InvalidOperationException)
+                    {
+                        throw new HalfPairException("in a key" + (string.IsNullOrEmpty(at) ? "" : " at " + at));
+                    }
+                    obj.Remove(name);
+                    obj[name] = Copy(prop.Value, at is null ? null : Within(at, name), ofShow);
                 }
                 return obj;
             case JsonValueKind.Array:
                 var list = new JsonArray(NodeOptions);
                 foreach (var item in element.EnumerateArray())
-                    list.Add(Copy(item));
+                    list.Add(Copy(item, at is null ? null : Within(at, list.Count.ToString(CultureInfo.InvariantCulture)), ofShow));
                 return list;
             case JsonValueKind.Null:
             case JsonValueKind.Undefined:
                 return null;
+            case JsonValueKind.String when at is not null:
+                try
+                {
+                    // The tree keeps the element, whose text is only read, and only then refused, by whoever asks for it.
+                    _ = element.GetString();
+                }
+                catch (InvalidOperationException)
+                {
+                    throw new HalfPairException(at.Length == 0 ? "in it" : "at " + at);
+                }
+                return JsonValue.Create(element, NodeOptions);
             default:
                 return JsonValue.Create(element, NodeOptions);
         }
     }
+
+    private static string Within(string at, string part) => at.Length == 0 ? part : at + "/" + part;
 
     /// <summary>The model read from a JSON tree, after <see cref="DropNullScalars"/>.</summary>
     private static T? Read<T>(JsonNode? node, bool refuseNulls)
@@ -266,6 +326,10 @@ public static class ProjectJson
         try
         {
             value = ParseTree(jsonValue);
+        }
+        catch (HalfPairException ex)
+        {
+            throw new EditRefusedException($"'{path}' does not take that value ({ex.Message})");
         }
         catch (JsonException)
         {

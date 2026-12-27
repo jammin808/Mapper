@@ -3,6 +3,8 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using PlayMap.Core.Model;
+using PlayMap.Core.Numerics;
+using PlayMap.Core.Site;
 
 namespace PlayMap.Core.Show;
 
@@ -28,7 +30,8 @@ public sealed record EntityChange(string Id, string Kind, string Label, ChangeOp
 /// <summary>A draft as the entities it changes against the root it started from. Applied to a live root, it puts each changed
 /// entity's draft version in place by id (replaced, removed, or added after the entity it follows in the draft), and a list the
 /// draft reordered takes the draft's order (an entity added live since the base keeps its place after the one it followed), so
-/// what changed live elsewhere stays.</summary>
+/// what changed live elsewhere stays. A piece of a drawing and the stage's record of that drawing may come from different sides: the piece
+/// then remembers the zero that the record says.</summary>
 public sealed record ProjectPatch(long BaseRevision, IReadOnlyList<EntityChange> Changes, Project Draft)
 {
     /// <summary>The live root with this draft's changes put in, entity by entity. The live root's locks are kept (they are never a
@@ -39,7 +42,7 @@ public sealed record ProjectPatch(long BaseRevision, IReadOnlyList<EntityChange>
         var p = live;
         foreach (var c in Changes)
             p = ProjectDiff.Put(p, Draft, c.Id);
-        return p;
+        return ProjectDiff.AtTheirZeros(p, live, Draft, Changes);
     }
 
     /// <summary>The ids this draft changes that also changed live since the base (refused at commit unless forced).</summary>
@@ -73,7 +76,7 @@ public sealed record ProjectPatch(long BaseRevision, IReadOnlyList<EntityChange>
 /// <summary>The difference between two project roots, entity by entity, in the words an operator reads. Pure: it walks every list
 /// of the document (media, playlists with their items, generators, canvases with their layers, the stage's lists, outputs, sends,
 /// controllers, timecode, effects assets, presets, LED rigs, the fleet plan) and the show-wide singletons (settings, the show's
-/// rules and panic plans, audio, tempo, optimise, the site frame, the name), comparing by reference first, by value second and by
+/// rules and panic plans, audio, tempo, optimise, the site frame, where each drawing's zero stands, the name), comparing by reference first, by value second and by
 /// JSON last, so a draft that sets a field back to what it was changes nothing. A list whose entities kept by both sides stand in
 /// another order is one more change, "order:&lt;kind&gt;" (adding or removing alone moves no order).</summary>
 public static class ProjectDiff
@@ -181,6 +184,7 @@ public static class ProjectDiff
         new("tempo", "tempo", p => p.Tempo, (p, d) => p with { Tempo = d.Tempo }),
         new("optimise", "optimise settings", p => p.Optimise, (p, d) => p with { Optimise = d.Optimise }),
         new("site", "site frame", p => p.Stage.Site, (p, d) => p with { Stage = p.Stage with { Site = d.Stage.Site } }),
+        new("drawings", "drawings' zeros", p => p.Stage.Drawings ?? [], (p, d) => p with { Stage = p.Stage with { Drawings = Zeros(p.Stage.Drawings ?? [], d.Stage.Drawings ?? []) } }),
         new("leds", "LED rig settings", p => p.Leds with { Nodes = [], Types = [], Fixtures = [] },
             (p, d) => p with { Leds = d.Leds with { Nodes = p.Leds.Nodes, Types = p.Leds.Types, Fixtures = p.Leds.Fixtures } }),
         new("control", "control settings", p => p.Control with { Surfaces = [], Bindings = [] },
@@ -189,6 +193,88 @@ public static class ProjectDiff
             (p, d) => p with { Timecode = d.Timecode with { Sources = p.Timecode.Sources } }),
         new("fleet", "fleet plan", p => p.Fleet with { Members = [] }, (p, d) => p with { Fleet = d.Fleet with { Members = p.Fleet.Members } }),
     ];
+
+    /// <summary>The live records with the draft's zeros in them: more of a drawing may have been taken in live, so its live record is the one of
+    /// the <see cref="SameDrawing"/>. One that only the live side has stands, and one that only the draft has comes first, so of more than a stage
+    /// keeps it is the first to go.</summary>
+    private static ImmutableArray<DrawingZero> Zeros(ImmutableArray<DrawingZero> live, ImmutableArray<DrawingZero> draft)
+    {
+        var known = KnownBy(live);
+        var records = live.ToBuilder();
+        var gone = new List<DrawingZero>();
+        foreach (var z in draft)
+        {
+            if (SameDrawing(known, z) is >= 0 and var at)
+                records[at] = records[at] with { Zero = z.Zero };
+            else
+                gone.Add(z);
+        }
+        return [.. gone, .. records];
+    }
+
+    private static HashSet<string>[] KnownBy(ImmutableArray<DrawingZero> records) => [.. records.Select(z => z.Uuids.ToHashSet(StringComparer.OrdinalIgnoreCase))];
+
+    /// <summary>Which of the records is <paramref name="z"/>'s drawing's, whatever its file is called: the one that shares most identifiers with
+    /// it, of equal ones the one with fewest others, so a record that is there itself is found; -1 where none shares any.</summary>
+    private static int SameDrawing(HashSet<string>[] known, DrawingZero z)
+    {
+        var (at, most) = (-1, (Shared: 1, Others: int.MinValue));
+        for (var i = 0; i < known.Length; i++)
+        {
+            var shared = z.Uuids.Count(known[i].Contains);
+            if ((shared, shared - known[i].Count).CompareTo(most) >= 0)
+                (at, most) = (i, (shared, shared - known[i].Count));
+        }
+        return at;
+    }
+
+    /// <summary>A landed root whose pieces of drawings remember the zeros its records say. A piece and its record move together on either
+    /// side, so what the record on the side a piece came from says, against what the same drawing's says as landed, is how far the piece has to
+    /// follow. A piece whose record cannot be told remembers what it did.</summary>
+    internal static Project AtTheirZeros(Project landed, Project live, Project draft, IReadOnlyList<EntityChange> changes)
+    {
+        if (landed.Stage.Drawings is not { } zeros || (live.Stage.Drawings == zeros && draft.Stage.Drawings == zeros))
+            return landed;
+        var known = KnownBy(zeros);
+        LandedZero[] Side(Project p) => [.. (p.Stage.Drawings ?? []).Select(z => new LandedZero(z, SameDrawing(known, z) is >= 0 and var at ? zeros[at].Zero : z.Zero))];
+        var (ofDraft, ofLive) = (Side(draft), Side(live));
+        var drafted = changes.Select(c => c.Id).ToHashSet(StringComparer.Ordinal);
+        var surfaces = landed.Stage.Surfaces;
+        for (var i = 0; i < surfaces.Length; i++)
+        {
+            if (surfaces[i] is not { Drawing: { } d } s)
+                continue;
+            var places = Array.ConvertAll(RecordsOf(drafted.Contains(s.Id) ? ofDraft : ofLive, d), r => r.Was.Zero == r.Now ? d.Placed : Followed(d.Placed, r.Was.Zero, r.Now));
+            if (places.Length > 0 && places[0] != d.Placed && places.All(p => Near(p, places[0])))
+                surfaces = surfaces.SetItem(i, s with { Drawing = d with { Placed = places[0] } });
+        }
+        return surfaces == landed.Stage.Surfaces ? landed : landed.WithStage(st => st with { Surfaces = surfaces });
+    }
+
+    /// <summary>A record on one side, and the zero the landed root keeps for the same drawing (its own where it keeps none).</summary>
+    private sealed record LandedZero(DrawingZero Was, Transform3 Now);
+
+    /// <summary>The records of one side that can be the piece's: the one that names it. Where its identifiers were too many to keep, or more than
+    /// one names it, those whose zero is the one it remembers, by its file's name before any other: a name alone tells no two drawings apart.</summary>
+    private static LandedZero[] RecordsOf(LandedZero[] side, DrawnFrom piece)
+    {
+        var named = Array.FindAll(side, r => r.Was.Uuids.Contains(piece.Uuid, StringComparer.OrdinalIgnoreCase));
+        if (named.Length == 1)
+            return named;
+        var at = Array.FindAll(named.Length > 0 ? named : side, r => Near(r.Was.Zero with { Position = r.Was.Zero.Apply(piece.Drawn) }, piece.Placed));
+        var file = Array.FindAll(at, r => string.Equals(r.Was.File, piece.File, StringComparison.OrdinalIgnoreCase));
+        return file.Length > 0 ? file : at;
+    }
+
+    /// <summary>The same place and turn, within a millimetre and a twentieth of a degree.</summary>
+    private static bool Near(Transform3 a, Transform3 b) => Vec3d.Distance(a.Position, b.Position) <= 0.001
+        && (Mat3d.FromRotationVector(a.Rotation).Transposed() * Mat3d.FromRotationVector(b.Rotation)).ToRotationVector().Length <= 0.05 * Math.PI / 180;
+
+    private static Transform3 Followed(Transform3 placed, Transform3 was, Transform3 now)
+    {
+        var turn = Mat3d.FromRotationVector(now.Rotation) * Mat3d.FromRotationVector(was.Rotation).Transposed();
+        return new StageMove(turn, now.Position - turn * was.Position).Apply(placed);
+    }
 
     /// <summary>Every entity <paramref name="draft"/> adds, changes or removes against <paramref name="baseRoot"/>, in the
     /// document's order.</summary>

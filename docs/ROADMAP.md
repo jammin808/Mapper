@@ -84,17 +84,19 @@ The lab checks still to do:
   the Perf twin's 10 ms fails on a stall inside a slice; the Windows job runs the tick measure and passes both slice tests. A
   precise Windows thread time (L22) closes it.
 - A stage drawing (docs/DRAWING.md) is taken in with its zero at the stage's zero: a drawing read onto a stage that is already
-  scanned or calibrated needs an `AT <x> <y> <z> TURN <deg>` on `DRAWING READ`, which is not built. The record of where a
-  drawing's zero stands is not among what a blind draft carries (`ProjectDiff`), so a `SITE ORIGIN` committed from one leaves it
-  behind. Left out besides: projectors as objects (MVR says no direction, lens or raster), an MVR's fixtures (LED's), materials, a
-  drop on MAP, replacing a piece whose shape has changed, MVR out and the live MVR exchange. No drawing with a video screen or a
-  projector in it has been read, and on the show laptop none at all.
-- A calibrated scan's bridge to the model (`BridgeModel.Of` in `ScanOutcome.cs`) reads the stage's mesh files with the plain reader, so the
-  import's rules that hold everywhere else a show's mesh is loaded (docs/FACADE.md) do not hold there. It should take the meshes the stage
-  has loaded, or read them by `MeshIO.LoadOfShow` with the show's folder.
-- A project whose text holds half a pair of UTF-16 (`"\ud800"`), in a name, a key or anywhere else, does not open: `ProjectJson` reads the
-  whole text before any part of it can be read as none, a drawing's record among them, and the refusal is not one `PROJECT OPEN` and a
-  restart's recovery expect. No build writes one. It should be refused, or mended, where the text is read.
+  scanned or calibrated needs an `AT <x> <y> <z> TURN <deg>` on `DRAWING READ`, which is not built. Left out besides: projectors
+  as objects (MVR says no direction, lens or raster), an MVR's fixtures (LED's), materials, a drop on MAP, replacing a piece whose
+  shape has changed, MVR out and the live MVR exchange. No drawing with a video screen or a projector in it has been read, and on
+  the show laptop none at all.
+- A scan's own folder is read back as this node wrote it (`ScanArchive.Load` in `ScanOutcome.cs`): its `mesh.ply` is held to the
+  bytes of its file but to no import's rules, and a scan's `dataPath` in a project is followed wherever it leads. A show folder or
+  a backup from elsewhere brings both.
+- A project whose text holds half a pair of UTF-16 (`"\ud800"`), in a name, a key or anywhere else, does not open: it is refused as a
+  malformed text, with the place it stands at, on every road that reads one (`ProjectJson`). Only a drawing's record that holds one is
+  read as none, and the show opens. No build writes one, and nothing mends one.
+- `FX IMPORT` and `FX CHECK` given JSON with such a half in it change nothing and answer that the node faulted on the line, not what is
+  wrong with it, with a fault in the journal: `FromJson` in `FxSources.cs` parses the text itself. So does the desk's demo node for an `ADD`
+  (`ProjectEdits.Add`). Both should read it by `ProjectJson.ParseTree`, as the engine's `ADD` does.
 - `SURVEY IMPORT` brings its surface in visible and empty, and an empty visible surface is black: on a stage that is in use it can stand
   in front of a picture on the air. A drawing's pieces come in hidden there; the survey's should too.
 - `SURVEY IMPORT` and `DRAWING READ` leave the disk to a worker. Two others still ask on the lane whether a file is there: `MEDIA IMPORT`, and

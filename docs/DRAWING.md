@@ -62,9 +62,18 @@ gives everything in it new identifiers, exported under another name and with not
 nothing says otherwise. A mesh left from a taking in with no record tells no more than the start of its file's hash. So where the project
 keeps a record of another drawing, and all that is left of this one is the mesh of an earlier version of it, that is not said. Two drawings
 made from one template can share their layers' identifiers. Each has a record of its own once something of it was taken in. Until then, one
-whose layers only another's record names is put by that one's zero. A blind draft does
-not carry the record: where `SITE ORIGIN` is staged and committed, the pieces move and the record does not, so a drawing of which nothing is
-left then comes in where its zero was before.
+whose layers only another's record names is put by that one's zero.
+
+A blind draft carries where the zeros stand. A `SITE ORIGIN` staged and committed moves them with the pieces, a discard leaves both, and one
+UNDO takes both back. If the stage kept a drawing's zero when such a draft began, and a drawing was taken in live or the site moved since, the
+commit is refused with the drawings' zeros among what changed on both sides. Forced, the draft's zeros stand for the drawings it knew and the
+live side's for any other, and a piece remembers the zero its drawing's record says, whichever side the piece came from. A record names at
+most 64 identifiers. A piece past them is told by the zero it remembers, and by its file's name where that zero is more than one drawing's;
+where two could still be its own and the commit moves only one of them, it remembers what it did.
+
+A piece, like anything else, that came onto the stage live after the draft began does not move with the draft's `SITE ORIGIN`: it stays where
+the live side put it on the stage, which is another place of the grid once the site has moved, and its drawing's zero with it. The first
+drawing on a stage, taken in live after a draft with a `SITE ORIGIN` began, is no conflict, so that commit goes through without a word of it.
 
 **A drawing whose zero is not the stage's** lands beside what was scanned or calibrated here, and nothing in this version moves the drawing
 as a whole onto it. UNDO takes the pieces away. Read the drawing first and scan after it, or place the pieces by hand.

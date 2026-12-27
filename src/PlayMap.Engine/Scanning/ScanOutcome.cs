@@ -120,31 +120,13 @@ public static class BridgeModel
         ArgumentNullException.ThrowIfNull(project);
         ArgumentNullException.ThrowIfNull(folder);
         var imported = project.Stage.Meshes.Where(m => m.Path.Length > 0 && m.Origin == MeshOrigin.Imported).ToDictionary(m => m.Id, StringComparer.Ordinal);
-        var loaded = new Dictionary<string, MeshData?>(StringComparer.Ordinal);
-        MeshData? Mesh(string id)
-        {
-            if (loaded.TryGetValue(id, out var have))
-                return have;
-            MeshData? mesh = null;
-            if (imported.TryGetValue(id, out var asset))
-            {
-                try
-                {
-                    mesh = MeshIO.Load(Path.Combine(folder, asset.Path)).Mesh;
-                }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or FormatException or NotSupportedException or InvalidDataException)
-                {
-                    // A model that does not load is not bridged into; the scan self-calibrates when none does.
-                    mesh = null;
-                }
-            }
-            loaded[id] = mesh;
-            return mesh;
-        }
+        // Read as the stage reads them, once each. A model that does not load, or that its rules refuse, is not bridged into; the scan
+        // self-calibrates when none does, and the surface on it says why it has no mesh.
+        var meshes = new Rendering.StageMeshes(() => folder);
         var surfaces = project.Stage.Surfaces.Where(s => s.Pixel is null && imported.ContainsKey(s.MeshId)).ToList();
         if (surfaces.Count == 0)
             return null;
-        var scene = Core.Mapping.StageScene.Build(project.Stage with { Surfaces = [.. surfaces] }, Mesh);
+        var scene = Core.Mapping.StageScene.Build(project.Stage with { Surfaces = [.. surfaces] }, id => imported.TryGetValue(id, out var asset) ? meshes.Get(asset) : null);
         return scene.World.TriangleCount > 0 ? scene.Raycaster : null;
     }
 }
