@@ -16,6 +16,7 @@ rotation, +Y up, +Z grid south).
 | `SITE CHECK` | `SITE CHECK [<surface>\|<survey>]` | JSON `{points:[{id, name, distanceM, light, words}], fit:{shiftM, rotDeg, scalePpm}, light, words}`: each enabled point's distance to the model's surface (every visible surface by default; a survey without a mesh: its thinned cloud), green within max(2σ, 2 cm), amber within 5 cm, red beyond; the similarity that best moves the model onto the points. Off the lane | low | no |
 | `SURVEY IMPORT` | `SURVEY IMPORT <path> [CRS <code>\|LOCAL] [UNITS m\|cm\|mm\|ft\|usft] [UP Z\|Y] [VOXEL <m>] [DECIMATE <triangles>\|OFF] [NAME <name>]` | accepted at once: JSON `{stage:"accepted", survey:"sv…", effect}`. A worker reads OBJ, PLY, glTF/GLB, LAS 1.0–1.4, E57, XYZ/PTS/CSV; the result lands as one edit (one UNDO takes it back): a mesh asset (`meshes/<sv>-<name>.ply`) with a surface over all of it, the survey with its provenance, and — with no site set — the site the import picked. Defaults: UP Z (glTF: Y), VOXEL 0.01, DECIMATE 400000 with a 5 mm deviation limit (the notes say when the measured deviation passes it, when the deviation was not measured to its end and is an upper bound only, and when the budget is not met). LAZ is refused with words. A glTF reads only the files in its own folder; one that requires an extension not read here is refused by name, unless the extension is of the look alone (textures, materials, lights): that and primitives that are not separate triangles are left out and said; a file that declares more than it holds, more than an import takes (10,000,000 triangles), or no survey at all is refused, but for an E57, whose stations are meshed from fewer of their points to come under it, and said, as is a station left with no mesh (docs/FACADE.md). A model's vertices that have no finite place are left out with their triangles, and said; one left with no triangle by it is refused. A failed job's words are one line of at most 400 characters and carry no folder of the node's. A failed import is shown failed with its words and its files removed. One import at a time; a stopping node starts none; refused at once, before the file is read, when a lock holds the stage (`LOCK AREA mapping`) and from a session that holds a blind draft (heavy work is never staged); the result lands on the live stage | review | yes |
 | `SURVEY LIST` | `SURVEY LIST` | JSON `{surveys:[{id, name, format, state, points, triangles, mesh, path, hash, crs, cloud, voxelM, decimationErrorM, importedAt, notes}]}`. `decimationErrorM` is the most the mesh deviates by: measured, unless the notes say it was not measured to its end, when it is an upper bound only. Where they say that an E57's stations were meshed from one point in so many, it is measured from that mesh: what the points left out held, and thin parts lost with them, are not in it | low | no |
+| `STAGE STILL` | `STAGE STILL FRONT\|OBLIQUE\|AUDIENCE\|ALL [FROM <viewpoint>] [CREW] [HIDDEN]` | accepted at once: JSON `{stage:"accepted", still:"st…", effect}`. A worker draws the stage by itself, 1920 × 1080, and writes one PNG file a view into `stills/` in the show's folder (`stage-<yyyyMMdd-HHmmss>-front\|oblique\|audience[-crew].png`, the machine's local time; a second set of one second is numbered; nothing is overwritten). The pictures hold the content MAP shows at that moment, a surface with none in its own colour; `CREW` leaves all content out and draws the projectors' cones and the floor's grid; `HIDDEN` draws the hidden surfaces too, in the pictures alone; `FROM` (with `AUDIENCE` or `ALL`) names the viewpoint, else the project's first is taken, else the audience sits at the front. They do not show brightness, the projectors' light and blend, or shadows (docs/MAPPING.md). The end is one row in the journal and `stage.stills`: the files, which side is the front, whose eye the audience's is, and what is missing by name. A set that ends failed leaves no file. The project does not move: no undo step | review | no, but it writes files, so it is journalled and refused while armed |
 | `PROJECTOR PRIOR` | `PROJECTOR PRIOR <projector> THROW <ratio> [±<pct>]`, `… AT <control> [±<m>]`, `… AT <x> <y> <z> [±<m>]`, `… CLEAR` | JSON `{priors:{throw, throwSigmaPct, position, controlId, positionSigmaM}, staged, words}`. Defaults ±2 % and ±5 cm. A throw keeps the position and a position keeps the throw | review | yes |
 | `PROJECTOR SOLVE` | unchanged grammar | adds `uncertainty:{wallPx, proudPx, focalPct, axisM, lateralM, condition, weak}` (with the priors' information), `locked:["focal"]` when the zoom was locked from the lens (the projector's `focalLock` is then `lens`: asked again at the next solve without a LOCK word), and `priorsUsed:["throw","position"]` (the priors that shaped the solve: under an operator's `LOCK FOCAL` the lens prior has nothing to weigh and is not named). A LOCK word makes the locks the operator's (`focalLock` `operator`), never asked again, wherever the focal sits. Solved and scored off the control lane from the projector as the session's store held it, its result landed in one edit; refused when a bound pin is not at its control point, with the `SET <pin> world …` line that puts it there, and when the projector changed while it was solved ("PROJECTOR SOLVE … again") | review | yes |
 
@@ -26,7 +27,7 @@ row of its reply carries `priorsUsed` and `locked`.
 
 **Show Mode, blind edit, the group.** `SITE`, `SITE CHECK` and `SURVEY LIST` are queries; `SITE ORIGIN`, `SITE MAINS`, `SITE POINTS`,
 `PROJECTOR PRIOR` and a generic edit of a `cp…` or `sv…` are mapping (refused while armed for a person, proposed by an assistant);
-`SURVEY IMPORT` is heavy work (refused while armed but for the node itself). From the session that holds the blind draft the mapping
+`SURVEY IMPORT` and `STAGE STILL` are heavy work (refused while armed but for the node itself). From the session that holds the blind draft the mapping
 lines run into the draft: `staged` is true and the words begin "staged in the blind draft:", while STATE, `PROJECT GET` and the air
 keep the live site until `BLIND COMMIT` lands it; that session's `SITE` and `SITE CHECK` read the draft (the words of a draft's check
 begin "in the blind draft:", and the `site` context item and preflight never take it). A sync group shares none of them: each node
@@ -40,7 +41,11 @@ file in another EPSG system than the site's ("reproject it in your survey softwa
 file naming a point twice (both lines named); no project folder ("PROJECT SAVE it first"); a survey import from a session holding a blind
 draft, or under a lock that holds the stage (the lock's words); a second import while one runs; a file in another EPSG system than the
 site's, or 2 km or more from its origin; SITE ORIGIN from one EPSG system to another; a pin bound to a control point that is not there or
-not at it; a bound control point moved by SET. A stage drawing (`.mvr`) is not a survey: `DRAWING READ` reads it (docs/wire/drawing.md). A
+not at it; a bound control point moved by SET. `STAGE STILL` refuses a word that is not its own or is said twice, `FROM` without the
+audience's view, a session holding a blind draft, a project with no folder, a node with no renderer, an unknown viewpoint, a stage with
+nothing to draw (`HIDDEN` named when only hidden surfaces are there), a second set while one is made, and a `stills/` that holds 300
+files. A set being made ends failed when the show arms, another project is opened, the show is saved into another folder or the node
+stops; no model that loads, and a disk that takes no file, are its end's words too. A model gets the files' names, never a picture. A stage drawing (`.mvr`) is not a survey: `DRAWING READ` reads it (docs/wire/drawing.md). A
 survey's file that is not there, is empty or is no file is told by the import's worker, after "accepted", in the survey's row and the
 journal: the lane asks the disk nothing.
 
@@ -58,13 +63,15 @@ journal: the lane asks the disk nothing.
 "surveys": [{"id": "sv…", "name": "North front", "format": "ply", "state": "importing 42 %|ready|failed: …", "points": 1002001,
              "triangles": 2000000, "mesh": "ms…"|null}],
 "stacks": [ … ]   (docs/wire/stacks.md),
+"stills": {"id": "st1", "state": "making|done|failed", "words": "3 pictures in stills/: …", "files": ["stills/stage-20270114-153012-front.png", …]},
 "unloaded": [{"mesh": "ms…", "name": "Statue", "words": "Statue's file statue.obj is missing"}]
 ```
 
 `name` is the system's name as EPSG gives it ("ETRS89 / UTM zone 32N"; "" for LOCAL or a system PlayMap does not know); `next` is
 the facade guide's next step (docs/wire/stacks.md). `unloaded` is each mesh this node could not load, and why, the file by its name
 without its folder: its surfaces are not drawn, and preflight's `surfaces` rows are red. A file put back is read when the show is
-opened again.
+opened again. `stills` is the set of pictures being made or the last one, absent before the first; `files` is empty but in a set that
+is done.
 
 `stage.projectors[]` (before the wall's keys): `"uncertainty": null | {"wallPx": 0.78, "axisM": 0.02, "focalPct": 0, "weak": ""}` (the
 calibration score's, which is the solve's: the pins' information with the projector's priors, a locked zoom held),

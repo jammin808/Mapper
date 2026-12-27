@@ -88,6 +88,13 @@ The lab checks still to do:
   as objects (MVR says no direction, lens or raster), an MVR's fixtures (LED's), materials, a drop on MAP, replacing a piece whose
   shape has changed, MVR out and the live MVR exchange. No drawing with a video screen or a projector in it has been read, and on
   the show laptop none at all.
+- Pictures of the stage (`STAGE STILL`, docs/MAPPING.md) are a flat look with no light and no shadows. Not run, for want of the
+  hardware: a set made on the show laptop's graphics card while one output plays; its pass mark is no missed present at 60 Hz. A clip
+  that is black inside a canvas an output drew in the same frame is not named among the missing.
+- What a first set of pictures of a drawn stage showed, still open: flat pieces whose faces share corners in the file shade as if they
+  were round (a mesh without normals is given averaged ones, `GpuCaches.cs`); every surface a drawing brings in is the same grey, so from
+  the front the pieces run into each other, and the crew's pictures tell a screen from the wall behind it only by its edge; a truss above
+  the screens is cut off at the top; and the show's pictures have no floor.
 - A scan's own folder is read back as this node wrote it (`ScanArchive.Load` in `ScanOutcome.cs`): its `mesh.ply` is held to the
   bytes of its file but to no import's rules, and a scan's `dataPath` in a project is followed wherever it leads. A show folder or
   a backup from elsewhere brings both.

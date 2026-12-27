@@ -17,6 +17,15 @@ stage move touches it.
 
 A stage can be brought in from a designer's drawing (MVR) as a proposal a person takes in whole or in part: `docs/DRAWING.md`.
 
+`STAGE STILL` writes pictures of the stage, for a pitch or a crew's briefing, as PNG files of 1920 × 1080 in the show folder's `stills/`:
+from the front, from the side and above, and from the audience (a viewpoint named, else the project's first, else the front of the
+stage). The front is +Z, or the side the viewpoint looks from, and the set's words say which. The content is what MAP shows at that
+moment on the show's clock: under BLACKOUT the content still shows, under FREEZE the live moment shows, and during a test pattern the pattern shows. A surface with
+no content is shaded in its own colour; `CREW` leaves all content out and draws the projectors' cones and the floor's grid. **A still
+shows where things are and what is on them. It does not show brightness, the projectors' light and blend, or shadows.** What stands in
+front of the framed stage is cut away, but a low ceiling can still cover the picture from the side: hide it. On a building set at an
+angle the front can be up to 45° off: turn MAP's view, press *Viewpoint from this view*, then the viewpoint's *Picture from here*.
+
 ## The site frame
 
 A surveyed site puts the stage in a coordinate system (`Stage.Site`): `EPSG:<code>` or `LOCAL`, a grid origin (E, N, H in metres,
