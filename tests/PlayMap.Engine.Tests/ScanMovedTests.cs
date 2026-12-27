@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text.Json;
+using PlayMap.Core.Calibration;
 using PlayMap.Core.Geometry;
 using PlayMap.Core.Model;
 using PlayMap.Core.Numerics;
@@ -157,6 +158,17 @@ public sealed class ScanMovedTests(ITestOutputHelper output)
             output.WriteLine(rig.Scanner.View!.Message);
             Assert.StartsWith("the camera or the projector moved about ", said, StringComparison.Ordinal);
             Assert.Contains($"in view v2 {said} — SCAN DROP it", rig.Scanner.View!.Message, StringComparison.Ordinal);
+            using (var applied = JsonDocument.Parse(await rig.Ok("SCAN APPLY " + id)))
+            {
+                foreach (var row in applied.RootElement.GetProperty("projectors").EnumerateArray())
+                {
+                    Assert.Equal("in view v2 " + said, Doubts(row).First(d => d.Reason == ScanDoubt.Moved).Words.Replace("another projector", "the projector", StringComparison.Ordinal));
+                    var score = rig.Engine.Store.Project.FindCalibration(row.GetProperty("snapshot").GetString()!)!.Score;
+                    Assert.Contains(score.Grade, new[] { "C", "F" });
+                    Assert.Equal($"SCAN DROP {id} v2", score.Terms.Single(t => t.Code == ScoreTermCodes.DenseRms).Fix);
+                }
+            }
+            await rig.Ok("UNDO");
             var views = Views(rig, id);
             Assert.DoesNotContain("moved about", WordsOf(views[0]), StringComparison.Ordinal);
             Assert.Equal(said, WordsOf(views[1]));
@@ -169,7 +181,9 @@ public sealed class ScanMovedTests(ITestOutputHelper output)
 
             var dropped = JsonDocument.Parse(await rig.Ok($"SCAN DROP {id} v2")).RootElement;
             Assert.DoesNotContain("moved about", dropped.GetProperty("words").GetString(), StringComparison.Ordinal);
-            Assert.DoesNotContain("moved about", rig.Scanner.Find(id)!.Solution.Words, StringComparison.Ordinal);
+            var left = rig.Scanner.Find(id)!;
+            Assert.DoesNotContain("moved about", left.Solution.Words, StringComparison.Ordinal);
+            Assert.All(left.Solution.Projectors, p => Assert.DoesNotContain(left.DoubtOf(p) ?? [], d => d.Reason == ScanDoubt.Moved));
         }
         finally
         {
@@ -260,6 +274,86 @@ public sealed class ScanMovedTests(ITestOutputHelper output)
         }
     }
 
+    private static List<(string Reason, string Words)> Doubts(JsonElement projector) => projector.TryGetProperty("doubt", out var doubt)
+        ? [.. doubt.EnumerateArray().Select(d => (d.GetProperty("reason").GetString()!, d.GetProperty("words").GetString()!))] : [];
+
+    /// <summary>The fit of a knocked scan is no worse than a still one's, so nothing but this check knows: the scan is done and may be applied,
+    /// says so to everybody who reads it, and is never better than C.</summary>
+    [Theory]
+    [InlineData("projector")]
+    [InlineData("camera")]
+    [InlineData("")]
+    public async Task AKnockedScanIsInDoubtForEveryReaderAndNeverBetterThanC(string what)
+    {
+        var rig = OneProjector(_ => what.Length == 0 ? null : Knock(what, AfterTheColumns(256, 160, ScanMode.Robust)));
+        try
+        {
+            var id = await MultiViewScanKit.ScanAsync(rig, $"SCAN START {Room} {Left} MODE ROBUST");
+            var outcome = rig.Scanner.Find(id)!;
+            var solved = Assert.Single(outcome.Solution.Projectors);
+            var (off, degrees) = ScanRunner.PoseError(solved.Pose, outcome.Truth.Single(t => t.Id == Left).Pose);
+            output.WriteLine(string.Create(CultureInfo.InvariantCulture, $"{off * 1000:0.0} mm, {degrees:0.000}°, {solved.RmsPx:0.000} px"));
+            var message = rig.State().GetProperty("scan").GetProperty("message").GetString()!;
+            output.WriteLine(message);
+            using var applied = JsonDocument.Parse(await rig.Ok("SCAN APPLY " + id));
+            var row = applied.RootElement.GetProperty("projectors")[0];
+            var score = row.GetProperty("score");
+            output.WriteLine(score.GetProperty("words").GetString());
+            var words = "the camera or the projector moved about ";
+            if (what.Length == 0)
+            {
+                Assert.DoesNotContain(words, message, StringComparison.Ordinal);
+                Assert.Empty(Doubts(row));
+                Assert.Contains(score.GetProperty("grade").GetString(), new[] { "A", "B" });
+                return;
+            }
+            Assert.Contains("in doubt: Left — " + words, message, StringComparison.Ordinal);
+            var first = Doubts(row)[0];
+            Assert.Equal(ScanDoubt.Moved, first.Reason);
+            Assert.StartsWith(words, first.Words, StringComparison.Ordinal);
+            Assert.Contains(first.Words, applied.RootElement.GetProperty("words").GetString(), StringComparison.Ordinal);
+            Assert.Contains(score.GetProperty("grade").GetString(), new[] { "C", "F" });
+            Assert.Contains(first.Words, score.GetProperty("words").GetString(), StringComparison.Ordinal);
+            Assert.Contains(rig.Engine.Journal.Recent(200), r => r.Line?.StartsWith("SCAN APPLY", StringComparison.Ordinal) == true && r.Text.Contains(first.Words, StringComparison.Ordinal));
+
+            // The scan read back from its folder alone says the same, and in no other words.
+            var back = ScanArchive.Load(rig.Folder, ScanArchive.DataPath(id))!;
+            Assert.Equal(outcome.DoubtOf(solved), back.DoubtOf(back.Solution.Projectors[0]));
+        }
+        finally
+        {
+            await rig.DisposeAsync();
+            rig.DeleteFolder();
+        }
+    }
+
+    /// <summary>One projector of two is knocked: the two were solved together, so both are in doubt, each in words that fit it.</summary>
+    [Fact]
+    public async Task AProjectorKnockedInItsTurnLeavesBothInDoubt()
+    {
+        var from = AfterTheColumns(MultiViewScanKit.ProjectorWidth, MultiViewScanKit.ProjectorHeight, ScanMode.Fast);
+        var rig = new OpsRig(project: MultiViewScanKit.Project(), scan: new ScanRunnerOptions
+        {
+            SimulatedKnock = (_, projector) => projector == MultiViewScanKit.Pj2 ? new SimulatedKnock(from) { Projector = p => Shoved(p, 30) } : null,
+        });
+        try
+        {
+            var id = await MultiViewScanKit.ScanAsync(rig, $"SCAN START {MultiViewScanKit.Camera} {MultiViewScanKit.Pj1} {MultiViewScanKit.Pj2} MODE FAST");
+            var outcome = rig.Scanner.Find(id)!;
+            Assert.Equal([ScanStillness.Still, ScanStillness.Moved], Assert.Single(outcome.Captured).Stillness.Select(s => s.Answer));
+            using var applied = JsonDocument.Parse(await rig.Ok("SCAN APPLY " + id));
+            var said = applied.RootElement.GetProperty("projectors").EnumerateArray().Select(p => Doubts(p).Single(d => d.Reason == ScanDoubt.Moved).Words).ToList();
+            output.WriteLine(string.Join("\n", said));
+            Assert.StartsWith("the camera or another projector moved about ", said[0], StringComparison.Ordinal);
+            Assert.StartsWith("the camera or the projector moved about ", said[1], StringComparison.Ordinal);
+        }
+        finally
+        {
+            await rig.DisposeAsync();
+            rig.DeleteFolder();
+        }
+    }
+
     /// <summary>A view of an earlier build has no answer: it was never judged, and nobody is told that it stood still or moved. A view another
     /// hand has written is bounded, and what it says that this build does not know was not checked.</summary>
     [Fact]
@@ -279,6 +373,8 @@ public sealed class ScanMovedTests(ITestOutputHelper output)
             Assert.Empty(before.Stillness);
             Assert.Null(before.Moved);
             Assert.Equal("", before.StillnessWords);
+            var whole = ScanArchive.Load(rig.Folder, ScanArchive.DataPath(id))!;
+            Assert.Empty(whole.DoubtOf(whole.Solution.Projectors[0]) ?? []);
 
             kept["stillness"] = null;
             await File.WriteAllTextAsync(path, kept.ToJsonString());

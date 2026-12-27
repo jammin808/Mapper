@@ -80,12 +80,35 @@ public sealed record ScanOutcome(
         })).Value;
     }
 
-    /// <summary>Why a projector's answer is in doubt, as everybody who reads the scan hears it: what its solve was judged to be, or, where
-    /// nothing judged it, that it rests on a guessed zoom.</summary>
+    /// <summary>Why a projector's answer is in doubt, as everybody who reads the scan hears it: what moved in the views it was solved from, and
+    /// what its solve was judged to be, or, where nothing judged it, that it rests on a guessed zoom. Null when nobody has anything to say.</summary>
     public IReadOnlyList<ScanDoubtReason>? DoubtOf(ScannedProjector projector)
     {
         ArgumentNullException.ThrowIfNull(projector);
-        return projector.Doubt ?? (projector.Solved && ZoomGuessed ? [ScanDoubt.CameraGuessed] : null);
+        var judged = projector.Doubt ?? (projector.Solved && ZoomGuessed ? [ScanDoubt.CameraGuessed] : null);
+        if (!projector.Solved)
+            return judged;
+        var views = ViewsOf(projector.ProjectorId);
+        // A scan of one place, and one read back, holds what moved in it already.
+        var knocked = views.OrderByDescending(v => v.Moved?.ProjectorPx ?? 0)
+            .Select(v => ViewStillness.DoubtOf(projector.ProjectorId, v.Stillness, Multi is { ViewIds.Length: > 1 } ? $"in view {v.Id} " : ""))
+            .OfType<ScanDoubtReason>().DistinctBy(r => r.Reason).Where(r => judged?.Any(j => j.Reason == r.Reason) != true).ToList();
+        return knocked.Count > 0 ? [.. knocked, .. judged ?? []] : judged;
+    }
+
+    /// <summary>The views a projector was solved from.</summary>
+    private List<ScanViewData> ViewsOf(string projectorId) => Captured.IsDefault ? []
+        : [.. Captured.Where(v => v.State == "done" && v.ProjectorIds.Contains(projectorId, StringComparer.Ordinal) && Multi?.ViewIds.Contains(v.Id) != false)];
+
+    /// <summary>The view of a projector's to drop: the one something moved furthest in, where another saw the projector too, or else the one
+    /// that disagrees with the rest; "" when there is none.</summary>
+    private (string View, bool Moved) DropOf(string projectorId)
+    {
+        var views = ViewsOf(projectorId);
+        if (views.Count > 1 && views.Where(v => v.Moved is not null).MaxBy(v => v.Moved!.ProjectorPx) is { } moved)
+            return (moved.Id, true);
+        // Only the projectors the disagreeing view saw are owed its drop.
+        return Multi?.Disagreeing is { } bad && Captured.Any(v => v.Id == bad && v.ProjectorIds.Contains(projectorId, StringComparer.Ordinal)) ? (bad, false) : ("", false);
     }
 
     /// <summary>The worst solved projector's reprojection RMS (pixels), 0 when none solved. A number, whatever the scan holds.</summary>
@@ -95,7 +118,8 @@ public sealed record ScanOutcome(
     /// pairs, the share of its picture the decode judged good (the quality report's 0–100), and one camera view; null when the
     /// scan did not solve that projector.</summary>
     /// <remarks>A multi-view scan scores by its joint solve (wp2-multiscan): the projector's dense fit over its tracks, the share its
-    /// views decoded, the views that saw it, and the view that disagrees with the rest when one does (its fix drops it).</remarks>
+    /// views decoded, the views that saw it, and the view something moved in, or that disagrees with the rest, when there is one (its fix drops
+    /// it).</remarks>
     public Core.Calibration.Scoring.ScanScoreInputs? ScoreInputs(string projectorId) =>
         Solution.Projectors.FirstOrDefault(p => p.Solved && string.Equals(p.ProjectorId, projectorId, StringComparison.Ordinal)) is { } x
             ? new Core.Calibration.Scoring.ScanScoreInputs(projectorId, x.RmsPx, x.Inliers, Math.Clamp(x.Quality / 100.0, 0, 1),
@@ -104,8 +128,8 @@ public sealed record ScanOutcome(
                 CameraId = CameraId,
                 ScanId = Id,
                 Doubt = DoubtOf(x) ?? [],
-                // Only the projectors the disagreeing view saw are owed its drop.
-                DropView = Multi?.Disagreeing is { } bad && Captured.Any(v => v.Id == bad && v.ProjectorIds.Contains(projectorId, StringComparer.Ordinal)) ? bad : "",
+                DropView = DropOf(projectorId).View,
+                DropMoved = DropOf(projectorId).Moved,
             }
             : null;
 }

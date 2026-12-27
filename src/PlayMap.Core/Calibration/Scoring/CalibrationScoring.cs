@@ -19,6 +19,9 @@ public sealed record ScanScoreInputs(string TargetId, double DenseRmsPx, int Poi
 
     public string DropView { get; init; } = "";
 
+    /// <summary>The camera or a projector was seen to move during <see cref="DropView"/>.</summary>
+    public bool DropMoved { get; init; }
+
     /// <summary>Why the scan's answer is in doubt (empty when it was judged and is not, or was not judged).</summary>
     public IReadOnlyList<ScanDoubtReason> Doubt { get; init; } = [];
 }
@@ -185,20 +188,24 @@ public static class CalibrationScoring
         };
         if (s.Doubt.Count > 0)
         {
-            // Whatever the fit says, a doubted scan is C at best, and views that left it in doubt earn it nothing. The pins' fixes would
-            // solve pins the scan has none of, or put a pin solve over the scan's answer, so there is no line to run and the next term's
-            // is offered.
-            terms.Add(Term(ScoreTermCodes.Conditioning, string.Join("; ", s.Doubt.Select(d => d.Words)), s.Doubt.Count, s.Views < 2 ? 1 : 1.5, "", holes) with
+            // Whatever the fit says, a doubted scan is C at best (a fit of exactly nothing too), and views that left it in doubt earn it
+            // nothing. The pins' fixes would solve pins the scan has none of, or put a pin solve over the scan's answer, so there is no line
+            // to run and the next term's is offered.
+            terms.Add(Term(ScoreTermCodes.Conditioning, string.Join("; ", s.Doubt.Select(d => d.Words)), s.Doubt.Count,
+                Math.Max(s.Views < 2 ? 1 : 1.5, 1.6 - terms.Sum(t => t.Penalty)), "", holes) with
             {
                 Unit = "reasons",
                 Fix = "",
-                Hint = "calibrate the camera, keep it and the projector still, and scan something that stands out from the wall",
+                Hint = s.Doubt.Any(d => d.Reason is ScanDoubt.Moved or ScanDoubt.Changed)
+                    ? "scan again, with the camera and the projector where nobody touches them"
+                    : "calibrate the camera, keep it and the projector still, and scan something that stands out from the wall",
             });
         }
         if (s.Views >= 2)
             terms[2] = terms[2] with { Words = string.Create(CultureInfo.InvariantCulture, $"{s.Views} views") };
         if (s.DropView.Length > 0 && s.ScanId.Length > 0)
-            terms[0] = terms[0] with { Where = s.DropView, Fix = $"SCAN DROP {s.ScanId} {s.DropView}", Hint = "that view disagrees with the others: the camera moved during it" };
+            terms[0] = terms[0] with { Where = s.DropView, Fix = $"SCAN DROP {s.ScanId} {s.DropView}", Hint = s.DropMoved
+                ? "the camera or a projector moved during that view" : "that view disagrees with the others: the camera moved during it" };
         return Compose(terms, "px", failed, failed ? double.PositiveInfinity : s.DenseRmsPx, 0, share, "scan");
     }
 

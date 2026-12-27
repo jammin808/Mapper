@@ -2,6 +2,7 @@ using PlayMap.Core.Geometry;
 using PlayMap.Core.Mapping;
 using PlayMap.Core.Model;
 using PlayMap.Core.Numerics;
+using PlayMap.Core.Scan;
 using PlayMap.Core.Scan.MultiView;
 
 namespace PlayMap.Core.Calibration;
@@ -35,7 +36,8 @@ internal readonly record struct ScanPair(Vec2d Camera, Vec3d Point, Vec2d Residu
 /// (<see cref="RunsOn"/>).
 ///
 /// What no scan can see from its own pairs is not caught: an error that looks just like another depth or another place of the projector.
-/// The projector knocked sideways between two pictures, or the camera, most ways; a lens shift nobody typed that runs along the line from
+/// The projector knocked sideways between two pictures, or the camera, most ways, which is why the scan looks at one picture twice, before
+/// the patterns and after them (<see cref="Moved"/>, <see cref="Changed"/>); a lens shift nobody typed that runs along the line from
 /// the camera to the projector; a calibrated camera whose zoom or whose place on the stage is not as told. The scan names what it took as
 /// given (<see cref="Given"/>), since nothing in it checks that.
 /// </summary>
@@ -55,6 +57,12 @@ public static class ScanDoubt
 
     /// <summary>Too little of the picture was read to judge the answer by.</summary>
     public const string Little = "little";
+
+    /// <summary>The camera or a projector moved while the patterns ran (<see cref="ScanStillness"/>).</summary>
+    public const string Moved = ScanStillness.Moved;
+
+    /// <summary>What the camera saw after the patterns is not what it saw before them.</summary>
+    public const string Changed = ScanStillness.Changed;
 
     /// <summary>Half a projector pixel: where a seam between two pictures begins to show.</summary>
     public const double LimitPx = 0.5;
@@ -96,6 +104,13 @@ public static class ScanDoubt
 
     /// <summary>Of a scan nothing judged, too: its camera's zoom is still a guess.</summary>
     public static readonly ScanDoubtReason CameraGuessed = new(Camera, "the camera is not calibrated: zoom and distance are a guess");
+
+    /// <summary>The camera or a projector moved while the patterns ran, or the picture changed.</summary>
+    /// <param name="answer"><see cref="Moved"/> or <see cref="Changed"/>.</param>
+    /// <param name="where">The view it happened in, as the words begin ("" with one view).</param>
+    /// <param name="own">It was seen on this projector's own picture, and not only on another of the same view.</param>
+    public static ScanDoubtReason Knocked(string answer, double projectorPx, string where, bool own) =>
+        new(answer == Moved ? Moved : Changed, where + ScanStillness.WordsOf(answer, projectorPx, own ? "the projector" : "another projector"));
 
     private static readonly ScanDoubtReason NotTied = new(Distance,
         "its distance is not tied to the first projector's: their pictures share too little of what the camera sees. Give the stage's model, or let its picture overlap the first one's");

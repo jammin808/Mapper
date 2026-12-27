@@ -85,7 +85,7 @@ public sealed record ScanViewData(
 
     /// <summary>The largest move this view saw, or the picture that changed; null when it saw neither.</summary>
     [JsonIgnore]
-    public ViewStillness? Moved => Stillness.Where(s => s.InDoubt).MaxBy(s => s.Answer == ScanStillness.Moved ? s.ProjectorPx : -1);
+    public ViewStillness? Moved => ViewStillness.Worst(Stillness);
 
     /// <summary>What a person is told of it: the move, or else what was not checked ("" when it was and nothing moved).</summary>
     [JsonIgnore]
@@ -115,6 +115,20 @@ public sealed record ViewStillness(string ProjectorId, string Answer, double Cam
         ArgumentNullException.ThrowIfNull(reading);
         return new ViewStillness(projectorId, reading.Answer, Math.Round(reading.CameraPx, 3), Math.Round(reading.ProjectorPx, 3), reading.Words);
     }
+
+    /// <summary>What moved, or changed, in one view, as a doubt of one of its projectors: what its own picture showed, or else what another's
+    /// did, for the camera is the same and they were solved together. Null when nothing did.</summary>
+    /// <param name="where">The view, as the words begin ("" where there is only one).</param>
+    public static ScanDoubtReason? DoubtOf(string projectorId, IReadOnlyCollection<ViewStillness> view, string where = "")
+    {
+        ArgumentNullException.ThrowIfNull(view);
+        var own = view.FirstOrDefault(s => s.InDoubt && s.ProjectorId == projectorId);
+        return (own ?? Worst(view)) is { } said ? ScanDoubt.Knocked(said.Answer, said.ProjectorPx, where, own is not null) : null;
+    }
+
+    /// <summary>The largest move of a view, or the picture that changed; null when nothing did.</summary>
+    public static ViewStillness? Worst(IReadOnlyCollection<ViewStillness> view) =>
+        view.Where(s => s.InDoubt).MaxBy(s => s.Answer == ScanStillness.Moved ? s.ProjectorPx : -1);
 
     /// <summary>What nobody could judge of a view, in words ("" when all was judged, and when the view has a move to tell of).</summary>
     public static string Unjudged(IReadOnlyCollection<ViewStillness> view)
