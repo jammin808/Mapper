@@ -81,9 +81,9 @@ Every calibration result carries one explainable `QualityScore`, in one vocabula
   from one place can and cannot know") gains a conditioning term whose words are the doubt's, one point, or one and a half where there are
   several views and so no single view's point, and as much more as takes a fit of nothing at all to C, so a doubted scan is C at best
   however well it fits, and preflight reads amber. Of what a scan of several views says it doubts there are two: the camera's guessed
-  zoom, and that the camera or a projector moved during one of them, when the fit's term offers `SCAN DROP` of that view. The term
-  offers no line: the pins' fix, a pin solve with the zoom locked,
-  has no pins to work on after a scan. `ScanDoubt` works the doubt out: the projector's picture as the camera sees it is cut into tiles a
+  zoom, and that the camera or a projector moved during one of them, when the fit's term offers `SCAN DROP` of that view where every
+  projector it saw keeps a view in which nothing moved. The doubt's own term offers no line: the pins' fix, a pin solve with the zoom
+  locked, has no pins to work on after a scan. `ScanDoubt` works the doubt out: the projector's picture as the camera sees it is cut into tiles a
   sixth of its size, larger where the points are few, the root mean square of the tiles' middle residuals, each tile counted by its points,
   less what the points' own noise leaves in them, is the error the pairs share, and the solve's Jacobian says how far an error of that size
   carries the picture on the surface and half a metre nearer. Into the model, what one more step of the solve would still take out is

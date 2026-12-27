@@ -97,8 +97,8 @@ acknowledged and dropped. A phone that sends nothing for ten seconds (its page p
   said. A phone that does not answer that look, or an output that is off by then, ends nothing: "whether the camera moved between projectors
   was not checked", and why. The page settles its exposure anew for each projector, which moves nothing in the measure; whether a phone's
   lens settles its focus anew, and shifts the picture as it does, only a real phone can show. A picture whose size is not the rig's fails
-  the view with words. A folder of photographs is
-  checked the same way within each turn, and nobody is asked to photograph a projector again, so a scan of several projectors
+  the view with words. A folder of photographs is checked the same way within each turn, and nobody is asked to photograph a projector
+  again, so a scan of several projectors
   from one says that nobody checked whether the camera moved between them.
 - **Timing** is the cross-check (a picture taken before its pattern was presented is counted, `timingDisagrees`) and, where the
   camera sees no tag place, the pairing (`mode:"timing"`, with words to keep the phone very still).
