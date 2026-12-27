@@ -17,6 +17,9 @@ public sealed record GeometryFile(MeshData? Mesh, PointCloud? Cloud, int[] MeshC
     /// <summary>What the file holds that was not read, in words ("" when nothing was left out).</summary>
     public string LeftOut { get; init; } = "";
 
+    /// <summary>False when the mesh has UVs and some of the file's parts have none: theirs are noughts.</summary>
+    public bool UvsOnEveryPart { get; init; } = true;
+
     /// <summary>The points: the cloud as read, or the mesh's vertices with their normals and colours.</summary>
     public PointCloud ToPointCloud()
     {
@@ -62,6 +65,72 @@ public static partial class MeshIO
         return options.Import is null ? file : WithFinitePlaces(file);
     }
 
+    /// <summary>Reads the file a show's mesh names, as stored and held to <paramref name="rules"/>: no more than their triangles, or the
+    /// vertices they can have; no place that is not finite; and of the files a glTF names only those in its own folder and below or, where
+    /// <paramref name="show"/> is the show's folder and the glTF lies in it, those in the show's.
+    /// <para>What was made on a mesh names its triangles by their numbers, so unlike an import this keeps every vertex and triangle in its
+    /// place (<see cref="WithNumbersKept"/>), reads a node each time it is reached, and leaves unread what a model says of its look or its
+    /// nodes that an import would refuse it for.</para></summary>
+    public static GeometryFile LoadOfShow(string path, ModelImportRules rules, string? show, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+        ArgumentNullException.ThrowIfNull(rules);
+        // A cloud has no triangles however large it is, so nothing of it is read.
+        if (IsCloudFile(path))
+            return new GeometryFile(null, new PointCloud([], null, null), []);
+        // A pipe or a device has no length, and reading one may never end.
+        if (LengthOf(path) == 0)
+            throw new FormatException("it is empty");
+        using var stream = File.OpenRead(path);
+        if (IsGltf(path))
+            return WithNumbersKept(ReadGltf(stream, new OwnFiles(FolderOf(path), rules, ct, show ?? "").Read, rules, ofShow: true, ct));
+        if (!Path.GetExtension(path).Equals(".ply", StringComparison.OrdinalIgnoreCase) || HasEveryAxis(stream))
+            return WithNumbersKept(Read(path, GeometryReadOptions.AsStored with { Import = rules }, ct));
+        // A flat PLY that names no third axis is a mesh here: it is held to its own bytes as it is read, and then to the rules.
+        stream.Position = 0;
+        var flat = ReadPly(stream, GeometryReadOptions.AsStored, ct);
+        rules.Hold(flat.Mesh?.TriangleCount ?? 0, flat.Mesh?.VertexCount ?? 0);
+        return WithNumbersKept(flat);
+    }
+
+    /// <summary>The most bytes, and the most vertices and triangles, of a mesh that is read where nothing may wait for it.</summary>
+    private const int MostAtOnce = 1 << 17;
+
+    /// <summary><see cref="LoadOfShow"/> where nothing may wait: null for a file it cannot settle in a moment, by its size or for want of a
+    /// file it names, and nothing is then said of it. A glTF is refused for the names and the numbers it declares, however large the files
+    /// it names, and by the strictest reading of them: its own folder alone.</summary>
+    public static GeometryFile? LoadOfShowAtOnce(string path, ModelImportRules rules)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+        ArgumentNullException.ThrowIfNull(rules);
+        try
+        {
+            return IsCloudFile(path) || (IsGltf(path) ? IsSmallGltf(path, rules) : LengthOf(path) <= MostAtOnce) ? LoadOfShow(path, rules, null) : null;
+        }
+        catch (UnsettledException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>A fault that a longer look, or a file that is not there yet, may settle.</summary>
+    private sealed class UnsettledException(string message) : FormatException(message);
+
+    /// <summary>A file's length, or that of the one a link leads to.</summary>
+    private static long LengthOf(string path) => ((FileInfo?)File.ResolveLinkTarget(path, returnFinalTarget: true) ?? new FileInfo(path)).Length;
+
+    private static bool HasEveryAxis(Stream ply)
+    {
+        var (_, elements) = ReadPlyHeader(ply);
+        return elements.TrueForAll(e => e.Name != "vertex" || new[] { "x", "y", "z" }.All(axis => e.Properties.Exists(p => p.Name == axis && !p.IsList)));
+    }
+
+    private static bool IsCloudFile(string path) => Path.GetExtension(path).ToLowerInvariant() is ".xyz" or ".pts" or ".txt" or ".asc" or ".csv" or ".las";
+
+    private static bool IsGltf(string path) => Path.GetExtension(path).ToLowerInvariant() is ".gltf" or ".glb";
+
+    private static string FolderOf(string path) => Path.GetDirectoryName(Path.GetFullPath(path)) ?? ".";
+
     private static GeometryFile Read(string path, GeometryReadOptions options, CancellationToken ct)
     {
         var ext = Path.GetExtension(path).ToLowerInvariant();
@@ -91,7 +160,7 @@ public static partial class MeshIO
                 throw new NotSupportedException("Compressed LAS (LAZ) is not read; decompress it to LAS first.");
             case ".glb" or ".gltf":
             {
-                var dir = Path.GetDirectoryName(Path.GetFullPath(path)) ?? ".";
+                var dir = FolderOf(path);
                 using var stream = File.OpenRead(path);
                 var own = options.Import is { } rules ? new OwnFiles(dir, rules, ct) : null;
                 return Placed(ReadGltf(stream, uri => own is null ? File.ReadAllBytes(Path.Combine(dir, Uri.UnescapeDataString(uri))) : own.Read(uri),
@@ -104,7 +173,7 @@ public static partial class MeshIO
 
     /// <summary>A mesh without its vertices whose place is no number or endless, and without the triangles that use them, which the words
     /// count: one such vertex makes every distance to the mesh endless. One left with no triangle is refused.</summary>
-    private static GeometryFile WithFinitePlaces(GeometryFile file)
+    internal static GeometryFile WithFinitePlaces(GeometryFile file)
     {
         if (file.Mesh is not { } m || Array.TrueForAll(m.Positions, float.IsFinite))
             return file;
@@ -133,6 +202,36 @@ public static partial class MeshIO
             MeshColors = Of(file.MeshColors, 1),
             LeftOut = file.LeftOut.Length == 0 ? lost : file.LeftOut + "; " + lost,
         };
+    }
+
+    /// <summary>A mesh every place of which is finite, each vertex and triangle under the number it had: a vertex with no finite place is put
+    /// on one that has, and a triangle that used it is drawn to that point, where it covers nothing. One left with no triangle is
+    /// refused.</summary>
+    internal static GeometryFile WithNumbersKept(GeometryFile file)
+    {
+        if (file.Mesh is not { TriangleCount: > 0 } m || Array.TrueForAll(m.Positions, float.IsFinite))
+            return file;
+        bool Lost(int v) => !(float.IsFinite(m.Positions[v * 3]) && float.IsFinite(m.Positions[v * 3 + 1]) && float.IsFinite(m.Positions[v * 3 + 2]));
+        var held = 0;
+        while (held < m.VertexCount && Lost(held))
+            held++;
+        var indices = m.Indices.ToArray();
+        var lost = 0;
+        for (var t = 0; t < m.TriangleCount; t++)
+        {
+            var (a, b, c) = m.Triangle(t);
+            if (!Lost((int)a) && !Lost((int)b) && !Lost((int)c))
+                continue;
+            indices.AsSpan(t * 3, 3).Fill((uint)held);
+            lost++;
+        }
+        if (lost == m.TriangleCount)
+            throw new FormatException("every triangle of the model uses a vertex that has no finite place");
+        var positions = m.Positions.ToArray();
+        for (var v = 0; v < m.VertexCount; v++)
+            if (Lost(v))
+                positions.AsSpan(held * 3, 3).CopyTo(positions.AsSpan(v * 3));
+        return file with { Mesh = new MeshData(positions, m.Normals, m.Uvs, indices) };
     }
 
     /// <summary>A file read as stored, placed by the options afterwards: clouds are held in double already; a glTF mesh's floats are

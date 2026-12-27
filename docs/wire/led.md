@@ -66,4 +66,5 @@ Shipped this round: Canvas, Output, Surface (UV and canvas-region mappings) and 
 the GPU; colour orders, RGBW, 16-bit, gains, gammas, brightness, dimmer and constant channels; Art-Net 4 (on the shared socket),
 sACN (unicast or multicast, sync universe, terminations) and DDP (WLED 8-bit) output decimated on the leader grid and latched;
 patch, auto-patch, overlaps, the bandwidth guard; tests, locate, level, blackout/freeze/air, STATE, context, INDEX, preflight.
-`LED IMPORT AS CSV` shipped (stretch); MVR and GDTF import and `LED DISCOVER` are next round (`LED DISCOVER` is not routed).
+`LED IMPORT AS CSV` shipped (stretch); MVR and GDTF import and `LED DISCOVER` are next round (`LED DISCOVER` is not routed). `LED IMPORT` of
+an `.mvr`, with or without `AS`, is refused with the verb that reads the stage in it (`DRAWING READ`, docs/wire/drawing.md).

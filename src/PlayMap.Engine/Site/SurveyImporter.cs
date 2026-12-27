@@ -14,9 +14,8 @@ namespace PlayMap.Engine.Site;
 internal sealed record SurveyRequest(string Id, string Name, string Path, SurveyFormat Format, double UnitScale, bool ZUp, string Crs,
     double VoxelM, int Decimate, double MaxErrorM, SiteFrame SiteAtStart, string ProjectFolder, string ProjectId)
 {
-    /// <summary>What a model is held to, whatever its format: as many triangles as the build machine thins in minutes, in memory a node
-    /// can find (docs/FACADE.md has the measurement).</summary>
-    public ModelImportRules Rules { get; init; } = new(10_000_000);
+    /// <summary>What a model is held to, whatever its format.</summary>
+    public ModelImportRules Rules { get; init; } = SurveyImporter.Most;
 }
 
 /// <summary>What an import made: the mesh (stage coordinates) and its file, the thinned cloud's file (grid coordinates), the counts
@@ -36,6 +35,10 @@ internal sealed record SurveyProduct(MeshAsset? Mesh, string CloudPath, long Sou
 internal static class SurveyImporter
 {
     private const int Chunk = 1 << 20;
+
+    /// <summary>The most any model brings to a node, an import's and a show's own mesh alike: as many triangles as the build machine thins in
+    /// minutes, in memory a node can find (docs/FACADE.md has the measurement).</summary>
+    public static readonly ModelImportRules Most = new(10_000_000);
 
     public static SurveyProduct Run(SurveyRequest r, IProgress<double> progress, CancellationToken ct)
     {
@@ -255,14 +258,15 @@ internal static class SurveyImporter
         public void Report(double value) => to.Report(from + span * Math.Clamp(value, 0, 1));
     }
 
-    private static string Slug(string name)
+    /// <summary>A name as part of a file's: plain letters and digits, <paramref name="fallback"/> when it has none.</summary>
+    internal static string Slug(string name, string fallback = "survey")
     {
         var s = new string([.. name.ToLowerInvariant().Select(c => char.IsAsciiLetterOrDigit(c) ? c : '-')]).Trim('-');
-        return s.Length == 0 ? "survey" : s.Length > 40 ? s[..40] : s;
+        return s.Length == 0 ? fallback : s.Length > 40 ? s[..40] : s;
     }
 
     /// <summary>A path no file has yet (an id handed out again after an UNDO never overwrites what the history still names).</summary>
-    private static string Fresh(string folder, string stem, string extension)
+    internal static string Fresh(string folder, string stem, string extension)
     {
         var path = stem + extension;
         for (var n = 2; File.Exists(System.IO.Path.Combine(folder, path)); n++)
@@ -271,7 +275,7 @@ internal static class SurveyImporter
     }
 
     /// <summary>Written beside, then moved over (the half-written file removed when writing fails); answers the content hash.</summary>
-    private static string Write(string folder, string relative, Action<Stream> write)
+    internal static string Write(string folder, string relative, Action<Stream> write)
     {
         var full = System.IO.Path.Combine(folder, relative);
         Directory.CreateDirectory(System.IO.Path.GetDirectoryName(full)!);

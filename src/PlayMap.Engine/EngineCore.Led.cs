@@ -282,6 +282,9 @@ public sealed partial class EngineCore
         if (args.Count < 1)
             return CommandReply.Fail(usage);
         var path = args[0];
+        // Asked before a byte is read, whatever AS says: its bytes are no words for a reply.
+        if (Path.GetExtension(path).Equals(".mvr", StringComparison.OrdinalIgnoreCase))
+            return CommandReply.Fail($"{Core.Drawing.DrawingProposal.Shown(Path.GetFileName(path))} is a stage drawing, not a pixel list — DRAWING READ <path> reads its stage; its fixtures are not taken in yet");
         string? spaceWord = null, nodeWord = null;
         var scale = 1.0;
         for (var i = 1; i < args.Count; i++)
@@ -295,7 +298,7 @@ public sealed partial class EngineCore
                 case "AS" when value.Equals("CSV", StringComparison.OrdinalIgnoreCase):
                     break;
                 case "AS":
-                    return CommandReply.Fail($"this node imports CSV pixel lists — not {value} (MVR and GDTF are next round)");
+                    return CommandReply.Fail($"this node imports CSV pixel lists — not {value} (a stage drawing's screens and set are DRAWING READ's; its fixtures are not taken in yet)");
                 case "ON":
                     spaceWord = value;
                     break;

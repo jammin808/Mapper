@@ -278,6 +278,8 @@ answers parsed for PTR→SRV→A/AAAA and TXT `mac=`; then `GET http://<ip>/json
   → node protocol hint, `Mappings/Mapping` (`ux uy ox oy rz` in a `MappingDefinition` of `SizeX×SizeY`) → a
   `canvas`-space placement when the operator picks a canvas for that definition. Fixtures without pixel geometry
   (moving heads) are listed in the warnings and skipped. One undoable edit for the whole import.
+  *Note:* the stage in an MVR (screens, objects, projectors' places) is read by `DRAWING READ` (docs/DRAWING.md); the fixtures' reader, when
+  it comes, goes through the same archive and scene readers (`Core/Drawing/MvrArchive`, `MvrScene`) by its own verb.
 - Files come from this machine's paths (like `MEDIA IMPORT`); GDTF Share files are never bundled (its terms) [R:§5].
 
 ### 3.8 Camera auto-locate (S2)

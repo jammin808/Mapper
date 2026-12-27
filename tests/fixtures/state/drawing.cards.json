@@ -1,0 +1,351 @@
+[
+  {
+    "title": "Stage drawing",
+    "path": "stage.drawing",
+    "light": [
+      {
+        "from": "state",
+        "green": "ready",
+        "amber": [
+          "reading",
+          "accepting",
+          "refused"
+        ]
+      }
+    ],
+    "words": "{file} \u00B7 {state} \u00B7 {words}",
+    "fields": [
+      {
+        "label": "Mark",
+        "path": "mark"
+      },
+      {
+        "label": "File",
+        "path": "file"
+      },
+      {
+        "label": "State",
+        "path": "state"
+      },
+      {
+        "label": "Progress",
+        "path": "progress"
+      },
+      {
+        "label": "Not shown here",
+        "path": "more"
+      }
+    ],
+    "actions": [
+      {
+        "label": "Accept all",
+        "line": "DRAWING ACCEPT $(mark) ALL"
+      },
+      {
+        "label": "Accept screens",
+        "line": "DRAWING ACCEPT $(mark) SCREENS"
+      },
+      {
+        "label": "Its rows",
+        "line": "DRAWING LIST"
+      },
+      {
+        "label": "Discard",
+        "line": "DRAWING DISCARD"
+      }
+    ]
+  },
+  {
+    "title": "Drawing layer",
+    "path": "stage.drawing.layers[].take",
+    "label": "name",
+    "light": [
+      {
+        "light": "info"
+      }
+    ],
+    "words": "{layers[].name}: {layers[].words} \u00B7 {layers[].pieces} objects \u00B7 {layers[].triangles} triangles",
+    "fields": [
+      {
+        "label": "Number",
+        "path": "layers[].number"
+      },
+      {
+        "label": "Name",
+        "path": "layers[].name"
+      },
+      {
+        "label": "Objects",
+        "path": "layers[].pieces"
+      },
+      {
+        "label": "Triangles",
+        "path": "layers[].triangles"
+      },
+      {
+        "label": "Size (m)",
+        "path": "layers[].size"
+      },
+      {
+        "label": "Surface",
+        "path": "layers[].here"
+      }
+    ],
+    "actions": [
+      {
+        "label": "Accept as one surface",
+        "line": "DRAWING ACCEPT $(mark) LAYER $(number)"
+      },
+      {
+        "label": "Its rows",
+        "line": "DRAWING LIST LAYER $(number)"
+      }
+    ]
+  },
+  {
+    "title": "Drawing layer, moved",
+    "path": "stage.drawing.layers[].line",
+    "label": "name",
+    "light": [
+      {
+        "light": "amber"
+      }
+    ],
+    "words": "{layers[].name}: {layers[].words} \u00B7 {layers[].pieces} objects \u00B7 {layers[].triangles} triangles",
+    "fields": [
+      {
+        "label": "Number",
+        "path": "layers[].number"
+      },
+      {
+        "label": "Name",
+        "path": "layers[].name"
+      },
+      {
+        "label": "Objects",
+        "path": "layers[].pieces"
+      },
+      {
+        "label": "Triangles",
+        "path": "layers[].triangles"
+      },
+      {
+        "label": "Size (m)",
+        "path": "layers[].size"
+      },
+      {
+        "label": "Surface",
+        "path": "layers[].here"
+      }
+    ],
+    "actions": [
+      {
+        "label": "Move it where it is drawn",
+        "line": "SET $(here) transform.position $(to)"
+      },
+      {
+        "label": "Its rows",
+        "line": "DRAWING LIST LAYER $(number)"
+      }
+    ]
+  },
+  {
+    "title": "Drawing layer, as it stands",
+    "path": "stage.drawing.layers[].note",
+    "label": "name",
+    "light": [
+      {
+        "from": "layers[].state",
+        "green": "here",
+        "amber": [
+          "changed",
+          "byHand",
+          "copied",
+          "gone",
+          "notOffered"
+        ]
+      }
+    ],
+    "words": "{layers[].name}: {layers[].words} \u00B7 {layers[].pieces} objects \u00B7 {layers[].triangles} triangles",
+    "fields": [
+      {
+        "label": "Number",
+        "path": "layers[].number"
+      },
+      {
+        "label": "Name",
+        "path": "layers[].name"
+      },
+      {
+        "label": "Objects",
+        "path": "layers[].pieces"
+      },
+      {
+        "label": "Triangles",
+        "path": "layers[].triangles"
+      },
+      {
+        "label": "Size (m)",
+        "path": "layers[].size"
+      },
+      {
+        "label": "Surface",
+        "path": "layers[].here"
+      }
+    ],
+    "actions": [
+      {
+        "label": "Its rows",
+        "line": "DRAWING LIST LAYER $(number)"
+      }
+    ]
+  },
+  {
+    "title": "Drawing row",
+    "path": "stage.drawing.rows[].take",
+    "label": "name",
+    "light": [
+      {
+        "light": "info"
+      }
+    ],
+    "words": "{rows[].what} {rows[].name}: {rows[].words}",
+    "fields": [
+      {
+        "label": "Row",
+        "path": "rows[].row"
+      },
+      {
+        "label": "What",
+        "path": "rows[].what"
+      },
+      {
+        "label": "Layer",
+        "path": "rows[].layer"
+      },
+      {
+        "label": "Group",
+        "path": "rows[].group"
+      },
+      {
+        "label": "Size (m)",
+        "path": "rows[].size"
+      },
+      {
+        "label": "Surface",
+        "path": "rows[].here"
+      },
+      {
+        "label": "Shows",
+        "path": "rows[].source"
+      }
+    ],
+    "actions": [
+      {
+        "label": "Accept",
+        "line": "DRAWING ACCEPT $(mark) ROWS $(row)"
+      },
+      {
+        "label": "Listed from here",
+        "line": "DRAWING LIST FROM $(row)"
+      }
+    ]
+  },
+  {
+    "title": "Drawing row, moved",
+    "path": "stage.drawing.rows[].line",
+    "label": "name",
+    "light": [
+      {
+        "light": "amber"
+      }
+    ],
+    "words": "{rows[].what} {rows[].name}: {rows[].words}",
+    "fields": [
+      {
+        "label": "Row",
+        "path": "rows[].row"
+      },
+      {
+        "label": "What",
+        "path": "rows[].what"
+      },
+      {
+        "label": "Layer",
+        "path": "rows[].layer"
+      },
+      {
+        "label": "Group",
+        "path": "rows[].group"
+      },
+      {
+        "label": "Size (m)",
+        "path": "rows[].size"
+      },
+      {
+        "label": "Surface",
+        "path": "rows[].here"
+      },
+      {
+        "label": "Shows",
+        "path": "rows[].source"
+      }
+    ],
+    "actions": [
+      {
+        "label": "Move it where it is drawn",
+        "line": "SET $(here) transform.position $(to)"
+      }
+    ]
+  },
+  {
+    "title": "Drawing row, as it stands",
+    "path": "stage.drawing.rows[].note",
+    "label": "name",
+    "light": [
+      {
+        "from": "rows[].state",
+        "green": "here",
+        "amber": [
+          "changed",
+          "byHand",
+          "copied",
+          "gone",
+          "notOffered"
+        ]
+      }
+    ],
+    "words": "{rows[].what} {rows[].name}: {rows[].words}",
+    "fields": [
+      {
+        "label": "Row",
+        "path": "rows[].row"
+      },
+      {
+        "label": "What",
+        "path": "rows[].what"
+      },
+      {
+        "label": "Layer",
+        "path": "rows[].layer"
+      },
+      {
+        "label": "Group",
+        "path": "rows[].group"
+      },
+      {
+        "label": "Size (m)",
+        "path": "rows[].size"
+      },
+      {
+        "label": "Surface",
+        "path": "rows[].here"
+      },
+      {
+        "label": "Shows",
+        "path": "rows[].source"
+      }
+    ],
+    "actions": []
+  }
+]

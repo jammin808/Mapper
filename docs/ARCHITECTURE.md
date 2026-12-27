@@ -354,6 +354,8 @@ either; on every frame a slot whose kind the node's quarantine holds draws bypas
   the lane as one edit (docs/FACADE.md, docs/MAPPING.md). Core registers by three picked points (Umeyama) then
   point-to-plane ICP, with no verb on it yet; or bridge with structured light: decoded camera pixels ray-cast into the
   model as placed on the stage give thousands of 2D↔3D pairs per projector → `PoseSolver`.
+- **A stage drawing** (`DRAWING READ`, MVR): Core's archive and scene readers and its shapes (glTF, 3DS) make a proposal, held in memory
+  and told against the stage; `DRAWING ACCEPT` makes the meshes on a worker and adds them on the lane as one edit (docs/DRAWING.md).
 - **Surfaces**: RANSAC planes and click-to-select region growing (depth- and normal-aware) on the scan; an
   optional ONNX segmenter (SAM-class) refines masks. A surface is a mesh face set with UVs; masks and warps are
   stored in surface UV space so a rescan keeps the work.

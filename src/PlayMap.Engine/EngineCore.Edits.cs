@@ -207,8 +207,29 @@ public sealed partial class EngineCore
             var current = Locate(p, id) ?? throw new EditRefusedException($"nothing has the id {id}");
             var edited = OperatorsLocks(current.Entity, SetPathTyped(current.Entity, current.Type, path, value));
             Validate(p, edited);
+            HoldMesh(current.Entity as MeshAsset, edited);
+            HoldDrawing(edited, path.Split('.', StringSplitOptions.RemoveEmptyEntries), value);
             return current.Replace(p, edited);
         }, coalesceKey: $"set {id} {path}"));
+    }
+
+    /// <summary>A line that names a mesh's file is refused where the file is known to be none a mesh is read from; the load holds every
+    /// file to the same rules, so what cannot be told here is told there. A line that names no other file than before is not judged by
+    /// it.</summary>
+    private void HoldMesh(MeshAsset? before, object after)
+    {
+        if (after is MeshAsset mesh && !(before is not null && (before.Path, before.Origin, before.Primitive) == (mesh.Path, mesh.Origin, mesh.Primitive))
+            && Meshes.Refusal(mesh) is { } why)
+            throw new EditRefusedException(why);
+    }
+
+    /// <summary>A line that names a surface's drawing record, or a field of one, leaves a whole record or says null: one that is not whole
+    /// would be dropped, and the line answered as if it had done what it said.</summary>
+    private static void HoldDrawing(object edited, string[] path, string value)
+    {
+        if (edited is Surface { Drawing: null } && path.Length > 0 && path[0].Equals(nameof(Surface.Drawing), StringComparison.OrdinalIgnoreCase)
+            && !(path.Length == 1 && ProjectFile.ParseTree(value) is null))
+            throw new EditRefusedException("a surface's drawing record is whole or none: uuid, file, triangles, size, areaM2, middle, drawn and placed, every number finite — drawing null takes it away");
     }
 
     /// <summary>A projector's locks set by hand (the desk's lock buttons, SET) are the operator's: a focal lock they leave on is held as
@@ -308,6 +329,10 @@ public sealed partial class EngineCore
         if (!Ids.IsValid(entity.Id) || p.AllIds().Contains(entity.Id, StringComparer.Ordinal))
             entity = WithId(entity, p.NewId(prefix));
         Validate(p, entity);
+        HoldMesh(null, entity);
+        if (entity is Surface && (ProjectFile.ParseTree(json) as System.Text.Json.Nodes.JsonObject)?
+            .LastOrDefault(kv => kv.Key.Equals(nameof(Surface.Drawing), StringComparison.OrdinalIgnoreCase)) is { Key: { } key, Value: { } record })
+            HoldDrawing(entity, [key], record.ToJsonString());
         return (add(p, entity), entity.Id);
     }
 

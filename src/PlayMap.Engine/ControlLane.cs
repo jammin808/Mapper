@@ -8,10 +8,13 @@ namespace PlayMap.Engine;
 /// snapshots).</summary>
 public sealed class ControlLane : IDisposable
 {
-    private readonly BlockingCollection<Action> _queue = new(new ConcurrentQueue<Action>());
+    private readonly BlockingCollection<Item> _queue = new(new ConcurrentQueue<Item>());
     private readonly Thread _thread;
     private readonly CancellationTokenSource _stop = new();
     private int _managedThreadId;
+
+    /// <summary>Queued work, and what tells the one who waits for it that the lane closed before it ran.</summary>
+    private readonly record struct Item(Action Work, Action? Refuse = null);
 
     public ControlLane(string name = "PlayMap control")
     {
@@ -40,7 +43,8 @@ public sealed class ControlLane : IDisposable
             }
         }
         var tcs = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var posted = TryAdd(() =>
+        void Refuse() => tcs.SetException(new ObjectDisposedException(nameof(ControlLane)));
+        var posted = TryAdd(new Item(() =>
         {
             try
             {
@@ -50,9 +54,9 @@ public sealed class ControlLane : IDisposable
             {
                 tcs.SetException(ex);
             }
-        });
+        }, Refuse));
         if (!posted)
-            tcs.SetException(new ObjectDisposedException(nameof(ControlLane)));
+            Refuse();
         return tcs.Task;
     }
 
@@ -70,14 +74,14 @@ public sealed class ControlLane : IDisposable
     public void Post(Action work)
     {
         ArgumentNullException.ThrowIfNull(work);
-        TryAdd(work);
+        TryAdd(new Item(work));
     }
 
-    private bool TryAdd(Action work)
+    private bool TryAdd(Item item)
     {
         try
         {
-            return _queue.TryAdd(work);
+            return _queue.TryAdd(item);
         }
         catch (InvalidOperationException)
         {
@@ -92,11 +96,11 @@ public sealed class ControlLane : IDisposable
         Volatile.Write(ref _managedThreadId, Environment.CurrentManagedThreadId);
         try
         {
-            foreach (var work in _queue.GetConsumingEnumerable(_stop.Token))
+            foreach (var item in _queue.GetConsumingEnumerable(_stop.Token))
             {
                 try
                 {
-                    work();
+                    item.Work();
                 }
                 catch (Exception ex) when (ex is not OutOfMemoryException)
                 {
@@ -106,16 +110,27 @@ public sealed class ControlLane : IDisposable
         }
         catch (OperationCanceledException)
         {
-            // Stopped: the remaining work is dropped, its callers' tasks never complete — the engine is going.
+            // Stopped. An item this thread was about to take is one that Dispose may not have found in the queue.
+            RefuseWaiting();
         }
     }
 
+    private void RefuseWaiting()
+    {
+        while (_queue.TryTake(out var left))
+            left.Refuse?.Invoke();
+    }
+
+    /// <summary>Closes the lane: nothing more is taken, what waits is refused, and the work that is running is waited for a short while.
+    /// The thread reads the queue and the stop source until it ends, so a lane whose thread is still running (its work holds on, or it is the
+    /// one that closes the lane) leaves them undisposed; they hold nothing but memory.</summary>
     public void Dispose()
     {
         _queue.CompleteAdding();
         _stop.Cancel();
-        if (Environment.CurrentManagedThreadId != _managedThreadId)
-            _thread.Join(TimeSpan.FromSeconds(2));
+        RefuseWaiting();
+        if (IsOnLane || !_thread.Join(TimeSpan.FromSeconds(2)))
+            return;
         _stop.Dispose();
         _queue.Dispose();
     }

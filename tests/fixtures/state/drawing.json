@@ -1,0 +1,214 @@
+{
+  "stage": {
+    "drawing": {
+      "mark": "5c0e91ab",
+      "file": "venue-v2.mvr",
+      "state": "ready",
+      "progress": 1,
+      "words": "1 screen, 6 objects in 3 layers, 1 projector; 1 here already; 1 moved in the drawing; 1 moved by hand; 1 here and not in this drawing; 1 not offered",
+      "counts": {
+        "screens": 1,
+        "pieces": 6,
+        "projectors": 1,
+        "new": 3,
+        "here": 1,
+        "differ": 2,
+        "gone": 1,
+        "notOffered": 1
+      },
+      "layers": [
+        {
+          "id": "layer 1",
+          "number": 1,
+          "name": "Set",
+          "pieces": 0,
+          "triangles": 0,
+          "size": null,
+          "state": "notOffered",
+          "here": null,
+          "words": "what can be read of it is here by itself",
+          "take": null,
+          "to": null,
+          "line": null,
+          "note": "what can be read of it is here by itself"
+        },
+        {
+          "id": "layer 2",
+          "number": 2,
+          "name": "Screens",
+          "pieces": 0,
+          "triangles": 0,
+          "size": null,
+          "state": "notOffered",
+          "here": null,
+          "words": "no object in it but screens and what is not taken in",
+          "take": null,
+          "to": null,
+          "line": null,
+          "note": "no object in it but screens and what is not taken in"
+        },
+        {
+          "id": "layer 3",
+          "number": 3,
+          "name": "Masking",
+          "pieces": 2,
+          "triangles": 24,
+          "size": [
+            12,
+            6,
+            0.05
+          ],
+          "state": "new",
+          "here": null,
+          "words": "new",
+          "take": "3",
+          "to": null,
+          "line": null,
+          "note": null
+        },
+        {
+          "id": "layer 4",
+          "number": 4,
+          "name": "Portal",
+          "pieces": 1,
+          "triangles": 12,
+          "size": [
+            2,
+            3,
+            0.1
+          ],
+          "state": "moved",
+          "here": "sf_fixture4",
+          "words": "here, moved in the drawing by 0.50 m",
+          "take": null,
+          "to": "{\u0022x\u0022:6,\u0022y\u0022:1.5,\u0022z\u0022:-1.05}",
+          "line": "SET sf_fixture4 transform.position {\u0022x\u0022:6,\u0022y\u0022:1.5,\u0022z\u0022:-1.05}",
+          "note": null
+        }
+      ],
+      "rows": [
+        {
+          "id": "row 1",
+          "row": 1,
+          "what": "screen",
+          "name": "LED",
+          "layer": 2,
+          "group": null,
+          "size": [
+            4,
+            2,
+            0.1
+          ],
+          "triangles": 12,
+          "source": null,
+          "state": "new",
+          "here": null,
+          "words": "new",
+          "take": "1",
+          "to": null,
+          "line": null,
+          "note": null
+        },
+        {
+          "id": "row 8",
+          "row": 8,
+          "what": "projector",
+          "name": "PJ 1",
+          "layer": 3,
+          "group": null,
+          "size": null,
+          "triangles": 0,
+          "source": null,
+          "state": "place",
+          "here": null,
+          "words": "at 0.00 7.20 12.40 m \u2014 PROJECTOR PRIOR \u003Cprojector\u003E AT 0.00 7.20 12.40 takes its place; a drawing says neither which way it points nor its lens",
+          "take": null,
+          "to": null,
+          "line": null,
+          "note": "at 0.00 7.20 12.40 m \u2014 PROJECTOR PRIOR \u003Cprojector\u003E AT 0.00 7.20 12.40 takes its place; a drawing says neither which way it points nor its lens"
+        },
+        {
+          "id": "row 2",
+          "row": 2,
+          "what": "object",
+          "name": "Back wall",
+          "layer": 1,
+          "group": null,
+          "size": [
+            10,
+            5,
+            0.2
+          ],
+          "triangles": 12,
+          "source": null,
+          "state": "moved",
+          "here": "sf_fixture1",
+          "words": "here, moved in the drawing by 0.42 m",
+          "take": null,
+          "to": "{\u0022x\u0022:0,\u0022y\u0022:2.5,\u0022z\u0022:-3.52}",
+          "line": "SET sf_fixture1 transform.position {\u0022x\u0022:0,\u0022y\u0022:2.5,\u0022z\u0022:-3.52}",
+          "note": null
+        },
+        {
+          "id": "row 3",
+          "row": 3,
+          "what": "object",
+          "name": "Riser",
+          "layer": 1,
+          "group": null,
+          "size": [
+            3,
+            0.4,
+            2
+          ],
+          "triangles": 12,
+          "source": null,
+          "state": "byHand",
+          "here": "sf_fixture2",
+          "words": "here, moved by hand by 0.30 m",
+          "take": null,
+          "to": null,
+          "line": null,
+          "note": "here, moved by hand by 0.30 m"
+        },
+        {
+          "id": "sf_fixture3",
+          "row": null,
+          "what": "surface",
+          "name": "Old portal",
+          "layer": null,
+          "group": null,
+          "size": null,
+          "triangles": 0,
+          "source": null,
+          "state": "gone",
+          "here": "sf_fixture3",
+          "words": "on the stage from venue.mvr, and not in this drawing",
+          "take": null,
+          "to": null,
+          "line": null,
+          "note": "on the stage from venue.mvr, and not in this drawing"
+        },
+        {
+          "id": "row 4",
+          "row": 4,
+          "what": "object",
+          "name": "Damaged",
+          "layer": 1,
+          "group": null,
+          "size": null,
+          "triangles": 0,
+          "source": null,
+          "state": "notOffered",
+          "here": null,
+          "words": "not offered: \u0027s2.3ds\u0027 cannot be taken: it is no 3DS file",
+          "take": null,
+          "to": null,
+          "line": null,
+          "note": "not offered: \u0027s2.3ds\u0027 cannot be taken: it is no 3DS file"
+        }
+      ],
+      "more": 3
+    }
+  }
+}

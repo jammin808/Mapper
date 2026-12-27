@@ -549,6 +549,7 @@ public sealed partial class FakeEngineLink : IEngineLink
                 "OUTPUT LIST" => Ok(_stateJson),
                 "SURFACE SOURCE" => SurfaceSource(line),
                 "SURFACE SHOW" => SurfaceShow(line),
+                "DRAWING READ" or "DRAWING LIST" or "DRAWING ACCEPT" or "DRAWING DISCARD" => Drawing(spec.Name, line),
                 "PROJECTOR SOLVE" => ProjectorSolve(line),
                 "BLEND SOLVE" => Ok("blend maps computed"),
                 "WARP RESET" => WarpReset(line),
@@ -715,6 +716,34 @@ public sealed partial class FakeEngineLink : IEngineLink
         var name = line.Count > 3 ? line.Word(3) : kind.Name;
         var id = _store.Project.NewId(Ids.Generator);
         return Edit("new generator", p => p with { Generators = p.Generators.Add(new Generator(id, name, kind.Id, ParamSet.Empty)) }, okText: id);
+    }
+
+    /// <summary>The stage drawing's lines. This link has no disk, so the drawing it holds is the one its STATE was given; a mark that is not
+    /// its own is refused, as a node refuses it.</summary>
+    private WireReply Drawing(string verb, WireLine line)
+    {
+        var stage = _sections.TryGetValue("stage", out var s) ? s as System.Text.Json.Nodes.JsonObject : null;
+        var held = stage?["drawing"] as System.Text.Json.Nodes.JsonObject;
+        if (verb == "DRAWING READ")
+            return line.Word(2).EndsWith(".mvr", StringComparison.OrdinalIgnoreCase)
+                ? Ok("reading " + line.Word(2)[(line.Word(2).LastIndexOfAny(['/', '\\']) + 1)..])
+                : Err("DRAWING READ <path>: a stage drawing is an .mvr file");
+        if (held is null)
+            return Err("no drawing is read — DRAWING READ <path>");
+        switch (verb)
+        {
+            case "DRAWING LIST":
+                return Ok(held.ToJsonString());
+            case "DRAWING DISCARD":
+                stage!["drawing"] = null;
+                Publish(projectMoved: false);
+                return Ok("the drawing is dropped");
+            default:
+                var mark = held["mark"]?.ToString() ?? "";
+                return line.Count < 4 ? Err("DRAWING ACCEPT <mark> ALL | SCREENS | LAYER <n> | ROWS <row>…")
+                    : line.Word(2) != mark ? Err($"the drawing read is {mark}, not {line.Word(2)}")
+                    : Ok("taking it in");
+        }
     }
 
     private WireReply MediaImport(WireLine line)

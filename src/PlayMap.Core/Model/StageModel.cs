@@ -1,4 +1,6 @@
 using System.Collections.Immutable;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using PlayMap.Core.Numerics;
 
@@ -158,6 +160,103 @@ public sealed record Surface(
 
     /// <summary>Set: a quad drawn in one projector's raster (MeshId "", Transform and Faces unused) (wp2-wall).</summary>
     public PixelQuad? Pixel { get; init; }
+
+    /// <summary>Set: the surface was brought in from a stage drawing, and what a later one is told against. A record that is not whole,
+    /// as a line or a file may leave one, is none.</summary>
+    [JsonConverter(typeof(RecordOrNone<DrawnFrom>))]
+    public DrawnFrom? Drawing { get; init => field = value is { IsWhole: true } ? value : null; }
+}
+
+/// <summary>Reads a record as a file has it, and none where what stands there is no such record: what a show remembers of a drawing never keeps
+/// it from opening.</summary>
+internal sealed class RecordOrNone<T> : JsonConverter<T> where T : class
+{
+    public override T? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) => Of(JsonNode.Parse(ref reader), options);
+
+    public static T? Of(JsonNode? node, JsonSerializerOptions options)
+    {
+        try
+        {
+            return node.Deserialize<T>(options);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    public override void Write(Utf8JsonWriter writer, T value, JsonSerializerOptions options) => JsonSerializer.Serialize(writer, value, options);
+}
+
+/// <summary>What a surface remembers of the stage drawing (MVR) it was brought in from. Metres, in the stage's axes.</summary>
+/// <param name="Uuid">The piece in the drawing, or the layer of one taken whole: lower case, no braces.</param>
+/// <param name="File">The drawing's file name.</param>
+/// <param name="Triangles">As drawn, before any reduction.</param>
+/// <param name="Size">Its box, as it stands in the drawing.</param>
+/// <param name="AreaM2">The area of its triangles.</param>
+/// <param name="Middle">The middle of its area, from its pivot.</param>
+/// <param name="Drawn">Its pivot in the drawing, which no move of the stage changes.</param>
+/// <param name="Placed">Where the drawing put the surface. It moves with the stage's frame and never by a hand, so a surface that stands
+/// elsewhere was moved by one.</param>
+public sealed record DrawnFrom(string Uuid, string File, int Triangles, Vec3d Size, double AreaM2, Vec3d Middle, Vec3d Drawn, Transform3 Placed)
+{
+    /// <summary>The pieces a layer taken whole was made of, by their UUIDs; empty for a piece of its own.</summary>
+    public ImmutableArray<string> Pieces { get; init; } = [];
+
+    /// <summary>True when it names a piece and a file and every number of it is one: only such a record is kept.</summary>
+    public bool IsWhole => Uuid is { Length: > 0 } && File is not null && Placed is not null && !Pieces.IsDefault && Pieces.All(p => p is not null)
+        && double.IsFinite((Size + Middle + Drawn + Placed.Position + Placed.Rotation + Placed.Scale).Length + AreaM2);
+}
+
+/// <summary>Where the zero of a stage drawing (MVR) stands, kept by the stage once something of the drawing was taken in: the pieces on the stage
+/// say it while there are any, and this when the last is gone. Metres, in the stage's axes.</summary>
+/// <param name="File">The name of the file last taken from.</param>
+/// <param name="Zero">The drawing's zero and its axes, on the stage. It moves with the stage's frame and by nothing else.</param>
+public sealed record DrawingZero(string File, Transform3 Zero)
+{
+    /// <summary>The most a stage keeps; the one longest not taken from goes first.</summary>
+    public const int Most = 32;
+
+    /// <summary>The most a drawing is known by.</summary>
+    public const int MostUuids = 64;
+
+    /// <summary>The most of its other files' names that are kept.</summary>
+    public const int MostFiles = 64;
+
+    /// <summary>What the drawing is known by, whatever its file is called: its layers and the pieces that were taken in, by their UUIDs, and
+    /// other pieces it holds where none of its layers has one.</summary>
+    public ImmutableArray<string> Uuids { get; init; } = [];
+
+    /// <summary>What else its files were called, the newest last: a surface knows the drawing it came from by the name that the file had then.
+    /// A name of which nothing was left on the stage when something was last taken in is not among them.</summary>
+    public ImmutableArray<string> Files { get; init; } = [];
+
+    /// <summary>True for a name one of the drawing's files had.</summary>
+    public bool IsNamed(string file) => string.Equals(File, file, StringComparison.OrdinalIgnoreCase) || Files.Contains(file, StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>True when it names something and every number of it is one: only such a record is kept.</summary>
+    public bool IsWhole => File is not null && Zero is not null && Uuids is { IsDefaultOrEmpty: false, Length: <= MostUuids } && Uuids.All(u => u is { Length: > 0 })
+        && Files is { IsDefault: false, Length: <= MostFiles } && Files.All(f => f is not null)
+        && double.IsFinite((Zero.Position + Zero.Rotation + Zero.Scale).Length);
+
+    /// <summary>The whole ones of a stage's, the newest of them last; null when there is none, and the same array when nothing is left out.</summary>
+    internal static ImmutableArray<DrawingZero>? Kept(ImmutableArray<DrawingZero>? held)
+    {
+        if (held is not { IsDefaultOrEmpty: false } all)
+            return null;
+        var whole = all.All(d => d is { IsWhole: true }) ? all : [.. all.Where(d => d is { IsWhole: true })];
+        return whole.IsEmpty ? null : whole.Length <= Most ? whole : [.. whole.TakeLast(Most)];
+    }
+
+    /// <summary>A stage's records as a file has them: what is no such record is left out, so a show opens whatever stands there.</summary>
+    internal sealed class Json : JsonConverter<ImmutableArray<DrawingZero>>
+    {
+        public override ImmutableArray<DrawingZero> Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
+            JsonNode.Parse(ref reader) is JsonArray held ? [.. held.Select(node => RecordOrNone<DrawingZero>.Of(node, options)).OfType<DrawingZero>()] : [];
+
+        public override void Write(Utf8JsonWriter writer, ImmutableArray<DrawingZero> value, JsonSerializerOptions options) =>
+            JsonSerializer.Serialize(writer, value, options);
+    }
 }
 
 /// <summary>A calibration pin: a point of the world (picked on a mesh) and the projector pixel that must
@@ -361,4 +460,9 @@ public sealed record Stage(
 
     /// <summary>The calibration ledger: every projector's and output's results (wp2-wall).</summary>
     public ImmutableArray<CalibrationSnapshot> Calibrations { get; init; } = [];
+
+    /// <summary>Where the zero of each drawing something was taken in from stands, the one last taken from at the end; null, and left out of the
+    /// file, when there is none. A record that is not whole is none.</summary>
+    [JsonConverter(typeof(DrawingZero.Json)), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ImmutableArray<DrawingZero>? Drawings { get; init => field = DrawingZero.Kept(value); }
 }

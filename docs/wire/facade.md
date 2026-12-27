@@ -10,7 +10,7 @@ rotation, +Y up, +Z grid south).
 | Verb | Syntax | Answers | Risk | Changes the show |
 |---|---|---|---|---|
 | `SITE` | `SITE` | JSON `{crs, crsName, origin:[e,n,h], rotationDeg, gridScale, mainsHz, set}` | low | no |
-| `SITE ORIGIN` | `SITE ORIGIN <e> <n> <h> [CRS <code>\|LOCAL] [ROTATE <deg>]` | JSON `{origin, crs, rotationDeg, moved:[dx,dy,dz], staged, words}`. With no site set, the stage's coordinates are taken as relative to the new origin and nothing moves. With one set, the whole stage moves in one edit (surfaces' placements, projectors', cameras' and viewpoints' poses, pins, position priors, the calibration ledger's poses, LED fixtures placed in the world) so every grid position is kept and every pin's reprojection is unchanged; pins and priors bound to control points are re-derived in the same edit. `CRS` takes `EPSG:<code>` or `LOCAL` | review | yes |
+| `SITE ORIGIN` | `SITE ORIGIN <e> <n> <h> [CRS <code>\|LOCAL] [ROTATE <deg>]` | JSON `{origin, crs, rotationDeg, moved:[dx,dy,dz], staged, words}`. With no site set, the stage's coordinates are taken as relative to the new origin and nothing moves. With one set, the whole stage moves in one edit (surfaces' placements, where the zero of each stage drawing stands, projectors', cameras' and viewpoints' poses, pins, position priors, the calibration ledger's poses, LED fixtures placed in the world) so every grid position is kept and every pin's reprojection is unchanged; pins and priors bound to control points are re-derived in the same edit. `CRS` takes `EPSG:<code>` or `LOCAL` | review | yes |
 | `SITE MAINS` | `SITE MAINS 50\|60` | JSON `{mainsHz, staged}` | low | yes |
 | `SITE POINTS` | `SITE POINTS <path> [ORDER PENZD\|PNEZD\|ENH\|NEH] [CRS <code>] [UNITS m\|cm\|mm\|ft\|usft]` | JSON `{added, updated, ids:[…], skipped:[{line, why}], order, orderFrom, staged, words}`. Comma, semicolon, tab or space separated; the order from the argument, else a header ("Point, Northing, Easting, Elevation, Code"), else PENZD. A point already in the project under its name is moved (and what is bound to it follows). With no site set, the site is set at the points' centre rounded to 10 m. Off the lane; one undo step | review | yes |
 | `SITE CHECK` | `SITE CHECK [<surface>\|<survey>]` | JSON `{points:[{id, name, distanceM, light, words}], fit:{shiftM, rotDeg, scalePpm}, light, words}`: each enabled point's distance to the model's surface (every visible surface by default; a survey without a mesh: its thinned cloud), green within max(2σ, 2 cm), amber within 5 cm, red beyond; the similarity that best moves the model onto the points. Off the lane | low | no |
@@ -34,13 +34,15 @@ keeps its own site.
 
 `SITE GUIDE` and the `STACK` verbs are in `docs/wire/stacks.md`.
 
-**Refusals** leave the project unchanged: a value that would change nothing ("the site is at … already", "the mains are 50 Hz
-already", "all 14 points are in the project as they are", "P1's priors are that already"); a coordinate system that is neither
-`EPSG:<code>` nor `LOCAL`; a file in another EPSG system than the site's ("reproject it in your survey software"); a file wider than
-2 km ("split the site"); a control file naming a point twice (both lines named); no project folder ("PROJECT SAVE it first"); a
-survey import from a session holding a blind draft, or under a lock that holds the stage (the lock's words); a
-second import while one runs; a file in another EPSG system than the site's, or 2 km or more from its origin; SITE ORIGIN from one
-EPSG system to another; a pin bound to a control point that is not there or not at it; a bound control point moved by SET.
+**Refusals** leave the project unchanged: a value that would change nothing ("the site is at … already", "the mains are 50 Hz already", "all
+14 points are in the project as they are", "P1's priors are that already"); a coordinate system that is neither `EPSG:<code>` nor `LOCAL`; a
+file in another EPSG system than the site's ("reproject it in your survey software"); a file wider than 2 km ("split the site"); a control
+file naming a point twice (both lines named); no project folder ("PROJECT SAVE it first"); a survey import from a session holding a blind
+draft, or under a lock that holds the stage (the lock's words); a second import while one runs; a file in another EPSG system than the
+site's, or 2 km or more from its origin; SITE ORIGIN from one EPSG system to another; a pin bound to a control point that is not there or
+not at it; a bound control point moved by SET. A stage drawing (`.mvr`) is not a survey: `DRAWING READ` reads it (docs/wire/drawing.md). A
+survey's file that is not there, is empty or is no file is told by the import's worker, after "accepted", in the survey's row and the
+journal: the lane asks the disk nothing.
 
 **Generic edits.** `ADD controlpoint <json>`, `SET <cp…> enabled false` (takes a point out of SITE CHECK and preflight), `SET <pin> controlId
 "<cp…>"` (the control point must exist), `REMOVE`. `ADD survey` is refused: SURVEY IMPORT makes them.
