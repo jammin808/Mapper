@@ -98,23 +98,25 @@ The result lands as one edit, so one UNDO takes the whole import back.
   import takes is refused with its counts. Vertices that several primitives of a mesh share are taken in, and counted, once. Values that
   no buffer holds, which glTF reads as zeros, are refused past 65,536, and so is a buffer view whose elements lie over each other. For
   every reader, an accessor is held to its buffer before memory is taken for it.
-- **A mesh a show names by its path** (`ADD mesh`, `SET` on a mesh's `path`, a project opened, an undo) is held to the same limits
-  whichever road named it, wherever the stage loads it. One reader is not held to them yet: a calibrated scan that is bridged to the
-  model reads the stage's mesh files itself, without these rules, the ones the stage refused among them (`docs/ROADMAP.md`). A line is
-  refused with the reason where that is known while it waits: a glTF's names and declared counts, and the whole of a file of up to 128 KB. A
-  larger one, one on another machine and one that is not there yet are taken, and judged where the mesh is loaded; the surface then has no
-  mesh and says why, in STATE and in preflight, as one whose file is missing does. A line that changes neither the file nor whether the mesh
-  is one is not judged by it. Two things differ from an import, for the sake of the shows there are: a saved show's glTF may name files
-  elsewhere in the show's own folder (a line may not bring one in that does), and what was made on a mesh names its triangles by their
-  numbers, so nothing is renumbered, merged or refused for its look or its nodes. A vertex with no finite place is put where another is, and
-  the triangles that used it cover nothing. Its nodes may be named more than once, up to a million times over, those that are not there
-  among them. What a node, a part or an accessor says is read once however often it is placed, so the work a file can ask for is bounded by
-  these counts and by what it places. A good mesh that keeps to those folders reads as it always did. Three that an earlier build read are
-  not read here, and their surfaces say why: a glTF named by an absolute path outside the show's folder whose buffers do not lie in its own
-  folder or below; one that reaches a buffer through a link; and one that names files elsewhere in the show's folder, once the show is saved
-  into another folder and opened there. `SURVEY IMPORT` takes such a model in only when its buffers lie with it, so the way out is to put
-  the glTF and its buffers into one folder, or to export it as a `.glb`, which holds them. A small file that spends more than 4,096 such
-  steps is left to the load too. A buffer that is a pipe or a device is not opened.
+- **A mesh a show names by its path** (`ADD mesh`, `SET` on a mesh's `path`, a project opened, an undo) is held to the same limits whichever
+  road named it, wherever the stage loads it. One reader is not held to them yet: a calibrated scan that is bridged to the model reads the
+  stage's mesh files itself, without these rules, the ones the stage refused among them (`docs/ROADMAP.md`). A line is refused with the
+  reason where that is known while it waits: a glTF's names and declared counts, and the whole of a file of up to 128 KB. A larger one, one
+  on another machine and one that is not there yet are taken, and judged where the mesh is loaded; the surface then has no mesh and says
+  why, in STATE and in preflight, as one whose file is missing does. A line that changes neither the file nor whether the mesh is one is not
+  judged by it. Two things differ from an import, for the sake of the shows there are: a saved show's glTF may name files elsewhere in the
+  show's own folder (a line may not bring one in that does), and what was made on a mesh names its triangles by their numbers, so nothing is
+  renumbered, merged or refused for its look or its nodes. A vertex with no finite place is put where another is, and the triangles that
+  used it cover nothing. Its nodes may be named more than once, up to a million times over, those that are not there among them. What a
+  node, a part, an accessor or a buffer view says is read once however often it is placed or named, so the work a file can ask for is
+  bounded by these counts and by what it places. A good mesh that keeps to those folders reads as it always did. Four that an earlier build
+  read are not read here, and their surfaces say why: a glTF named by an absolute path outside the show's folder whose buffers do not lie in
+  its own folder or below; one that reaches a buffer through a link; one that names files elsewhere in the show's folder, once the show is
+  saved into another folder and opened there; and one that names a buffer by an absolute path, be it of the file beside it. A fifth loads in
+  a saved show and is refused on a line: one whose shapes lie in its own buffers and which also lists a buffer that nothing uses, above its
+  folder or at an address. `SURVEY IMPORT` takes such a model in only when its buffers lie with it, so the way out is to put the glTF and
+  its buffers into one folder, or to export it as a `.glb`, which holds them. A small file that spends more than 4,096 such steps is left to
+  the load too. A buffer that is a pipe or a device is not opened.
 - **What these limits do not do.** They bound an import and do not make it small. On the build machine (4 cores, Linux) a wall of
   9,988,760 triangles took about a minute and 3.4 GB, a file of 569 KB that places small tiles until it has as many took 44 s and 3.9
   GB, and an E57 of two stations cropped out of 10,000 × 4,000 cells to as many took 73 s and 4.6 GB. The slowest found at that size, a

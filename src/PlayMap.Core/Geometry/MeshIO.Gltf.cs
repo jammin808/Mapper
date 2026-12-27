@@ -207,8 +207,8 @@ public static partial class MeshIO
         return (json, bin);
     }
 
-    /// <summary>A glTF's document, read into a mesh. What a node, a part of a mesh or an accessor says is read once however often it is placed,
-    /// so that a placing costs what it places and never the length of the text that says it.</summary>
+    /// <summary>A glTF's document, read into a mesh. What a node, a part of a mesh, an accessor or a buffer view says is read once however often
+    /// it is placed or named, so that a placing costs what it places and never the length of the text that says it.</summary>
     private sealed class GltfReader(JsonElement root, byte[]? glbBin, Func<string, byte[]>? resolve, ModelImportRules? import, bool ofShow, CancellationToken ct)
     {
         private const int MaxDepth = 64;
@@ -272,9 +272,13 @@ public static partial class MeshIO
         /// <summary>Where an accessor's values lie, as its file says it: no buffer where they are all zeros.</summary>
         private readonly record struct Stored(int Count, int ComponentType, bool Normalised, int Components, int? Buffer, long Start, int? Stride);
 
+        /// <summary>Where a buffer view's bytes begin, in which buffer, and how far apart its elements lie where it says so.</summary>
+        private readonly record struct View(int Buffer, long Start, int? Stride);
+
         private readonly Dictionary<int, Node> _nodesRead = [];
         private readonly Dictionary<int, Part[]> _partsRead = [];
         private readonly Dictionary<int, Stored> _storedRead = [];
+        private readonly Dictionary<int, View> _viewsRead = [];
         private readonly Dictionary<int, (long Values, long Zeros)> _countsRead = [];
 
         /// <summary>What <paramref name="read"/> makes of a thing by its number, worked out the first time it is asked for.</summary>
@@ -464,7 +468,7 @@ public static partial class MeshIO
                 }
                 var (baseIndex, count) = pool;
                 var indices = indexed is { } ia
-                    ? Accessor(ia, 1).Select(x => (uint)x).ToArray()
+                    ? Indices(ia)
                     : Enumerable.Range(0, count).Select(x => (uint)x).ToArray();
                 for (var t = 0; t + 2 < indices.Length; t += 3)
                 {
@@ -596,35 +600,26 @@ public static partial class MeshIO
             return a.TryGetProperty("sparse", out _) ? throw new NotSupportedException("Sparse glTF accessors are not read.") : a;
         }
 
+        /// <summary>The vertices an accessor names, each the number it says: a float holds whole numbers only to 16,777,216.</summary>
+        private uint[] Indices(int index)
+        {
+            if (Once(_storedRead, index, StoredAt).ComponentType != 5125)
+                return [.. Accessor(index, 1).Select(x => (uint)x)];
+            var (count, _, buffer, start, stride, _) = Values(index, 1);
+            var result = new uint[count];
+            for (var i = 0; i < count && buffer is not null; i++)
+                result[i] = BinaryPrimitives.ReadUInt32LittleEndian(buffer.AsSpan((int)(start + (long)i * stride)));
+            return result;
+        }
+
         /// <summary>An accessor's values as floats (integers as their values; normalised integers to 0..1),
-        /// <paramref name="width"/> per element. Its count is held to its buffer before memory is taken for it; one with no buffer view is
-        /// zeros, as glTF says.</summary>
+        /// <paramref name="width"/> per element.</summary>
         private float[] Accessor(int index, int width)
         {
-            var (count, componentType, normalised, components, held, start, apart) = Once(_storedRead, index, StoredAt);
-            if (components < width)
-                throw new FormatException("A glTF accessor has fewer components than its attribute needs.");
-            if ((long)count * width > System.Array.MaxLength)
-                throw new FormatException(string.Create(Inv, $"A glTF accessor declares {count} elements, which cannot be held."));
-            if (held is not { } of)
-                return new float[count * width];
-            var buffer = Buffer(of);
-            var size = componentType switch
-            {
-                5120 or 5121 => 1,
-                5122 or 5123 => 2,
-                5125 or 5126 => 4,
-                _ => throw new FormatException($"Unknown glTF component type {componentType}."),
-            };
-            var stride = apart ?? size * components;
-            // Elements that lie over each other let a few bytes be read as any number of them.
-            if (_strict && stride < size * components)
-                throw new FormatException(string.Create(Inv, $"A glTF buffer view's byteStride of {stride} is less than the {size * components} bytes of each element in it."));
-            var last = start + (count - 1L) * stride;
-            if (count > 0 && (Math.Min(start, last) < 0 || Math.Max(start, last) + (long)width * size > buffer.Length))
-                throw new FormatException("A glTF accessor reads past its buffer.");
+            var (count, componentType, buffer, start, stride, size) = Values(index, width);
+            var normalised = _storedRead[index].Normalised;
             var result = new float[count * width];
-            for (var i = 0; i < count; i++)
+            for (var i = 0; i < count && buffer is not null; i++)
             {
                 for (var c = 0; c < width; c++)
                 {
@@ -643,6 +638,35 @@ public static partial class MeshIO
             return result;
         }
 
+        /// <summary>Where an accessor's values lie. Its count is held to its buffer before memory is taken for it; one with no buffer view has
+        /// no buffer and is zeros, as glTF says.</summary>
+        private (int Count, int ComponentType, byte[]? Buffer, long Start, int Stride, int Size) Values(int index, int width)
+        {
+            var (count, componentType, _, components, held, start, apart) = Once(_storedRead, index, StoredAt);
+            if (components < width)
+                throw new FormatException("A glTF accessor has fewer components than its attribute needs.");
+            if ((long)count * width > System.Array.MaxLength)
+                throw new FormatException(string.Create(Inv, $"A glTF accessor declares {count} elements, which cannot be held."));
+            if (held is not { } of)
+                return (count, componentType, null, 0, 0, 0);
+            var buffer = Buffer(of);
+            var size = componentType switch
+            {
+                5120 or 5121 => 1,
+                5122 or 5123 => 2,
+                5125 or 5126 => 4,
+                _ => throw new FormatException($"Unknown glTF component type {componentType}."),
+            };
+            var stride = apart ?? size * components;
+            // Elements that lie over each other let a few bytes be read as any number of them.
+            if (_strict && stride < size * components)
+                throw new FormatException(string.Create(Inv, $"A glTF buffer view's byteStride of {stride} is less than the {size * components} bytes of each element in it."));
+            var last = start + (count - 1L) * stride;
+            if (count > 0 && (Math.Min(start, last) < 0 || Math.Max(start, last) + (long)width * size > buffer.Length))
+                throw new FormatException("A glTF accessor reads past its buffer.");
+            return (count, componentType, buffer, start, stride, size);
+        }
+
         private Stored StoredAt(int index)
         {
             var a = AccessorAt(index);
@@ -657,13 +681,15 @@ public static partial class MeshIO
                 }, null, 0, null);
             if (!a.TryGetProperty("bufferView", out var bv))
                 return stored;
-            var view = _views[bv.GetInt32()];
-            return stored with
-            {
-                Buffer = view.GetProperty("buffer").GetInt32(),
-                Start = (view.TryGetProperty("byteOffset", out var vo) ? vo.GetInt32() : 0L) + (a.TryGetProperty("byteOffset", out var ao) ? ao.GetInt32() : 0),
-                Stride = view.TryGetProperty("byteStride", out var st) ? st.GetInt32() : null,
-            };
+            var view = Once(_viewsRead, bv.GetInt32(), ViewAt);
+            return stored with { Buffer = view.Buffer, Start = view.Start + (a.TryGetProperty("byteOffset", out var ao) ? ao.GetInt32() : 0), Stride = view.Stride };
+        }
+
+        private View ViewAt(int index)
+        {
+            var view = _views[index];
+            return new View(view.GetProperty("buffer").GetInt32(), view.TryGetProperty("byteOffset", out var offset) ? offset.GetInt32() : 0,
+                view.TryGetProperty("byteStride", out var stride) ? stride.GetInt32() : null);
         }
 
         private byte[] Buffer(int index)

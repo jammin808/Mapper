@@ -194,4 +194,19 @@ public sealed class ShowMeshFileTests : IDisposable
             Assert.Equal("it is empty", Assert.Throws<FormatException>(() => MeshIO.LoadOfShowAtOnce(Path.Combine(Folder, name), Rules)).Message);
         }
     }
+
+    /// <summary>A mesh may have thirty million vertices, and a float holds whole numbers only to 16,777,216.</summary>
+    [Fact]
+    public void EveryVertexOfALargeMeshIsNamedByItsOwnNumber()
+    {
+        const int Count = 16_777_220;
+        var corners = new byte[12];
+        foreach (var (at, vertex) in new[] { 0u, 16_777_217u, 16_777_219u }.Index())
+            BinaryPrimitives.WriteUInt32LittleEndian(corners.AsSpan(at * 4), vertex);
+        // Places that no buffer holds are zeros, and cost the file nothing.
+        var path = Write("large.gltf", "{\"asset\":{\"version\":\"2.0\"},\"nodes\":[{\"mesh\":0}],\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0},\"indices\":1}]}],"
+            + "\"buffers\":[{\"byteLength\":12,\"uri\":\"" + Inline(corners) + "\"}],\"bufferViews\":[{\"buffer\":0,\"byteLength\":12}],"
+            + string.Create(CultureInfo.InvariantCulture, $"\"accessors\":[{{\"componentType\":5126,\"count\":{Count},\"type\":\"VEC3\"}},{{\"bufferView\":0,\"componentType\":5125,\"count\":3,\"type\":\"SCALAR\"}}]}}"));
+        Assert.Equal([0u, 16_777_217u, 16_777_219u], MeshIO.LoadOfShow(path, new ModelImportRules(10_000_000), Show).Mesh!.Indices);
+    }
 }

@@ -76,6 +76,23 @@ public sealed class MeshFileWorkTests
         Assert.True(began.ElapsedMilliseconds < 400, string.Create(CultureInfo.InvariantCulture, $"{what}: {began.ElapsedMilliseconds} ms"));
     }
 
+    /// <summary>Every accessor may name one buffer view, and what that says is read once.</summary>
+    [Fact]
+    public async Task AViewThatManyAccessorsNameIsReadOnce()
+    {
+        await using var rig = new SiteRig();
+        const int Parts = 10_000;
+        string Each(Func<int, string> one, int n) => string.Join(',', Enumerable.Range(0, n).Select(one));
+        await File.WriteAllTextAsync(rig.File("views.gltf"), Head + "\"nodes\":[{\"mesh\":0}],\"meshes\":[{\"primitives\":["
+            + Each(i => string.Create(CultureInfo.InvariantCulture, $"{{\"attributes\":{{\"POSITION\":{i}}}}}"), Parts)
+            + "]}],\"buffers\":[{\"byteLength\":3,\"uri\":\"data:;base64,AAAA\"}],\"bufferViews\":[{\"buffer\":0,\"byteLength\":3,"
+            + Each(i => string.Create(CultureInfo.InvariantCulture, $"\"k{i}\":0"), 60_000)
+            + $"}}],\"accessors\":[{Of("{\"bufferView\":0,\"componentType\":5126,\"count\":0,\"type\":\"VEC3\"}", Parts)}]}}");
+        var began = System.Diagnostics.Stopwatch.StartNew();
+        Assert.Equal(0, MeshIO.LoadOfShow(rig.File("views.gltf"), SurveyImporter.Most, null).Mesh!.TriangleCount);
+        Assert.True(began.Elapsed < TimeSpan.FromSeconds(4), string.Create(CultureInfo.InvariantCulture, $"{began.ElapsedMilliseconds} ms"));
+    }
+
     [Fact]
     public async Task TheLoadCountsWhatLeadsNowhereToo()
     {
