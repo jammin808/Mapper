@@ -157,11 +157,16 @@ public sealed class ScanStillnessTests(ITestOutputHelper output)
         }
     }
 
-    /// <summary>Bricks of several shades in pale mortar; and patches of paint, black to white, a hand wide.</summary>
+    /// <summary>Bricks of several shades in pale mortar; patches of paint, black to white, a hand wide; and near-black and near-white squares: a
+    /// chessboard of them, or blackness with a small white square in it here and there.</summary>
     private static Func<Vec3d, double> Painted(string wall) => p =>
     {
         double along = p.X + p.Z + 20, up = p.Y + 20;
         static double Shade(int i, int j) => new Pcg32((ulong)(i * 7919 + j)).NextFloat();
+        if (wall == "checks")
+            return ((int)(along / 0.05) + (int)(up / 0.05)) % 2 == 0 ? 0.03 : 0.85;
+        if (wall == "black")
+            return along % 0.16 < 0.05 && up % 0.12 < 0.05 ? 0.85 : 0.03;
         if (wall == "paint")
             return 0.06 + 0.8 * Shade((int)(along / 0.07), (int)(up / 0.05));
         var row = (int)(up / 0.08);
@@ -169,16 +174,23 @@ public sealed class ScanStillnessTests(ITestOutputHelper output)
         return up % 0.08 < 0.012 || along % 0.24 < 0.012 ? 0.75 : 0.12 + 0.35 * Shade((int)(along / 0.24), row);
     };
 
-    /// <summary>A room dark or a third as bright as the projector's white, a camera fine enough to see what is on the wall.</summary>
+    /// <summary>A room so bright against the projector's white, a camera fine enough to see what is on the wall.</summary>
     private static Stage Wall(string wall, double room) => new("curve", "beside")
     {
         CameraRaster = (640, 480),
         ProjectorRaster = (640, 400),
         Supersample = 1,
         Paint = wall == "plain" ? null : Painted(wall),
-        First = new SimOptions { NoiseSigma = 2, CameraGamma = 2.2, ProjectorGain = 0.5, Ambient = 0.5 * room },
-        Last = new SimOptions { NoiseSigma = 2, CameraGamma = 2.2, ProjectorGain = 0.5, Ambient = 0.5 * room, Seed = 2 },
+        First = Lit(room),
+        Last = Lit(room) with { Seed = 2 },
     };
+
+    /// <summary>A bright room's camera is exposed for it: the projector's white and the room's light together stay under its full scale.</summary>
+    private static SimOptions Lit(double room)
+    {
+        var white = room < 0.5 ? 0.5 : 0.3;
+        return new SimOptions { NoiseSigma = 2, CameraGamma = 2.2, ProjectorGain = white, Ambient = white * room };
+    }
 
     public static TheoryData<string, double> Walls => new() { { "bricks", 0.07 }, { "bricks", 0.33 }, { "paint", 0.07 }, { "paint", 0.33 } };
 
@@ -203,6 +215,57 @@ public sealed class ScanStillnessTests(ITestOutputHelper output)
             Assert.Equal((ScanStillness.Moved, ScanStillness.Moved), (truth.Answer, r.Answer));
             Assert.InRange(r.CameraPx, 0.7 * truth.CameraPx, 1.3 * truth.CameraPx);
         }
+    }
+
+    public static TheoryData<string, double> BrightRooms => new() { { "checks", 1 }, { "checks", 1.6 }, { "black", 1 }, { "black", 1.6 } };
+
+    /// <summary>In a room as bright as the projector's white its light hardly shows on what is near black, and everything else on the wall stands
+    /// still when the projector alone is knocked: that the wall stood still is never told as if the light had, and with nobody near it nothing
+    /// is said to have moved.</summary>
+    [Theory]
+    [MemberData(nameof(BrightRooms))]
+    public void AWallThatStoodStillIsNotTheLightThatDid(string wall, double room)
+    {
+        var stage = Wall(wall, room);
+        var nothing = stage.Shoot();
+        Assert.False(Say("nothing", nothing.Read()).InDoubt);
+        Assert.False(Say("nothing, a single picture", nothing.Read(single: true)).InDoubt);
+        foreach (var by in new[] { new Vec3d(-0.0086, 0.005, 0), new Vec3d(0.02, 0, 0), new Vec3d(0, -0.03, 0) })
+        {
+            var knocked = (stage with { ProjectorBy = by }).Shoot();
+            Assert.NotEqual(ScanStillness.Still, Say($"the projector {1000 * by.Length:0} mm", knocked.Read()).Answer);
+            Assert.NotEqual(ScanStillness.Still, Say("a single picture", knocked.Read(single: true)).Answer);
+        }
+    }
+
+    /// <summary>A chessboard's white squares carry light enough to be asked by: the knock is measured there and not only suspected, and with
+    /// nobody near it the scan is judged.</summary>
+    [Theory]
+    [InlineData(0.33)]
+    [InlineData(1)]
+    public void ALightIsReadWhereTheWallGivesItBack(double room)
+    {
+        var stage = Wall("checks", room);
+        Assert.Equal((ScanStillness.Still, ""), Say("nothing", stage.Shoot().Read()) is var still ? (still.Answer, still.Words) : default);
+        Func<Stage, Stage> knocked = s => s with { ProjectorBy = new Vec3d(-0.0086, 0.005, 0) };
+        var truth = Say("a plain wall", knocked(Wall("plain", 0.07)).Shoot().Read());
+        var r = Say("the projector 10 mm", knocked(stage).Shoot().Read());
+        Assert.Equal(ScanStillness.Moved, r.Answer);
+        Assert.InRange(r.CameraPx, 0.7 * truth.CameraPx, 1.3 * truth.CameraPx);
+    }
+
+    /// <summary>A wall in one colour has nothing of its own a tile could hold on to: however weak the light on it, a scan nobody touched is
+    /// judged, and a knock is seen.</summary>
+    [Theory]
+    [InlineData(0.07, 0.05)]
+    [InlineData(1.6, 0.25)]
+    [InlineData(0.33, 0.7)]
+    [InlineData(1.6, 0.7)]
+    public void APlainWallInAnyRoomIsJudged(double room, double shade)
+    {
+        var stage = Wall("plain", room) with { Paint = _ => shade };
+        Assert.Equal((ScanStillness.Still, ""), Say("nothing", stage.Shoot().Read()) is var still ? (still.Answer, still.Words) : default);
+        Assert.Equal(ScanStillness.Moved, Say("the projector 10 mm", (stage with { ProjectorBy = new Vec3d(-0.0086, 0.005, 0) }).Shoot().Read()).Answer);
     }
 
     /// <summary>Between the columns and the rows the room's lights go up or down, or the camera's lens focuses anew: what is on the wall looks
@@ -277,12 +340,16 @@ public sealed class ScanStillnessTests(ITestOutputHelper output)
     }
 
     /// <summary>A picture made by hand, on which every camera pixel is the projector's own.</summary>
-    private static Picture Drawn(Func<int, int, double> before, Func<int, int, double> after)
+    /// <param name="black">What the scan's black saw there, and <paramref name="way"/> how much brighter its white was.</param>
+    private static Picture Drawn(Func<int, int, double> before, Func<int, int, double> after, Func<int, int, double>? black = null, float way = 0)
     {
         const int W = 320, H = 240;
-        var map = new CorrespondenceMap(W, H, W, H, new PixelRect(0, 0, W, H), ScanAxes.Both, true);
+        var map = new CorrespondenceMap(W, H, W, H, new PixelRect(0, 0, W, H), ScanAxes.Both, true)
+        {
+            White = black is null ? null : [.. Enumerable.Range(0, W * H).Select(k => (byte)(black(k % W, k / W) + way))],
+        };
         for (var k = 0; k < map.Flags.Length; k++)
-            (map.Flags[k], map.ProjectorX[k], map.ProjectorY[k]) = (DecodeStatus.Valid, k % W + 0.5f, k / W + 0.5f);
+            (map.Flags[k], map.ProjectorX[k], map.ProjectorY[k], map.Contrast[k]) = (DecodeStatus.Valid, k % W + 0.5f, k / W + 0.5f, way);
         byte[] Draw(Func<int, int, double> level, ulong seed)
         {
             var noise = new Pcg32(seed);
@@ -308,6 +375,21 @@ public sealed class ScanStillnessTests(ITestOutputHelper output)
         var r = Say("marks, 2 px sideways", Drawn(Marks, (x, y) => Marks(x + 2, y)).Read());
         Assert.Equal(ScanStillness.Moved, r.Answer);
         Assert.InRange(r.CameraPx, 1.9, 2.1);
+    }
+
+    /// <summary>What is painted on a wall stands where it stood, whatever the light on it did: where that light is too weak to be asked, it is
+    /// said that nobody could judge and why; and the same marks of a light that shows are judged.</summary>
+    [Fact]
+    public void TheWallAloneNeverSaysThatTheLightStoodStill()
+    {
+        static double Marks(int x, int y) => x % 16 < 8 && y % 16 < 8 ? 180 : 30;
+        var painted = Say("painted marks under a weak light", Drawn(Marks, Marks, Marks, 8).Read());
+        Assert.Equal(ScanStillness.Unchecked, painted.Answer);
+        Assert.Equal("whether anything moved was not checked: the projector's light does not stand out enough from what is on the wall", painted.Words);
+        var shown = Say("marks of light on a plain wall", Drawn(Marks, Marks, (_, _) => 20, 170).Read());
+        Assert.Equal((ScanStillness.Still, ""), (shown.Answer, shown.Words));
+        // Most of the picture gone is no question of the light: it is not the picture it was.
+        Assert.Equal(ScanStillness.Changed, Say("painted marks gone", Drawn(Marks, (_, _) => 30, Marks, 8).Read()).Answer);
     }
 
     /// <summary>A shift made by hand: the mean of a few pictures is held to a third of a camera pixel, a single one to half of one.</summary>
