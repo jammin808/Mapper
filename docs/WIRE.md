@@ -140,7 +140,9 @@ even when a line behind it takes it back.
 - **`PANIC … AT` a later instant** holds from that instant, not before: until then the room is lit, as it would be had the line run,
   and `air.held` says so (stage `due`).
 - **A freeze keeps the picture of its own turn**: the show as it was when the line ran, at full level under whatever darkens it, so a
-  look sent behind it is not in it however long the room was held. A freeze that met a blackout keeps black.
+  look sent before it is in it and one sent behind it is not, however long the room was held, whatever picture was frozen before it, and
+  however close together the lines ran. (One case is left: a `PANIC FREEZE AT` whose instant comes before a frame has been drawn since an
+  earlier freeze was let go of keeps that freeze's picture.) A freeze that met a blackout keeps black.
 - **When it goes.** Once the line's turn is over and what it did is on the air, so the room does not flash as it takes over: a fade's
   end, a safe look's start, a projector's answer and 1 s more for its blades (30 s at most; `DEVICE SHUTTER … CLOSE` the same 1 s, taken or
   refused). If the line was refused, or a way back behind it has run, the light comes back over half a second.

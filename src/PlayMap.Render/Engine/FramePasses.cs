@@ -31,8 +31,8 @@ public interface IAirLevels
 }
 
 /// <summary>The frame a freeze's picture is drawn on: the outputs whose picture is drawn once more, at full level, and kept from then on,
-/// though they are held (one that showed its picture in full until then keeps that one). The frame draws the show as it was when the freeze
-/// began, so nothing sent after the freeze is in it.</summary>
+/// whatever they held or showed until then. The frame draws the show as it was when the freeze began, so everything sent before the freeze
+/// is in it and nothing sent after, whether a frame was drawn between them or not.</summary>
 /// <param name="Outputs">The outputs the freeze took hold of.</param>
 /// <param name="Look">The air's levels as the freeze began (null: untouched), for a safe look it met. The gain is the frame's own.</param>
 public sealed record FrozenTake(ImmutableArray<string> Outputs, IAirLevels? Look)

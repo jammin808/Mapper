@@ -14,13 +14,15 @@ public sealed class AirPlumbingTests(BackendFixture backends)
     private const int W = 32;
     private const int H = 18;
 
-    private sealed class Levels(float gain = 1, string? holdOutput = null, string? overrideOutput = null, SourceRef? safe = null) : IAirLevels
+    private sealed class Levels(float gain = 1, string? holdOutput = null, string? overrideOutput = null, SourceRef? safe = null, bool waits = false) : IAirLevels
     {
         public float Gain(string outputId, long leaderNs) => outputId == "op1" ? gain : 1f;
 
         public SourceRef? Override(string outputId, long leaderNs) => outputId == overrideOutput ? safe : null;
 
         public bool Hold(string outputId, long leaderNs) => outputId == holdOutput;
+
+        public bool Keeps(string outputId, long leaderNs) => outputId == holdOutput && !waits;
     }
 
     private sealed class CountingPass(string name, int order, List<string> said) : IFramePass
@@ -120,6 +122,31 @@ public sealed class AirPlumbingTests(BackendFixture backends)
         Assert.Equal(Render(Lit("#C86432", 1)).Raw, Render(Lit("#C86432", 1), Still("#C86432", 1.1, 1), Still("#C86432", 1.2, 1)).Raw);
         // A blackout's own black is what a freeze under it keeps.
         Assert.Equal((0, 0, 0), Render(Lit("#FF0000", 1) with { Blackout = true }, Still("#0000FF", 1.1, 1)).One);
+    }
+
+    private static readonly (int, int, int) Green = (0, 255, 0);
+    private static readonly (int, int, int) Black = (0, 0, 0);
+
+    /// <summary>Frame n of a show whose two outputs have one colour.</summary>
+    private static FrameInputs Show(int n, string colour) => Scene.Inputs(Two(colour, colour), 1 + n / 10.0);
+
+    private static FrameInputs Frozen(int n, string colour) => Show(n, colour) with { Freeze = true };
+
+    /// <summary>The frame of a freeze's own picture is drawn whatever the output kept until then: the picture of a freeze let go of with no
+    /// frame drawn since, the one a waiting line held through, or one shown in full of a show that has moved on.</summary>
+    [Fact]
+    public void AFreezesOwnPictureIsDrawnWhateverTheOutputHeldBefore()
+    {
+        FrameInputs Own(int n, string colour) => Frozen(n, colour) with { Take = new FrozenTake(["op1", "op2"], null) };
+        FrameInputs Waits(int n, string colour) => Show(n, colour) with { Levels = new Levels(holdOutput: "op1", waits: true) };
+
+        Assert.Equal(Green, Render(Show(0, "#FF0000"), Frozen(1, "#FF0000"), Own(2, "#00FF00"), Frozen(3, "#0000FF")).One);
+        Assert.Equal(Green, Render(Show(0, "#FF0000"), Own(1, "#FF0000"), Waits(2, "#00FF00"), Own(3, "#00FF00"), Frozen(4, "#0000FF")).One);
+        Assert.Equal(Green, Render(Show(0, "#FF0000"), Own(1, "#00FF00"), Frozen(2, "#0000FF")).One);
+        // Under a dark air it is taken in full, and shown when the light is back.
+        var dark = new Levels(gain: 0);
+        Assert.Equal(Black, Render(Show(0, "#FF0000"), Frozen(1, "#FF0000"), Own(2, "#00FF00") with { Levels = dark }).One);
+        Assert.Equal(Green, Render(Show(0, "#FF0000"), Frozen(1, "#FF0000"), Own(2, "#00FF00") with { Levels = dark }, Frozen(3, "#0000FF")).One);
     }
 
     [Fact]

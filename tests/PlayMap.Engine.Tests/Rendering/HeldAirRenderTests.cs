@@ -200,6 +200,68 @@ public sealed class HeldAirRenderTests
         Assert.Equal(Red, await Centre(rig));
     }
 
+    private static string Off(string freeze) => freeze == "FREEZE ON" ? "FREEZE OFF" : "PANIC CLEAR FADE 0";
+
+    /// <summary>The room is frozen, a new look is sent and the freeze let go of, and a second freeze waits all the while: the picture it
+    /// keeps is the one of its own turn, never the first one's.</summary>
+    [Theory]
+    [InlineData("FREEZE ON", "FREEZE ON")]
+    [InlineData("FREEZE ON", "PANIC FREEZE")]
+    [InlineData("PANIC FREEZE", "FREEZE ON")]
+    [InlineData("PANIC FREEZE", "PANIC FREEZE")]
+    public async Task ASecondFreezeThatWaitedKeepsThePictureOfItsOwnTurn(string first, string second)
+    {
+        await using var rig = One();
+        Assert.Equal(Red, await Centre(rig));
+        await rig.Ok(first);
+        await Pass(rig, 100);
+        await rig.Ok("OUTPUT SOURCE op_1 color:#00FF00");
+        await Pass(rig, 100);
+        Assert.Equal(Red, await Centre(rig));
+        var still = Hear(rig.Engine, second);
+        await Pass(rig, 102);
+        await rig.Ok(Off(first));
+        await Pass(rig, 100);
+        // A PANIC over what stands as it would leave it holds from the moment that ends, so the picture it holds is the one let go to.
+        Assert.Equal((first, second) == ("PANIC FREEZE", "PANIC FREEZE") ? Green : Red, await Centre(rig));
+        await Turn(rig, still);
+        await Pass(rig, 300);
+        Assert.Equal(Green, await Centre(rig));
+        await rig.Ok("OUTPUT SOURCE op_1 color:#0000FF");
+        await Pass(rig, 100);
+        Assert.Equal(Green, await Centre(rig));
+    }
+
+    /// <summary>Lines that run one right behind the other, no frame drawn between them, end as they do with frames between.</summary>
+    [Theory]
+    [InlineData("FREEZE ON", "OUTPUT SOURCE op_1 color:#00FF00; FREEZE OFF; FREEZE ON", 0, 255, 0)]
+    [InlineData("FREEZE ON", "OUTPUT SOURCE op_1 color:#00FF00; FREEZE OFF; PANIC FREEZE", 0, 255, 0)]
+    [InlineData("PANIC FREEZE", "OUTPUT SOURCE op_1 color:#00FF00; PANIC CLEAR FADE 0; PANIC FREEZE", 0, 255, 0)]
+    [InlineData("FREEZE ON", "FREEZE OFF; OUTPUT SOURCE op_1 color:#00FF00; FREEZE ON; OUTPUT SOURCE op_1 color:#0000FF", 0, 255, 0)]
+    [InlineData("", "OUTPUT SOURCE op_1 color:#00FF00; FREEZE ON", 0, 255, 0)]
+    [InlineData("", "OUTPUT SOURCE op_1 color:#00FF00; PANIC FREEZE; OUTPUT SOURCE op_1 color:#0000FF", 0, 255, 0)]
+    [InlineData("", "BLACKOUT ON; FREEZE ON; BLACKOUT OFF", 0, 0, 0)]
+    [InlineData("BLACKOUT ON", "BLACKOUT OFF; FREEZE ON", 255, 0, 0)]
+    public async Task ABurstEndsAsTheSameLinesDoOneAtATime(string before, string burst, int r, int g, int b)
+    {
+        foreach (var paced in (bool[])[true, false])
+        {
+            await using var rig = One();
+            Assert.Equal(Red, await Centre(rig));
+            if (before.Length > 0)
+                await rig.Ok(before);
+            await Pass(rig, 100);
+            foreach (var line in burst.Split("; "))
+            {
+                await rig.Ok(line);
+                if (paced)
+                    await Pass(rig, 100);
+            }
+            await Pass(rig, 300);
+            Assert.Equal((r, g, b), await Centre(rig));
+        }
+    }
+
     /// <summary>A scan's own frame is black under a blackout that waits, as it is under one that ran, and is shown again if the line is
     /// refused; the scan is told nothing.</summary>
     [Fact]
@@ -396,6 +458,43 @@ public sealed class HeldAirRenderTests
         Assert.Equal(lit, await send.Luma());
     }
 
+    /// <summary>A second freeze keeps the send's picture of its own turn too, whether it waited or came right behind the first's end.</summary>
+    [Theory]
+    [InlineData("FREEZE ON", "FREEZE ON", true)]
+    [InlineData("FREEZE ON", "PANIC FREEZE", true)]
+    [InlineData("PANIC FREEZE", "FREEZE ON", true)]
+    [InlineData("FREEZE ON", "FREEZE ON", false)]
+    public async Task ASendsSecondFreezeKeepsThePictureOfItsOwnTurn(string first, string second, bool waits)
+    {
+        await using var send = new SendRig();
+        var rig = send.Rig;
+        var lit = await send.Luma();
+        await rig.Ok(first);
+        await Pass(rig, 100);
+        await rig.Ok("SET cv_main background \"#606060\"");
+        await Pass(rig, 100);
+        Assert.Equal(lit, await send.Luma());
+        if (waits)
+        {
+            var still = Hear(rig.Engine, second);
+            await Pass(rig, 102);
+            await rig.Ok(Off(first));
+            await Pass(rig, 100);
+            Assert.Equal(lit, await send.Luma());
+            await Turn(rig, still);
+        }
+        else
+        {
+            await rig.Ok(Off(first));
+            await rig.Ok(second);
+        }
+        await Pass(rig, 300);
+        var own = await send.Luma();
+        Assert.InRange(own, 60, lit - 40);
+        await rig.Ok("SET cv_main background \"#FFFFFF\"");
+        Assert.Equal(own, await send.Luma());
+    }
+
     /// <summary>A strip that samples an output and one that samples a canvas: both lit at the end, with nothing sent after the freeze.</summary>
     [Theory]
     [InlineData("FREEZE ON", false)]
@@ -404,42 +503,16 @@ public sealed class HeldAirRenderTests
     [InlineData("PANIC FREEZE", true)]
     public async Task TheLedsAreLitAtTheEndToo(string freeze, bool look)
     {
-        const string Node = "ln00000001";
-        LedFixture Strip(string id, LedSpace space, string of, int first) =>
-            new(id, id, "builtin:rgb", space, of, Transform3.Identity with { Position = new Vec3d(0, 16, 0) },
-                new LedLayout(LedShape.Line, 4, 1, new Vec3d(63, 0, 0), LedStart.TopLeft, false, false, []), new LedPatch(Node, 0, first), LedSampling.Point, 0,
-                LedColor.Neutral, true, false, false, "#FF8800", []);
-        var project = HostRig.WithOutputs(HostRig.Screen("op_1", SourceRef.Canvas("cv_main"), 64, 36)) with
-        {
-            Canvases = [new Canvas("cv_main", "Main", 64, 36, "#FF0000", [])],
-            Leds = new LedRig
-            {
-                Nodes = [new LedNode(Node, "Bar", LedProtocol.Ddp, LedHostRig.Address(72), 0, true, 0, 0, LedSync.Latch, 510, "#FFFFFF")],
-                Fixtures = [Strip("lf00000001", LedSpace.Output, "op_1", 1), Strip("lf00000002", LedSpace.Canvas, "cv_main", 13)],
-            },
-        };
-        await using var rig = LedHostRig.Start(project);
-        await LedVerbTests.Ok(rig.Engine, "LED OUTPUT ON");
-        async Task Step(double ms)
-        {
-            for (var left = ms; left > 0; left -= 100)
-            {
-                rig.Clock.AdvanceMs(Math.Min(left, 100));
-                var now = rig.Engine.LeaderNowNs;
-                Assert.True(await OpsRig.Eventually(() => rig.Engine.ShowTickedNs >= now), "the lane did not tick");
-                await rig.Step(1);
-            }
-        }
-        async Task<byte[]> Slots() => (await rig.Monitor(Node, 0)).Slots[..24];
-        await Step(200);
-        var lit = await Slots();
+        await using var leds = await Strips.Start();
+        var rig = leds.Rig;
+        var lit = await leds.Slots();
         Assert.Equal([255, 0, 0], lit[..3]);
         Assert.Equal([255, 0, 0], lit[12..15]);
         var black = Hear(rig.Engine, "BLACKOUT ON");
         var still = Hear(rig.Engine, freeze);
-        await Step(102);
-        await Step(50);
-        Assert.All(await Slots(), b => Assert.Equal(0, b));
+        await leds.Step(102);
+        await leds.Step(50);
+        Assert.All(await leds.Slots(), b => Assert.Equal(0, b));
         black.Begin();
         await LedVerbTests.Ok(rig.Engine, "BLACKOUT ON");
         black.Dispose();
@@ -449,8 +522,93 @@ public sealed class HeldAirRenderTests
         if (look)
             await LedVerbTests.Ok(rig.Engine, "SET cv_main background \"#00FF00\"");
         still.Dispose();
-        await Step(1000);
-        await Step(100);
-        Assert.Equal(lit, await Slots());
+        await leds.Step(1000);
+        await leds.Step(100);
+        Assert.Equal(lit, await leds.Slots());
+    }
+
+    /// <summary>The same two strips and a second freeze, that waited through the end of the first or came right behind it: the
+    /// one that samples the output shows the look of its own turn, as the output does.</summary>
+    [Theory]
+    [InlineData("FREEZE ON", "FREEZE ON", true)]
+    [InlineData("FREEZE ON", "PANIC FREEZE", true)]
+    [InlineData("PANIC FREEZE", "FREEZE ON", true)]
+    [InlineData("FREEZE ON", "FREEZE ON", false)]
+    public async Task TheLedsSecondFreezeKeepsTheLookOfItsOwnTurn(string first, string second, bool waits)
+    {
+        await using var leds = await Strips.Start();
+        var rig = leds.Rig;
+        await LedVerbTests.Ok(rig.Engine, first);
+        await leds.Step(100);
+        await LedVerbTests.Ok(rig.Engine, "SET cv_main background \"#00FF00\"");
+        await leds.Step(100);
+        Assert.Equal([255, 0, 0], (await leds.Slots())[..3]);
+        if (waits)
+        {
+            var still = Hear(rig.Engine, second);
+            await leds.Step(102);
+            await LedVerbTests.Ok(rig.Engine, Off(first));
+            await leds.Step(100);
+            still.Begin();
+            await LedVerbTests.Ok(rig.Engine, second);
+            still.Dispose();
+        }
+        else
+        {
+            await LedVerbTests.Ok(rig.Engine, Off(first));
+            await LedVerbTests.Ok(rig.Engine, second);
+        }
+        await leds.Step(300);
+        await LedVerbTests.Ok(rig.Engine, "SET cv_main background \"#0000FF\"");
+        await leds.Step(100);
+        var own = await leds.Slots();
+        Assert.Equal([0, 255, 0], own[..3]);
+    }
+
+    /// <summary>A strip that samples the output op_1 (slots 0 to 11) and one that samples the canvas it shows (12 to 23), red.</summary>
+    private sealed class Strips : IAsyncDisposable
+    {
+        private const string Node = "ln00000001";
+
+        private Strips(LedHostRig rig) => Rig = rig;
+
+        public LedHostRig Rig { get; }
+
+        public static async Task<Strips> Start()
+        {
+            static LedFixture Strip(string id, LedSpace space, string of, int first) =>
+                new(id, id, "builtin:rgb", space, of, Transform3.Identity with { Position = new Vec3d(0, 16, 0) },
+                    new LedLayout(LedShape.Line, 4, 1, new Vec3d(63, 0, 0), LedStart.TopLeft, false, false, []), new LedPatch(Node, 0, first), LedSampling.Point, 0,
+                    LedColor.Neutral, true, false, false, "#FF8800", []);
+            var project = HostRig.WithOutputs(HostRig.Screen("op_1", SourceRef.Canvas("cv_main"), 64, 36)) with
+            {
+                Canvases = [new Canvas("cv_main", "Main", 64, 36, "#FF0000", [])],
+                Leds = new LedRig
+                {
+                    Nodes = [new LedNode(Node, "Bar", LedProtocol.Ddp, LedHostRig.Address(72), 0, true, 0, 0, LedSync.Latch, 510, "#FFFFFF")],
+                    Fixtures = [Strip("lf00000001", LedSpace.Output, "op_1", 1), Strip("lf00000002", LedSpace.Canvas, "cv_main", 13)],
+                },
+            };
+            var strips = new Strips(LedHostRig.Start(project));
+            await LedVerbTests.Ok(strips.Rig.Engine, "LED OUTPUT ON");
+            await strips.Step(200);
+            return strips;
+        }
+
+        /// <summary>Moves the clock on in steps a frame and a tick see each of.</summary>
+        public async Task Step(double ms)
+        {
+            for (var left = ms; left > 0; left -= 100)
+            {
+                Rig.Clock.AdvanceMs(Math.Min(left, 100));
+                var now = Rig.Engine.LeaderNowNs;
+                Assert.True(await OpsRig.Eventually(() => Rig.Engine.ShowTickedNs >= now), "the lane did not tick");
+                await Rig.Step(1);
+            }
+        }
+
+        public async Task<byte[]> Slots() => (await Rig.Monitor(Node, 0)).Slots[..24];
+
+        public ValueTask DisposeAsync() => Rig.DisposeAsync();
     }
 }

@@ -70,8 +70,6 @@ public sealed class RenderEngine : IDisposable
         public bool Holding;
         /// <summary>The air itself holds it, not only a line that waits.</summary>
         public bool Kept;
-        /// <summary>The picture it holds is the last one it showed in full as the air took hold, nothing over it.</summary>
-        public bool Clean;
         /// <summary>The picture up is a blackout's black.</summary>
         public bool Blacked;
         /// <summary>The frame the picture it holds was drawn on for the hold.</summary>
@@ -474,7 +472,7 @@ public sealed class RenderEngine : IDisposable
                 var gain = inputs.Levels?.Gain(output.Id, inputs.LeaderNs) ?? 1f;
                 var holds = passFrame.Held(output.Id) && st.HasPicture && !st.Raw;
                 var kept = holds && passFrame.Kept(output.Id);
-                var take = holds && Takes(st, kept, inputs.Take?.Covers(output.Id) == true);
+                var take = holds && (inputs.Take?.Covers(output.Id) == true || Takes(st, kept));
                 if (!holds || take)
                 {
                     if (_options.GpuTiming)
@@ -495,7 +493,6 @@ public sealed class RenderEngine : IDisposable
                         st.TookFrame = Frame;
                         took++;
                     }
-                    st.Clean = !take && (st.Holding ? st.Clean : kept);
                 }
                 st.Holding = holds;
                 st.Kept = kept;
@@ -591,15 +588,12 @@ public sealed class RenderEngine : IDisposable
         _passes = given.IsDefaultOrEmpty ? [] : [.. given.OrderBy(p => p.Order)];
     }
 
-    /// <summary>Whether a held output draws its picture once more, at full level, for the hold to keep: on the frame of a freeze's own
-    /// picture, unless it froze on one shown in full; as a hold begins on a darkened picture, or a waiting line's on a blackout's black (a
-    /// freeze keeps that black); and as the air takes over from a line that waited. Otherwise it keeps the one drawn last.</summary>
-    private static bool Takes(OutputState st, bool kept, bool freezes)
-    {
-        if (freezes)
-            return st.Holding ? !st.Clean : st.FinalGain < 1f || st.Blacked;
-        return st.Holding ? kept && !st.Kept : st.FinalGain < 1f || (st.Blacked && !kept);
-    }
+    /// <summary>Whether a held output draws its picture once more, at full level, for the hold to keep, on a frame that is not a freeze's
+    /// own (whose picture is always drawn: what the output held until then, or showed last, may be older than the freeze): as a hold begins
+    /// on a darkened picture, or a waiting line's on a blackout's black (a freeze keeps that black); and as the air takes over from a line
+    /// that waited. Otherwise it keeps the one drawn last.</summary>
+    private static bool Takes(OutputState st, bool kept) =>
+        st.Holding ? kept && !st.Kept : st.FinalGain < 1f || (st.Blacked && !kept);
 
     /// <summary>A held output's frame: its picture kept as the hold begins or is taken again, and its finished picture made from that at the
     /// air's gain whenever the gain has moved, so a panic, the master and a degrade darken a frozen output as any other.</summary>
