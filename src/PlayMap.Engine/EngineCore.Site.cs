@@ -23,6 +23,7 @@ public sealed partial class EngineCore
         routes.Lane("SITE GUIDE", SiteGuideQuery);
         RouteStacks(routes);
         RouteDrawing(routes);
+        routes.OffLane("STAGE STILL", StageStillAsync);
     }
 
     partial void StageSite(Utf8JsonWriter w)
@@ -59,6 +60,7 @@ public sealed partial class EngineCore
         w.WritePropertyName("stacks");
         WriteStacks(w, Store.Project, list: false);
         WriteDrawing(w);
+        WriteStills(w);
     }
 
     partial void ProjectorSite(Utf8JsonWriter w, Projector pj)
