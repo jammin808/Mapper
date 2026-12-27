@@ -12,7 +12,8 @@ reshaped, shown, hidden or deleted by a drawing. The wire is in `docs/wire/drawi
    thread below the control lane's priority, and `STATE.stage.drawing` and its card follow it.
 3. The cards show the drawing, its layers and its rows. A row is a screen, an object or a projector, with its size in metres. Screens come
    first, then each layer's objects with the largest first, so the walls stand at the top of a drawing that names nothing. STATE carries up
-   to 64 rows (the screens and projectors, then what differs from the stage); `DRAWING LIST` has all of them, 100 at a time.
+   to 64 rows (the screens and projectors, then what differs from the stage); `DRAWING LIST` has all of them, 100 at a time,
+   and every layer and every surface the drawing no longer has.
 4. Take in what is wanted, by the card's press or the line: everything new, the screens, one layer as one surface, or rows by their number.
    Everything new is each new screen, each new layer as one surface, and each object drawn since into a layer that is here, by itself. A
    layer that cannot be one surface is left out and named, and its objects are taken by rows.

@@ -10,7 +10,8 @@ namespace PlayMap.Engine;
 /// <summary>A proposal as LIST answers it and STATE shows it.</summary>
 public sealed partial class EngineCore
 {
-    /// <summary>DRAWING LIST [LAYER &lt;n&gt;] [FROM &lt;row&gt;]. Off the lane: it reads the proposal and one snapshot of the project.</summary>
+    /// <summary>DRAWING LIST [LAYER &lt;n&gt;] [FROM &lt;row&gt;]. Off the lane: it reads the proposal and one snapshot of the project. What is
+    /// gone from the drawing is counted on from its rows, so one FROM reaches all of both; a page has the layers of its own hundred numbers.</summary>
     private CommandReply DrawingList(IReadOnlyList<string> args)
     {
         const string Usage = "DRAWING LIST [LAYER <n>] [FROM <row>]";
@@ -36,9 +37,12 @@ public sealed partial class EngineCore
         var plan = PlanOf(proposal!);
         if (layer > plan.Layers.Length)
             return CommandReply.Fail(string.Create(SiteInv, $"there is no layer {layer} — {proposal!.File} has {plan.Layers.Length}"));
-        if (from > Math.Max(1, plan.Rows.Length))
-            return CommandReply.Fail(string.Create(SiteInv, $"there is no row {from} — {proposal!.File} has {plan.Rows.Length}"));
-        var rows = plan.Rows.Skip(from - 1).Where(r => layer == 0 || r.Row.Layer == layer).Take(DrawingListRows + 1).ToArray();
+        var (all, gone) = (plan.Rows.Length, plan.Gone.Length);
+        if (from > Math.Max(1, layer == 0 ? Math.Max(all + gone, plan.Layers.Length) : all + gone))
+            return CommandReply.Fail(string.Create(SiteInv, $"there is no row {from} — {proposal!.File} has {all}{(gone > 0 ? $", and {gone} on the stage are not in it" : "")}"));
+        var numbers = plan.Rows.Skip(from - 1).Where(r => layer == 0 || r.Row.Layer == layer).Select(r => r.Row.Number)
+            .Concat(Enumerable.Range(1, gone).Select(g => all + g).Where(n => n >= from)).Take(DrawingListRows + 1).ToArray();
+        var (listed, end) = (numbers.Take(DrawingListRows).ToArray(), (long)from + DrawingListRows);
         return CommandReply.Success(JsonOut(w =>
         {
             w.WriteStartObject();
@@ -47,22 +51,24 @@ public sealed partial class EngineCore
             w.WriteString("words", plan.Words);
             w.WriteNumber("total", plan.Rows.Length);
             w.WriteStartArray("layers");
-            foreach (var l in plan.Layers.Where(l => layer == 0 || l.Layer.Number == layer).Take(DrawingListRows))
+            foreach (var l in plan.Layers.Where(l => layer == 0 ? l.Layer.Number >= from && l.Layer.Number < end : l.Layer.Number == layer))
                 WriteDrawnLayer(w, plan, l);
             w.WriteEndArray();
             w.WriteStartArray("rows");
-            foreach (var r in rows.Take(DrawingListRows))
-                WriteDrawnRow(w, plan, r);
+            foreach (var n in listed.Where(n => n <= all))
+                WriteDrawnRow(w, plan, plan.Rows[n - 1]);
             w.WriteEndArray();
-            if (rows.Length > DrawingListRows)
-                w.WriteNumber("next", rows[DrawingListRows].Row.Number);
-            else if (!plan.Gone.IsEmpty)
+            if (listed.Any(n => n > all))
             {
                 w.WriteStartArray("gone");
-                foreach (var g in plan.Gone.Take(DrawingListRows))
-                    WriteGone(w, g);
+                foreach (var n in listed.Where(n => n > all))
+                    WriteGone(w, plan.Gone[n - all - 1]);
                 w.WriteEndArray();
             }
+            if (numbers.Length > DrawingListRows)
+                w.WriteNumber("next", numbers[DrawingListRows]);
+            else if (layer == 0 && end <= plan.Layers.Length)
+                w.WriteNumber("next", end);
             w.WriteEndObject();
         }));
     }

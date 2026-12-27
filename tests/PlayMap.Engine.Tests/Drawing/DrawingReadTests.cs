@@ -92,6 +92,56 @@ public sealed class DrawingReadTests(ITestOutputHelper log)
             Assert.Equal("DRAWING LIST [LAYER <n>] [FROM <row>]", await rig.Refused(wrong));
     }
 
+    /// <summary>Every surface that is gone and every layer is on some page, and each page names the next.</summary>
+    [Fact]
+    public async Task WhatIsGoneAndTheLayersComeAHundredAtATimeToo()
+    {
+        await using var rig = new SiteRig();
+        DrawingFile Of(int boxes, int layers)
+        {
+            var file = new DrawingFile().Layer("Set");
+            for (var i = 1; i <= boxes; i++)
+                file.Box(i, $"P{i}", (1000 + i, 500, 500), (i * 2000, 0, 0));
+            for (var i = 2; i <= layers; i++)
+                file.Layer($"L{i}");
+            return file;
+        }
+        async Task<(List<int> Rows, List<string> Gone, List<int> Layers)> Pages(string filter = "")
+        {
+            var (rows, gone, layers) = (new List<int>(), new List<string>(), new List<int>());
+            int? from = 1;
+            while (from is { } f)
+            {
+                var page = SiteRig.Json(await rig.Ok(string.Create(CultureInfo.InvariantCulture, $"DRAWING LIST{filter} FROM {f}")));
+                JsonElement[] Of(string key) => page.TryGetProperty(key, out var list) ? [.. list.EnumerateArray()] : [];
+                Assert.InRange(Of("rows").Length + Of("gone").Length, 0, 100);
+                Assert.InRange(Of("layers").Length, 0, 100);
+                rows.AddRange(Of("rows").Select(r => r.GetProperty("row").GetInt32()));
+                gone.AddRange(Of("gone").Select(g => g.GetProperty("id").GetString()!));
+                layers.AddRange(Of("layers").Select(l => l.GetProperty("number").GetInt32()));
+                from = page.TryGetProperty("next", out var next) ? next.GetInt32() : null;
+            }
+            return (rows, gone, layers);
+        }
+        await Read(rig, Of(270, 1).Write(rig.File("many.mvr")));
+        for (var first = 1; first <= 270; first += 135)
+        {
+            await rig.Ok($"DRAWING ACCEPT {rig.Engine.Drawing!.Proposal!.Mark} ROWS {string.Join(' ', Enumerable.Range(first, 135))}");
+            await rig.Engine.WhenDrawn.WaitAsync(TimeSpan.FromMinutes(1));
+        }
+        await Read(rig, Of(20, 130).Write(rig.File("many.mvr")));
+        var (rows, gone, layers) = await Pages();
+        Assert.Equal(Enumerable.Range(1, 20), rows);
+        Assert.Equal((250, 250), (gone.Count, gone.Distinct().Count()));
+        Assert.Equal(Enumerable.Range(1, 130), layers);
+        Assert.Equal((20, 250), (await Pages(" LAYER 1") is var one ? (one.Rows.Count, one.Gone.Count) : default));
+        Assert.Equal("there is no row 271 — many.mvr has 20, and 250 on the stage are not in it", await rig.Refused("DRAWING LIST FROM 271"));
+
+        // More layers than rows.
+        await Read(rig, Of(2, 230).Write(rig.File("layers.mvr")));
+        Assert.Equal(Enumerable.Range(1, 230), (await Pages()).Layers);
+    }
+
     [Fact]
     public async Task WhatCannotBeReadIsRefusedWithItsReasonAndNothingIsHeld()
     {
