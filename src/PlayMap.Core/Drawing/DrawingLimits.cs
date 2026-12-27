@@ -36,6 +36,10 @@ public sealed record DrawingLimits
     /// it, so their number is what a held drawing costs the node; an element costs its file next to nothing.</summary>
     public int Listed { get; init; } = 10_000;
 
+    /// <summary>The nodes with nothing to take in that are kept by their UUID, for as long as a proposal is held, so that what came from one is
+    /// not told as gone: trusses, supports, fixtures, focus points and projectors, and screens and objects with no shape.</summary>
+    public int Bare { get; init; } = 100_000;
+
     /// <summary>How deep symbols lie in each other.</summary>
     public int SymbolLevels { get; init; } = 16;
 

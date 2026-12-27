@@ -446,7 +446,14 @@ public sealed record MvrScene(string Version, string Provider, IReadOnlyList<Dra
         private void Offer(Node node, DrawnMatrix at, string group, string lost)
         {
             if (BareAs(node) is { Length: > 0 } how && Uuid(node.Uuid, out var none) is var known && none.Length == 0)
+            {
                 _bare.TryAdd(known, how);
+                if (_bare.Count > limits.Bare)
+                {
+                    throw new DrawingRefusedException(string.Create(CultureInfo.InvariantCulture,
+                        $"{drawing} has more than {limits.Bare:N0} trusses, supports, fixtures, projectors and other nodes with nothing to take in, which is the most taken"));
+                }
+            }
             if (node.Kind is not (Object or Screen or Projector))
                 return;
             if (node.Kind == Projector || node.Shapes.Count > 0)

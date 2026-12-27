@@ -135,12 +135,13 @@ offered here, its shapes are still listed as objects when they are plain objects
 
 A fault in the archive or its scene refuses the drawing; a fault in one piece refuses that piece, with its reason on its row, and the rest
 is read. Refused as a whole: a file that is not a zip or has no scene at its root; any entry whose name leads out of the archive, wherever
-it stands in it; two scenes; a scene with a document type; and more than is taken: 512 MB on disk, 20,000 entries, 256 MB unpacked from
-one entry, 2 GB from all of them, 64 MB of scene, 1,000,000 elements, 10,000 layers, screens, objects and projectors in all, 50,000 shapes
-placed and symbols opened, 20,000,000 triangles in the drawing. Sizes the archive declares are never trusted; what is unpacked is counted as
-it unpacks. Refused as a piece: an identifier that is missing, malformed or used twice; a matrix that is flat or not twelve numbers; a
-shape's file that is missing, broken or names a file that is not in the archive; over 5,000,000 triangles in one surface; a piece larger
-than 2 km or further than that from the drawing's zero.
+it stands in it; two scenes; a scene with a document type; and more than is taken: 512 MB on disk, 20,000 entries, 256 MB unpacked from one
+entry, 2 GB from all of them, 64 MB of scene, 1,000,000 elements, 10,000 layers, screens, objects and projectors in all, 100,000 trusses,
+supports, fixtures, projectors and other nodes that give nothing to take in, 50,000 shapes placed and symbols opened, 20,000,000 triangles
+in the drawing. Sizes the archive declares are never trusted; what is unpacked is counted as it unpacks. Refused as a piece: an identifier
+that is missing, malformed or used twice; a matrix that is flat or not twelve numbers; a shape's file that is missing, broken or names a
+file that is not in the archive; over 5,000,000 triangles in one surface; a piece larger than 2 km or further than that from the drawing's
+zero.
 
 These bounds are guards against a hostile or damaged file. They make a read end; they do not make it short: a file built to spend them
 can take tens of seconds before it is refused, on its own thread, and `DRAWING DISCARD` stops it at once. What nothing stops is a wait in

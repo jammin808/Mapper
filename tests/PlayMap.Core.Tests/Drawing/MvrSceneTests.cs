@@ -259,6 +259,16 @@ public sealed class MvrSceneTests
         Assert.Equal((33, 1001), (kinds.Count, kinds.Values.Sum()));
     }
 
+    /// <summary>What a drawing has and gives nothing of is kept by its identifier for as long as the proposal is held.</summary>
+    [Fact]
+    public void WhatIsKeptOfThatGivesNothingToTakeInIsBounded()
+    {
+        static string Trusses(int n) => DrawingBytes.Scene($"<Layers><Layer name=\"Set\" uuid=\"{StageDrawing.LayerId(1)}\"><ChildList>"
+            + string.Concat(Enumerable.Range(1, n).Select(i => $"<Truss uuid=\"{DrawingBytes.Id(i)}\"/>")) + "</ChildList></Layer></Layers>");
+        Assert.Equal(100_000, Read(Trusses(100_000)).Bare.Count);
+        Assert.Equal("stage.mvr has more than 100,000 trusses, supports, fixtures, projectors and other nodes with nothing to take in, which is the most taken", Refused(Trusses(100_001)));
+    }
+
     [Fact]
     public void OneTagHoldsNoMoreThanIsTakenInAStep()
     {
