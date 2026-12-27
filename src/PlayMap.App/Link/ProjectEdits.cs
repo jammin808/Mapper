@@ -131,7 +131,7 @@ public static class ProjectEdits
         JsonObject obj;
         try
         {
-            obj = JsonNode.Parse(json) as JsonObject ?? throw new EditRefusedException("ADD takes a JSON object");
+            obj = ProjectJson.ParseTree(json) as JsonObject ?? throw new EditRefusedException("ADD takes a JSON object");
         }
         catch (JsonException ex)
         {

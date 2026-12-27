@@ -290,6 +290,11 @@ public class DeskLogicTests
         Assert.Contains("surfaces", inUse.Message, StringComparison.Ordinal);
         Assert.Throws<EditRefusedException>(() => ProjectEdits.Add(p, "wizard", "{}", out _));
         Assert.Throws<EditRefusedException>(() => ProjectEdits.Add(p, "pin", "{\"world\":{\"x\":0,\"y\":0,\"z\":0},\"pixel\":{\"x\":1,\"y\":1},\"enabled\":true}", out _));
+        foreach (var json in new[] { "{\"name\":\"\\ud800\"}", "{\"na\\ud800me\":\"x\"}", "{\"id\":\"\\ud800\"}", "{\"parent\":\"\\ud800\"}" })
+        {
+            var half = Assert.Throws<EditRefusedException>(() => ProjectEdits.Add(p, "canvas", json, out _));
+            Assert.Contains("half of a UTF-16 pair", half.Message, StringComparison.Ordinal);
+        }
         var moved = ProjectEdits.Move(p, "it_outro", 0);
         Assert.Equal("it_outro", moved.FindPlaylist("pl_show")!.Items[0].Id);
         var pinned = ProjectEdits.SetField(p, "pn_3", "enabled", "false");

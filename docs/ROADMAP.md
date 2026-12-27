@@ -94,9 +94,6 @@ The lab checks still to do:
 - A project whose text holds half a pair of UTF-16 (`"\ud800"`), in a name, a key or anywhere else, does not open: it is refused as a
   malformed text, with the place it stands at, on every road that reads one (`ProjectJson`). Only a drawing's record that holds one is
   read as none, and the show opens. No build writes one, and nothing mends one.
-- `FX IMPORT` and `FX CHECK` given JSON with such a half in it change nothing and answer that the node faulted on the line, not what is
-  wrong with it, with a fault in the journal: `FromJson` in `FxSources.cs` parses the text itself. So does the desk's demo node for an `ADD`
-  (`ProjectEdits.Add`). Both should read it by `ProjectJson.ParseTree`, as the engine's `ADD` does.
 - `SURVEY IMPORT` brings its surface in visible and empty, and an empty visible surface is black: on a stage that is in use it can stand
   in front of a picture on the air. A drawing's pieces come in hidden there; the survey's should too.
 - `SURVEY IMPORT` and `DRAWING READ` leave the disk to a worker. Two others still ask on the lane whether a file is there: `MEDIA IMPORT`, and
