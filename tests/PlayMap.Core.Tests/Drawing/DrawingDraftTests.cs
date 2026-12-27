@@ -165,6 +165,32 @@ public sealed class DrawingDraftTests
         Assert.Equal([draft.Stage.Drawings!.Value[1].Zero, draft.Stage.Drawings.Value[0].Zero], landed.Select(z => z.Zero));
     }
 
+    [Fact]
+    public void ADrawingTakenInLiveInTheSteadOfOneFromTheSameTemplateKeepsItsOwnZero()
+    {
+        // The draft moves a drawing that was taken away live, and the one that came there shares its layer and nothing else.
+        var layer = StageDrawing.LayerId(1);
+        var start = Bare().WithStage(st => st with { Drawings = [Record("a.mvr", layer, "a1")] });
+        var hall = WithAnother(Bare()).WithStage(st => st with { Drawings = [Record("hall.mvr", layer, DrawingBytes.Id(77))] });
+        var draft = SiteOrigin(start, Drafted);
+        var landed = Land(start, draft, hall, "drawings");
+        Assert.Equal([("a.mvr", draft.Stage.Drawings!.Value[0].Zero), ("hall.mvr", Transform3.Identity)], landed.Stage.Drawings!.Value.Select(z => (z.File, z.Zero)));
+        Assert.Equal(hall.Stage.Surfaces, landed.Stage.Surfaces);
+    }
+
+    [Theory]
+    [InlineData("venue v2.mvr", "venue.mvr", "b1")] // by the name its file had
+    [InlineData("venue v2.mvr", "", "a1")] // by all that it was known by
+    public void ADrawingWhoseFileWasRenamedLiveSinceIsStillOneRecord(string file, string before, string uuid)
+    {
+        var layer = StageDrawing.LayerId(1);
+        var start = Bare().WithStage(st => st with { Drawings = [Record("venue.mvr", layer, "a1")] });
+        var live = start.WithStage(st => st with { Drawings = [Record(file, layer, "c1", uuid) with { Files = before.Length > 0 ? [before] : [] }] });
+        var draft = SiteOrigin(start, Drafted);
+        var landed = Assert.Single(Land(start, draft, live, "drawings").Stage.Drawings!.Value);
+        Assert.Equal((file, draft.Stage.Drawings!.Value[0].Zero), (landed.File, landed.Zero));
+    }
+
     private static Transform3 At(double x) => Transform3.Identity with { Position = new Vec3d(x, 0, 0) };
 
     /// <summary>The project once its drawing's zero stands at <paramref name="x"/> and its record, whose file is called
@@ -211,6 +237,16 @@ public sealed class DrawingDraftTests
         var start = Unnamed(-30, "venue v2.mvr");
         var landed = Land(start, SiteOrigin(start, Drafted), Copied(start));
         Remembers(Assert.Single(landed.Stage.Drawings!.Value), landed, "sf_copy");
+    }
+
+    [Fact]
+    public void ACopyThatNoRecordNamesIsOfTheDrawingWhoseFileHadItsNameBefore()
+    {
+        // The other drawing's zero is the same one, and the draft knows nothing of it.
+        var start = Unnamed(0, "venue v2.mvr").WithStage(st => st with { Drawings = [st.Drawings!.Value[0] with { Files = ["venue v1.mvr", "venue.mvr"] }] });
+        var landed = Land(start, SiteOrigin(start, Drafted), WithAnother(Copied(start)), "drawings");
+        Remembers(landed.Stage.Drawings!.Value[0], landed, "sf_copy");
+        Remembers(landed.Stage.Drawings.Value[1], landed, "sf_hall");
     }
 
     [Fact]

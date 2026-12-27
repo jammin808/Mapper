@@ -212,18 +212,22 @@ public static class ProjectDiff
         return [.. gone, .. records];
     }
 
-    private static HashSet<string>[] KnownBy(ImmutableArray<DrawingZero> records) => [.. records.Select(z => z.Uuids.ToHashSet(StringComparer.OrdinalIgnoreCase))];
+    private static (DrawingZero Record, HashSet<string> Uuids)[] KnownBy(ImmutableArray<DrawingZero> records) => [.. records.Select(z => (z, z.Uuids.ToHashSet(StringComparer.OrdinalIgnoreCase)))];
 
     /// <summary>Which of the records is <paramref name="z"/>'s drawing's, whatever its file is called: the one that shares most identifiers with
-    /// it, of equal ones the one with fewest others, so a record that is there itself is found; -1 where none shares any.</summary>
-    private static int SameDrawing(HashSet<string>[] known, DrawingZero z)
+    /// it, of equal ones the one with fewest others, so a record that is there itself is found; -1 where none is. Drawings made from one
+    /// template share their layers', so what is shared joins two records only where they share a name of a file too, or where one of them has
+    /// all that the other is known by: what is taken in later is added to a record.</summary>
+    private static int SameDrawing((DrawingZero Record, HashSet<string> Uuids)[] known, DrawingZero z)
     {
         var (at, most) = (-1, (Shared: 1, Others: int.MinValue));
         for (var i = 0; i < known.Length; i++)
         {
-            var shared = z.Uuids.Count(known[i].Contains);
-            if ((shared, shared - known[i].Count).CompareTo(most) >= 0)
-                (at, most) = (i, (shared, shared - known[i].Count));
+            var (record, uuids) = known[i];
+            var shared = z.Uuids.Count(uuids.Contains);
+            var isSame = shared == uuids.Count || shared == z.Uuids.Length || z.Files.Any(record.IsNamed) || record.IsNamed(z.File);
+            if (isSame && (shared, shared - uuids.Count).CompareTo(most) >= 0)
+                (at, most) = (i, (shared, shared - uuids.Count));
         }
         return at;
     }
@@ -255,14 +259,14 @@ public static class ProjectDiff
     private sealed record LandedZero(DrawingZero Was, Transform3 Now);
 
     /// <summary>The records of one side that can be the piece's: the one that names it. Where its identifiers were too many to keep, or more than
-    /// one names it, those whose zero is the one it remembers, by its file's name before any other: a name alone tells no two drawings apart.</summary>
+    /// one names it, those whose zero is the one it remembers, by a name its file had before any other: a name alone tells no two drawings apart.</summary>
     private static LandedZero[] RecordsOf(LandedZero[] side, DrawnFrom piece)
     {
         var named = Array.FindAll(side, r => r.Was.Uuids.Contains(piece.Uuid, StringComparer.OrdinalIgnoreCase));
         if (named.Length == 1)
             return named;
         var at = Array.FindAll(named.Length > 0 ? named : side, r => Near(r.Was.Zero with { Position = r.Was.Zero.Apply(piece.Drawn) }, piece.Placed));
-        var file = Array.FindAll(at, r => string.Equals(r.Was.File, piece.File, StringComparison.OrdinalIgnoreCase));
+        var file = Array.FindAll(at, r => r.Was.IsNamed(piece.File));
         return file.Length > 0 ? file : at;
     }
 

@@ -68,8 +68,9 @@ A blind draft carries where the zeros stand. A `SITE ORIGIN` staged and committe
 UNDO takes both back. If the stage kept a drawing's zero when such a draft began, and a drawing was taken in live or the site moved since, the
 commit is refused with the drawings' zeros among what changed on both sides. Forced, the draft's zeros stand for the drawings it knew and the
 live side's for any other, and a piece remembers the zero its drawing's record says, whichever side the piece came from. A record names at
-most 64 identifiers. A piece past them is told by the zero it remembers, and by its file's name where that zero is more than one drawing's;
-where two could still be its own and the commit moves only one of them, it remembers what it did.
+most 64 identifiers. A piece past them is told by the zero it remembers, and where that zero is more than one drawing's by its file's name, the
+newest or one that the record keeps besides; where two could still be its own and the commit moves only one of them, it remembers what it
+did. The records of two drawings made from one template stay two here too, unless their files had the same name.
 
 A piece, like anything else, that came onto the stage live after the draft began does not move with the draft's `SITE ORIGIN`: it stays where
 the live side put it on the stage, which is another place of the grid once the site has moved, and its drawing's zero with it. The first
