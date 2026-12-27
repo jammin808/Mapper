@@ -56,6 +56,27 @@ public sealed class FxVerbTests
     internal static string ImportLine(string name, string fs) =>
         "FX IMPORT " + JsonSerializer.Serialize(new Dictionary<string, string> { ["name"] = name, ["fs"] = fs });
 
+    /// <summary>Half of a UTF-16 pair is no character: JSON that holds one is told as malformed, wherever in it the half stands.</summary>
+    [Fact]
+    public async Task JsonWithHalfAPairIsRefusedInWords()
+    {
+        await using var engine = new EngineCore(EngineServices.ForTests());
+        foreach (var verb in new[] { "FX IMPORT ", "FX CHECK " })
+            foreach (var json in new[]
+            {
+                "{\"name\":\"\\ud800\",\"fs\":\"x\"}",
+                "{\"name\":\"x\",\"fs\":\"\\udc00\"}",
+                "{\"name\":\"x\",\"fs\":\"x\",\"vs\":\"\\ud800\"}",
+                "{\"name\":\"x\",\"fs\":\"x\",\"images\":{\"a\\ud800\":\"AA==\"}}",
+                "{\"name\":\"x\",\"fs\":\"x\",\"images\":{\"a\":\"\\ud800\"}}",
+            })
+            {
+                var why = await Refused(engine, verb + json);
+                Assert.StartsWith("the JSON does not read: ", why, StringComparison.Ordinal);
+                Assert.Contains("half of a UTF-16 pair", why, StringComparison.Ordinal);
+            }
+    }
+
     [Fact]
     public async Task KindsListTheLibraryWithParametersAndTraits()
     {
