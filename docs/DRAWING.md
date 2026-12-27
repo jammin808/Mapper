@@ -42,20 +42,22 @@ of its box. So a surface taken in has no turn of its own and scale 1, and its po
 its card is what a tape measure should read. A stage that has a site takes a drawing as it takes everything else, in the stage's own axes;
 `SITE ORIGIN` moves the pieces with the rest of the stage, and a later drawing knows it did.
 
-**The project remembers where the drawing's zero stands.** While pieces of a drawing are on the stage they say it. For when the last of
-them is deleted, the project keeps a record of each drawing something was taken in from: its file's name, where its zero stands, and what
-it is known by, the identifiers of its layers and of the pieces that were taken in, whatever its file is called. A layer whose identifier is
-missing, nil or malformed is not among them: another drawing can say the same, and the pieces name this one. `SITE ORIGIN` moves the
-zero with everything else, so what is taken in next stands where the others would have stood. One UNDO takes the record back with the
-pieces. The project keeps the 32 drawings last taken from.
+**The project remembers where the drawing's zero stands.** While pieces of a drawing are on the stage they say it. For when the last of them
+is deleted, the project keeps a record of each drawing something was taken in from: its file's name, where its zero stands, and what it is
+known by, the identifiers of its layers and of the pieces that were taken in, whatever its file is called. A layer whose identifier is
+missing, nil or malformed is not among them: another drawing can say the same. A drawing none of whose layers has one is known by the other
+pieces it holds besides, as many as make 64 identifiers in all. `SITE ORIGIN` moves the zero with everything else, so what is taken in next
+stands where the others would have stood. One UNDO takes the record back with the pieces. The project keeps the 32 drawings last taken from.
 
 A project of an earlier build has no such record until something is taken in with this one. Where such a project has a site, and holds
-nothing of the drawing but something of a taking in that no record speaks for, its proposal and the words that end a taking in say that
-the zero is put at the stage's zero as it is now, which `SITE ORIGIN` may have moved since; so they do once 32 drawings are kept and this
-is none of them. A mesh left from a taking in with no record tells no more than the start of its file's hash. So where the project keeps a
-record of another drawing, and all that is left of this one is the mesh of an earlier version of it, that is not said. Two drawings made
-from one template can share a layer's identifier: the record that shares most with the drawing is taken for its own. A blind draft does not
-carry the record: where `SITE ORIGIN` is staged and committed, the pieces move and the record does not, so a drawing of which nothing is
+nothing of the drawing but something of a taking in that no record speaks for, its proposal and the words that end a taking in say that the
+zero is put at the stage's zero as it is now, which `SITE ORIGIN` may have moved since; so they do once 32 drawings are kept and this is
+none of them, and where a record of a drawing of the same file name is kept that nothing in this one is known by. A drawing whose program
+gives everything in it new identifiers, exported under another name and with nothing of it left here, reads as one never taken in, and
+nothing says otherwise. A mesh left from a taking in with no record tells no more than the start of its file's hash. So where the project
+keeps a record of another drawing, and all that is left of this one is the mesh of an earlier version of it, that is not said. Two drawings
+made from one template can share a layer's identifier: the record that shares most with the drawing is taken for its own. A blind draft does
+not carry the record: where `SITE ORIGIN` is staged and committed, the pieces move and the record does not, so a drawing of which nothing is
 left then comes in where its zero was before.
 
 **A drawing whose zero is not the stage's** lands beside what was scanned or calibrated here, and nothing in this version moves the drawing
@@ -86,7 +88,7 @@ by row:
 | here more than once | it was copied here | nothing: which of them is the drawing's cannot be told |
 | here with the whole of its layer, or of the layer it was in | it went into a layer's one surface, whatever layer the drawing has it in now, and as a screen too | nothing: it is not taken a second time |
 | on the stage, and in this drawing as a truss (or with no shape, as a fixture, …) | the drawing still has it, and nothing of it that is taken in here | nothing is deleted |
-| on the stage, and not in this drawing | the drawing no longer has it | nothing is deleted |
+| on the stage, and not in this drawing | the drawing no longer has it, whatever its versions were called; said while something else of the drawing is here and in it | nothing is deleted |
 
 What can be told this way has limits:
 
@@ -100,7 +102,8 @@ What can be told this way has limits:
 - Where the drawing's zero stands is what the pieces here remember of it, and the project's record when none is here. When two of them
   disagree by more than 1 mm, both are named, and nothing new of the drawing is offered or taken in while they do.
 - A program that gives its objects new identifiers at each export makes every row new. When the stage holds pieces of a drawing and none of
-  them is in the one read, the proposal says so first, before `ALL` could lay a second stage over the first.
+  them is in the one read, the proposal says so first, before `ALL` could lay a second stage over the first. So it does when the layers
+  keep their identifiers and a layer taken in as one holds new objects and none of those it was made of. `ALL` takes them in all the same.
 
 ## What is read, and what is not
 

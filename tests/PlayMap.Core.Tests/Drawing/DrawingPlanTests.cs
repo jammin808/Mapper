@@ -213,6 +213,40 @@ public sealed class DrawingPlanTests
         Assert.StartsWith("the stage already holds 2 surfaces from venue.mvr, and this drawing has none of what they are; 0 screens, 1 object in 1 layer", plan.Words, StringComparison.Ordinal);
     }
 
+    /// <summary>Exports named by their version: what is gone is told by the drawing it came from, not by the name of its file.</summary>
+    [Fact]
+    public void WhatIsGoneIsSaidWhateverTheFilesWereCalled()
+    {
+        static StageDrawing Of(params int[] ids) => ids.Aggregate(new StageDrawing().Layer("Set"), (d, id) => d.Box(id, "P" + id.ToString(CultureInfo.InvariantCulture), (1000, 200, 500), (3000 * id, 0, 0)));
+        static Project Take(DrawingProposal of, int row, Project into) => into.WithStage(st => st with
+        {
+            Surfaces = st.Surfaces.Add(StageDrawing.Surface("sf_" + of.Rows[row - 1].Name, of.Rows[row - 1].Title, of.Rows[row - 1].Uuid, of.Rows[row - 1].Facts!, of.File)),
+            Drawings = DrawingPlan.Against(of, into).Keep(st.Drawings, [new TakenPiece(of.Rows[row - 1].Uuid, of.Rows[row - 1].Title, false, false, [of.Rows[row - 1]], of.Rows[row - 1].Facts!)]),
+        });
+        var project = Take(Of(1).Read("venue-1.mvr"), 1, Project.CreateDefault("Drawn"));
+        var second = Of(1, 2).Read("venue-2.mvr");
+        project = Take(second, second.Rows.Single(r => r.Name == "P2").Number, project);
+        // One of another drawing is not this one's to miss.
+        project = project.WithStage(st => st with { Surfaces = st.Surfaces.Add(StageDrawing.Surface("sf_hall", "Hall", DrawingBytes.Id(80), second.Rows[0].Facts!, "hall.mvr")) });
+        var plan = DrawingPlan.Against(Of(2).Read("venue-3.mvr"), project);
+        Assert.Equal(("sf_P1", "on the stage from venue-1.mvr, and not in this drawing"), (Assert.Single(plan.Gone).SurfaceId, plan.Gone[0].Words));
+        Assert.Contains("1 here and not in this drawing", plan.Words, StringComparison.Ordinal);
+    }
+
+    /// <summary>A program that keeps its layers' identifiers and gives its objects new ones: ALL would lay a second stage over the first.</summary>
+    [Fact]
+    public void ALayerThatIsHereWithNoneOfTheObjectsItWasMadeOfSaysSoFirst()
+    {
+        static StageDrawing Of(params int[] ids) => ids.Aggregate(new StageDrawing().Layer("Set"), (d, id) => d.Box(id, "P", (1000 + id, 200, 500), (3000 * id, 0, 0)));
+        var project = StageDrawing.Holding(StageDrawing.Whole("sf_set", DrawingPlan.Against(Of(1, 2).Read(), Project.CreateDefault("Empty")).Layers[0]));
+        var plan = DrawingPlan.Against(Of(11, 12).Read(), project);
+        Assert.StartsWith("'Set' (sf_set) is here from a layer taken whole, and this drawing has none of the objects it was made of: the 2 new objects in that layer would be laid over what is here; 0 screens",
+            plan.Words, StringComparison.Ordinal);
+        // One object of it still there, or none in its place, is a change of the layer and no new stage.
+        Assert.Equal("", DrawingPlan.Against(Of(1, 12).Read(), project).Before);
+        Assert.Equal("", DrawingPlan.Against(Of().Read(), project).Before);
+    }
+
     [Fact]
     public void PiecesThatDisagreeAboutTheDrawingsPlaceAreBothNamed()
     {

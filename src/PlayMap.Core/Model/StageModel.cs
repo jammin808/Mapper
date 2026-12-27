@@ -220,7 +220,8 @@ public sealed record DrawingZero(string File, Transform3 Zero)
     /// <summary>The most a drawing is known by.</summary>
     public const int MostUuids = 64;
 
-    /// <summary>What the drawing is known by, whatever its file is called: its layers and the pieces that were taken in, by their UUIDs.</summary>
+    /// <summary>What the drawing is known by, whatever its file is called: its layers and the pieces that were taken in, by their UUIDs, and
+    /// other pieces it holds where none of its layers has one.</summary>
     public ImmutableArray<string> Uuids { get; init; } = [];
 
     /// <summary>True when it names something and every number of it is one: only such a record is kept.</summary>

@@ -76,10 +76,10 @@ reason; `SET <surface> drawing null` takes a record away. A surface that came fr
 from before reads as it did.
 
 `stage.drawings` holds where the zero of each drawing something was taken in from stands: `[{"file", "zero", "uuids"}]`, `zero` as a
-transform on the stage, `uuids` what the drawing is known by, its layers' and its taken pieces' (64 at most, and none that is nil or
-malformed), and the one last taken from
-at the end, 32 at most. `DRAWING ACCEPT` writes it in the edit that adds the surfaces, and `SITE ORIGIN` moves `zero`. The key is absent
-when there is none, so a project without a drawing is saved as before; a record that is not whole is none, whatever stands in its place.
+transform on the stage, `uuids` what the drawing is known by, its layers' and its taken pieces', and the other pieces' where no layer has
+one (64 at most, and none that is nil or malformed), and the one last taken from at the end, 32 at most. `DRAWING ACCEPT` writes it in the
+edit that adds the surfaces, and `SITE ORIGIN` moves `zero`. The key is absent when there is none, so a project without a drawing is saved
+as before; a record that is not whole is none, whatever stands in its place.
 
 ## Context, preflight, hello
 

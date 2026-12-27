@@ -164,4 +164,18 @@ public sealed class DrawingZeroTests
         Assert.NotEqual("", Note(other.WithStage(st => st with { Surfaces = [Of("old.mvr")] })));
         Assert.Equal("", Note(other.WithStage(st => st with { Surfaces = [Of("hall.mvr")] })));
     }
+
+    /// <summary>A record of a drawing of this name that nothing in this one is known by: it may be this drawing's, and whether it is
+    /// cannot be told.</summary>
+    [Fact]
+    public void ARecordOfTheSameNameThatDoesNotMatchIsSaid()
+    {
+        var held = With(Zero("Venue.mvr", 7, "c"));
+        var plan = DrawingPlan.Against(Venue().Read(), held);
+        Assert.Equal(0, plan.PlaceOf(Vec3d.Zero).Position.X);
+        Assert.StartsWith("nothing of this drawing is here, and the project does not say whether it was taken in before", plan.ZeroNote, StringComparison.Ordinal);
+        Assert.Contains(plan.ZeroNote, Take(plan, "1").Words);
+        Assert.Equal("", DrawingPlan.Against(Venue().Read("hall.mvr"), held).ZeroNote);
+        Assert.Equal("", DrawingPlan.Against(Venue().Read(), With(Zero("venue.mvr", 7, StageDrawing.LayerId(1)))).ZeroNote);
+    }
 }

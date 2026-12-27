@@ -166,7 +166,8 @@ public sealed class DrawingPlan
     /// right then.</summary>
     public string FrameFault { get; }
 
-    /// <summary>Said before anything else when the stage holds pieces of drawings and this drawing has none of them ("" otherwise).</summary>
+    /// <summary>Said before anything else when the stage holds pieces of drawings and this drawing has none of them, or has a layer of them and
+    /// other objects in it than went into what is here ("" otherwise): to take all of it in lays a second stage over the first.</summary>
     public string Before { get; }
 
     /// <summary>Said where the stage has a site and nothing on it can say whether this drawing was taken in before, and where its zero stood then
@@ -214,12 +215,13 @@ public sealed class DrawingPlan
     }
 
     /// <summary>True where something was taken in that no record speaks for, so this drawing may have been: a surface of a drawing the stage kept
-    /// none of, or a mesh named as a taking in names one, by this file's mark or with no record at all; and where records have been let go.</summary>
+    /// none of, or a mesh named as a taking in names one, by this file's mark or with no record at all; where records have been let go; and where
+    /// one is kept of a drawing of this name, which nothing in this one is known by.</summary>
     private bool MayHaveBeenHere()
     {
         var kept = _project.Stage.Drawings ?? [];
         bool Spoken(DrawnFrom d) => kept.Any(k => string.Equals(k.File, d.File, StringComparison.OrdinalIgnoreCase) || k.Uuids.Contains(d.Uuid, StringComparer.OrdinalIgnoreCase));
-        return kept.Length >= DrawingZero.Most || _project.Stage.Surfaces.Any(s => s.Drawing is { } d && !Spoken(d))
+        return kept.Length >= DrawingZero.Most || kept.Any(k => string.Equals(k.File, Proposal.File, StringComparison.OrdinalIgnoreCase)) || _project.Stage.Surfaces.Any(s => s.Drawing is { } d && !Spoken(d))
             || _project.Stage.Meshes.Any(m => MarkOf(m) is { } mark && (kept.IsEmpty || string.Equals(mark, Proposal.Mark, StringComparison.OrdinalIgnoreCase)));
     }
 
@@ -243,8 +245,10 @@ public sealed class DrawingPlan
         ArgumentNullException.ThrowIfNull(taken);
         var pieces = taken.ToArray();
         var from = pieces.SelectMany(t => t.Rows).Select(r => r.Layer).ToHashSet();
-        // The layers they were taken from come first, so they are among the most that are kept.
+        // The layers they were taken from come first, so they are among the most that are kept. A drawing none of whose layers can be known
+        // again is known by what else it holds: the pieces that were taken may be in no later one.
         var uuids = Proposal.Layers.OrderByDescending(l => from.Contains(l.Number)).Select(l => l.Uuid).Concat(pieces.Select(t => t.Uuid)).Concat(_kept?.Uuids ?? [])
+            .Concat(Proposal.Layers.Any(l => MvrScene.Names(l.Uuid)) ? [] : Proposal.Rows.Select(r => r.Uuid))
             .Where(MvrScene.Names).Distinct(StringComparer.OrdinalIgnoreCase).Take(DrawingZero.MostUuids);
         return [.. (held ?? []).Where(d => _kept is null || !d.Uuids.SequenceEqual(_kept.Uuids)).TakeLast(DrawingZero.Most - 1), new DrawingZero(Proposal.File, PlaceOf(Vec3d.Zero)) { Uuids = [.. uuids] }];
     }
@@ -415,10 +419,13 @@ public sealed class DrawingPlan
 
     private static string Named(List<Surface> on) => Say.Some([.. on.Select(s => $"'{s.Name}' ({s.Id})")]);
 
-    /// <summary>What drawings of the same names put here that this one has no row for; nothing, unless something else of them is in it.</summary>
+    /// <summary>What this drawing put here that it has no row for now, by the names of the files that did, whatever each version of it was
+    /// called; nothing, unless something else of them is in it.</summary>
     private IEnumerable<GonePiece> GoneOf()
     {
         var files = _project.Stage.Surfaces.Where(IsOfThis).Select(s => s.Drawing!.File).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (files.Count > 0 && _kept is { Uuids: var known })
+            files.UnionWith(_project.Stage.Surfaces.Where(s => s.Drawing is { } d && known.Contains(d.Uuid, StringComparer.OrdinalIgnoreCase)).Select(s => s.Drawing!.File));
         foreach (var s in _project.Stage.Surfaces)
         {
             if (s.Drawing is not { } d || _drawn.ContainsKey(d.Uuid) || !files.Contains(d.File))
@@ -437,10 +444,25 @@ public sealed class DrawingPlan
     private string BeforeOf()
     {
         if (_here.Count == 0 || _project.Stage.Surfaces.Any(IsOfThis))
-            return "";
+            return RemadeOf();
         var held = _here.Values.SelectMany(h => h).ToArray();
         var files = held.Select(s => DrawingWords.Shown(s.Drawing!.File)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         return $"the stage already holds {Say.Count(held.Length, "surface", "surfaces")} from {Say.Some(files)}, and this drawing has none of what they are";
+    }
+
+    /// <summary>The layers that are here and hold new objects and none of those they were made of: what a program leaves that keeps its layers'
+    /// identifiers and gives its objects new ones.</summary>
+    private string RemadeOf()
+    {
+        var remade = Layers.Where(l => l.IsHere && _here[l.Layer.Uuid].TrueForAll(s => !s.Drawing!.Pieces.IsEmpty && !s.Drawing.Pieces.Any(Has))).Select(l => l.Layer.Number).ToHashSet();
+        var made = remade.Count == 0 ? [] : Rows.Where(r => r.State == DrawnState.New && r.Row.Kind == DrawnKind.Piece && remade.Contains(r.Row.Layer)).ToArray();
+        remade.IntersectWith(made.Select(r => r.Row.Layer));
+        if (remade.Count == 0)
+            return "";
+        var on = remade.Order().SelectMany(n => _here[Layers[n - 1].Layer.Uuid]).ToList();
+        var one = on.Count == 1;
+        return $"{Named(on)} {(one ? "is here from a layer" : "are here from layers")} taken whole, and this drawing has none of the objects {(one ? "it was" : "they were")} made of: "
+            + $"the {Say.Count(made.Length, "new object", "new objects")} in {(remade.Count == 1 ? "that layer" : "those layers")} would be laid over what is here";
     }
 
     /// <summary>What there is, in a line.</summary>

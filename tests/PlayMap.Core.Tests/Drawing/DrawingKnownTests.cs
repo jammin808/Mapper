@@ -33,7 +33,8 @@ public sealed class DrawingKnownTests
     {
         var a = Drawn("a.mvr", Box(1).Box(2, "Q", (1000, 200, 400), (5000, 0, 0)), word);
         var project = TakenMovedAndDeleted(a, Project.CreateDefault("Show"));
-        Assert.Equal([DrawingBytes.Id(1)], Assert.Single(project.Stage.Drawings!.Value).Uuids.AsEnumerable());
+        // The piece that was taken first, then what else it holds.
+        Assert.Equal([DrawingBytes.Id(1), DrawingBytes.Id(2)], Assert.Single(project.Stage.Drawings!.Value).Uuids.AsEnumerable());
 
         // An unrelated drawing whose layer has the same word stands by its own zero, and both are kept.
         var plan = DrawingPlan.Against(Drawn("b.mvr", Box(51), word), project);
@@ -43,6 +44,23 @@ public sealed class DrawingKnownTests
         // A later version of the first stands where the others would have stood.
         var later = DrawingPlan.Against(Drawn("a2.mvr", Box(1).Box(3, "R", (1000, 200, 300), (9000, 0, 0)), word), project);
         Assert.Equal((-10, ""), (later.PlaceOf(Vec3d.Zero).Position.X, later.ZeroNote));
+    }
+
+    /// <summary>The piece that was taken in is on the stage no more, and not in the drawing's next version either.</summary>
+    [Theory]
+    [InlineData(Nil)]
+    [InlineData("1")]
+    [InlineData("")]
+    public void ADrawingWithNoLayersNameIsKnownByWhatElseItHolds(string word)
+    {
+        static StageDrawing Of(params int[] ids) => ids.Aggregate(new StageDrawing().Layer("Set"), (d, id) => d.Box(id, "P", (1000 - id, 200, 500), (3000 * id, 0, 0)));
+        var project = TakenMovedAndDeleted(Drawn("venue.mvr", Of(1, 2, 3), word), Project.CreateDefault("Show"));
+        Assert.Equal(DrawingBytes.Id(1), project.Stage.Drawings!.Value[0].Uuids[0]);
+        foreach (var file in new[] { "venue.mvr", "venue-v2.mvr" })
+        {
+            var later = DrawingPlan.Against(Drawn(file, Of(2, 3), word), project);
+            Assert.Equal((-10, ""), (later.PlaceOf(Vec3d.Zero).Position.X, later.ZeroNote));
+        }
     }
 
     [Fact]
