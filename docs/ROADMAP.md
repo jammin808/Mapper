@@ -91,9 +91,9 @@ The lab checks still to do:
 - A scan's own folder is read back as this node wrote it (`ScanArchive.Load` in `ScanOutcome.cs`): its `mesh.ply` is held to the
   bytes of its file but to no import's rules, and a scan's `dataPath` in a project is followed wherever it leads. A show folder or
   a backup from elsewhere brings both.
-- A project whose text holds half a pair of UTF-16 (`"\ud800"`), in a name, a key or anywhere else, does not open: `ProjectJson` reads the
-  whole text before any part of it can be read as none, a drawing's record among them, and the refusal is not one `PROJECT OPEN` and a
-  restart's recovery expect. No build writes one. It should be refused, or mended, where the text is read.
+- A project whose text holds half a pair of UTF-16 (`"\ud800"`), in a name, a key or anywhere else, does not open: it is refused as a
+  malformed text, with the place it stands at, on every road that reads one (`ProjectJson`). Only a drawing's record that holds one is
+  read as none, and the show opens. No build writes one, and nothing mends one.
 - `SURVEY IMPORT` brings its surface in visible and empty, and an empty visible surface is black: on a stage that is in use it can stand
   in front of a picture on the air. A drawing's pieces come in hidden there; the survey's should too.
 - A node's first survey import holds the lane 12 to 22 ms in its slices in a Debug build (their first-call compilation), past the
