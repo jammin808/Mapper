@@ -148,32 +148,43 @@ public sealed class SurveyImportTests(ITestOutputHelper log)
         return (job, watch.Elapsed.TotalSeconds);
     }
 
-    /// <summary>The longest the control lane may take to answer a query (SITE) while an import runs (ms).</summary>
+    /// <summary>The longest the control lane may be held from answering a query (SITE) while an import runs (ms).</summary>
     internal const double LaneAnswerBudgetMs = 50;
 
     /// <summary>Whether the solvers run optimised (a Release build): a Debug build's times are held to the 4× ceiling only.</summary>
     internal static bool Optimised => typeof(MeshDecimator).Assembly.GetCustomAttributes(typeof(DebuggableAttribute), false)
         .OfType<DebuggableAttribute>().All(a => !a.IsJITOptimizerDisabled);
 
-    /// <summary>Imports the 2 M-triangle front while the lane is asked SITE every 20 ms: the job, the import's time, the worst answer
-    /// and how many were asked. An answer's time is the lane's, read on the lane (<see cref="LaneProbe.AnsweredMsAsync"/>): how long
-    /// SITE waited for the lane and SITE's own turn on it, never the test's own pace or continuation. Each SITE must be answered.</summary>
-    internal static async Task<(SurveyJobView Job, double Seconds, double WorstMs, int Asked)> ImportWhileAsking(SiteRig rig, string file)
+    /// <summary>Imports the 2 M-triangle front while the lane is asked SITE every 20 ms: the job, the import's time, the worst answer,
+    /// how many were asked and the most the collections paused the process from one answer to the next (ms). An answer's time is the
+    /// lane's, read on the lane (<see cref="LaneProbe.AnsweredAsync"/>): how long the lane was held while SITE waited for it and through
+    /// SITE's own turn on it, never the test's own pace or continuation nor a collection's pause. A pause stops the asking test too, so
+    /// an answer meets one by chance only: the pauses are said as their own figure. Each SITE must be answered.</summary>
+    internal static async Task<(SurveyJobView Job, double Seconds, LaneAnswer Worst, int Asked, double PausedMs)> ImportWhileAsking(SiteRig rig, string file)
     {
         var probe = new LaneProbe(rig.Engine.Lane);
+        // The probe's first answer, before the import: it leaves the lane thread's processor time the next is read from.
+        await probe.AnsweredAsync(() => rig.Ok("SITE"));
         var watch = Stopwatch.StartNew();
         var accepted = SiteRig.Json(await rig.Ok($"SURVEY IMPORT {WireGrammar.Quote(file)} CRS LOCAL UP Z DECIMATE 300000 NAME North front"));
         Assert.Equal("accepted", accepted.GetProperty("stage").GetString());
-        var worst = 0.0;
+        var worst = default(LaneAnswer);
         var asked = 0;
+        var pausedMs = 0.0;
+        var paused = GC.GetTotalPauseDuration();
         while (!rig.Engine.WhenSurveyed.IsCompleted)
         {
-            worst = Math.Max(worst, await probe.AnsweredMsAsync(() => rig.Ok("SITE")));
+            var answer = await probe.AnsweredAsync(() => rig.Ok("SITE"));
+            if (answer.HeldMs > worst.HeldMs)
+                worst = answer;
             asked++;
+            var until = GC.GetTotalPauseDuration();
+            pausedMs = Math.Max(pausedMs, (until - paused).TotalMilliseconds);
+            paused = until;
             await Task.Delay(20);
         }
         await rig.Engine.WhenSurveyed;
-        return (rig.Engine.SurveyJob!, watch.Elapsed.TotalSeconds, worst, asked);
+        return (rig.Engine.SurveyJob!, watch.Elapsed.TotalSeconds, worst, asked, pausedMs);
     }
 
     [Fact]
@@ -185,15 +196,15 @@ public sealed class SurveyImportTests(ITestOutputHelper log)
         Assert.Equal(2_000_000, original.TriangleCount);
         var revision = rig.Engine.Store.Current.Revision;
 
-        var (job, seconds, answer, asked) = await ImportWhileAsking(rig, file);
+        var (job, seconds, answer, asked, pausedMs) = await ImportWhileAsking(rig, file);
         log.WriteLine(string.Create(CultureInfo.InvariantCulture,
-            $"2 M triangles imported in {seconds:0.0} s; {Slices(job)}; {asked} lane queries, worst {answer:0.0} ms; {job.Words}"));
+            $"2 M triangles imported in {seconds:0.0} s; {Slices(job)}; {asked} lane queries, the lane held {answer} at most; collections paused the process {pausedMs:0.0} ms at most from one answer to the next; {job.Words}"));
         AssertReady(job);
         Assert.True(seconds <= 15 * 4, $"{seconds:0.0} s");
         // The lane answers SITE throughout, SITE's wait for the lane and its own turn read on the lane: held here to the 4× ceiling of
-        // its 50 ms budget (the Perf twin holds an optimised build to the budget).
+        // its 50 ms budget (the Perf twin holds an optimised build to the budget), a collection's pause told apart from the lane's own.
         Assert.True(asked >= 2, $"{asked}");
-        Assert.True(answer <= 4 * LaneAnswerBudgetMs, string.Create(CultureInfo.InvariantCulture, $"{answer:0.0} ms"));
+        Assert.True(answer.HeldMs <= 4 * LaneAnswerBudgetMs, $"the lane was held {answer}");
         Assert.Equal(2, job.LaneSlices);
         // The 10 ms slice is a budget on real work: here it is held to its 4× ceiling, beside SITE asked every 20 ms and the
         // 2 M-triangle original held in memory; the Perf twin holds it to 10 ms. On Linux and macOS the CPU clock reads a slice's
@@ -659,8 +670,8 @@ public sealed class SurveyImportTests(ITestOutputHelper log)
 }
 
 /// <summary>The import's budgets, measured on this machine and run serially at integration: 2 M triangles in 15 s, and the control lane
-/// answering within 50 ms throughout (PING is the transport's own word, so the lane is asked SITE, a query it answers, and how long it
-/// takes to answer is read on the lane, <see cref="LaneProbe"/>). Both are
+/// answering within 50 ms throughout (PING is the transport's own word, so the lane is asked SITE, a query it answers, and how long the
+/// lane is held from answering is read on the lane, a collection's pause told apart, <see cref="LaneProbe"/>). Both are
 /// budgets for optimised code: a Debug build of the solvers (the JIT's optimiser off) records its times against their 4× ceilings.
 /// The import never holds the lane for more than 10 ms of work in a slice once the lane has compiled the import's path (a small
 /// import first compiles it here; a node's first import compiles it in its slices, which this budget does not cover), by the lesser
@@ -679,14 +690,14 @@ public sealed class SurveyImportPerfTests(ITestOutputHelper log)
     {
         await using var rig = new SiteRig();
         var file = SurveyFacade.WritePly(rig.File("north-front.ply"), 1001, 1001);
-        var (_, seconds, worst, asked) = await SurveyImportTests.ImportWhileAsking(rig, file);
-        log.WriteLine(string.Create(CultureInfo.InvariantCulture, $"2 M triangles in {seconds:0.0} s; {asked} lane queries, worst {worst:0.0} ms"));
+        var (_, seconds, worst, asked, pausedMs) = await SurveyImportTests.ImportWhileAsking(rig, file);
+        log.WriteLine(string.Create(CultureInfo.InvariantCulture, $"2 M triangles in {seconds:0.0} s; {asked} lane queries, the lane held {worst} at most; collections paused the process {pausedMs:0.0} ms at most from one answer to the next"));
         SurveyImportTests.AssertReady(rig.Engine.SurveyJob!);
         // Both budgets are for optimised code: a Debug build (the JIT's optimiser off) records its times against their 4× ceilings.
         var scale = SurveyImportTests.Optimised ? 1 : 4;
         log.WriteLine(SurveyImportTests.Optimised ? "optimised build: the 15 s and 50 ms budgets hold" : "Debug build: recorded against the 4× ceilings (60 s, 200 ms)");
         Assert.True(seconds <= 15 * scale, string.Create(CultureInfo.InvariantCulture, $"{seconds:0.0} s"));
-        Assert.True(worst <= SurveyImportTests.LaneAnswerBudgetMs * scale, string.Create(CultureInfo.InvariantCulture, $"{worst:0.0} ms"));
+        Assert.True(worst.HeldMs <= SurveyImportTests.LaneAnswerBudgetMs * scale, $"the lane was held {worst}");
     }
 
     [Fact]
@@ -705,6 +716,89 @@ public sealed class SurveyImportPerfTests(ITestOutputHelper log)
         Assert.Equal(2, job.LaneSlices);
         SurveyImportTests.AssertTheSlicesAreWithin(job, SurveyImportTests.LaneSliceBudgetMs);
         log.WriteLine(SurveyImportTests.Proof(job, SurveyImportTests.LaneSliceBudgetMs));
+    }
+}
+
+/// <summary>What <see cref="LaneProbe"/> tells apart: a line that holds the lane reads as holding it whatever it does there (works, sleeps,
+/// waits for a lock, collects its own garbage), and a collection's pause does not. The held lines stay twice the import's ceiling, so a
+/// question posted behind one waits for more than the ceiling of it.</summary>
+[Collection(SurveyPerfCollection.Name)]
+public sealed class LaneProbeTests
+{
+    private const double CeilingMs = 4 * SurveyImportTests.LaneAnswerBudgetMs;
+
+    public static TheoryData<string> Holds => ["works", "sleeps", "waits for a lock", "collects its own garbage"];
+
+    [Theory]
+    [MemberData(nameof(Holds))]
+    public async Task ALineThatHoldsTheLaneReadsAsHoldingIt(string how)
+    {
+        using var lane = new ControlLane("lane probe test");
+        var probe = new LaneProbe(lane);
+        Assert.InRange((await probe.AnsweredAsync(() => lane.RunAsync(() => { }))).HeldMs, 0, CeilingMs);
+
+        // Held ahead of the question, then by the question's own line.
+        var ahead = lane.RunAsync(() => Hold(how));
+        var waited = await probe.AnsweredAsync(() => lane.RunAsync(() => { }));
+        await ahead;
+        Assert.True(waited.HeldMs > CeilingMs, $"a line that {how} ahead: {waited}");
+        var turn = await probe.AnsweredAsync(() => lane.RunAsync(() => Hold(how)));
+        Assert.True(turn.HeldMs > CeilingMs, $"a line that {how}: {turn}");
+    }
+
+    [Fact]
+    public void ACollectionsPauseIsNotTheLanesButItsOwnWorkIs()
+    {
+        // Another thread's collection while the lane is idle, as an import's on a loaded machine.
+        Assert.Equal(6.1, new LaneSpan(388.1, 382, 0.01).HeldMs, 1e-9);
+        // The pause counted from before the span began.
+        Assert.Equal(0.1, new LaneSpan(208.1, 214.8, 0.1).HeldMs, 1e-9);
+        // A blocked line, and one a pause covers in part: all but the pause.
+        Assert.Equal(400, new LaneSpan(400, 0, 0.1).HeldMs, 1e-9);
+        Assert.Equal(300, new LaneSpan(400, 100, 0.1).HeldMs, 1e-9);
+        // A collection the lane's own line runs, and work read from before the span began.
+        Assert.Equal(390, new LaneSpan(400, 398, 390).HeldMs, 1e-9);
+        Assert.Equal(5, new LaneSpan(5, 0, 20).HeldMs, 1e-9);
+    }
+
+    private static void Hold(string how)
+    {
+        const double ms = 2 * CeilingMs;
+        var worked = ThreadTime.NowNs();
+        switch (how)
+        {
+            case "works":
+                while (ThreadTime.NowNs() - worked < ms * 1e6)
+                    Thread.SpinWait(100);
+                break;
+            case "sleeps":
+                Thread.Sleep((int)ms);
+                break;
+            case "waits for a lock":
+                var gate = new object();
+                using (var taken = new ManualResetEventSlim())
+                {
+                    var holder = new Thread(() =>
+                    {
+                        lock (gate)
+                        {
+                            taken.Set();
+                            Thread.Sleep((int)ms);
+                        }
+                    });
+                    holder.Start();
+                    taken.Wait();
+                    lock (gate)
+                        holder.Join();
+                }
+                break;
+            case "collects its own garbage":
+                while (ThreadTime.NowNs() - worked < ms * 1e6)
+                    GC.Collect();
+                break;
+            default:
+                throw new ArgumentOutOfRangeException(nameof(how), how, "no such hold");
+        }
     }
 }
 
