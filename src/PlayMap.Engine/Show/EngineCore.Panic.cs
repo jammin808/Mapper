@@ -1416,9 +1416,10 @@ public sealed partial class EngineCore
         [
             .. _takes.Where(t => !t.IsDone)
                 .Select(t => t.Without(id => taken.Contains(id) || (!_air.Frozen && FreezeOf(_air, id) is null)))
-                .Where(t => !t.Picture.Outputs.IsEmpty),
+                .Where(t => !t.Picture.Outputs.IsEmpty || (before.Frozen && _air.Frozen)),
         ];
-        if (taken.Count == 0)
+        // With no output in the show, FREEZE's own frame is still drawn: the sends and the LEDs keep it.
+        if (taken.Count == 0 && !(every && _air.Frozen && Store.Project.Outputs.IsEmpty))
             return;
         if (every)
             PublishTake(taken.ToImmutable());

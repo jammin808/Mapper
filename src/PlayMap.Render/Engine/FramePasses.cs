@@ -138,8 +138,8 @@ public readonly record struct PassFrame(long Frame, long LeaderNs, Project Proje
     /// <summary>The freeze whose picture this frame draws (null = none).</summary>
     public FrozenTake? Take { get; init; }
 
-    /// <summary>Said at the frame's end: every output that is held drew the picture it keeps on this frame, so what holds with them takes
-    /// its own.</summary>
+    /// <summary>Said at the frame's end: every output that is held drew the picture it keeps on this frame (or it is a freeze's own frame and
+    /// there is none), so what holds with them takes its own.</summary>
     public bool Takes { get; init; }
 
     /// <summary>The safe look a panic shows on the output, or null: on the frame a freeze's picture is drawn, the one the freeze met.</summary>

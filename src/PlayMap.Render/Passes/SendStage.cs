@@ -265,7 +265,7 @@ public sealed class SendStage(Engine.RenderEngine renderer) : Engine.IFramePass
                 return true;
             any = true;
         }
-        return !any;
+        return !any && frame.Take is null;
     }
 
     /// <summary>What the air does to the show this frame, decided per enabled output not on a raw frame as the output decides it — a
@@ -275,7 +275,8 @@ public sealed class SendStage(Engine.RenderEngine renderer) : Engine.IFramePass
     /// does; else a hold, while any output holds, at the brightest gain of those; else the pattern while every output shows it, or the
     /// safe look while every output shows the same one, at the brightest of their gains; else black (a mixed panic plan). With no output
     /// to decide (none enabled, or every one on a raw frame) the send takes the master alone, and FREEZE. With <paramref name="taken"/> an
-    /// output that drew the picture it holds on this frame counts by what it drew, not as held. Allocation-free.</summary>
+    /// output that drew the picture it holds on this frame counts by what it drew, not as held, and so does the air of a freeze's own frame
+    /// with no output to decide. Allocation-free.</summary>
     private Air ReadAir(in Engine.PassFrame frame, bool taken)
     {
         var levels = frame.Levels;
@@ -323,7 +324,7 @@ public sealed class SendStage(Engine.RenderEngine renderer) : Engine.IFramePass
         }
         // No output decides (none on, or every one on a raw frame): the master is the air's one level, as the LED rig takes it.
         if (!any)
-            return new Air(Math.Clamp(levels?.Gain("", frame.LeaderNs) ?? 1f, 0f, 1f), null, null, false, frame.Freeze);
+            return new Air(Math.Clamp(levels?.Gain("", frame.LeaderNs) ?? 1f, 0f, 1f), null, null, false, frame.Freeze && !(taken && frame.Take is not null));
         if (showing)
             return new Air(Math.Clamp(showGain, 0f, 1f), null, null, false, false);
         if (anyHeld)

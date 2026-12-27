@@ -419,13 +419,13 @@ public sealed class HeldAirRenderTests
         private readonly FakeVideoProvider _provider;
         private readonly FakeSink _sink;
 
-        public SendRig()
+        public SendRig(bool screen = true)
         {
             var clock = new PlayMap.Core.Time.ManualClock(5_000_000_000);
             _provider = new FakeVideoProvider(LiveProtocol.Omt, clock);
             var canvas = new Canvas("cv_main", "Main", 64, 36, "#C0C0C0", []);
             var send = new VideoSend("sd_air", "Air", SendProtocol.Omt, "canvas:cv_main", 0, 0, 0, SendFormat.Uyvy, true) { OnlyWhenWatched = false };
-            Rig = HostRig.Start(HostRig.WithOutputs(HostRig.Screen("op_1", SourceRef.Canvas("cv_main"), 64, 36)) with { Canvases = [canvas], Sends = [send] },
+            Rig = HostRig.Start(HostRig.WithOutputs(screen ? [HostRig.Screen("op_1", SourceRef.Canvas("cv_main"), 64, 36)] : []) with { Canvases = [canvas], Sends = [send] },
                 clock: clock, services: s => s with { SendProviders = [_provider] });
             Rig.Engine.VideoIo.Reconcile(Rig.Engine.Store.Project);
             _sink = Assert.Single(_provider.Sinks);
@@ -662,6 +662,40 @@ public sealed class HeldAirRenderTests
         Assert.Equal([0, 255, 0], (await leds.Slots())[..3]);
     }
 
+    /// <summary>A node with no screen of its own, only a send and strips: they keep the look of each freeze's own turn, and give it back
+    /// after a blackout, as where an output holds.</summary>
+    [Fact]
+    public async Task WithNoOutputTheSendsAndTheLedsKeepTheSame()
+    {
+        await using (var send = new SendRig(screen: false))
+        {
+            var rig = send.Rig;
+            var lit = await send.Luma();
+            await rig.Ok("FREEZE ON");
+            Assert.Equal(lit, await send.Luma());
+            await rig.Ok("SET cv_main background \"#606060\"");
+            await rig.Ok("FREEZE OFF");
+            await rig.Ok("FREEZE ON");
+            var own = await send.Luma();
+            Assert.InRange(own, 60, lit - 40);
+            await rig.Ok("SET cv_main background \"#FFFFFF\"");
+            await rig.Ok("BLACKOUT ON");
+            Assert.Equal(16, await send.Luma());
+            await rig.Ok("BLACKOUT OFF");
+            Assert.Equal(own, await send.Luma());
+        }
+        await using var leds = await Strips.Start(screen: false);
+        await LedVerbTests.Ok(leds.Rig.Engine, "FREEZE ON");
+        await leds.Step(100);
+        await LedVerbTests.Ok(leds.Rig.Engine, "SET cv_main background \"#00FF00\"");
+        await leds.Step(100);
+        Assert.Equal([255, 0, 0], (await leds.Slots())[12..15]);
+        await LedVerbTests.Ok(leds.Rig.Engine, "FREEZE OFF");
+        await LedVerbTests.Ok(leds.Rig.Engine, "FREEZE ON");
+        await leds.Step(300);
+        Assert.Equal([0, 255, 0], (await leds.Slots())[12..15]);
+    }
+
     /// <summary>A freeze that met a blackout: the output keeps its black, and both strips are dark with it.</summary>
     [Theory]
     [InlineData("FREEZE ON")]
@@ -693,13 +727,13 @@ public sealed class HeldAirRenderTests
 
         public LedHostRig Rig { get; }
 
-        public static async Task<Strips> Start()
+        public static async Task<Strips> Start(bool screen = true)
         {
             static LedFixture Strip(string id, LedSpace space, string of, int first) =>
                 new(id, id, "builtin:rgb", space, of, Transform3.Identity with { Position = new Vec3d(0, 16, 0) },
                     new LedLayout(LedShape.Line, 4, 1, new Vec3d(63, 0, 0), LedStart.TopLeft, false, false, []), new LedPatch(Node, 0, first), LedSampling.Point, 0,
                     LedColor.Neutral, true, false, false, "#FF8800", []);
-            var project = HostRig.WithOutputs(HostRig.Screen("op_1", SourceRef.Canvas("cv_main"), 64, 36)) with
+            var project = HostRig.WithOutputs(screen ? [HostRig.Screen("op_1", SourceRef.Canvas("cv_main"), 64, 36)] : []) with
             {
                 Canvases = [new Canvas("cv_main", "Main", 64, 36, "#FF0000", [])],
                 Leds = new LedRig
