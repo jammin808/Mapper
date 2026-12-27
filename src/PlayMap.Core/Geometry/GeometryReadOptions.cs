@@ -35,8 +35,9 @@ public sealed record GeometryReadOptions(double UnitScale, bool ZUp, SiteFrame? 
     /// <summary>Coordinates exactly as stored (no unit, axis or origin change).</summary>
     public static readonly GeometryReadOptions AsStored = new(1, false, null);
 
-    /// <summary>The rules of an import (null: none). A mesh a saved project names is read without them, so a show that opened before
-    /// opens the same.</summary>
+    /// <summary>The rules a model from elsewhere is held to (null: none). An import is, and so is a mesh a show names, whichever road named it
+    /// (<see cref="MeshIO.LoadOfShow"/>, which keeps every vertex and triangle in its place besides): a file past them has no mesh there. The
+    /// meshes and clouds that PlayMap's own scans wrote are read without them.</summary>
     public ModelImportRules? Import { get; init; }
 
     /// <summary>A frame's origin is rounded to this many metres when a reader picks it.</summary>
