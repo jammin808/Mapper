@@ -216,8 +216,9 @@ public sealed class AirHoldTests
         Assert.Equal(0f, Gain(rig));
         Assert.True((await Turn(rig, ticket)).Ok);
         await rig.Ok("BLACKOUT OFF");
-        await Pass(rig, 1);
+        // The clock stands still until a tick has begun the way back, so whichever tick does it begins it at this instant.
         var t = rig.Now;
+        Assert.True(await ShowRig.Eventually(() => rig.Engine.AirGain("op_1", t + 600 * Ms) == 1f), "the light never came back");
         Assert.Equal(0f, rig.Engine.AirGain("op_1", t + 100 * Ms));
         Assert.Equal(0.5, rig.Engine.AirGain("op_1", t + 350 * Ms), Tolerance);
         Assert.Equal(1f, rig.Engine.AirGain("op_1", t + 600 * Ms));
