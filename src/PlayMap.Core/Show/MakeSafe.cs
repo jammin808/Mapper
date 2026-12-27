@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using System.Globalization;
+using PlayMap.Core.Model;
 using PlayMap.Core.Wire;
 
 namespace PlayMap.Core.Show;
@@ -9,12 +10,13 @@ namespace PlayMap.Core.Show;
 /// as the line will. A hold is read by what draws and sounds the air, never by what decides what a line does.</summary>
 public static class MakeSafe
 {
-    /// <summary>How long a make-safe line waits for its turn before the hold is laid: a burst with nothing slow before it is through
-    /// within it and never blinks, and a press behind a slow line is not felt as late.</summary>
+    /// <summary>How long a make-safe line waits for its turn before the hold is laid: a burst that has run by then never blinks, and a
+    /// press behind a slow line is not felt as late.</summary>
     public const int TurnWaitMs = 100;
 
     /// <summary>The most lines of one reader (a connection, or all control input together) that hold the air at a time. One past it lays
-    /// nothing and runs in its turn.</summary>
+    /// nothing and runs in its turn, but a line that darkens takes the place of the oldest that only keeps the picture (<see
+    /// cref="Stills"/>).</summary>
     public const int MostHeld = 16;
 
     /// <summary>How long the light takes to come back once a hold is let go over an air that is not dark itself.</summary>
@@ -46,6 +48,21 @@ public static class MakeSafe
             "FREEZE" => IsOn(word) || IsToggle(word),
             "MASTER" => double.TryParse(word, NumberStyles.Float, CultureInfo.InvariantCulture, out var level) && level == 0,
             "DEVICE SHUTTER" => line.Word(m.Words + 1).ToUpperInvariant() is "CLOSE" or "CLOSED",
+            _ => false,
+        };
+    }
+
+    /// <summary>True for a line that keeps the picture as it is and leaves the light on, by its own words: FREEZE, PANIC FREEZE, PANIC
+    /// FX-OFF.</summary>
+    public static bool Stills(WireLine line)
+    {
+        ArgumentNullException.ThrowIfNull(line);
+        if (VerbCatalog.Match(line) is not { } m)
+            return false;
+        return m.Spec.Name switch
+        {
+            "FREEZE" => true,
+            "PANIC" => PanicMath.TryParse(line.Word(m.Words), out var outcome) && outcome is PanicOutcome.Freeze or PanicOutcome.FxOff,
             _ => false,
         };
     }
@@ -120,11 +137,12 @@ public sealed class HeldLine : IDisposable
     }
 }
 
-/// <summary>One reader's tickets: at most so many open at a time, and none once the reader has ended.</summary>
+/// <summary>One reader's tickets: at most so many open at a time, the darkening ones before the stilling, and none once the reader has
+/// ended.</summary>
 public sealed class HeldTickets(int most = MakeSafe.MostHeld) : IDisposable
 {
     private readonly Lock _gate = new();
-    private readonly HashSet<HeldLine> _open = [];
+    private readonly List<HeldLine> _open = [];
     private bool _ended;
 
     /// <summary>The tickets not over yet.</summary>
@@ -138,19 +156,30 @@ public sealed class HeldTickets(int most = MakeSafe.MostHeld) : IDisposable
     }
 
     /// <summary>A ticket for a line heard while another of its reader's still runs or waits; null for a line that holds nothing, past the
-    /// reader's most, and once the reader has ended.</summary>
+    /// reader's most, and once the reader has ended. A line that darkens is past the most only when nothing but such lines are open: until
+    /// then the oldest stilling one's ticket is let go for it, its line running in its turn as ever.</summary>
     public HeldLine? Hear(WireLine line, SessionInfo session)
     {
         if (!MakeSafe.Holds(line))
             return null;
+        HeldLine? gives = null;
+        HeldLine ticket;
         lock (_gate)
         {
-            if (_ended || _open.Count >= most)
+            if (_ended)
                 return null;
-            var ticket = new HeldLine(line, session, this);
+            if (_open.Count >= most)
+            {
+                gives = MakeSafe.Stills(line) ? null : _open.Find(t => MakeSafe.Stills(t.Line));
+                if (gives is null)
+                    return null;
+                _open.Remove(gives);
+            }
+            ticket = new HeldLine(line, session, this);
             _open.Add(ticket);
-            return ticket;
         }
+        gives?.Dispose();
+        return ticket;
     }
 
     internal void Left(HeldLine ticket)

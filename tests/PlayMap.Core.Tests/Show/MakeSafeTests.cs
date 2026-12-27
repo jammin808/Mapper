@@ -112,6 +112,31 @@ public sealed class MakeSafeTests
         Assert.Null(tickets.Hear(Line("PANIC"), Desk));
     }
 
+    /// <summary>A line that only keeps the picture never shuts out one that darkens the room: the oldest such ticket gives it its place, and
+    /// its line still runs in its turn.</summary>
+    [Theory]
+    [InlineData("PANIC HARD")]
+    [InlineData("BLACKOUT ON")]
+    [InlineData("MASTER 0")]
+    [InlineData("DEVICE SHUTTER left CLOSE")]
+    public void AFullReaderGivesADarkLineTheOldestStillOnesPlace(string dark)
+    {
+        using var tickets = new HeldTickets(3);
+        var first = tickets.Hear(Line("PANIC"), Desk)!;
+        var still = new[] { "FREEZE ON", "PANIC FREEZE" }.Select(l => tickets.Hear(Line(l), Desk)!).ToArray();
+        Assert.Null(tickets.Hear(Line("FREEZE TOGGLE"), Desk));
+        Assert.Null(tickets.Hear(Line("PANIC FX-OFF"), Desk));
+        var taken = tickets.Hear(Line(dark), Desk);
+        Assert.NotNull(taken);
+        Assert.Equal((false, true, false, false), (first.IsOver, still[0].IsOver, still[1].IsOver, taken.IsOver));
+        Assert.Equal(3, tickets.Open);
+        Assert.NotNull(tickets.Hear(Line(dark), Desk));
+        Assert.True(still[1].IsOver);
+        // Nothing but dark lines hold now: past the most, one more has its turn like any other.
+        Assert.Null(tickets.Hear(Line(dark), Desk));
+        Assert.Equal(3, tickets.Open);
+    }
+
     [Fact]
     public void ADarkHoldComesDownStaysAndComesBackAndMovesWithTheClock()
     {
