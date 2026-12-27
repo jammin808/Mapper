@@ -206,6 +206,34 @@ public sealed class DrawingFileTests
         Assert.Null(rig.Engine.Drawing);
     }
 
+    /// <summary>A read that was stopped, and waits in the system still, says so to whoever looks or asks; the proposal is dropped once it has ended.</summary>
+    [Fact]
+    public async Task AStoppedReadThatHasNotEndedSaysSo()
+    {
+        await using var rig = new SiteRig();
+        await Read(rig, DrawingReadTests.Venue().Write(rig.File("venue.mvr")));
+        var mark = rig.Engine.Drawing!.Proposal!.Mark;
+        using (var share = new DeadShare(rig.Engine))
+        {
+            await rig.Ok("DRAWING READ " + WireGrammar.Quote(rig.File("hall.mvr"))).WaitAsync(TimeSpan.FromSeconds(10));
+            await share.Asked;
+            var revision = rig.Engine.State().Revision;
+            Assert.Equal((true, "stopping the read of hall.mvr"), await rig.Run("DRAWING DISCARD") is var stopped ? (stopped.Ok, stopped.Effect) : default);
+            Assert.NotEqual(revision, rig.Engine.State().Revision);
+            Assert.Equal((mark, "reading", "stopping the read of hall.mvr — 1 screen, 2 objects in 1 layer, 1 projector"),
+                (Shown(rig).GetProperty("mark").GetString(), Shown(rig).GetProperty("state").GetString(), Shown(rig).GetProperty("words").GetString()));
+            const string Waits = "the read of hall.mvr was stopped and has not ended yet — STATE.stage.drawing says when it has";
+            Assert.Equal(Waits, await rig.Refused($"DRAWING ACCEPT {mark} ALL"));
+            Assert.Equal(Waits, await rig.Refused("DRAWING READ /stage/other.mvr"));
+            Assert.Equal(Waits + "; DRAWING DISCARD then drops venue.mvr", await rig.Refused("DRAWING DISCARD"));
+            share.Answer();
+            await rig.Engine.WhenDrawn.WaitAsync(TimeSpan.FromMinutes(1));
+        }
+        Assert.Equal(("venue.mvr", "ready", ""), (rig.Engine.Drawing!.File, rig.Engine.Drawing.State, rig.Engine.Drawing.Words));
+        await rig.Ok("DRAWING DISCARD");
+        Assert.Null(rig.Engine.Drawing);
+    }
+
     private static async Task Read(SiteRig rig, string path)
     {
         await rig.Ok("DRAWING READ " + WireGrammar.Quote(path));

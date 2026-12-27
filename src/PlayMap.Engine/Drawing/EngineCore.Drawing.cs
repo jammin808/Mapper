@@ -222,9 +222,19 @@ public sealed partial class EngineCore
         return CommandReply.Success(payload, view.Words) with { Applied = false };
     }
 
-    private string DrawingRunning() => Drawing is { State: "reading" or "accepting" } v
-        ? string.Create(SiteInv, $"{v.WorkedOn} is being {(v.State == "reading" ? "read" : "taken in")} ({v.Progress:P0}) — one at a time; STATE.stage.drawing follows it, DRAWING DISCARD stops it")
-        : "a drawing is being read or taken in — DRAWING DISCARD stops it";
+    /// <summary>Why no other read or accept begins while one runs, or was stopped and waits for the system still.</summary>
+    private string DrawingRunning()
+    {
+        lock (_drawingGate)
+        {
+            if (Drawing is not { State: "reading" or "accepting" } v)
+                return "a drawing is being read or taken in — DRAWING DISCARD stops it";
+            return _drawingRun is { Discarded: true } ? $"{WorkOf(v)} was stopped and has not ended yet — STATE.stage.drawing says when it has"
+                : string.Create(SiteInv, $"{v.WorkedOn} is being {(v.State == "reading" ? "read" : "taken in")} ({v.Progress:P0}) — one at a time; STATE.stage.drawing follows it, DRAWING DISCARD stops it");
+        }
+    }
+
+    private static string WorkOf(DrawingView v) => (v.State == "accepting" ? "the taking in from " : "the read of ") + v.WorkedOn;
 
     /// <summary>Takes the drawing's place for a new read or accept, showing what <paramref name="shown"/> makes of the one that is there; null
     /// while one runs.</summary>
@@ -377,13 +387,22 @@ public sealed partial class EngineCore
     {
         if (call.Args.Count != 0)
             return CommandReply.Fail("DRAWING DISCARD");
+        var stopping = "";
         lock (_drawingGate)
         {
-            if (_drawingRun is { } run)
+            if (_drawingRun is { } run && Drawing is { } on)
             {
-                var what = $"{Drawing?.WorkedOn} {(Drawing?.State == "accepting" ? "being taken in" : "being read")}";
-                return run.Discard("stopped by " + call.Session.ClientName) ? CommandReply.Success(effect: "stopping " + what) : CommandReply.Fail($"{what} is ending already");
+                var again = run.Discarded;
+                if (!run.Discard("stopped by " + call.Session.ClientName))
+                    return CommandReply.Fail(again ? DrawingRunning() + (on.LookedFor.Length > 0 ? $"; DRAWING DISCARD then drops {on.File}" : "") : WorkOf(on) + " is ending already");
+                stopping = "stopping " + WorkOf(on);
+                SetDrawing(v => v with { Words = stopping }, shown: false);
             }
+        }
+        if (stopping.Length > 0)
+        {
+            FactsChanged();
+            return CommandReply.Success(effect: stopping);
         }
         if (DrawingNow() is not { } v)
             return CommandReply.Fail("no drawing is read — DRAWING READ <path>");
