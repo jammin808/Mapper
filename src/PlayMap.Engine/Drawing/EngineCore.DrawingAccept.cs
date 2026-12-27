@@ -46,7 +46,7 @@ public sealed partial class EngineCore
         var project = Store.Project;
         var words = $"taking {Surfaces(take.Pieces.Length)} in from {proposal.File}";
         var view = Drawing! with { State = "accepting", Progress = 0, Words = words, Added = "" };
-        if (BeginDrawing(view, project.Id) is not { } run)
+        if (BeginDrawing(project.Id, _ => view) is not { } run)
             return CommandReply.Fail(DrawingRunning());
         var asked = new DrawingAccepted(view, proposal, take, plan, project.Stage.Site, folder);
         StartDrawing(run, r => AcceptDrawing(r, asked, call.Session));

@@ -224,7 +224,7 @@ public sealed partial class EngineCore
     private async Task EndSurveyAsync()
     {
         var survey = EndedAsync(WhenSurveyed, Path.GetFileName(SurveyJob?.Path), "its file does not answer, or a step of it is long");
-        if (await EndedAsync(WhenDrawn, Drawing?.File, "its file does not answer").ConfigureAwait(false))
+        if (await EndedAsync(WhenDrawn, Drawing?.WorkedOn, "its file does not answer").ConfigureAwait(false))
             _drawingRun?.Dispose();
         if (await survey.ConfigureAwait(false))
             _surveyStop.Dispose();

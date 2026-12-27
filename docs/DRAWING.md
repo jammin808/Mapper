@@ -25,7 +25,8 @@ reshaped, shown, hidden or deleted by a drawing. The wire is in `docs/wire/drawi
    falls into it comes on top: with a drawing of that size just read, up to 140 ms were seen.
 5. Give the new surfaces their content, then show them.
 
-`DRAWING DISCARD` drops the proposal, or stops the read or the taking in that runs. The proposal is held in memory only: a restart, or
+`DRAWING DISCARD` drops the proposal, or stops the read or the taking in that runs. A new read takes the proposal's place once its file is
+open: a path typed wrong is said, and the proposal stays and can still be taken from. The proposal is held in memory only: a restart, or
 another project, drops it, and what was taken in stays.
 
 ## Why pieces can come in hidden

@@ -12,11 +12,18 @@ public sealed record DrawingView(string File, string Path, string ProjectId, str
 {
     /// <summary>The first surface <paramref name="Words"/> say was added, and name the line that shows; "" when they say so of none.</summary>
     public string Added { get; init; } = "";
+
+    /// <summary>The file a READ looks for while this proposal is still held; "" when none is.</summary>
+    public string LookedFor { get; init; } = "";
+
+    /// <summary>The file of the work that runs.</summary>
+    public string WorkedOn => LookedFor.Length > 0 ? LookedFor : File;
 }
 
 /// <summary>DRAWING READ, LIST, ACCEPT and DISCARD. READ checks the line and the node as SURVEY IMPORT does and answers accepted, whether the
-/// file is there or not: a worker below the lane's priority looks for it, hashes, reads and measures the drawing, one shape at a time, and makes a proposal held in memory only: the project
-/// is not touched, and a restart or another project drops it. One read or accept runs at a time. One that runs hears the show arm, the
+/// file is there or not: a worker below the lane's priority looks for it, hashes, reads and measures the drawing, one shape at a time, and
+/// makes a proposal held in memory only: the project is not touched, and a restart or another project drops it. The proposal held before gives
+/// way once the new file is open, so a path that leads to none leaves it as it was. One read or accept runs at a time. One that runs hears the show arm, the
 /// node stop and DISCARD at once, inside a large shape too, and ends without a trace but its words. Names from a drawing are a
 /// stranger's: they are shown cleaned, and the file's folder is told in no row this writes and in no STATE.</summary>
 public sealed partial class EngineCore
@@ -193,9 +200,16 @@ public sealed partial class EngineCore
             return CommandReply.Fail(locked);
         var projectId = Store.Project.Id;
         var view = new DrawingView(file, path, projectId, "reading", 0, $"reading {file}", null);
-        if (BeginDrawing(view, projectId) is not { } run)
+        DrawingView? before = null;
+        if (BeginDrawing(projectId, now =>
+        {
+            before = now is { Proposal: not null } && now.ProjectId == projectId ? now : null;
+            return before is null ? view : before with { State = "reading", Progress = 0, Words = "looking for " + file, Added = "", LookedFor = file };
+        }) is not { } run)
+        {
             return CommandReply.Fail(DrawingRunning());
-        StartDrawing(run, r => Task.FromResult(ReadDrawing(r, view, call.Session)));
+        }
+        StartDrawing(run, r => Task.FromResult(ReadDrawing(r, view, before, call.Session)));
         var payload = JsonOut(w =>
         {
             w.WriteStartObject();
@@ -209,11 +223,12 @@ public sealed partial class EngineCore
     }
 
     private string DrawingRunning() => Drawing is { State: "reading" or "accepting" } v
-        ? string.Create(SiteInv, $"{v.File} is being {(v.State == "reading" ? "read" : "taken in")} ({v.Progress:P0}) — one at a time; STATE.stage.drawing follows it, DRAWING DISCARD stops it")
+        ? string.Create(SiteInv, $"{v.WorkedOn} is being {(v.State == "reading" ? "read" : "taken in")} ({v.Progress:P0}) — one at a time; STATE.stage.drawing follows it, DRAWING DISCARD stops it")
         : "a drawing is being read or taken in — DRAWING DISCARD stops it";
 
-    /// <summary>Takes the drawing's place for a new read or accept; null while one runs.</summary>
-    private DrawingRun? BeginDrawing(DrawingView view, string projectId)
+    /// <summary>Takes the drawing's place for a new read or accept, showing what <paramref name="shown"/> makes of the one that is there; null
+    /// while one runs.</summary>
+    private DrawingRun? BeginDrawing(string projectId, Func<DrawingView?, DrawingView> shown)
     {
         lock (_drawingGate)
         {
@@ -222,7 +237,7 @@ public sealed partial class EngineCore
             var run = new DrawingRun(this, projectId);
             _drawingRun = run;
             _drawingHeld = default;
-            Volatile.Write(ref _drawing, view);
+            Volatile.Write(ref _drawing, shown(Volatile.Read(ref _drawing)));
             StateChanged += run.Heard;
             return run;
         }
@@ -235,7 +250,7 @@ public sealed partial class EngineCore
     {
         async Task WorkAsync()
         {
-            Func<DrawingView, DrawingView?> end = v => v with { State = v.Proposal is null ? "refused" : "ready", Words = "the work ended on a fault of the node's own" };
+            Func<DrawingView, DrawingView?> end = v => v with { State = v.Proposal is null ? "refused" : "ready", Words = "the work ended on a fault of the node's own", LookedFor = "" };
             try
             {
                 run.Look();
@@ -313,8 +328,9 @@ public sealed partial class EngineCore
         NoFileAt(path) is { Length: > 0 } why ? throw new FormatException(why) : new(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16);
 
     /// <summary>The worker of READ. A read nobody wants any more leaves nothing behind, asked where its end is shown, so that a DISCARD answered
-    /// before that is kept; any other end is said until the next read or a DISCARD.</summary>
-    private Func<DrawingView, DrawingView?> ReadDrawing(DrawingRun run, DrawingView view, SessionInfo session)
+    /// before that is kept; any other end is said until the next read or a DISCARD. One that ends before its file is open leaves the drawing
+    /// that was read <paramref name="before"/>, with that end said of it unless a person stopped it.</summary>
+    private Func<DrawingView, DrawingView?> ReadDrawing(DrawingRun run, DrawingView view, DrawingView? before, SessionInfo session)
     {
         string why;
         try
@@ -322,6 +338,13 @@ public sealed partial class EngineCore
             DrawingProposal proposal;
             using (var stream = OpenDrawing(view.Path))
             {
+                run.Look();
+                run.Token.ThrowIfCancellationRequested();
+                if (before is not null)
+                {
+                    before = null;
+                    SetDrawing(_ => view);
+                }
                 DrawingStepForTests?.Invoke("read");
                 proposal = DrawingProposal.Read(stream, view.File, null, new DrawingProgress(this, run, 1), run.Token);
             }
@@ -345,6 +368,8 @@ public sealed partial class EngineCore
         }
         if (!Stopping)
             Journal.Add("refused", $"{view.File} was not read: {why}", session.ClientName, "DRAWING READ", false);
+        if (before is { } held)
+            return _ => run.Discarded ? held : held with { State = "ready", Words = $"{view.File} was not read: {why}", Added = "" };
         return v => run.Discarded ? null : v with { State = "refused", Words = why };
     }
 
@@ -356,7 +381,7 @@ public sealed partial class EngineCore
         {
             if (_drawingRun is { } run)
             {
-                var what = $"{Drawing?.File} {(Drawing?.State == "accepting" ? "being taken in" : "being read")}";
+                var what = $"{Drawing?.WorkedOn} {(Drawing?.State == "accepting" ? "being taken in" : "being read")}";
                 return run.Discard("stopped by " + call.Session.ClientName) ? CommandReply.Success(effect: "stopping " + what) : CommandReply.Fail($"{what} is ending already");
             }
         }

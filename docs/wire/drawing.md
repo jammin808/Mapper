@@ -8,7 +8,7 @@ read. Lengths are metres on the stage's axes.
 
 | Verb | Syntax | Answers | Risk | Changes the show |
 |---|---|---|---|---|
-| `DRAWING READ` | `DRAWING READ <path>` | accepted at once: JSON `{stage:"accepted", file, effect}`. A worker below the lane's priority hashes the file, reads its scene and measures each shape; the proposal lands in `STATE.stage.drawing`. The project is not touched | review | yes |
+| `DRAWING READ` | `DRAWING READ <path>` | accepted at once: JSON `{stage:"accepted", file, effect}`. A worker below the lane's priority looks for the file, hashes it, reads its scene and measures each shape; the proposal lands in `STATE.stage.drawing`, in the place of the one before once the file is open. The project is not touched | review | yes |
 | `DRAWING LIST` | `DRAWING LIST [LAYER <n>] [FROM <row>]` | JSON `{mark, file, words, total, layers:[…], rows:[…], gone?, next?}`, in STATE's shape: after the last of the `total` rows comes `gone`, what is on the stage from this drawing and has no row in it now (`gone`, or `changed` for a piece the drawing still has with nothing to take in), at most 100 of both on a page. `next` is the number to ask `FROM` for more, what is gone counted on from the rows; it is there while any row, gone surface or layer is left. `layers` are those of the page's own hundred numbers, or the one named by `LAYER` | low | no |
 | `DRAWING ACCEPT` | `DRAWING ACCEPT <mark> ALL`, `… SCREENS`, `… LAYER <n>`, `… ROWS <row>…` | accepted at once: JSON `{stage:"accepted", file, surfaces, effect}`. A worker makes a mesh of each piece (`meshes/<mark>-<row>-<name>.ply`, a layer's `meshes/<mark>-layer-<first row>-<name>.ply`); the lane adds a mesh and a surface each as one edit, which one UNDO takes back. `ALL` is every new screen, every new layer as one surface, and each new object of a layer that is here by itself; `ROWS` each named row as its own. At most 200 surfaces | review | yes |
 | `DRAWING DISCARD` | `DRAWING DISCARD` | drops the proposal, or stops the read or the taking in that runs, which then leaves nothing | low | yes |
@@ -29,7 +29,11 @@ there, is not new or is named twice; more than 200 surfaces. While it runs, and 
 read; another project, folder or site by then; the piece already on the stage by then. Its state is then `ready` again, its words begin
 "nothing was taken in:", and the proposal is as it was. A file that is not there, is empty or is no file is told by the worker, after
 "accepted", in STATE's words and a journal row (the file named, never its folder): the lane asks the disk nothing, so that a share which
-does not answer holds no other line. Like any read, that one drops the proposal that was held.
+does not answer holds no other line. A proposal that was held stays through that: while the file is looked for it is still what STATE and
+`DRAWING LIST` have, by its own mark and file, STATE's `state` is `reading` and its `words` begin "looking for hall.mvr", and ACCEPT is
+refused, since a read runs. If the file cannot be opened, or the read ends before it is, the state is `ready` again, the words begin
+"hall.mvr was not read:" with the reason, and the mark can be taken from. A `DRAWING DISCARD` meanwhile stops the read and leaves the
+proposal, which a second one drops. Once the file is open the proposal gives way to it, whether it turns out to be a drawing or not.
 
 `MEDIA IMPORT` of an `.mvr` and `LED IMPORT` of one, whatever its `AS` says, are refused before a byte is read, with the verb that reads the
 stage in it and the file by its name alone. A path quoted with a single
@@ -51,8 +55,8 @@ reads none says nothing of it.
             "more": 3}
 ```
 
-`words` begin with how the last taking in ended, for as long as the first surface it added is on the stage (an UNDO takes both away), and go
-on with what there is. `counts` is empty until the drawing is read. `layers` and `rows` hold 64 at most, the rows the screens and projectors
+`words` begin with how the last taking in ended, for as long as the first surface it added is on the stage (an UNDO takes both away), or with
+the file a read looks for or did not find, and go on with what there is. `counts` is empty until the drawing is read. `layers` and `rows` hold 64 at most, the rows the screens and projectors
 first, then what differs from the stage, what is gone from the drawing and what is not offered; `more` counts the rows that are not shown,
 which `DRAWING LIST` has. A row's or a layer's `state` is `new`, `here`, `changed`, `moved`, `byHand`, `copied`, `inLayer` (a row
 that is here in a layer taken as one), `place` (a projector), `gone` (a surface no longer in the drawing; one that is still in it with no
