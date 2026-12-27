@@ -215,6 +215,62 @@ public sealed class ScanMovedTests(ITestOutputHelper output)
             rig.Display.Shown - rig.Display.ShownAgain);
     }
 
+    /// <summary>A phone that shares no motion with its page, moved between the first projector's turn and the second's: every picture of each turn
+    /// was taken from one place, and only the first projector looked at once more shows it. More than a camera pixel ends the scan, as in a
+    /// turn; less is said.</summary>
+    [Theory]
+    [InlineData(0, ScanStillness.Still)]
+    [InlineData(0.7, ScanStillness.Moved)]
+    [InlineData(4, "")]
+    public async Task APhoneMovedBetweenTwoProjectorsIsSeen(double pixels, string answer)
+    {
+        await using var rig = await PhoneScanRig.StartAsync(projectors: 2);
+        await using var phone = await rig.JoinAsync();
+        phone.ShiftAfter = OnePhoneTurn;
+        phone.MovedTo = rig.CameraMoved(pixels);
+        await rig.Ok($"SCAN START {phone.Rig} {Left} pj00000002 MODE FAST");
+        var view = await rig.EndedAsync();
+        output.WriteLine(view.Message);
+        if (answer.Length == 0)
+        {
+            Assert.Equal("failed", view.State);
+            Assert.Contains("moved during the view: its tag places ", view.Message, StringComparison.Ordinal);
+            Assert.Empty(rig.Engine.Store.Project.Stage.Scans);
+            return;
+        }
+        Assert.True(view.State == "done", view.Message);
+        var outcome = rig.Runner.Find(view.Id)!;
+        var rows = Assert.Single(outcome.Captured).Stillness;
+        foreach (var row in rows)
+            output.WriteLine(row.ToString());
+        Assert.Equal([answer, ScanStillness.Still], rows.Select(r => r.Answer));
+        Assert.InRange(rows[0].CameraPx, pixels - 0.2, pixels + 0.2);
+        Assert.All(outcome.Solution.Projectors.Where(p => p.Solved), p => Assert.Equal(pixels > 0, outcome.DoubtOf(p)?.Any(d => d.Reason == ScanDoubt.Moved) == true));
+        Assert.DoesNotContain("not checked", view.Message, StringComparison.Ordinal);
+        Assert.Equal(0, phone.Stucks);
+        // Two turns, and two pictures more for the one that waited.
+        Assert.Equal(2 * OnePhoneTurn + 2, phone.Cues);
+    }
+
+    /// <summary>What a phone is asked in one projector's turn: the marks, the patterns, and the first marks again.</summary>
+    private static readonly int OnePhoneTurn = CellLocate.Frames + ScanPlan.Create(256, 160, new ScanPlanOptions { Mode = ScanMode.Fast }).Count + 1;
+
+    /// <summary>A phone that answers no more once its patterns are taken costs the scan nothing but that look, and the scan says so.</summary>
+    [Fact]
+    public async Task APhoneThatDoesNotLookAgainIsSaidNotToHave()
+    {
+        await using var rig = await PhoneScanRig.StartAsync(new ScanRunnerOptions { PatternTimeout = TimeSpan.FromSeconds(1) }, projectors: 2);
+        await using var phone = await rig.JoinAsync();
+        phone.SilentAfter = 2 * OnePhoneTurn;
+        await rig.Ok($"SCAN START {phone.Rig} {Left} pj00000002 MODE FAST");
+        var view = await rig.EndedAsync();
+        Assert.True(view.State == "done", view.Message);
+        output.WriteLine(view.Message);
+        Assert.Equal([ScanStillness.Still, ScanStillness.Still], Assert.Single(rig.Runner.Find(view.Id)!.Captured).Stillness.Select(r => r.Answer));
+        Assert.StartsWith("standing still: whether the camera moved between projectors was not checked: Pixel 8 could not take the last look: it said nothing for 1 s",
+            ScanStillness.In(view.Message), StringComparison.Ordinal);
+    }
+
     /// <summary>A photographer whose tripod is moved a little half way through one projector's patterns; and one who shoots two projectors, whose
     /// photos cannot say whether the tripod was moved between them, and who is told so.</summary>
     [Theory]

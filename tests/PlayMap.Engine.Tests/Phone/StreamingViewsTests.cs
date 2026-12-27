@@ -23,6 +23,9 @@ internal sealed class LitGlass : IScanDisplay
     /// <summary>Called with each picture as it goes up, on the scan's thread.</summary>
     public Action<int>? Showing { get; set; }
 
+    /// <summary>What the outputs' host says of an output it will not show a picture on (null: it shows it).</summary>
+    public Func<string, byte[], string?>? Refusing { get; set; }
+
     public int Releases { get; private set; }
 
     public int Presents => Volatile.Read(ref _presents);
@@ -37,14 +40,17 @@ internal sealed class LitGlass : IScanDisplay
     public Task<long> ShowAsync(string outputId, ReadOnlyMemory<byte> gray8, int width, int height, CancellationToken ct)
     {
         long at;
+        var gray = gray8.ToArray();
+        if (Refusing?.Invoke(outputId, gray) is { } why)
+            return Task.FromException<long>(new InvalidOperationException(why));
         lock (_gate)
         {
-            var gray = gray8.ToArray();
             _frames[outputId] = gray;
             Shown.Add((outputId, gray));
             at = MonoClock.Instance.NowNs;
         }
-        Showing?.Invoke(Interlocked.Increment(ref _presents));
+        var n = Interlocked.Increment(ref _presents);
+        Showing?.Invoke(n);
         return Task.FromResult(at);
     }
 
@@ -91,6 +97,9 @@ internal sealed class LitCamera : IScanCamera
     /// <summary>The camera sends nothing more.</summary>
     public bool Silent { get; set; }
 
+    /// <summary>Every other picture of the camera's is half as high.</summary>
+    public bool Halves { get; set; }
+
     public Task<bool> OpenAsync(CancellationToken ct) => Task.FromResult(true);
 
     public async Task<CameraFrame?> NextAsync(long afterGeneration, TimeSpan timeout, CancellationToken ct)
@@ -115,7 +124,9 @@ internal sealed class LitCamera : IScanCamera
             }
             image[i] = (byte)Math.Clamp(Math.Round(255 * first.Albedo[i] * light), 0, 255);
         }
-        return new CameraFrame(image, first.Width, first.Height, at, Interlocked.Increment(ref _generation));
+        var generation = Interlocked.Increment(ref _generation);
+        var height = Halves && generation % 2 == 0 ? first.Height / 2 : first.Height;
+        return new CameraFrame(image[..(first.Width * height)], first.Width, height, at, generation);
     }
 
     private static double Sample(byte[] gray, int w, int h, double x, double y)
@@ -229,10 +240,11 @@ public sealed class StreamingViewsTests(ITestOutputHelper output)
             });
             Assert.Equal(first.Latencies.Select(l => (l.ProjectorId, l.Latency)), one.Latencies);
             var shownForOne = glass.Presents;
+            Assert.Equal(TwoProjectorsPresents, shownForOne);
 
             // A second view INTO the scan, from another place: its own flashes, its own latencies; the patterns went up on the display.
             Assert.Equal(id, await MultiViewScanKit.ScanAsync(rig, line + " INTO " + id));
-            Assert.True(glass.Presents > 2 * shownForOne - 10, $"{glass.Presents} presents after {shownForOne}");
+            Assert.Equal(2 * TwoProjectorsPresents, glass.Presents);
             var two = rig.Scanner.Find(id)!;
             Assert.NotNull(two.Multi);
             Assert.Equal(["v1", "v2"], two.Captured.Select(v => v.Id));
@@ -279,6 +291,9 @@ public sealed class StreamingViewsTests(ITestOutputHelper output)
 
     /// <summary>A scan of one projector shows, besides its flashes and its patterns, one picture before the patterns and the same after them.</summary>
     private static readonly int OneProjectorPresents = FlashPresents + 1 + Fast.Count + 1;
+
+    /// <summary>Of two, each of theirs; and black on the one that waits, on each as its turn ends, and on the first after its last look.</summary>
+    private static readonly int TwoProjectorsPresents = 2 * OneProjectorPresents + 1 + 2 + 1;
 
     /// <summary>A scan of the first one or two projectors through a streaming camera; <paramref name="at"/> hears each present's number, on
     /// the scan's thread, once its picture is up.</summary>
@@ -378,6 +393,60 @@ public sealed class StreamingViewsTests(ITestOutputHelper output)
             Assert.Equal(ScanStillness.Unchecked, row.Answer);
             Assert.StartsWith("whether anything moved was not checked: the camera sent no picture for ", row.Words, StringComparison.Ordinal);
             Assert.Contains("standing still: " + row.Words, rig.Scanner.View!.Message, StringComparison.Ordinal);
+        }
+        finally
+        {
+            await rig.DisposeAsync();
+            rig.DeleteFolder();
+        }
+    }
+
+    /// <summary>The patterns of both projectors are taken when the first is looked at again. If somebody has switched its output off by then, or
+    /// given it another size, or blacked the node out, the scan is done and says of what could not be shown again that nobody checked.</summary>
+    [Theory]
+    [InlineData("op00000001 is off", "op00000001", true)]
+    [InlineData("the frame is 512×320 but op00000001's raster is 320×320", "op00000001", true)]
+    [InlineData("op00000001 is off", "op00000001", false)]
+    [InlineData("the node is blacked out", "", true)]
+    public async Task AnOutputGoneByTheLastLookEndsTheScanUnchecked(string words, string gone, bool beforeItsLook)
+    {
+        var (rig, glass) = Streaming(2);
+        glass.Refusing = (id, gray) =>
+        {
+            var lastTurn = glass.Presents - (TwoProjectorsPresents - 3);
+            return (gone.Length == 0 || id == gone) && (beforeItsLook ? lastTurn >= 0 : lastTurn > 0 && !gray.Any(v => v > 0)) ? words : null;
+        };
+        try
+        {
+            var id = await MultiViewScanKit.ScanAsync(rig, $"SCAN START {MultiViewScanKit.Camera} {MultiViewScanKit.Pj1} {MultiViewScanKit.Pj2} MODE FAST");
+            var rows = Assert.Single(rig.Scanner.Find(id)!.Captured).Stillness;
+            output.WriteLine(rig.Scanner.View!.Message);
+            // An output that would not go dark after its own look would be seen in the next one's.
+            string[] answers = !beforeItsLook ? [ScanStillness.Still, ScanStillness.Unchecked] : gone.Length == 0
+                ? [ScanStillness.Unchecked, ScanStillness.Unchecked] : [ScanStillness.Unchecked, ScanStillness.Still];
+            Assert.Equal(answers, rows.Select(r => r.Answer));
+            Assert.All(rows.Where(r => r.Answer == ScanStillness.Unchecked), r => Assert.Equal("whether anything moved was not checked: " + words, r.Words));
+            Assert.Contains("standing still: whether anything moved was not checked: " + words, rig.Scanner.View!.Message, StringComparison.Ordinal);
+        }
+        finally
+        {
+            await rig.DisposeAsync();
+            rig.DeleteFolder();
+        }
+    }
+
+    /// <summary>Before the first pattern nothing is lost by stopping: a camera whose pictures change their size then ends the scan in words that
+    /// name it.</summary>
+    [Fact]
+    public async Task ACameraThatChangesItsPictureSizeAtTheFirstLookEndsTheScanAndIsNamed()
+    {
+        var (rig, _) = Streaming(1, (_, camera, n) => camera.Halves = n == FlashPresents + 1);
+        try
+        {
+            await rig.Ok($"SCAN START {MultiViewScanKit.Camera} {MultiViewScanKit.Pj1} MODE FAST");
+            Assert.True(await OpsRig.Eventually(() => rig.Scanner.View is { IsRunning: false }, 120_000), "the scan did not end");
+            Assert.Equal("failed", rig.Scanner.View!.State);
+            Assert.Contains("the camera changed its picture size", rig.Scanner.View.Message, StringComparison.Ordinal);
         }
         finally
         {

@@ -938,25 +938,27 @@ public sealed partial class ScanRunner : IScanBackend, IAsyncDisposable
             for (var j = 1; j < setup.Parts.Count; j++)
                 await DarkAsync(display, setup.Parts[j].Output!, ct).ConfigureAwait(false);
             var looks = new List<(List<byte[]> Before, long LatencyNs)>();
+            var runs = new List<CuedRun>();
             for (var j = 0; j < setup.Parts.Count; j++)
             {
                 var part = setup.Parts[j];
                 if (camera is ICuedScanCamera cued)
                 {
-                    var (cuedFrames, cw, ch, located, pairing, opening, closing) = await CaptureCuedAsync(display, cued, setup.CameraId,
+                    var run = await CaptureCuedAsync(display, cued, setup.CameraId,
                         (rig.Intrinsics.Width, rig.Intrinsics.Height), cuedScan, j, part, track, notes, ct).ConfigureAwait(false);
-                    track.Pairing(pairing);
-                    captures.Add(await Compute.RunAsync(() => Decode(j, part, cw, ch, cuedFrames, null, views, track, map =>
+                    runs.Add(run);
+                    track.Pairing(run.Pairing);
+                    captures.Add(await Compute.RunAsync(() => Decode(j, part, run.Width, run.Height, run.Frames, null, views, track, map =>
                     {
                         // The tags are not the pattern: their footprint and anything decoded beside their places is left out.
-                        map.Exclude(located.Shadow);
-                        map.ExcludeProjectorRects([.. located.Sites.Select(site => site.Rect)], 2);
+                        map.Exclude(run.Located.Shadow);
+                        map.ExcludeProjectorRects([.. run.Located.Sites.Select(site => site.Rect)], 2);
                     }), ct).ConfigureAwait(false));
                     // One picture at each end, and both taken while this projector had its turn.
-                    captures[j] = await JudgedAsync(captures[j], [opening], [closing], single: true, ct).ConfigureAwait(false);
-                    // Photographs are laid over each other within one projector's turn, and nothing speaks for the time between two.
+                    captures[j] = await JudgedAsync(captures[j], [run.Opening], [run.Closing], single: true, ct).ConfigureAwait(false);
+                    // Photographs are laid over each other within one projector's turn, and nobody is asked for more of them than that.
                     if (j > 0 && rig.SourceKind == CameraSourceKind.Folder)
-                        captures[j] = captures[j] with { Stillness = captures[j].Stillness! with { Beside = "whether the camera moved between projectors was not checked" } };
+                        captures[j] = captures[j] with { Stillness = captures[j].Stillness! with { Beside = BetweenTurns } };
                     if (j < setup.Parts.Count - 1)
                         await DarkAsync(display, part.Output!, ct).ConfigureAwait(false);
                     continue;
@@ -967,8 +969,8 @@ public sealed partial class ScanRunner : IScanBackend, IAsyncDisposable
                 latencies.Add((part.Projector.Id, latency));
                 var latencyNs = CaptureLatencyNs(latency.LatencyMs, part.Projector.Name);
                 track.Step("running", "checking", $"{part.Projector.Name}: a look at the picture that will show whether anything moved", j);
-                var (before, _) = await LookAsync(display, camera, setup.CameraId, part, latencyNs, ct).ConfigureAwait(false);
-                looks.Add((before ?? throw new InvalidOperationException(SentNothing(camera)), latencyNs));
+                var (before, why, _) = await LookAsync(display, camera, setup.CameraId, part, latencyNs, ct).ConfigureAwait(false);
+                looks.Add((before ?? throw new InvalidOperationException(why), latencyNs));
                 var (frames, w, h, unsettled) = await ShowAndCaptureAsync(display, camera, setup.CameraId, j, part, latencyNs, track, ct).ConfigureAwait(false);
                 if (unsettled > 0)
                     notes.Add(string.Create(CultureInfo.InvariantCulture, $"{part.Projector.Name}: {unsettled} of {part.Plan.Count} patterns were taken without the camera settling."));
@@ -977,21 +979,24 @@ public sealed partial class ScanRunner : IScanBackend, IAsyncDisposable
                 captures.Add(await Compute.RunAsync(() => Decode(j, part, w, h, frames, null, views, track), ct).ConfigureAwait(false));
             }
             // Every projector is looked at again once the last has had its turn, so whatever moved while any of them ran falls between a pair.
-            var silent = "";
+            // Every pattern is taken by then: an output that is gone, or a camera that has fallen silent, leaves a look out and ends nothing.
+            var over = "";
             for (var j = 0; j < looks.Count; j++)
             {
                 List<byte[]>? after = null;
-                if (silent.Length == 0)
+                var why = over;
+                if (over.Length == 0)
                 {
                     track.Step("running", "checking", $"{setup.Parts[j].Projector.Name}: checking that nothing moved", j);
-                    (after, silent) = await LookAsync(display, camera, setup.CameraId, setup.Parts[j], looks[j].LatencyNs, ct).ConfigureAwait(false);
-                    if (j < looks.Count - 1)
-                        await DarkAsync(display, setup.Parts[j].Output!, ct).ConfigureAwait(false);
+                    (after, why, var silent) = await LookAsync(display, camera, setup.CameraId, setup.Parts[j], looks[j].LatencyNs, ct).ConfigureAwait(false);
+                    over = silent ? why : after is not null && j < looks.Count - 1 ? await GoneDarkAsync(display, setup.Parts[j].Output!, ct).ConfigureAwait(false) : "";
                 }
                 captures[j] = after is null
-                    ? captures[j] with { Stillness = StillnessReading.NotChecked(silent) }
+                    ? captures[j] with { Stillness = StillnessReading.NotChecked(why) }
                     : await JudgedAsync(captures[j], looks[j].Before, after, single: false, ct).ConfigureAwait(false);
             }
+            if (runs.Count > 1 && rig.SourceKind != CameraSourceKind.Folder)
+                await LookBackAsync(display, (ICuedScanCamera)camera, cuedScan, setup, runs, captures, track, ct).ConfigureAwait(false);
             return captures;
         }
         finally
@@ -1001,6 +1006,41 @@ public sealed partial class ScanRunner : IScanBackend, IAsyncDisposable
             display.Release();
             camera?.Dispose();
             ReleaseCamera(setup);
+        }
+    }
+
+    /// <summary>What nothing speaks for in a scan of photographs, or of a phone that could not look again.</summary>
+    private const string BetweenTurns = "whether the camera moved between projectors was not checked";
+
+    /// <summary>A phone's scan of several projectors: each of them but the last is shown once more by its marks and judged from its own first
+    /// picture to that one, so that a move between two turns falls between a pair. A look that could not be taken is said beside what
+    /// the turn itself showed.</summary>
+    private async Task LookBackAsync(IScanDisplay display, ICuedScanCamera camera, CuedScan scan, Setup setup, List<CuedRun> runs,
+        List<ProjectorCapture> captures, Track track, CancellationToken ct)
+    {
+        var over = await GoneDarkAsync(display, setup.Parts[^1].Output!, ct).ConfigureAwait(false);
+        for (var j = 0; j < runs.Count - 1; j++)
+        {
+            byte[]? after = null;
+            var why = over;
+            if (over.Length == 0)
+            {
+                track.Step("running", "checking", $"{setup.Parts[j].Projector.Name}: checking that nothing moved", j);
+                (after, why, var silent) = await LookAgainAsync(display, camera, scan, setup.Parts[j], runs[j], ct).ConfigureAwait(false);
+                over = silent ? why : after is not null && j < runs.Count - 2 ? await GoneDarkAsync(display, setup.Parts[j].Output!, ct).ConfigureAwait(false) : "";
+            }
+            var turn = captures[j].Stillness!;
+            if (after is not null)
+            {
+                var whole = await JudgedAsync(captures[j], [runs[j].Opening], [after], single: true, ct).ConfigureAwait(false);
+                if (whole.Stillness!.Answer != ScanStillness.Unchecked)
+                {
+                    captures[j] = turn.InDoubt ? captures[j] : whole;
+                    continue;
+                }
+                why = whole.Stillness.Why;
+            }
+            captures[j] = captures[j] with { Stillness = turn with { Beside = BetweenTurns + ": " + why } };
         }
     }
 
@@ -1016,21 +1056,45 @@ public sealed partial class ScanRunner : IScanBackend, IAsyncDisposable
     private static Task DarkAsync(IScanDisplay display, Output output, CancellationToken ct) =>
         display.ShowAsync(output.Id, new byte[output.Width * output.Height], output.Width, output.Height, ct);
 
+    /// <summary>An output made dark for the next one's last look; what the display says when it cannot be ("" when it is dark). A cancel ends
+    /// the scan.</summary>
+    private static async Task<string> GoneDarkAsync(IScanDisplay display, Output output, CancellationToken ct)
+    {
+        try
+        {
+            await DarkAsync(display, output, ct).ConfigureAwait(false);
+            return "";
+        }
+        catch (InvalidOperationException ex)
+        {
+            return ex.Message;
+        }
+    }
+
     private static string SentNothing(IScanCamera camera, TimeSpan waited) => string.Create(CultureInfo.InvariantCulture,
         $"the camera sent no picture for {waited.TotalSeconds:0.#} s ({camera.Problem})");
 
     private string SentNothing(IScanCamera camera) => SentNothing(camera, _options.FrameTimeout);
 
     /// <summary>The picture that shows a move put up on a projector's output and taken a few times over: the first as any pattern is, by a
-    /// settle detector of its own, the rest as they come. No pictures, and why, when the camera did not send them; what the display or a
-    /// cancel says ends the scan as it does at any pattern.</summary>
-    private async Task<(List<byte[]>? Pictures, string Why)> LookAsync(IScanDisplay display, IScanCamera camera, string cameraId, Part part,
+    /// settle detector of its own, the rest as they come. No pictures, and why, when the display could not show it (the output is off, has
+    /// another size or is gone, or the node is blacked out) or the camera did not send them, and whether it is the camera that is
+    /// silent. A cancel ends the scan.</summary>
+    private async Task<(List<byte[]>? Pictures, string Why, bool Silent)> LookAsync(IScanDisplay display, IScanCamera camera, string cameraId, Part part,
         long latencyNs, CancellationToken ct)
     {
         const int Pictures = 4;
         var views = ViewsOf();
         var output = part.Output!;
-        var earliest = await display.ShowAsync(output.Id, StillnessPicture(part), output.Width, output.Height, ct).ConfigureAwait(false) + latencyNs;
+        long earliest;
+        try
+        {
+            earliest = await display.ShowAsync(output.Id, StillnessPicture(part), output.Width, output.Height, ct).ConfigureAwait(false) + latencyNs;
+        }
+        catch (InvalidOperationException ex)
+        {
+            return (null, ex.Message, false);
+        }
         var taken = new List<byte[]>(Pictures);
         SettleDetector? settle = null;
         int w = 0, h = 0, offered = 0;
@@ -1038,7 +1102,7 @@ public sealed partial class ScanRunner : IScanBackend, IAsyncDisposable
         while (taken.Count < Pictures)
         {
             if (await camera.NextAsync(generation, _options.FrameTimeout, ct).ConfigureAwait(false) is not { } f)
-                return (null, SentNothing(camera));
+                return (null, SentNothing(camera), true);
             generation = f.Generation;
             views?.CameraFrame(cameraId, f.Gray, f.Width, f.Height, f.ArrivalNs);
             if (f.ArrivalNs < earliest)
@@ -1049,11 +1113,11 @@ public sealed partial class ScanRunner : IScanBackend, IAsyncDisposable
                 settle = new SettleDetector(w, h, _options.Settle);
             }
             if (f.Width != w || f.Height != h)
-                return (null, "the camera changed its picture size");
+                return (null, "the camera changed its picture size", false);
             if (taken.Count > 0 || settle.Offer(f.Gray) == SettleState.Settled || ++offered >= _options.MaxUnsettledFrames)
                 taken.Add(f.Gray);
         }
-        return (taken, "");
+        return (taken, "", false);
     }
 
     /// <summary>A projector's decode with whether anything moved while its patterns ran, judged from the pictures at the two ends.</summary>
