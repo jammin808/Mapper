@@ -150,6 +150,18 @@ public sealed class DrawingTemplateTests
             Assert.Equal(("", -30.0), (DrawingPlan.Against(of, landed) is var plan ? plan.FrameFault : "", plan.PlaceOf(Vec3d.Zero).Position.X));
     }
 
+    [Fact]
+    public void AHallTakenInLiveInTheSteadOfAnotherTakenAsWholeLayersKeepsItsZero()
+    {
+        var hallA = Boxes(Of(1, 2).Layer("Loose"), 3).Read("hall-a.mvr");
+        var hallB = Boxes(Of(51).Layer("Loose"), 52).Read("hall-b.mvr");
+        var start = Take(OnSite, hallA, "ALL");
+        var landed = ProjectDiff.Between(start, East(start), 1).ApplyTo(Take(OnSite, hallB, Rows(hallB, 51)));
+        // The draft moved surfaces that were taken away live: a forced commit brings them back.
+        Assert.Equal(["P51", "Loose", "Set"], landed.Stage.Surfaces.Select(s => s.Name).OrderByDescending(n => n[0] == 'P').ThenBy(n => n, StringComparer.Ordinal));
+        StandApart(landed, hallA, hallB);
+    }
+
     [Theory]
     [InlineData(1)]
     [InlineData(70)] // more layers than a record has room for
@@ -167,6 +179,17 @@ public sealed class DrawingTemplateTests
         StandApart(ProjectDiff.Between(start, East(start), 1).ApplyTo(Take(start, hallB, Rows(hallB, 51))), hallA, hallB);
         // The one that the draft knew was undone live.
         StandApart(ProjectDiff.Between(start, East(start), 1).ApplyTo(Take(OnSite, hallB, Rows(hallB, 51))), hallA, hallB);
+    }
+
+    /// <summary>A layer of the template taken whole from the one says nothing of where the other stands, once that has a record of its own.</summary>
+    [Fact]
+    public void AHallIsPutByItsOwnPiecesAndNotByALayerTakenWholeFromAnother()
+    {
+        var hallA = Of(1, 2).Read("hall-a.mvr");
+        var start = Take(OnSite, hallA, "LAYER", "1");
+        // Until something of it is taken in, the other's layer is all there is to put it by.
+        Assert.Equal(-30, DrawingPlan.Against(HallB, East(start)).PlaceOf(Vec3d.Zero).Position.X);
+        StandApart(ProjectDiff.Between(start, East(start), 1).ApplyTo(Take(start, HallB, Rows(HallB, 51))), hallA, HallB);
     }
 
     [Fact]

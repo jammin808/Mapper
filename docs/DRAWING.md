@@ -117,8 +117,9 @@ What can be told this way has limits:
 - A layer that is here is told by the pieces that went into it. An object drawn into it since, or one left out of it because it was here by
   itself and then deleted, is new by its own row, and the layer's words count such objects. One of its pieces that has moved, or is gone from
   the drawing, reads as another shape of the whole layer.
-- Where the drawing's zero stands is what the pieces here remember of it, and the project's record when none is here. When two of them
-  disagree by more than 1 mm, both are named, and nothing new of the drawing is offered or taken in while they do.
+- Where the drawing's zero stands is what the pieces here remember of it, and the project's record when none is here. A layer
+  taken whole from another drawing of the same template counts here only until this one has a record of its own. When two of them disagree
+  by more than 1 mm, both are named, and nothing new of the drawing is offered or taken in while they do.
 - Two drawings made from one template share its layers' identifiers, so what is gone is told by pieces: a surface is this drawing's to miss
   when it came from a file of the drawing's name, or of one its versions had, and a version is known by a piece it shares with what is here or
   was taken in before. One that shares only layers with it is another drawing, unless it has the same file name. So an object the template

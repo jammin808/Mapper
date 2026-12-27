@@ -300,7 +300,8 @@ public sealed class DrawingPlan
     {
         Surface? first = null;
         var frame = _kept is { Zero: var zero } ? new StageMove(Mat3d.FromRotationVector(zero.Rotation), zero.Position) : StageMove.None;
-        foreach (var (s, d, _) in _held.Where(h => h.IsOfThis))
+        // A layer's identifier may be a template's: with a record of its own, a drawing is put by what is known to be its own.
+        foreach (var (s, d, _) in _held.Where(h => h.IsOfThis && (!_isOwn || h.Origin.IsJoined || _files.Contains(h.From.File) || _kept!.IsNamed(h.From.File))))
         {
             var move = MoveOf(d);
             if (first?.Drawing is not { } from)
