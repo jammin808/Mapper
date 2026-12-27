@@ -17,6 +17,14 @@ internal sealed class LitGlass : IScanDisplay
     private readonly Dictionary<string, byte[]> _frames = new(StringComparer.Ordinal);
     private int _presents;
 
+    /// <summary>What went up, in order: the output and its grey picture.</summary>
+    public List<(string OutputId, byte[] Gray)> Shown { get; } = [];
+
+    /// <summary>Called with each picture as it goes up, on the scan's thread.</summary>
+    public Action<int>? Showing { get; set; }
+
+    public int Releases { get; private set; }
+
     public int Presents => Volatile.Read(ref _presents);
 
     /// <summary>What each output shows now, read in one instant, and that instant.</summary>
@@ -31,15 +39,18 @@ internal sealed class LitGlass : IScanDisplay
         long at;
         lock (_gate)
         {
-            _frames[outputId] = gray8.ToArray();
+            var gray = gray8.ToArray();
+            _frames[outputId] = gray;
+            Shown.Add((outputId, gray));
             at = MonoClock.Instance.NowNs;
         }
-        Interlocked.Increment(ref _presents);
+        Showing?.Invoke(Interlocked.Increment(ref _presents));
         return Task.FromResult(at);
     }
 
     public void Release()
     {
+        Releases++;
         lock (_gate)
             _frames.Clear();
     }
@@ -57,6 +68,16 @@ internal sealed class LitCamera : IScanCamera
     private readonly (string OutputId, SimGeometry Geometry)[] _lit;
     private long _generation;
 
+    /// <summary>The camera's stand is knocked: from now on it sees the scene from where <paramref name="moved"/> leaves it.</summary>
+    public void Knock(Func<SimDevice, SimDevice> moved)
+    {
+        for (var i = 0; i < _lit.Length; i++)
+        {
+            var scene = _lit[i].Geometry.Scene;
+            _lit[i] = (_lit[i].OutputId, new SimGeometry(scene with { Camera = moved(scene.Camera) }));
+        }
+    }
+
     public LitCamera(LitGlass glass, int view, IReadOnlyList<(string OutputId, Intrinsics Prior)> projectors)
     {
         _glass = glass;
@@ -65,13 +86,18 @@ internal sealed class LitCamera : IScanCamera
         _lit = [.. projectors.Select((p, j) => (p.OutputId, rig.Simulator(j, ScanPlan.Create(p.Prior.Width, p.Prior.Height, new ScanPlanOptions { Mode = ScanMode.Fast })).Geometry))];
     }
 
-    public string Problem => "";
+    public string Problem => Silent ? "unplugged" : "";
+
+    /// <summary>The camera sends nothing more.</summary>
+    public bool Silent { get; set; }
 
     public Task<bool> OpenAsync(CancellationToken ct) => Task.FromResult(true);
 
     public async Task<CameraFrame?> NextAsync(long afterGeneration, TimeSpan timeout, CancellationToken ct)
     {
         await Task.Delay(16, ct);
+        if (Silent)
+            return null;
         var (frames, at) = _glass.Read();
         var first = _lit[0].Geometry;
         var image = new byte[first.Width * first.Height];
@@ -236,6 +262,145 @@ public sealed class StreamingViewsTests(ITestOutputHelper output)
             var back = ScanArchive.Load(rig.Folder, ScanArchive.DataPath(id))!;
             Assert.Equal(two.Captured.Select(v => v.Latencies.ToArray()), back.Captured.Select(v => v.Latencies.ToArray()));
             Assert.Equal(two.Latencies, back.Latencies);
+        }
+        finally
+        {
+            await rig.DisposeAsync();
+            rig.DeleteFolder();
+        }
+    }
+
+    private const int Flashes = 2;
+
+    /// <summary>A black before the first flash, then a white and a black for each.</summary>
+    private const int FlashPresents = 1 + 2 * Flashes;
+
+    private static readonly ScanPlan Fast = ScanPlan.Create(MultiViewScanKit.ProjectorWidth, MultiViewScanKit.ProjectorHeight, new ScanPlanOptions { Mode = ScanMode.Fast });
+
+    /// <summary>A scan of one projector shows, besides its flashes and its patterns, one picture before the patterns and the same after them.</summary>
+    private static readonly int OneProjectorPresents = FlashPresents + 1 + Fast.Count + 1;
+
+    /// <summary>A scan of the first one or two projectors through a streaming camera; <paramref name="at"/> hears each present's number, on
+    /// the scan's thread, once its picture is up.</summary>
+    private static (OpsRig Rig, LitGlass Glass) Streaming(int projectors, Action<OpsRig, LitCamera, int>? at = null)
+    {
+        var p = MultiViewScanKit.Project();
+        p = p with { Outputs = [ProjectorOutput("op00000001", MultiViewScanKit.Pj1), ProjectorOutput("op00000002", MultiViewScanKit.Pj2)] };
+        p = p.WithStage(s => s with { Cameras = s.Cameras.Update(MultiViewScanKit.Camera, c => c with { SourceKind = CameraSourceKind.Device, Source = "lit" }) });
+        var lit = p.Stage.Projectors.Take(projectors).Select((x, i) => ($"op0000000{i + 1}", x.Intrinsics)).ToList();
+        var glass = new LitGlass();
+        LitCamera? camera = null;
+        var rig = new OpsRig(project: p, display: glass, scan: new ScanRunnerOptions
+        {
+            OpenCamera = _ => camera = new LitCamera(glass, 0, lit),
+            LatencyFlashes = Flashes,
+        });
+        glass.Showing = n =>
+        {
+            if (camera is not null)
+                at?.Invoke(rig, camera, n);
+        };
+        return (rig, glass);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AStreamingCameraKnockedBetweenTheColumnsAndTheRowsIsSaid(bool knocked)
+    {
+        var rows = Fast.Frames.First(f => f.Axis == ScanAxis.Rows).Index;
+        var (rig, glass) = Streaming(1, (_, camera, n) =>
+        {
+            if (knocked && n == FlashPresents + 1 + rows)
+                camera.Knock(c => MultiViewScanKit.Knocked(c, 3));
+        });
+        try
+        {
+            var id = await MultiViewScanKit.ScanAsync(rig, $"SCAN START {MultiViewScanKit.Camera} {MultiViewScanKit.Pj1} MODE FAST");
+            var row = Assert.Single(Assert.Single(rig.Scanner.Find(id)!.Captured).Stillness);
+            output.WriteLine(row.ToString());
+            Assert.Equal(knocked ? ScanStillness.Moved : ScanStillness.Still, row.Answer);
+            Assert.InRange(row.CameraPx, knocked ? 2 : 0, knocked ? 4 : 0.2);
+            Assert.Equal(OneProjectorPresents, glass.Presents);
+            Assert.Equal(glass.Shown[FlashPresents].Gray, glass.Shown[^1].Gray);
+            Assert.Equal(1, glass.Releases);
+        }
+        finally
+        {
+            await rig.DisposeAsync();
+            rig.DeleteFolder();
+        }
+    }
+
+    /// <summary>The camera sees every output of the scan: while one shows anything, the others are black, whatever they were playing before.</summary>
+    [Fact]
+    public async Task AnOutputThatWaitsItsTurnIsBlack()
+    {
+        var (rig, glass) = Streaming(2);
+        try
+        {
+            var video = new byte[MultiViewScanKit.ProjectorWidth * MultiViewScanKit.ProjectorHeight];
+            Array.Fill(video, (byte)180);
+            await glass.ShowAsync("op00000002", video, MultiViewScanKit.ProjectorWidth, MultiViewScanKit.ProjectorHeight, CancellationToken.None);
+            var id = await MultiViewScanKit.ScanAsync(rig, $"SCAN START {MultiViewScanKit.Camera} {MultiViewScanKit.Pj1} {MultiViewScanKit.Pj2} MODE FAST");
+            var now = new Dictionary<string, byte[]>(StringComparer.Ordinal) { ["op00000002"] = video };
+            var lit = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var (outputId, gray) in glass.Shown.Skip(1))
+            {
+                now[outputId] = gray;
+                if (gray.Any(v => v > 0))
+                {
+                    lit.Add(outputId);
+                    Assert.All(now.Where(o => o.Key != outputId), o => Assert.DoesNotContain(o.Value, v => v > 0));
+                }
+            }
+            Assert.Equal(2, lit.Count);
+            var rows = Assert.Single(rig.Scanner.Find(id)!.Captured).Stillness;
+            Assert.Equal([ScanStillness.Still, ScanStillness.Still], rows.Select(r => r.Answer));
+        }
+        finally
+        {
+            await rig.DisposeAsync();
+            rig.DeleteFolder();
+        }
+    }
+
+    /// <summary>A scan whose patterns are all taken is not lost for the last look: with a camera that sends nothing more it is done, and says
+    /// that nobody checked.</summary>
+    [Fact]
+    public async Task ACameraThatFallsSilentAfterThePatternsEndsTheScanUnchecked()
+    {
+        var (rig, _) = Streaming(1, (_, camera, n) => camera.Silent = n == OneProjectorPresents);
+        try
+        {
+            var id = await MultiViewScanKit.ScanAsync(rig, $"SCAN START {MultiViewScanKit.Camera} {MultiViewScanKit.Pj1} MODE FAST");
+            var row = Assert.Single(Assert.Single(rig.Scanner.Find(id)!.Captured).Stillness);
+            Assert.Equal(ScanStillness.Unchecked, row.Answer);
+            Assert.StartsWith("whether anything moved was not checked: the camera sent no picture for ", row.Words, StringComparison.Ordinal);
+            Assert.Contains("standing still: " + row.Words, rig.Scanner.View!.Message, StringComparison.Ordinal);
+        }
+        finally
+        {
+            await rig.DisposeAsync();
+            rig.DeleteFolder();
+        }
+    }
+
+    [Fact]
+    public async Task ACancelDuringTheLastLookLetsTheOutputsGo()
+    {
+        var (rig, glass) = Streaming(1, (ops, _, n) =>
+        {
+            if (n == OneProjectorPresents)
+                Assert.True(ops.Scanner.Cancel());
+        });
+        try
+        {
+            await rig.Ok($"SCAN START {MultiViewScanKit.Camera} {MultiViewScanKit.Pj1} MODE FAST");
+            Assert.True(await OpsRig.Eventually(() => rig.Scanner.View is { IsRunning: false }, 120_000), "the scan did not end");
+            Assert.Equal("cancelled", rig.Scanner.View!.State);
+            Assert.Equal(1, glass.Releases);
+            Assert.Empty(rig.Engine.Store.Project.Stage.Scans);
         }
         finally
         {

@@ -72,6 +72,62 @@ public sealed record ScanViewData(
     /// <summary>Each projector's camera latency as this view's white flashes measured it, in the order they ran; empty for a camera that
     /// pairs its pictures by what they show (a phone, a folder) and for the simulator, which measure none.</summary>
     public ImmutableArray<ViewLatency> Latencies { get; init; } = [];
+
+    /// <summary>Whether the camera and each projector stood still while this view was taken; empty for a view of a scan that did not ask
+    /// (a projector with no row was never judged). A folder may hold anything: at most <see cref="MostStillness"/> rows are kept.</summary>
+    public ImmutableArray<ViewStillness> Stillness
+    {
+        get;
+        init => field = value.IsDefault ? [] : [.. value.Where(s => s is not null).Take(MostStillness)];
+    } = [];
+
+    public const int MostStillness = 16;
+
+    /// <summary>The largest move this view saw, or the picture that changed; null when it saw neither.</summary>
+    [JsonIgnore]
+    public ViewStillness? Moved => Stillness.Where(s => s.InDoubt).MaxBy(s => s.Answer == ScanStillness.Moved ? s.ProjectorPx : -1);
+
+    /// <summary>What a person is told of it: the move, or else what was not checked ("" when it was and nothing moved).</summary>
+    [JsonIgnore]
+    public string StillnessWords => Moved is { } moved ? moved.Words : ViewStillness.Unjudged(Stillness);
+}
+
+/// <summary>Whether anything moved while one projector's patterns ran, as a view keeps it (<see cref="StillnessReading"/>): how far, in the
+/// camera's pixels and the projector's, and the words. Read from a file somebody else may have written: a number that is none is 0, words
+/// are cut to <see cref="ScanDoubt.MostWords"/> characters, and an answer this build does not know was not checked.</summary>
+public sealed record ViewStillness(string ProjectorId, string Answer, double CameraPx, double ProjectorPx, string Words)
+{
+    public string ProjectorId { get; init; } = Cut(ProjectorId);
+
+    public string Answer { get; init; } = Answer is ScanStillness.Still or ScanStillness.Moved or ScanStillness.Changed ? Answer : ScanStillness.Unchecked;
+
+    public double CameraPx { get; init; } = Length(CameraPx);
+
+    public double ProjectorPx { get; init; } = Length(ProjectorPx);
+
+    public string Words { get; init; } = Cut(Words);
+
+    [JsonIgnore]
+    public bool InDoubt => Answer is ScanStillness.Moved or ScanStillness.Changed;
+
+    public static ViewStillness Of(string projectorId, StillnessReading reading)
+    {
+        ArgumentNullException.ThrowIfNull(reading);
+        return new ViewStillness(projectorId, reading.Answer, Math.Round(reading.CameraPx, 3), Math.Round(reading.ProjectorPx, 3), reading.Words);
+    }
+
+    /// <summary>What nobody could judge of a view, in words ("" when all was judged, and when the view has a move to tell of).</summary>
+    public static string Unjudged(IReadOnlyCollection<ViewStillness> view)
+    {
+        ArgumentNullException.ThrowIfNull(view);
+        return view.Any(s => s.InDoubt) ? "" : string.Join("; ", view.Select(s => s.Words).Where(w => w.Length > 0).Distinct(StringComparer.Ordinal));
+    }
+
+    private static string Cut(string? text) => text is null ? "" : text.Length <= ScanDoubt.MostWords ? text : text[..ScanDoubt.MostWords];
+
+    private static double Length(double px) => double.IsFinite(px) && px > 0 ? Math.Min(px, MostPx) : 0;
+
+    private const double MostPx = 100_000;
 }
 
 /// <summary>One projector's camera latency as a view's flashes measured it.</summary>
@@ -522,7 +578,7 @@ public static class MultiViewScan
         }
         var planes = Planes(outcome);
         var points = outcome.Depth.Sum(d => d.Valid);
-        return new ScanSolution(camera, scanned, null, outcome.Merged.Mesh, points, planes, 1, metric, "multi-view", Words(outcome))
+        return new ScanSolution(camera, scanned, null, outcome.Merged.Mesh, points, planes, 1, metric, "multi-view", Words(outcome, views))
         {
             VertexCells = outcome.Merged.VertexCells,
         };
@@ -536,10 +592,12 @@ public static class MultiViewScan
         return shares.Count > 0 ? shares.Average() : 0;
     }
 
-    /// <summary>The solve in words: views, residual, coverage per projector, what was left out, the view to drop.</summary>
-    public static string Words(MultiViewOutcome outcome)
+    /// <summary>The solve in words: views, residual, coverage per projector, what was left out, the views something moved in and what nobody
+    /// could judge of the others, the view to drop.</summary>
+    public static string Words(MultiViewOutcome outcome, IReadOnlyList<ScanViewData> views)
     {
         ArgumentNullException.ThrowIfNull(outcome);
+        ArgumentNullException.ThrowIfNull(views);
         var r = outcome.Result;
         var parts = new List<string>
         {
@@ -551,6 +609,10 @@ public static class MultiViewScan
             parts.Add("held at their stage poses: " + string.Join(", ", outcome.Held));
         if (!r.LeftOut.IsDefaultOrEmpty)
             parts.Add(string.Join("; ", r.LeftOut.Select(l => l.Words)));
+        foreach (var v in views.Where(v => v.Moved is not null && outcome.ViewIds.Contains(v.Id)))
+            parts.Add($"in view {v.Id} {v.Moved!.Words}{(r.Views.Length > 1 ? " — SCAN DROP it" : "")}");
+        if (views.Where(v => outcome.ViewIds.Contains(v.Id)).Select(v => (v.Id, Words: ViewStillness.Unjudged(v.Stillness))).Where(v => v.Words.Length > 0).ToList() is { Count: > 0 } unjudged)
+            parts.Add(ScanStillness.Told(string.Join("; ", unjudged.Select(v => $"in view {v.Id} {v.Words}"))));
         if (outcome.Disagreeing is { } bad)
             parts.Add($"view {bad} disagrees with the others — SCAN DROP it");
         return string.Join(". ", parts) + ".";

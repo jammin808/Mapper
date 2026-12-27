@@ -44,6 +44,9 @@ public sealed record ScanCameraView(string Id, string Name, Intrinsics Intrinsic
 /// were shown at (the output's), the decode and its quality.</summary>
 public sealed record ProjectorCapture(Projector Projector, int Width, int Height, CorrespondenceMap Map, ScanQualityReport Quality)
 {
+    /// <summary>Whether anything moved while its patterns ran; null when nobody looked.</summary>
+    public StillnessReading? Stillness { get; init; }
+
     /// <summary>The prior optics at the raster the patterns were shown at.</summary>
     public Intrinsics Prior => Projector.Intrinsics.Width == Width && Projector.Intrinsics.Height == Height
         ? Projector.Intrinsics
@@ -177,6 +180,8 @@ public static class ScanSolver
         var solvedCount = projectors.Count(p => p.Solved);
         var held = captures.Where((_, j) => devices[j] is { Solved: true, ShiftHeld: true }).ToList();
         string[] noShift = [.. held.Where(c => c.Prior.Cx == c.Prior.Width / 2.0 && c.Prior.Cy == c.Prior.Height / 2.0).Select(c => c.Projector.Name)];
+        if (ViewStillness.Unjudged([.. captures.Where(c => c.Stillness is not null).Select(c => ViewStillness.Of(c.Projector.Id, c.Stillness!))]) is { Length: > 0 } unjudged)
+            words += "; " + ScanStillness.Told(unjudged);
         if (solvedCount > 0)
             words += "; " + ScanDoubt.Given(bridged, Guessed(camera), held.Count > 0, noShift);
         var summary = string.Create(CultureInfo.InvariantCulture,

@@ -142,8 +142,8 @@ public sealed partial class ScanRunner
     }
 
     /// <summary>One projector through a cued camera: its frames (plan order, the camera's raster), the tag shadow to leave out of the
-    /// decode and the pairing facts.</summary>
-    private async Task<(byte[][] Frames, int Width, int Height, CellLocateResult Located, ScanPairing Pairing)> CaptureCuedAsync(IScanDisplay display,
+    /// decode, the pairing facts, and the locate run's first picture as it was taken before the patterns and again after them.</summary>
+    private async Task<(byte[][] Frames, int Width, int Height, CellLocateResult Located, ScanPairing Pairing, byte[] Opening, byte[] Closing)> CaptureCuedAsync(IScanDisplay display,
         ICuedScanCamera camera, string cameraId, (int Width, int Height) rigRaster, CuedScan scan, int j, Part part, Track track, List<string> notes,
         CancellationToken ct)
     {
@@ -187,7 +187,7 @@ public sealed partial class ScanRunner
         return 0;
     }
 
-    private async Task<(byte[][] Frames, int Width, int Height, CellLocateResult Located, ScanPairing Pairing)> CaptureCuedViewAsync(ICuedScanCamera camera,
+    private async Task<(byte[][] Frames, int Width, int Height, CellLocateResult Located, ScanPairing Pairing, byte[] Opening, byte[] Closing)> CaptureCuedViewAsync(ICuedScanCamera camera,
         string cameraId, (int Width, int Height) rigRaster, CuedScan scan, int j, Part part, Track track, List<string> notes, CuedPrepared prepared,
         Func<byte[], CancellationToken, Task<long>> show, long framePeriodNs, ScanViews? views, CancellationToken ct)
     {
@@ -331,7 +331,7 @@ public sealed partial class ScanRunner
             ? string.Create(CultureInfo.InvariantCulture, $"paired by tag at {located.Chosen.Length} place{(located.Chosen.Length == 1 ? "" : "s")}")
             : "the camera sees none of the tag places: paired by timing, keep the phone very still";
         return (frames, w, h, located, new ScanPairing(mode, located.Chosen.Length, facts.Rolling, facts.Retakes, facts.Caught, facts.TimingDisagrees,
-            drift, prepared.Exposure, words));
+            drift, prepared.Exposure, words), locate[0], closing.Gray);
     }
 
     /// <summary>The level a grid sample must move by for a picture paired by change to count as changed (PictureGrid).</summary>
