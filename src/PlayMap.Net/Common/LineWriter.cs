@@ -109,6 +109,21 @@ public sealed class LineWriter : IAsyncDisposable
         }
     }
 
+    /// <summary>Waits until fewer than half the replies a peer may leave unread wait, or the connection is closed: a caller with many
+    /// answers ready says them at the pace the peer reads, and never cuts itself off.</summary>
+    public async Task RoomAsync()
+    {
+        while (!_closed)
+        {
+            lock (_gate)
+            {
+                if (_replies.Count <= _maxQueued / 2)
+                    return;
+            }
+            await Task.Delay(1, CancellationToken.None);
+        }
+    }
+
     /// <summary>Waits (at most <paramref name="max"/>) until everything queued has been written — the last word
     /// before a close.</summary>
     public async Task FlushAsync(TimeSpan max)

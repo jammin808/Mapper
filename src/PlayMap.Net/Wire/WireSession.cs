@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Extensions.Logging;
 using PlayMap.Core.Bus;
+using PlayMap.Core.Show;
 using PlayMap.Core.Wire;
 using PlayMap.Net.Commands;
 using PlayMap.Net.Companion;
@@ -10,8 +11,11 @@ using PlayMap.Net.Http;
 
 namespace PlayMap.Net.Wire;
 
-/// <summary>One connection's life on the line wire (docs/WIRE.md "A connection's life"). Lines are read and run
-/// one at a time, so replies leave in the order their lines came; the session's writer is its only voice.
+/// <summary>One connection's life on the line wire (docs/WIRE.md "A connection's life"). Lines run one
+/// at a time and are answered in the order they came; the session's writer is its only voice. While a paired peer's line runs the
+/// session reads on (<see cref="LineTurns{T}"/>), so the node hears a make-safe line that waits and holds the air for it
+/// (<see cref="MakeSafe"/>), and a PING that carries a request id is answered at once, so the peer's link does not drop behind a slow
+/// line. When the connection is lost what was heard still runs, in its order; a door the node closes itself runs nothing more.
 /// Pairing is the connection's: a proof answers this connection's nonce, a nonce answers one proof, and the token
 /// a proof matched is compared with the node's token on every verb (a new token unpairs at once). On every channel the greeting
 /// STATE is the node's, said once a connection and only to a paired one: it is owed from HELLO and said at the first of these — at
@@ -77,6 +81,16 @@ internal sealed class WireSession : IAsyncDisposable
     private volatile bool _wantsContext;
     private volatile bool _wantsProject;
     private readonly TopicSubscriptions _topics = new();
+    private readonly LineTurns<Turn> _turns;
+
+    /// <summary>A line read; <paramref name="refusal"/> answers one the grammar refuses. With neither it is one the session skips
+    /// unanswered: a blank one, or a peer's own answer, which is never a command (answering it would be matched to its next line).</summary>
+    private sealed class Turn(WireLine? line, string? refusal, long readAtUnixMs, int chars) : LineTurn(line, readAtUnixMs, chars)
+    {
+        public string? Refusal => refusal;
+
+        public bool IsSkipped => Line is null && refusal is null;
+    }
 
     public WireSession(LineSessions server, ILineChannel channel, string id)
     {
@@ -89,6 +103,7 @@ internal sealed class WireSession : IAsyncDisposable
         _strict = channel.Kind == "ws";
         var limits = server.Options.Limits;
         Writer = new LineWriter(channel.Output, limits.MaxQueuedReplies, TimeSpan.FromSeconds(limits.WriteSeconds), channel.Abort);
+        _turns = new LineTurns<Turn>(ReadAsync, AnswersNow, RunLineAsync, server.Endpoint.Hear, Info, limits);
     }
 
     public LineWriter Writer { get; }
@@ -206,35 +221,40 @@ internal sealed class WireSession : IAsyncDisposable
     {
         if (!Paired)
             Writer.Say("NONCE " + _nonce);
-        while (!ct.IsCancellationRequested && !Writer.Closed && !_close)
+        while (!_close && (!_turns.IsEmpty || (!ct.IsCancellationRequested && !Writer.Closed)))
         {
-            string? raw;
-            bool behindHello;
+            if (Writer.Closed)
+                _turns.Lose();   // nobody is left to answer: what was heard runs, and no more is read
+            var behindHello = _afterHello;
+            _afterHello = false;
+            if (behindHello && _turns.IsQuiet(ct))
+            {
+                behindHello = false;
+                GreetFor(ct);   // nothing waits behind HELLO: a listener, greeted now
+            }
+            // The answers of lines that waited can all be ready at once: they are said as the peer reads them.
+            if (!_turns.IsEmpty)
+                await _turns.WhileReadingAsync(Writer.RoomAsync(), ct);
+            Turn? turn;
             try
             {
-                var reading = _channel.ReadLineAsync(ct);
-                behindHello = _afterHello;
-                if (_afterHello)
-                {
-                    _afterHello = false;
-                    if (!reading.IsCompleted)
-                    {
-                        behindHello = false;
-                        GreetFor(ct);   // nothing waits behind HELLO: a listener, greeted now
-                    }
-                }
-                raw = await reading;
+                turn = await _turns.NextAsync(ct);
             }
             catch (InvalidDataException ex)
             {
                 // A line that never ends is not a command: said once, and the door closed.
                 Writer.Say(WireGrammar.Err(null, ex.Message + " — the wire's lines are commands, and this one was not; closed"));
-                await Writer.FlushAsync(LastWordWait);
+                turn = null;
+            }
+            if (turn is null)
+            {
+                await Writer.FlushAsync(LastWordWait);   // a peer that closed its side may still read its last answers
                 return;
             }
-            if (raw is null)
-                return;
-            await HandleAsync(raw, behindHello, ct);
+            if (turn.IsSkipped)
+                Skipped(behindHello);
+            else
+                await HandleAsync(turn, ct);
         }
         if (_close)
         {
@@ -243,30 +263,41 @@ internal sealed class WireSession : IAsyncDisposable
         }
     }
 
-    /// <param name="behindHello">The line was already in when the read after an owed HELLO was asked: a line the session skips
-    /// unanswered (blank, a peer's own answer) is no line, so the next read asks again whether anything waits behind HELLO.</param>
-    private async Task HandleAsync(string raw, bool behindHello, CancellationToken ct)
+    private async Task<Turn?> ReadAsync(CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(raw))
-        {
-            Skipped(behindHello);
-            return;
-        }
+        if (await _channel.ReadLineAsync(ct) is not { } raw)
+            return null;
         var readAt = _server.Wall.UnixMs;
-        if (IsPeerReply(raw.TrimStart()))
-        {
-            Skipped(behindHello);
-            return;   // a peer's own answer is never a command, and answering it would be matched to its next line
-        }
+        if (string.IsNullOrWhiteSpace(raw) || IsPeerReply(raw.TrimStart()))
+            return new Turn(null, null, readAt, raw.Length);
         if (!WireGrammar.TryParse(raw, out var line, out var error))
+            return new Turn(null, WireGrammar.Err(error!.RequestId, error.Reason), readAt, raw.Length);
+        return new Turn(line.Verb is "OK" or "ERR" or "ERROR" ? null : line, null, readAt, raw.Length);
+    }
+
+    private bool AnswersNow(Turn turn)
+    {
+        if (turn.Line is { Verb: "PING", RequestId: { } id } ping)
+            Ping(ping, id, turn.ReadAtUnixMs);
+        else
+            return turn.IsSkipped;
+        return true;
+    }
+
+    /// <summary>A line through the node's one gate as this connection's session now; Patterns' fact goes past the command path.</summary>
+    private async Task<CommandReply> RunLineAsync(Turn turn, CancellationToken ct)
+    {
+        var session = Info();
+        return FactLines.IsFact(turn.Line!) ? await _server.Runner.HandleGuardedAsync(turn.Line!, session, ct)
+            : await _server.Runner.RunAsync(turn.Line!, session, ct, turn.ReadAtUnixMs);
+    }
+
+    private async Task HandleAsync(Turn turn, CancellationToken ct)
+    {
+        if (turn.Line is not { } line)
         {
             GreetFor(ct);   // a line that is not one is no handshake word
-            Writer.Say(WireGrammar.Err(error!.RequestId, error.Reason));
-            return;
-        }
-        if (line.Verb is "OK" or "ERR" or "ERROR")
-        {
-            Skipped(behindHello);
+            Writer.Say(turn.Refusal!);
             return;
         }
         if (_greeting is Greeting.Owed or Greeting.Dialling)
@@ -280,7 +311,7 @@ internal sealed class WireSession : IAsyncDisposable
         {
             // A fact is taken in from a paired peer and never answered, whatever the endpoint makes of it.
             if (Paired)
-                await _server.Runner.HandleGuardedAsync(line, Info(), ct);
+                await _turns.AnswerAsync(turn, ct);
             return;
         }
         var id = line.RequestId;
@@ -292,10 +323,10 @@ internal sealed class WireSession : IAsyncDisposable
         }
         try
         {
-            if (!HandleSession(line, id, readAt))
+            if (!HandleSession(line, id, turn.ReadAtUnixMs))
             {
-                var reply = await _server.Runner.RunAsync(line, Info(), ct, readAt);
-                if (CommandRunner.WireLineFor(id, reply) is { } text)
+                var reply = await _turns.AnswerAsync(turn, ct);
+                if (reply is not null && CommandRunner.WireLineFor(id, reply) is { } text)
                     Writer.Say(text);
             }
         }
@@ -513,6 +544,7 @@ internal sealed class WireSession : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        _turns.Dispose();
         _topics.Dispose();
         // Under the register lock: a registration under way ends before the table hears the session is gone, and none comes after.
         lock (_registerGate)
