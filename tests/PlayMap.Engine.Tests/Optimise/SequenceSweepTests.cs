@@ -189,7 +189,7 @@ public sealed class SequenceSweepTests : IAsyncLifetime, IAsyncDisposable
         });
         media.Attach(engine);
         if (savedAs is not null)
-            await Ok(engine, $"PROJECT SAVE \"{savedAs}\"");
+            await Ok(engine, "PROJECT SAVE " + WireGrammar.Quote(savedAs));
         Assert.True(await Eventually.TrueAsync(() => media.Readiness(_item).Verified), "the check never ended");
         return (media, engine);
     }
@@ -415,7 +415,7 @@ public sealed class SequenceSweepTests : IAsyncLifetime, IAsyncDisposable
 
         if (playing)
             await Ok(engine, "PLAYLIST GO pl_one");
-        await Ok(engine, $"PROJECT SAVE \"{Path.Combine(other, "show.playmap")}\"");
+        await Ok(engine, "PROJECT SAVE " + WireGrammar.Quote(Path.Combine(other, "show.playmap")));
         Directory.Move(_folder, _folder + "-away");
         if (playing)
         {
