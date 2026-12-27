@@ -1,4 +1,5 @@
 using System.Globalization;
+using PlayMap.Core.Numerics;
 using PlayMap.Core.Threading;
 
 namespace PlayMap.Core.Scan;
@@ -36,9 +37,16 @@ public sealed record StillnessReading(string Answer, double CameraPx, double Pro
 /// put the projector pixels wrong, and nothing in the pairs shows it. So one picture with edges both ways is shown before the first pattern
 /// and again after the last, and the second is laid on the first tile by tile.
 ///
+/// The two are laid on each other twice over. As they are, they show a camera that moved: the wall and the light on it went together. But a
+/// wall with a picture of its own, bricks or paint, stands where it stood when the projector alone moved, and a tile holds on to it; so
+/// they are laid again with the wall taken out, each pixel as the share it has of the way from the scan's black to its white. The paint
+/// falls out of that whatever the room's light, the exposure or the camera's curve, and what is left is the projector's light. The larger
+/// of the two moves is the answer.
+///
 /// A tile is matched by its own likeness, its brightness and contrast taken out, so a lamp, an exposure that drifts or a flicker moves
-/// nothing; and the answer is the middle of all the tiles, so somebody in part of the picture moves nothing either. What the two pictures
-/// cannot tell is said (<see cref="Unchecked"/>) and never passed as still.
+/// nothing; and the answer is one smooth shift laid through all the tiles, so somebody in part of the picture moves nothing, and tiles that
+/// lean this way and that, as a changed lamp or focus leaves them, are not taken for a move because each leans a little. What the two
+/// pictures cannot tell is said (<see cref="Unchecked"/>) and never passed as still.
 ///
 /// Not seen: a move under the mark; the camera and the projector moved together, which leaves the light where the camera saw it; a knock that
 /// sprang back before the second picture.
@@ -58,8 +66,25 @@ public static class ScanStillness
     public const int LeastTiles = 6;
     private const double LeastFound = 0.5;
 
+    /// <summary>What share of a tile must have been decoded for it to be asked; and, with the wall taken out, what share of it must stand out
+    /// from the black by <see cref="LeastWay"/>, for a pixel that does not is the same in both pictures and stands still in them.</summary>
+    private const double LeastDecoded = 0.5, LeastLit = 0.9;
+
+    /// <summary>The way from black to white a pixel's share is taken of (levels): what marks that stand out by
+    /// <see cref="LeastSpread"/> need. The whole way is <see cref="Whole"/> levels, and a share is let go a little past either end.</summary>
+    private const float LeastWay = 2 * (float)LeastSpread, Whole = 200, Past = 0.3f;
+
+    /// <summary>The smooth shift is read near the largest of its lengths over the tiles: a camera that turned about its own axis has a place
+    /// that did not move.</summary>
+    private const double Near = 0.95;
+
+    /// <summary>Tiles nearer the smooth shift than this many times their middle distance from it have their say, and never less than so many
+    /// pixels; the shift is laid anew so many times; and how firmly its slopes are held to none where the tiles do not span the picture.</summary>
+    private const double Leaning = 2.5, LeastLeaning = 0.03, HeldLevel = 0.02;
+    private const int Layings = 15;
+
     /// <summary>How many tiles lie across the picture, and the least one measures (camera pixels).</summary>
-    private const int Across = 27, LeastTile = 24;
+    private const int TilesAcross = 27, LeastTile = 24;
 
     /// <summary>A tile holds on to its marks when they stand out by this many levels, and when their weaker direction carries this share of the
     /// mean of the two: along a single straight edge a tile slides, on a scan where nothing moved.</summary>
@@ -135,17 +160,102 @@ public static class ScanStillness
         if (before.Length != pixels || after.Length != pixels)
             return StillnessReading.NotChecked("the picture before or after the patterns is not of the scan's size");
         var step = Step(map);
-        var tiles = step > 0 ? new Pair(before, after, map).Read() : [];
-        var asked = tiles.Count(t => t.Asked);
-        if (asked < LeastTiles)
-            return StillnessReading.NotChecked("the camera sees too little of the projector's picture, or sees it too small or too dark") with { Asked = asked };
-        double[] lengths = [.. tiles.Where(t => t.Found).Select(t => Math.Sqrt(t.Dx * t.Dx + t.Dy * t.Dy)).Order()];
+        var (seen, light) = step > 0 ? (AsSeen(before, after, map), AsLight(before, after, map)) : default;
+        if (seen.Asked < LeastTiles && light.Asked < LeastTiles)
+            return StillnessReading.NotChecked("the camera sees too little of the projector's picture, or sees it too small or too dark") with { Asked = seen.Asked };
         var mark = Math.Max(single ? MarkCameraPxOfOne : MarkCameraPx, MarkProjectorPx / step);
-        if (lengths.Length < LeastFound * asked)
-            return new StillnessReading(Changed, 0, 0, mark * step, asked, lengths.Length, "");
-        var moved = lengths[(lengths.Length - 1) / 2];
-        return new StillnessReading(moved > mark ? Moved : Still, moved, moved * step, mark * step, asked, lengths.Length, "");
+        var most = light.Moved > seen.Moved ? light : seen;
+        if (most.Moved > mark)
+            return new StillnessReading(Moved, most.Moved, most.Moved * step, mark * step, most.Asked, most.Found, "");
+        // The light alone says whether the picture is still the one it was, where enough of it stands out from the wall: a lamp changes how a
+        // wall looks, and a wall looks the same without its light.
+        var by = light.Asked >= Math.Max(LeastTiles, LeastFound * seen.Asked) ? light : seen;
+        return by.Holds ? new StillnessReading(Still, most.Moved, most.Moved * step, mark * step, by.Asked, by.Found, "")
+            : new StillnessReading(Changed, 0, 0, mark * step, by.Asked, by.Found, "");
     }
+
+    /// <summary>What two pictures laid on each other say: how many tiles were asked and found, and how far the smooth shift through them goes
+    /// (camera pixels; 0 when too few were found to say).</summary>
+    private readonly record struct Laid(int Asked, int Found, double Moved)
+    {
+        public bool Holds => Asked >= LeastTiles && Found >= LeastFound * Asked;
+    }
+
+    /// <summary>The two pictures as the camera took them.</summary>
+    private static Laid AsSeen(float[] before, float[] after, CorrespondenceMap map) =>
+        Lay(before, after, map, [.. map.Flags.Select(f => (f & DecodeStatus.Valid) != 0)], LeastDecoded);
+
+    /// <summary>The two pictures with the wall taken out of them; nothing when the scan kept no white picture.</summary>
+    private static Laid AsLight(float[] before, float[] after, CorrespondenceMap map)
+    {
+        if (map.White is not { } white)
+            return default;
+        // The black is the white less what the scan found the projector to add.
+        Picture Smooth(float[] levels) => new Picture(levels, map.Width, map.Height).Smoothed();
+        var way = Smooth(map.Contrast).Levels;
+        var black = Smooth([.. white.Select((w, k) => w - map.Contrast[k])]).Levels;
+        float[] Shares(float[] picture)
+        {
+            var shares = Smooth(picture).Levels;
+            for (var k = 0; k < shares.Length; k++)
+                shares[k] = way[k] < LeastWay ? 0 : Math.Clamp((shares[k] - black[k]) / way[k], -Past, 1 + Past) * Whole;
+            return shares;
+        }
+        return Lay(Shares(before), Shares(after), map, [.. way.Select(w => w >= LeastWay)], LeastLit);
+    }
+
+    private static Laid Lay(float[] before, float[] after, CorrespondenceMap map, bool[] has, double least)
+    {
+        var pair = new Pair(before, after, map, has, least);
+        var tiles = pair.Read();
+        var laid = new Laid(tiles.Count(t => t.Asked), tiles.Count(t => t.Found), 0);
+        return laid.Holds ? laid with { Moved = Length(tiles, pair.Across) } : laid;
+    }
+
+    /// <summary>How far one smooth shift through the found tiles goes: along each axis a level and two slopes, laid again and again with each
+    /// tile's say the less the further it stands from the last.</summary>
+    /// <param name="across">How many tiles lie in a row.</param>
+    private static double Length(Tile[] tiles, int across)
+    {
+        (Vec3d At, double Dx, double Dy)[] found = [.. tiles.Index().Where(t => t.Item.Found)
+            .Select(t => (new Vec3d(1, (t.Index % across + 0.5) / across - 0.5, (t.Index / across + 0.5) / across - 0.5 * tiles.Length / (across * across)), t.Item.Dx, t.Item.Dy))];
+        static double Middle(IEnumerable<double> values)
+        {
+            double[] sorted = [.. values.Order()];
+            return sorted[(sorted.Length - 1) / 2];
+        }
+        var x = new Vec3d(Middle(found.Select(t => t.Dx)), 0, 0);
+        var y = new Vec3d(Middle(found.Select(t => t.Dy)), 0, 0);
+        double Off((Vec3d At, double Dx, double Dy) t) => Math.Sqrt(Square(t.Dx - Vec3d.Dot(x, t.At)) + Square(t.Dy - Vec3d.Dot(y, t.At)));
+        for (var laying = 0; laying < Layings; laying++)
+        {
+            var near = Math.Max(LeastLeaning, Leaning * Middle(found.Select(Off)));
+            var normal = new DenseMatrix(3, 3);
+            double[] alongX = [0, 0, 0], alongY = [0, 0, 0];
+            foreach (var t in found)
+            {
+                var say = 1 / Square(1 + Square(Off(t) / near));
+                double[] at = [t.At.X, t.At.Y, t.At.Z];
+                for (var i = 0; i < 3; i++)
+                {
+                    for (var j = 0; j < 3; j++)
+                        normal[i, j] += say * at[i] * at[j];
+                    alongX[i] += say * at[i] * t.Dx;
+                    alongY[i] += say * at[i] * t.Dy;
+                }
+            }
+            normal[1, 1] += HeldLevel * normal[0, 0];
+            normal[2, 2] += HeldLevel * normal[0, 0];
+            double[] nextX = [0, 0, 0], nextY = [0, 0, 0];
+            if (!LinearSolve.TryCholesky(normal, alongX, nextX) || !LinearSolve.TryCholesky(normal, alongY, nextY))
+                break;
+            (x, y) = (new Vec3d(nextX[0], nextX[1], nextX[2]), new Vec3d(nextY[0], nextY[1], nextY[2]));
+        }
+        double[] lengths = [.. found.Select(t => Math.Sqrt(Square(Vec3d.Dot(x, t.At)) + Square(Vec3d.Dot(y, t.At)))).Order()];
+        return lengths[(int)(Near * (lengths.Length - 1))];
+    }
+
+    private static double Square(double v) => v * v;
 
     /// <summary>How many projector pixels one camera pixel spans, by the middle of the decode's steps; 0 when it has none. A quick scan reads
     /// whole projector pixels, so a step is taken over many of the camera's: between neighbours it would be none or one.</summary>
@@ -221,14 +331,17 @@ public static class ScanStillness
     /// <summary>The two pictures and what is made of them once for every tile.</summary>
     private sealed class Pair
     {
-        private readonly CorrespondenceMap _map;
+        private readonly bool[] _has;
+        private readonly double _least;
         private readonly Picture _before, _after, _smallBefore, _smallAfter;
         private readonly int _tile, _scale;
 
-        public Pair(float[] before, float[] after, CorrespondenceMap map)
+        /// <param name="has">The pixels a tile can be asked by.</param>
+        /// <param name="least">What share of a tile they must be.</param>
+        public Pair(float[] before, float[] after, CorrespondenceMap map, bool[] has, double least)
         {
-            _map = map;
-            _tile = Math.Max(LeastTile, map.Width / Across / 4 * 4);
+            (_has, _least) = (has, least);
+            _tile = Math.Max(LeastTile, map.Width / TilesAcross / 4 * 4);
             var (a, b) = (new Picture(before, map.Width, map.Height), new Picture(after, map.Width, map.Height));
             (_before, _after) = (a.Smoothed(), b.Smoothed());
             // A quarter of the size where a tile has pixels enough left for it, else half.
@@ -237,9 +350,12 @@ public static class ScanStillness
                 (_smallBefore, _smallAfter, _scale) = (_smallBefore.Halved(), _smallAfter.Halved(), 4);
         }
 
+        /// <summary>How many tiles lie in a row.</summary>
+        public int Across => _before.Width / _tile;
+
         public Tile[] Read()
         {
-            int across = _before.Width / _tile, down = _before.Height / _tile;
+            int across = Across, down = _before.Height / _tile;
             var tiles = new Tile[across * down];
             Parallel.For(0, tiles.Length, Compute.Options, () => new double[_tile * _tile], (t, _, seen) =>
             {
@@ -257,23 +373,23 @@ public static class ScanStillness
             return Refined(left, top, mean, dx * _scale, dy * _scale, seen);
         }
 
-        /// <summary>Whether half of the tile was decoded and it has marks both ways to be known by.</summary>
+        /// <summary>Whether enough of the tile has something to say and it has marks both ways to be known by.</summary>
         private bool Holds(int left, int top, out double mean)
         {
             var (levels, w) = (_before.Levels, _before.Width);
-            var decoded = 0;
+            var having = 0;
             mean = 0;
             for (var y = top; y < top + _tile; y++)
             {
                 for (var x = left; x < left + _tile; x++)
                 {
-                    decoded += (_map.Flags[y * w + x] & DecodeStatus.Valid) != 0 ? 1 : 0;
+                    having += _has[y * w + x] ? 1 : 0;
                     mean += levels[y * w + x];
                 }
             }
             var pixels = _tile * _tile;
             mean /= pixels;
-            if (2 * decoded < pixels)
+            if (having < _least * pixels)
                 return false;
             double spread = 0, xx = 0, xy = 0, yy = 0;
             for (var y = top; y < top + _tile; y++)

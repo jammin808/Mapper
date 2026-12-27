@@ -41,13 +41,20 @@ public sealed class ScanStillnessTests(ITestOutputHelper output)
 
         public int Supersample { get; init; } = 2;
 
+        /// <summary>What the surface has on it, as the share of the light it gives back; null for the scene's own, which is plain.</summary>
+        public Func<Vec3d, double>? Paint { get; init; }
+
+        /// <summary>The camera's lens after the columns: how far it spreads a point (camera pixels, on top of what it did).</summary>
+        public double Softer { get; init; }
+
         /// <summary>The light is traced once for each place the two devices stand; a stage and what is made of it with "with" share it.</summary>
-        private readonly Dictionary<(SimDevice Camera, SimDevice Projector, int Supersample), SimGeometry> _traced = [];
+        private readonly Dictionary<(SimDevice Camera, SimDevice Projector, int Supersample, Func<Vec3d, double>? Paint), SimGeometry> _traced = [];
 
         public Picture Shoot()
         {
             var (pw, ph) = ProjectorRaster;
             var of = Surface == "box" ? SimScenes.FloorAndBox(pw, ph) : SimScenes.WallAndCylinder(pw, ph);
+            of = of with { Albedo = Paint ?? of.Albedo };
             var target = Surface == "box" ? Vec3d.Zero : Middle;
             var p = of.Projector;
             // Above the projector, or beside it at its height, and aimed where it is.
@@ -57,20 +64,32 @@ public sealed class ScanStillnessTests(ITestOutputHelper output)
             var plan = ScanPlan.Create(pw, ph, new ScanPlanOptions { Mode = ScanMode.Fast });
             SimGeometry Traced(SimDevice camera, SimDevice projector)
             {
-                if (!_traced.TryGetValue((camera, projector, Supersample), out var traced))
+                if (!_traced.TryGetValue((camera, projector, Supersample, Paint), out var traced))
                 {
                     traced = new SimGeometry(of with { Projector = projector, Camera = camera }, Supersample);
-                    _traced.Add((camera, projector, Supersample), traced);
+                    _traced.Add((camera, projector, Supersample, Paint), traced);
                 }
                 return traced;
             }
             var first = new ScanSimulator(Traced(c, p), plan, First);
             var last = new ScanSimulator(Traced(By(c, CameraBy), By(p, ProjectorBy)), plan, Last);
-            var frames = plan.Frames.Select(f => (f.Axis == ScanAxis.Rows ? last : first).Render(f.Index)).ToArray();
+            byte[] After(byte[] picture) => Softer > 0 ? Spread(picture, CameraRaster.W, Softer) : picture;
+            var frames = plan.Frames.Select(f => f.Axis == ScanAxis.Rows ? After(last.Render(f.Index)) : first.Render(f.Index)).ToArray();
             var map = new StructuredLightDecoder(plan).Decode(first.CameraWidth, first.CameraHeight, frames);
             var raster = new byte[pw * ph];
             CellLocate.RenderFrame(0, raster, pw, ph, CellLocate.Candidates(pw, ph), Ground);
-            return new Picture(first.RenderRaster(raster, 1000), last.RenderRaster(raster, 1001), map);
+            return new Picture(first.RenderRaster(raster, 1000), After(last.RenderRaster(raster, 1001)), map);
+        }
+
+        /// <summary>A picture with every point spread as a lens out of focus spreads it.</summary>
+        private static byte[] Spread(byte[] picture, int width, double sigma)
+        {
+            var (height, reach) = (picture.Length / width, (int)Math.Ceiling(3 * sigma));
+            double[] share = [.. Enumerable.Range(-reach, 2 * reach + 1).Select(i => Math.Exp(-i * i / (2 * sigma * sigma)))];
+            var all = share.Sum();
+            double[] Along(double[] from, int step, int count, int stride) =>
+                [.. from.Select((_, k) => Enumerable.Range(-reach, 2 * reach + 1).Sum(i => share[i + reach] / all * from[k + (Math.Clamp(k / step % count + i, 0, count - 1) - k / step % count) * stride]))];
+            return [.. Along(Along([.. picture.Select(v => (double)v)], 1, width, 1), width, height, width).Select(v => (byte)Math.Round(v))];
         }
     }
 
@@ -135,6 +154,79 @@ public sealed class ScanStillnessTests(ITestOutputHelper output)
             Assert.Equal(ScanStillness.Moved, r.Answer);
             Assert.InRange(r.CameraPx, least, most);
             Assert.StartsWith("the camera or the projector moved about ", r.Words, StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>Bricks of several shades in pale mortar; and patches of paint, black to white, a hand wide.</summary>
+    private static Func<Vec3d, double> Painted(string wall) => p =>
+    {
+        double along = p.X + p.Z + 20, up = p.Y + 20;
+        static double Shade(int i, int j) => new Pcg32((ulong)(i * 7919 + j)).NextFloat();
+        if (wall == "paint")
+            return 0.06 + 0.8 * Shade((int)(along / 0.07), (int)(up / 0.05));
+        var row = (int)(up / 0.08);
+        along += row % 2 * 0.12;
+        return up % 0.08 < 0.012 || along % 0.24 < 0.012 ? 0.75 : 0.12 + 0.35 * Shade((int)(along / 0.24), row);
+    };
+
+    /// <summary>A room dark or a third as bright as the projector's white, a camera fine enough to see what is on the wall.</summary>
+    private static Stage Wall(string wall, double room) => new("curve", "beside")
+    {
+        CameraRaster = (640, 480),
+        ProjectorRaster = (640, 400),
+        Supersample = 1,
+        Paint = wall == "plain" ? null : Painted(wall),
+        First = new SimOptions { NoiseSigma = 2, CameraGamma = 2.2, ProjectorGain = 0.5, Ambient = 0.5 * room },
+        Last = new SimOptions { NoiseSigma = 2, CameraGamma = 2.2, ProjectorGain = 0.5, Ambient = 0.5 * room, Seed = 2 },
+    };
+
+    public static TheoryData<string, double> Walls => new() { { "bricks", 0.07 }, { "bricks", 0.33 }, { "paint", 0.07 }, { "paint", 0.33 } };
+
+    /// <summary>What is on the wall stands still when the projector alone is knocked, and in a room with light in it the camera sees it well: the
+    /// move is read off the projector's light, as large as on a plain wall in the same place.</summary>
+    [Theory]
+    [MemberData(nameof(Walls))]
+    public void AKnockIsSeenAndMeasuredWhateverIsOnTheWall(string wall, double room)
+    {
+        var (stage, plain) = (Wall(wall, room), Wall("plain", 0.07));
+        var still = Say("nothing", stage.Shoot().Read());
+        Assert.Equal((ScanStillness.Still, ""), (still.Answer, still.Words));
+        Assert.True(still.CameraPx < 0.15, $"{still.CameraPx}");
+        foreach (var (what, knocked) in new (string, Func<Stage, Stage>)[]
+        {
+            ("the projector 6 mm", s => s with { ProjectorBy = new Vec3d(-0.005, 0.0035, 0) }),
+            ("the camera 10 mm", s => s with { CameraBy = new Vec3d(0, 0.01, 0) }),
+        })
+        {
+            var truth = Say(what + ", a plain wall", knocked(plain).Shoot().Read());
+            var r = Say(what, knocked(stage).Shoot().Read());
+            Assert.Equal((ScanStillness.Moved, ScanStillness.Moved), (truth.Answer, r.Answer));
+            Assert.InRange(r.CameraPx, 0.7 * truth.CameraPx, 1.3 * truth.CameraPx);
+        }
+    }
+
+    /// <summary>Between the columns and the rows the room's lights go up or down, or the camera's lens focuses anew: what is on the wall looks
+    /// another, each tile leans its own way, and nothing has moved. Only edges spread by three pixels, over bricks in a bright room, still lean
+    /// together by up to 0.7 px: the limit docs/MAPPING.md names.</summary>
+    [Theory]
+    [MemberData(nameof(Walls))]
+    public void ALampOrANewFocusIsNoMoveWhateverIsOnTheWall(string wall, double room)
+    {
+        var stage = Wall(wall, room);
+        foreach (var (what, changed) in new[]
+        {
+            ("the room twice as bright", stage with { Last = stage.Last with { Ambient = 2 * stage.Last.Ambient } }),
+            ("the room dark", stage with { Last = stage.Last with { Ambient = 0.005 } }),
+            ("a softer focus", stage with { Softer = 1.5 }),
+            ("a much softer focus", stage with { Softer = 3 }),
+            ("a shorter exposure", stage with { Last = stage.Last with { Exposure = 0.6 } }),
+        })
+        {
+            var r = Say(what, changed.Shoot().Read());
+            if (changed.Softer >= 3 && wall == "bricks" && room > 0.3)
+                Assert.True(r.CameraPx < 0.7, $"{r.CameraPx}");
+            else
+                Assert.Equal((ScanStillness.Still, ""), (r.Answer, r.Words));
         }
     }
 
@@ -346,9 +438,9 @@ public sealed class ScanStillnessTests(ITestOutputHelper output)
         const int W = 1920, H = 1080;
         var plan = new byte[W * H];
         CellLocate.RenderFrame(0, plan, W, H, CellLocate.Candidates(W, H), 0);
-        var map = new CorrespondenceMap(W, H, W, H, new PixelRect(0, 0, W, H), ScanAxes.Both, true);
+        var map = new CorrespondenceMap(W, H, W, H, new PixelRect(0, 0, W, H), ScanAxes.Both, true) { White = [.. plan.Select(_ => (byte)200)] };
         for (var k = 0; k < plan.Length; k++)
-            (map.Flags[k], map.ProjectorX[k], map.ProjectorY[k]) = (DecodeStatus.Valid, k % W + 0.5f, k / W + 0.5f);
+            (map.Flags[k], map.ProjectorX[k], map.ProjectorY[k], map.Contrast[k]) = (DecodeStatus.Valid, k % W + 0.5f, k / W + 0.5f, 180);
         var noise = new Pcg32(5);
         var levels = ScanStillness.Mean([[.. plan.Select(v => (byte)Math.Clamp(20 + v * 0.7 + 2 * noise.NextGaussian(), 0, 255))]]);
         ScanStillness.Compare(levels, levels, map, true);
