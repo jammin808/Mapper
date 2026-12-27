@@ -62,6 +62,9 @@ zeros among what changed on both sides. Forced, the draft's zeros stand for the 
 piece remembers the zero its drawing's record says, whichever side the piece came from. A piece, like anything else, that came onto the
 stage live after the draft began does not move with the draft's `SITE ORIGIN`: it stays where the live side put it.
 
+A record names at most 64 identifiers. A piece past them is told by the zero it remembers, and by its file's name where that zero is more
+than one drawing's; where two could still be its own and the commit moves only one of them, it remembers what it did.
+
 **A drawing whose zero is not the stage's** lands beside what was scanned or calibrated here, and nothing in this version moves the drawing
 as a whole onto it. UNDO takes the pieces away. Read the drawing first and scan after it, or place the pieces by hand.
 

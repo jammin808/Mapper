@@ -44,9 +44,11 @@ internal sealed class DrawingFile
         return this;
     }
 
-    public string Write(string path)
+    /// <param name="path">Where to.</param>
+    /// <param name="layers">The number the first layer's UUID ends in.</param>
+    public string Write(string path, int layers = 1)
     {
-        var scene = $"""<?xml version="1.0" encoding="UTF-8"?><GeneralSceneDescription verMajor="1" verMinor="6" provider="Test"><Scene><Layers>{string.Concat(_layers.Select((l, i) => $"""<Layer name="{l.Name}" uuid="{LayerId(i + 1)}"><ChildList>{l.Nodes}</ChildList></Layer>"""))}</Layers></Scene></GeneralSceneDescription>""";
+        var scene = $"""<?xml version="1.0" encoding="UTF-8"?><GeneralSceneDescription verMajor="1" verMinor="6" provider="Test"><Scene><Layers>{string.Concat(_layers.Select((l, i) => $"""<Layer name="{l.Name}" uuid="{LayerId(i + layers)}"><ChildList>{l.Nodes}</ChildList></Layer>"""))}</Layers></Scene></GeneralSceneDescription>""";
         using var stream = new FileStream(path, FileMode.Create, FileAccess.Write);
         using var zip = new ZipArchive(stream, ZipArchiveMode.Create);
         foreach (var (name, data) in _files.Prepend(("GeneralSceneDescription.xml", Encoding.UTF8.GetBytes(scene))))

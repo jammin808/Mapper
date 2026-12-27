@@ -194,52 +194,81 @@ public static class ProjectDiff
         new("fleet", "fleet plan", p => p.Fleet with { Members = [] }, (p, d) => p with { Fleet = d.Fleet with { Members = p.Fleet.Members } }),
     ];
 
-    /// <summary>The live records with the draft's zeros in them. A record is a drawing's by the identifiers it shares, since more of the
-    /// drawing may have been taken in live: the one that shares most is the same. One that only the live side has stands, and one that only the
-    /// draft has comes first, so of more than a stage keeps it is the first to go.</summary>
+    /// <summary>The live records with the draft's zeros in them: more of a drawing may have been taken in live, so its live record is the one of
+    /// the <see cref="SameDrawing"/>. One that only the live side has stands, and one that only the draft has comes first, so of more than a stage
+    /// keeps it is the first to go.</summary>
     private static ImmutableArray<DrawingZero> Zeros(ImmutableArray<DrawingZero> live, ImmutableArray<DrawingZero> draft)
     {
-        var known = live.Select(z => z.Uuids.ToHashSet(StringComparer.OrdinalIgnoreCase)).ToArray();
+        var known = KnownBy(live);
         var records = live.ToBuilder();
         var gone = new List<DrawingZero>();
         foreach (var z in draft)
         {
-            var (at, most) = (-1, 1);
-            for (var i = 0; i < known.Length; i++)
-            {
-                if (z.Uuids.Count(known[i].Contains) is var shared && shared >= most)
-                    (at, most) = (i, shared);
-            }
-            if (at < 0)
-                gone.Add(z);
-            else
+            if (SameDrawing(known, z) is >= 0 and var at)
                 records[at] = records[at] with { Zero = z.Zero };
+            else
+                gone.Add(z);
         }
         return [.. gone, .. records];
     }
 
+    private static HashSet<string>[] KnownBy(ImmutableArray<DrawingZero> records) => [.. records.Select(z => z.Uuids.ToHashSet(StringComparer.OrdinalIgnoreCase))];
+
+    /// <summary>Which of the records is <paramref name="z"/>'s drawing's, whatever its file is called: the one that shares most identifiers with
+    /// it, of equal ones the one with fewest others, so a record that is there itself is found; -1 where none shares any.</summary>
+    private static int SameDrawing(HashSet<string>[] known, DrawingZero z)
+    {
+        var (at, most) = (-1, (Shared: 1, Others: int.MinValue));
+        for (var i = 0; i < known.Length; i++)
+        {
+            var shared = z.Uuids.Count(known[i].Contains);
+            if ((shared, shared - known[i].Count).CompareTo(most) >= 0)
+                (at, most) = (i, (shared, shared - known[i].Count));
+        }
+        return at;
+    }
+
     /// <summary>A landed root whose pieces of drawings remember the zeros its records say. A piece and its record move together on either
-    /// side, so what the side a piece came from says of its zero, against what was landed, is how far the piece has to follow.</summary>
+    /// side, so what the record on the side a piece came from says, against what the same drawing's says as landed, is how far the piece has to
+    /// follow. A piece whose record cannot be told remembers what it did.</summary>
     internal static Project AtTheirZeros(Project landed, Project live, Project draft, IReadOnlyList<EntityChange> changes)
     {
         if (landed.Stage.Drawings is not { } zeros || (live.Stage.Drawings == zeros && draft.Stage.Drawings == zeros))
             return landed;
+        var known = KnownBy(zeros);
+        LandedZero[] Side(Project p) => [.. (p.Stage.Drawings ?? []).Select(z => new LandedZero(z, SameDrawing(known, z) is >= 0 and var at ? zeros[at].Zero : z.Zero))];
+        var (ofDraft, ofLive) = (Side(draft), Side(live));
         var drafted = changes.Select(c => c.Id).ToHashSet(StringComparer.Ordinal);
         var surfaces = landed.Stage.Surfaces;
         for (var i = 0; i < surfaces.Length; i++)
         {
-            if (surfaces[i] is { Drawing: { } d } s && ZeroOf((drafted.Contains(s.Id) ? draft : live).Stage.Drawings ?? [], d) is { } was
-                && ZeroOf(zeros, d) is { } now && was != now)
-                surfaces = surfaces.SetItem(i, s with { Drawing = d with { Placed = Followed(d.Placed, was, now) } });
+            if (surfaces[i] is not { Drawing: { } d } s)
+                continue;
+            var places = Array.ConvertAll(RecordsOf(drafted.Contains(s.Id) ? ofDraft : ofLive, d), r => r.Was.Zero == r.Now ? d.Placed : Followed(d.Placed, r.Was.Zero, r.Now));
+            if (places.Length > 0 && places[0] != d.Placed && places.All(p => Near(p, places[0])))
+                surfaces = surfaces.SetItem(i, s with { Drawing = d with { Placed = places[0] } });
         }
         return surfaces == landed.Stage.Surfaces ? landed : landed.WithStage(st => st with { Surfaces = surfaces });
     }
 
-    /// <summary>Where the zero of a piece's drawing stands: the last record that names the piece or, where its identifiers were too many to
-    /// keep, the drawing's file.</summary>
-    private static Transform3? ZeroOf(ImmutableArray<DrawingZero> records, DrawnFrom piece) =>
-        (records.LastOrDefault(z => z.Uuids.Contains(piece.Uuid, StringComparer.OrdinalIgnoreCase))
-            ?? records.LastOrDefault(z => string.Equals(z.File, piece.File, StringComparison.OrdinalIgnoreCase)))?.Zero;
+    /// <summary>A record on one side, and the zero the landed root keeps for the same drawing (its own where it keeps none).</summary>
+    private sealed record LandedZero(DrawingZero Was, Transform3 Now);
+
+    /// <summary>The records of one side that can be the piece's: the one that names it. Where its identifiers were too many to keep, or more than
+    /// one names it, those whose zero is the one it remembers, by its file's name before any other: a name alone tells no two drawings apart.</summary>
+    private static LandedZero[] RecordsOf(LandedZero[] side, DrawnFrom piece)
+    {
+        var named = Array.FindAll(side, r => r.Was.Uuids.Contains(piece.Uuid, StringComparer.OrdinalIgnoreCase));
+        if (named.Length == 1)
+            return named;
+        var at = Array.FindAll(named.Length > 0 ? named : side, r => Near(r.Was.Zero with { Position = r.Was.Zero.Apply(piece.Drawn) }, piece.Placed));
+        var file = Array.FindAll(at, r => string.Equals(r.Was.File, piece.File, StringComparison.OrdinalIgnoreCase));
+        return file.Length > 0 ? file : at;
+    }
+
+    /// <summary>The same place and turn, within a millimetre and a twentieth of a degree.</summary>
+    private static bool Near(Transform3 a, Transform3 b) => Vec3d.Distance(a.Position, b.Position) <= 0.001
+        && (Mat3d.FromRotationVector(a.Rotation).Transposed() * Mat3d.FromRotationVector(b.Rotation)).ToRotationVector().Length <= 0.05 * Math.PI / 180;
 
     private static Transform3 Followed(Transform3 placed, Transform3 was, Transform3 now)
     {

@@ -1,3 +1,4 @@
+using PlayMap.Core.Drawing;
 using PlayMap.Core.Model;
 using PlayMap.Core.Numerics;
 using PlayMap.Core.Wire;
@@ -100,5 +101,51 @@ public sealed class DrawingDraftCommitTests
         await Lands(rig);
         var zero = Assert.Single(Stage(rig).Drawings!.Value).Zero;
         Assert.All(Stage(rig).Surfaces.Where(s => s.Drawing is not null), s => Near(zero.Apply(s.Drawing!.Drawn), s.Drawing.Placed.Position));
+    }
+
+    private static DrawingFile Screens(int first)
+    {
+        var file = new DrawingFile().Layer("Set");
+        for (var i = 0; i < 70; i++)
+            file.Box(first + i, $"Box {i + 1}", (1000 + i * 10, 200, 1000), (i * 1500, 0, 0), screen: true);
+        return file;
+    }
+
+    [Fact]
+    public async Task ARenamedPieceThatNoRecordNamesKeepsItsOwnDrawingsZeroBesideANewerDrawingOfTheSameFileName()
+    {
+        await using var rig = new SiteRig();
+        async Task Take(string path, string what)
+        {
+            await rig.Ok("DRAWING READ " + WireGrammar.Quote(path), Other);
+            await rig.Engine.WhenDrawn.WaitAsync(TimeSpan.FromMinutes(2));
+            if (what.Length > 0)
+                await rig.Ok($"DRAWING ACCEPT {rig.Engine.Drawing!.Proposal!.Mark} {what}", Other);
+            await rig.Engine.WhenDrawn.WaitAsync(TimeSpan.FromMinutes(2));
+        }
+        // An export that gives new identifiers each time: the same file name, and none of the first one's pieces.
+        Directory.CreateDirectory(rig.File("new"));
+        var (first, second) = (Screens(1).Write(rig.File("venue.mvr")), Screens(1001).Write(rig.File("new/venue.mvr"), layers: 51));
+        await rig.Ok("SITE ORIGIN 100 200 5");
+        await Take(first, "SCREENS");
+        await rig.Ok("SITE ORIGIN 130 200 5");
+        var record = Assert.Single(Stage(rig).Drawings!.Value);
+        var piece = Stage(rig).Surfaces.Last(s => s.Drawing is { } d && !record.Uuids.Contains(d.Uuid));
+
+        await rig.Ok("BLIND ON");
+        await rig.Ok($"SET {piece.Id} name Upstage");
+        await Take(second, "ALL");
+        Assert.Equal(["venue.mvr", "venue.mvr"], Stage(rig).Drawings!.Value.Select(z => z.File));
+        Assert.NotEqual(Stage(rig).Drawings!.Value[0].Zero, Stage(rig).Drawings!.Value[1].Zero);
+        await rig.Ok("BLIND COMMIT");
+        await Lands(rig);
+
+        var landed = Stage(rig).Surfaces.Single(s => s.Id == piece.Id);
+        Assert.Equal("Upstage", landed.Name);
+        Assert.Equal(piece.Drawing, landed.Drawing);
+        await Take(first, "");
+        var plan = DrawingPlan.Against(rig.Engine.Drawing!.Proposal!, rig.Engine.Store.Project);
+        Assert.Equal("", plan.FrameFault);
+        Assert.All(plan.Rows, r => Assert.Equal(DrawnState.Here, r.State));
     }
 }

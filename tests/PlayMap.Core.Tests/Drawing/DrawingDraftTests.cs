@@ -164,4 +164,75 @@ public sealed class DrawingDraftTests
         Assert.Equal(["b", "a"], landed.Select(z => z.File));
         Assert.Equal([draft.Stage.Drawings!.Value[1].Zero, draft.Stage.Drawings.Value[0].Zero], landed.Select(z => z.Zero));
     }
+
+    private static Transform3 At(double x) => Transform3.Identity with { Position = new Vec3d(x, 0, 0) };
+
+    /// <summary>The project once its drawing's zero stands at <paramref name="x"/> and its record, whose file is called
+    /// <paramref name="file"/> by now, has more identifiers than it can keep: the first piece is not among them.</summary>
+    private static Project Unnamed(double x, string file = "venue.mvr") => Here().WithStage(st => new StageMove(Mat3d.Identity, new Vec3d(x, 0, 0)).Apply(st) with
+    {
+        Drawings = [new DrawingZero(file, At(x)) { Uuids = [StageDrawing.LayerId(1), st.Surfaces[1].Drawing!.Uuid] }],
+    });
+
+    /// <summary>The project once a drawing that shares its file's name with the first was taken in too.</summary>
+    private static Project WithNamesake(Project p) => p.WithStage(st => st with
+    {
+        Surfaces = st.Surfaces.Add(StageDrawing.Surface("sf_new", "New", DrawingBytes.Id(88), Venue().Rows[0].Facts!)),
+        Drawings = [.. st.Drawings ?? [], Record("venue.mvr", StageDrawing.LayerId(9), DrawingBytes.Id(88))],
+    });
+
+    private static Vec3d ZeroOf(Surface s) => s.Drawing!.Placed.Position - Mat3d.FromRotationVector(s.Drawing.Placed.Rotation) * s.Drawing.Drawn;
+
+    private static void Remembers(DrawingZero zero, Project p, string id) => Assert.True(Vec3d.Distance(zero.Zero.Position, ZeroOf(p.Stage.Surfaces.Single(s => s.Id == id))) < 1e-9, $"{id} is of a zero at {ZeroOf(p.Stage.Surfaces.Single(s => s.Id == id))}, and its record's is at {zero.Zero.Position}");
+
+    [Fact]
+    public void APieceThatNoRecordNamesIsNotFollowedToANamesakesZero()
+    {
+        var start = Unnamed(-30);
+        var draft = Renamed(start);
+        var landed = Land(start, draft, WithNamesake(start));
+        Assert.Equal(draft.Stage.Surfaces[0], landed.Stage.Surfaces[0]);
+    }
+
+    [Fact]
+    public void ACopyThatNoRecordNamesFollowsItsOwnDrawingAndNotTheNamesake()
+    {
+        var start = Unnamed(-30);
+        var landed = Land(start, SiteOrigin(start, Drafted), WithNamesake(Copied(start)), "drawings");
+        var (own, namesake) = (landed.Stage.Drawings!.Value[0], landed.Stage.Drawings.Value[1]);
+        Remembers(own, landed, "sf_1");
+        Remembers(own, landed, "sf_copy");
+        Remembers(namesake, landed, "sf_new");
+    }
+
+    [Fact]
+    public void ACopyThatNoRecordNamesFollowsItsDrawingWhoseFileWasRenamedSince()
+    {
+        var start = Unnamed(-30, "venue v2.mvr");
+        var landed = Land(start, SiteOrigin(start, Drafted), Copied(start));
+        Remembers(Assert.Single(landed.Stage.Drawings!.Value), landed, "sf_copy");
+    }
+
+    [Fact]
+    public void APieceThatEitherOfTwoNamesakesCanBeTheDrawingOfRemembersWhatItDid()
+    {
+        // Both zeros are the stage's, and only one moves: which is the copy's cannot be told.
+        var start = Unnamed(0);
+        var live = WithNamesake(Copied(start));
+        var landed = Land(start, SiteOrigin(start, Drafted), live, "drawings");
+        Assert.Equal(live.Stage.Surfaces.Single(s => s.Id == "sf_copy"), landed.Stage.Surfaces.Single(s => s.Id == "sf_copy"));
+        Remembers(landed.Stage.Drawings!.Value[1], landed, "sf_new");
+        // Where both move alike it follows them.
+        var both = WithNamesake(start);
+        landed = Land(both, SiteOrigin(both, Drafted), Copied(both));
+        Remembers(landed.Stage.Drawings!.Value[0], landed, "sf_copy");
+    }
+
+    [Fact]
+    public void ARecordThatAnotherHoldsTheWholeOfIsStillItsOwn()
+    {
+        var start = Bare().WithStage(st => st with { Drawings = [Record("a", "l") with { Zero = At(7) }, Record("b", "l", "b1")] });
+        var landed = Land(start, SiteOrigin(start, Drafted), start).Stage.Drawings!.Value;
+        Assert.Equal(SiteOrigin(start, Drafted).Stage.Drawings!.Value.Select(z => (z.File, z.Zero)), landed.Select(z => (z.File, z.Zero)));
+    }
 }
