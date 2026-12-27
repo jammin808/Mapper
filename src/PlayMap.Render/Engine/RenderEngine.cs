@@ -66,7 +66,7 @@ public sealed class RenderEngine : IDisposable
         public double OffscreenHz;
         public GpuSpanTimer? Timer;
         public bool HasPicture;
-        /// <summary><see cref="Held"/> is the picture this output holds.</summary>
+        /// <summary><see cref="Held"/> is the picture this output holds, also under a blackout or a raw frame that lies over it.</summary>
         public bool Holding;
         /// <summary>The air itself holds it, not only a line that waits.</summary>
         public bool Kept;
@@ -74,7 +74,7 @@ public sealed class RenderEngine : IDisposable
         public bool Blacked;
         /// <summary>The frame the picture it holds was drawn on for the hold.</summary>
         public long TookFrame = -1;
-        /// <summary>The air's gain in <see cref="Final"/>.</summary>
+        /// <summary>The air's gain in <see cref="Final"/>; NaN while something else lies over the picture it holds.</summary>
         public float FinalGain = 1;
         /// <summary>The picture up is a raw frame, not the show's: a freeze has nothing of the show to hold.</summary>
         public bool Raw;
@@ -441,6 +441,9 @@ public sealed class RenderEngine : IDisposable
                 KeepOffscreenClock(st, output);
             st.LastFrame = Frame;
             EnsureFinal(st, output.Width, output.Height);
+            var fresh = inputs.Take?.Covers(output.Id) == true;
+            // The air still keeps the picture the output holds: a blackout or a raw frame lies over it, and it is there once that goes.
+            var keeps = st.HasPicture && st.Holding && st.Kept && !fresh && passFrame.Kept(output.Id);
             if (inputs.Blackout)
             {
                 // Black before any content code runs.
@@ -448,14 +451,14 @@ public sealed class RenderEngine : IDisposable
                 list.EndPass();
                 st.HasPicture = true;
                 st.Raw = false;
-                st.Holding = false;
-                st.Blacked = true;
-                st.FinalGain = 1;
+                st.Holding = keeps;
+                st.Blacked = !keeps;
+                st.FinalGain = keeps ? float.NaN : 1;
             }
             else if (inputs.Raw?.For(output.Id) is { IsNone: false } raw)
             {
                 DrawRaw(list, output, st, raw);
-                if (inputs.Levels?.IsBlack(inputs.LeaderNs) == true)
+                if (inputs.Take is { Dark: true } || inputs.Levels?.IsBlack(inputs.LeaderNs) == true)
                 {
                     // Drawn first, so its owner is answered as ever, then black: a blackout that waits darkens this frame too.
                     list.BeginPass(st.Final!, PassDesc.ClearBlack);
@@ -463,16 +466,16 @@ public sealed class RenderEngine : IDisposable
                 }
                 st.HasPicture = true;
                 st.Raw = true;
-                st.Holding = false;
+                st.Holding = keeps;
                 st.Blacked = false;
-                st.FinalGain = 1;
+                st.FinalGain = keeps ? float.NaN : 1;
             }
             else
             {
-                var gain = inputs.Levels?.Gain(output.Id, inputs.LeaderNs) ?? 1f;
-                var holds = passFrame.Held(output.Id) && st.HasPicture && !st.Raw;
+                var gain = inputs.Take is { Dark: true } ? 0f : inputs.Levels?.Gain(output.Id, inputs.LeaderNs) ?? 1f;
+                var holds = passFrame.Held(output.Id) && (fresh || (st.HasPicture && (keeps || !st.Raw)));
                 var kept = holds && passFrame.Kept(output.Id);
-                var take = holds && (inputs.Take?.Covers(output.Id) == true || Takes(st, kept));
+                var take = holds && (fresh || Takes(st, kept));
                 if (!holds || take)
                 {
                     if (_options.GpuTiming)
@@ -481,8 +484,6 @@ public sealed class RenderEngine : IDisposable
                     DrawOutput(list, output, i, st, in inputs, in passFrame, st.FinalGain);
                     st.Timer?.End(list);
                     st.HasPicture = true;
-                    st.Raw = false;
-                    st.Blacked = false;
                 }
                 if (holds)
                 {
@@ -494,6 +495,8 @@ public sealed class RenderEngine : IDisposable
                         took++;
                     }
                 }
+                st.Raw = false;
+                st.Blacked = false;
                 st.Holding = holds;
                 st.Kept = kept;
             }

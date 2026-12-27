@@ -181,7 +181,7 @@ public sealed class PackPass : IDisposable
         public bool HasKept;
         /// <summary>What is kept is black: no picture.</summary>
         public bool IsBlack;
-        /// <summary>The gain <see cref="Packed"/> was made at, NaN once what is kept is another picture.</summary>
+        /// <summary>The gain <see cref="Packed"/> was made at, NaN while it is not of the picture that is kept.</summary>
         public float Gain = float.NaN;
 
         public void Dispose()
@@ -297,7 +297,10 @@ public sealed class PackPass : IDisposable
         ArgumentNullException.ThrowIfNull(key);
         var s = SentOf(key);
         var source = keep ? KeepIn(list, s, picture, width, height, fit) : null;
-        return PackInto(list, s, source ?? Scale(list, picture, width, height, fit), width, height, format, gain);
+        var packed = PackInto(list, s, source ?? Scale(list, picture, width, height, fit), width, height, format, gain);
+        if (!keep)
+            s.Gain = float.NaN;
+        return packed;
     }
 
     private RenderTarget PackInto(ICommandList list, Sent s, GpuTexture source, int width, int height, SendFormat format, float gain)

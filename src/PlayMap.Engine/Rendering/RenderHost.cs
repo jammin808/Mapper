@@ -667,12 +667,8 @@ public sealed partial class RenderHost : IRenderHost
             WindowsChanged();
 
         // A freeze's own frame draws the show as the freeze met it, at the levels the air has now, so nothing sent behind the freeze is in the
-        // picture it keeps. A blackout since then has taken that picture's place.
-        if (take is not null && air.EffectiveBlackout && !take.Snapshot.Air.EffectiveBlackout)
-        {
-            take.Done();
-            take = null;
-        }
+        // picture it keeps. A blackout since then lies over it: the picture is taken in the dark.
+        var dark = take is not null && air.EffectiveBlackout && !take.Snapshot.Air.EffectiveBlackout;
         var drawn = take?.Snapshot ?? snap;
         var show = drawn.Project.Project;
         var met = drawn.Air;
@@ -702,8 +698,8 @@ public sealed partial class RenderHost : IRenderHost
             PatternOverride = met.PatternKind is null ? null : PatternSource,
             PatternOutputs = met.PatternOutputs,
             Raw = _scan,
-            Take = take?.Picture,
-            Identify = air.IdentifyUntilLeaderNs != 0 && leaderNs < air.IdentifyUntilLeaderNs,
+            Take = dark ? take!.Picture with { Dark = true } : take?.Picture,
+            Identify = !dark && air.IdentifyUntilLeaderNs != 0 && leaderNs < air.IdentifyUntilLeaderNs,
             Impulse = _options.Impulses?.Current ?? EffectImpulse.None,
         };
         ComposeModules(engine, drawn, ref inputs);

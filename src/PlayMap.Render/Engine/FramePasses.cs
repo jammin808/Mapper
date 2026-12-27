@@ -37,6 +37,9 @@ public interface IAirLevels
 /// <param name="Look">The air's levels as the freeze began (null: untouched), for a safe look it met. The gain is the frame's own.</param>
 public sealed record FrozenTake(ImmutableArray<string> Outputs, IAirLevels? Look)
 {
+    /// <summary>A blackout came after the freeze: the picture is drawn and kept, and nothing is lit on the frame that draws it.</summary>
+    public bool Dark { get; init; }
+
     public bool Covers(string outputId)
     {
         foreach (var id in Outputs)

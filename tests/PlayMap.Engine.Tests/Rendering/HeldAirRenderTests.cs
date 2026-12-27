@@ -240,6 +240,8 @@ public sealed class HeldAirRenderTests
     [InlineData("FREEZE ON", "FREEZE OFF; OUTPUT SOURCE op_1 color:#00FF00; FREEZE ON; OUTPUT SOURCE op_1 color:#0000FF", 0, 255, 0)]
     [InlineData("", "OUTPUT SOURCE op_1 color:#00FF00; FREEZE ON", 0, 255, 0)]
     [InlineData("", "OUTPUT SOURCE op_1 color:#00FF00; PANIC FREEZE; OUTPUT SOURCE op_1 color:#0000FF", 0, 255, 0)]
+    [InlineData("", "FREEZE ON; BLACKOUT ON; OUTPUT SOURCE op_1 color:#00FF00; BLACKOUT OFF", 255, 0, 0)]
+    [InlineData("FREEZE ON", "OUTPUT SOURCE op_1 color:#00FF00; BLACKOUT ON; BLACKOUT OFF", 255, 0, 0)]
     [InlineData("", "BLACKOUT ON; FREEZE ON; BLACKOUT OFF", 0, 0, 0)]
     [InlineData("BLACKOUT ON", "BLACKOUT OFF; FREEZE ON", 255, 0, 0)]
     public async Task ABurstEndsAsTheSameLinesDoOneAtATime(string before, string burst, int r, int g, int b)
@@ -260,6 +262,38 @@ public sealed class HeldAirRenderTests
             await Pass(rig, 300);
             Assert.Equal((r, g, b), await Centre(rig));
         }
+    }
+
+    /// <summary>A blackout that came over a frozen room and went leaves it frozen, as a panic does; a look sent meanwhile is not on it.</summary>
+    [Theory]
+    [InlineData("FREEZE ON")]
+    [InlineData("PANIC FREEZE")]
+    public async Task ABlackoutOverAFrozenRoomGivesItsPictureBack(string freeze)
+    {
+        await using var rig = One();
+        Assert.Equal(Red, await Centre(rig));
+        await rig.Ok(freeze);
+        await rig.Ok("BLACKOUT ON");
+        await Pass(rig, 100);
+        Assert.Equal(Black, await Centre(rig));
+        await rig.Ok("OUTPUT SOURCE op_1 color:#00FF00");
+        await Pass(rig, 100);
+        await rig.Ok("BLACKOUT OFF");
+        await Pass(rig, 100);
+        Assert.Equal(Red, await Centre(rig));
+        // The same with a hold before the blackout's own turn.
+        var black = Hear(rig.Engine, "BLACKOUT ON");
+        await Pass(rig, 102);
+        await Pass(rig, 10);
+        Assert.Equal(Black, await Centre(rig));
+        await Turn(rig, black);
+        await Pass(rig, 50);
+        await rig.Ok("BLACKOUT OFF");
+        await Pass(rig, 1000);
+        Assert.Equal(Red, await Centre(rig));
+        await rig.Ok(Off(freeze));
+        await Pass(rig, 100);
+        Assert.Equal(Green, await Centre(rig));
     }
 
     /// <summary>A scan's own frame is black under a blackout that waits, as it is under one that ran, and is shown again if the line is
@@ -493,6 +527,34 @@ public sealed class HeldAirRenderTests
         Assert.InRange(own, 60, lit - 40);
         await rig.Ok("SET cv_main background \"#FFFFFF\"");
         Assert.Equal(own, await send.Luma());
+    }
+
+    /// <summary>A send whose air was frozen before a blackout, or with no frame between them, goes dark with it and comes back as it was;
+    /// one whose freeze met the blackout keeps its black, as the outputs do.</summary>
+    [Theory]
+    [InlineData("FREEZE ON", true)]
+    [InlineData("PANIC FREEZE", true)]
+    [InlineData("FREEZE ON", false)]
+    [InlineData("PANIC FREEZE", false)]
+    public async Task ABlackoutOverAFrozenSendGivesItsPictureBack(string freeze, bool frames)
+    {
+        await using var send = new SendRig();
+        var rig = send.Rig;
+        var lit = await send.Luma();
+        await rig.Ok(freeze);
+        if (frames)
+            await Pass(rig, 100);
+        await rig.Ok("BLACKOUT ON");
+        await rig.Ok("SET cv_main background \"#400000\"");
+        Assert.Equal(16, await send.Luma());
+        await rig.Ok("BLACKOUT OFF");
+        Assert.Equal(lit, await send.Luma());
+        await rig.Ok(Off(freeze));
+        await rig.Ok("BLACKOUT ON");
+        await Pass(rig, 100);
+        await rig.Ok(freeze);
+        await rig.Ok("BLACKOUT OFF");
+        Assert.Equal(16, await send.Luma());
     }
 
     /// <summary>A strip that samples an output and one that samples a canvas: both lit at the end, with nothing sent after the freeze.</summary>

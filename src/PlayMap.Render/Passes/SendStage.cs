@@ -143,6 +143,8 @@ public sealed class SendStage(Engine.RenderEngine renderer) : Engine.IFramePass
     private Air _air = new(1, null, null, false, false);
     /// <summary>What the outputs that drew the picture they hold on this frame drew: a send keeps the same. Null on every other frame.</summary>
     private Air? _taken;
+    /// <summary>The sends keep the picture of the hold the air is in, not a blackout's black.</summary>
+    private bool _keeps;
 
     /// <summary>What the air does to the show for a send: the gain, the safe look or the pattern every output shows instead, black, and
     /// whether it holds.</summary>
@@ -177,7 +179,11 @@ public sealed class SendStage(Engine.RenderEngine renderer) : Engine.IFramePass
         }
         _pack.BeginFrame(frame.Frame);
         _air = ReadAir(in frame, taken: false);
+        if (frame.Take is { Dark: true })
+            _air = _air with { Gain = 0 };
         _taken = _air.Held && !frame.Blackout && ReadAir(in frame, taken: true) is { Held: false } took ? took : null;
+        // A blackout over a frozen air lies over what the sends keep, as it does over what the outputs keep; a freeze that met one keeps black.
+        _keeps = _air.Held && (!frame.Blackout || (_keeps && OutputsKeep(in frame)));
         foreach (var entry in plan)
         {
             if (!_rings.TryGetValue(entry, out var ring))
@@ -191,13 +197,13 @@ public sealed class SendStage(Engine.RenderEngine renderer) : Engine.IFramePass
             // receiver connects — and never thrown on the render thread.
             if (entry.Refused.Length > 0 || TooLarge(entry, frame.Device))
                 continue;
-            // The hold's own picture is taken as the outputs take it, whether or not a frame of the send's is due (black under a blackout,
-            // which is what they keep). A send that keeps none yet, with nobody watching, makes none for it.
+            // The hold's own picture is taken as the outputs take it, whether or not a frame of the send's is due (black when it met a
+            // blackout, which is what they keep). A send that keeps none yet, with nobody watching, makes none for it.
             var follows = entry.Kind != SendTapKind.Output && entry.FollowAir;
             var watched = !entry.OnlyWhenWatched || sink is { Connections: > 0 };
             if (follows && (watched || _pack.HasKept(entry)))
             {
-                if (_air.Held && frame.Blackout)
+                if (_air.Held && !_keeps)
                 {
                     _pack.Keep(frame.List, entry, null, entry.Width, entry.Height, entry.Fit);
                     entry.Stale = false;
@@ -211,11 +217,10 @@ public sealed class SendStage(Engine.RenderEngine renderer) : Engine.IFramePass
             }
             if (!entry.Due(frame.LeaderNs) || sink is null)
                 continue;
-            var holds = _air.Held && !frame.Blackout;
             if (!watched)
             {
                 entry.CountUnwatched();
-                if (!holds)
+                if (!_air.Held)
                     entry.Stale = true;
                 continue;
             }
@@ -228,7 +233,7 @@ public sealed class SendStage(Engine.RenderEngine renderer) : Engine.IFramePass
             // output does: the picture it keeps goes out again at the held outputs' gain, unchanged while that has not moved — when that
             // picture is the air's. A send first packed during the hold, or whose picture is older than the air (nobody watched as the
             // hold began), packs once and holds that.
-            var packed = follows && holds && !entry.Stale
+            var packed = follows && _air.Held && !frame.Blackout && !entry.Stale
                 ? _pack.Repeat(frame.List, entry, entry.Width, entry.Height, entry.Format, _air.Gain)
                 : null;
             if (packed is null)
@@ -236,13 +241,31 @@ public sealed class SendStage(Engine.RenderEngine renderer) : Engine.IFramePass
                 var picture = Tap(entry, in frame, in _air, out var fit);
                 if (picture is null)
                     entry.CountBlank();
-                packed = _pack.Pack(frame.List, entry, picture, entry.Width, entry.Height, entry.Format, fit, follows ? _air.Gain : 1f, keep: follows);
-                entry.Stale = false;
+                // A blackout's black over a held air is sent and not kept: what the send keeps of it is settled above.
+                var keep = follows && !(_air.Held && frame.Blackout);
+                packed = _pack.Pack(frame.List, entry, picture, entry.Width, entry.Height, entry.Format, fit, follows ? _air.Gain : 1f, keep);
+                if (keep)
+                    entry.Stale = false;
             }
             var (bytes, stride) = Video.PackPass.WireShape(entry.Format, entry.Width, entry.Height);
             ring.Request(packed, entry.Format, entry.Width, entry.Height, bytes, stride, frame.LeaderNs, entry.FpsN, entry.FpsD);
             entry.CountPacked();
         }
+    }
+
+    /// <summary>Whether, under a blackout, the outputs still hold the picture they were frozen on (true with no output to ask).</summary>
+    private bool OutputsKeep(in Engine.PassFrame frame)
+    {
+        var any = false;
+        foreach (var o in frame.Project.Outputs)
+        {
+            if (!o.Enabled || Raw?.For(o.Id) is { IsNone: false })
+                continue;
+            if (renderer.HeldPicture(o.Id) is not null)
+                return true;
+            any = true;
+        }
+        return !any;
     }
 
     /// <summary>What the air does to the show this frame, decided per enabled output not on a raw frame as the output decides it — a

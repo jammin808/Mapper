@@ -169,7 +169,7 @@ public sealed class LedPass : IFramePass
         Frames++;
         if (plan.Rows.IsEmpty)
             return;
-        LedAir.Fill(plan, Live, frame.LeaderNs, frame.Blackout, _outputGain, rigGain, _airData);
+        LedAir.Fill(plan, Live, frame.LeaderNs, frame.Blackout || frame.Take is { Dark: true }, _outputGain, rigGain, _airData);
         list.Upload(_air!, MemoryMarshal.AsBytes(_airData.AsSpan()), UploadFormat.Rgba32F);
         Patch(list, plan, frame.LeaderNs);
         Request(plan, frame);

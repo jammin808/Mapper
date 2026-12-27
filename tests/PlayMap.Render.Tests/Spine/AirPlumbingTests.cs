@@ -25,6 +25,11 @@ public sealed class AirPlumbingTests(BackendFixture backends)
         public bool Keeps(string outputId, long leaderNs) => outputId == holdOutput && !waits;
     }
 
+    private sealed class RawOn(string output, SourceRef source) : IRawOutputs
+    {
+        public SourceRef? For(string outputId) => outputId == output ? source : null;
+    }
+
     private sealed class CountingPass(string name, int order, List<string> said) : IFramePass
     {
         public string Name => name;
@@ -124,7 +129,9 @@ public sealed class AirPlumbingTests(BackendFixture backends)
         Assert.Equal((0, 0, 0), Render(Lit("#FF0000", 1) with { Blackout = true }, Still("#0000FF", 1.1, 1)).One);
     }
 
+    private static readonly (int, int, int) Red = (255, 0, 0);
     private static readonly (int, int, int) Green = (0, 255, 0);
+    private static readonly (int, int, int) Blue = (0, 0, 255);
     private static readonly (int, int, int) Black = (0, 0, 0);
 
     /// <summary>Frame n of a show whose two outputs have one colour.</summary>
@@ -147,6 +154,47 @@ public sealed class AirPlumbingTests(BackendFixture backends)
         var dark = new Levels(gain: 0);
         Assert.Equal(Black, Render(Show(0, "#FF0000"), Frozen(1, "#FF0000"), Own(2, "#00FF00") with { Levels = dark }).One);
         Assert.Equal(Green, Render(Show(0, "#FF0000"), Frozen(1, "#FF0000"), Own(2, "#00FF00") with { Levels = dark }, Frozen(3, "#0000FF")).One);
+    }
+
+    /// <summary>What lies over a frozen output, a blackout or a scan's own frame, leaves the picture it keeps: once it goes the air is
+    /// frozen and nothing else, and that picture is what the output shows. A freeze that began under the blackout keeps its black.</summary>
+    [Fact]
+    public void ABlackoutOrARawFrameOverAFrozenOutputGivesItsPictureBack()
+    {
+        FrameInputs Out(int n, string colour, bool frozen = true) => Show(n, colour) with { Freeze = frozen, Blackout = true };
+        FrameInputs Raw(int n, string colour, bool frozen = true) => Show(n, colour) with { Freeze = frozen, Raw = new RawOn("op1", SourceRef.Solid("#C8C8C8")) };
+
+        Assert.Equal(Black, Render(Show(0, "#FF0000"), Frozen(1, "#0000FF"), Out(2, "#0000FF")).One);
+        Assert.Equal(Red, Render(Show(0, "#FF0000"), Frozen(1, "#0000FF"), Out(2, "#0000FF"), Out(3, "#0000FF"), Frozen(4, "#0000FF")).One);
+        Pixels.Near((128, 0, 0), Render(Show(0, "#FF0000"), Frozen(1, "#0000FF"), Out(2, "#0000FF"),
+            Frozen(3, "#0000FF") with { Levels = new Levels(gain: 0.5f) }).One, 1, "at half after the blackout");
+        Assert.Equal((200, 200, 200), Render(Show(0, "#FF0000"), Frozen(1, "#0000FF"), Raw(2, "#0000FF")).One);
+        Assert.Equal(Red, Render(Show(0, "#FF0000"), Frozen(1, "#0000FF"), Raw(2, "#0000FF"), Raw(3, "#0000FF"), Frozen(4, "#0000FF")).One);
+        Assert.Equal(Red, Render(Show(0, "#FF0000"), Frozen(1, "#0000FF"), Raw(2, "#0000FF"), Out(3, "#0000FF"), Frozen(4, "#0000FF")).One);
+
+        // Let go of under it, and taken hold of again: the black the new freeze met, and never the old picture.
+        Assert.Equal(Black, Render(Show(0, "#FF0000"), Frozen(1, "#0000FF"), Out(2, "#0000FF", frozen: false), Out(3, "#0000FF"), Frozen(4, "#0000FF")).One);
+        Assert.Equal(Black, Render(Show(0, "#FF0000"), Frozen(1, "#0000FF"), Out(2, "#0000FF"),
+            Out(3, "#0000FF") with { Take = new FrozenTake(["op1", "op2"], null) }, Frozen(4, "#0000FF")).One);
+        Assert.Equal(Blue, Render(Show(0, "#FF0000"), Frozen(1, "#0000FF"), Out(2, "#0000FF"), Show(3, "#0000FF")).One);
+    }
+
+    /// <summary>A freeze whose picture was still to be drawn when a blackout came: it is taken in full and nothing is lit.</summary>
+    [Fact]
+    public void AFreezesPictureIsTakenInTheDarkUnderABlackoutThatCameAfterIt()
+    {
+        FrameInputs Dark(int n, string colour) => Frozen(n, colour) with { Take = new FrozenTake(["op1", "op2"], null) { Dark = true } };
+        FrameInputs Out(int n, string colour) => Frozen(n, colour) with { Blackout = true };
+
+        Assert.Equal((Black, Black), Pair(Show(0, "#FF0000"), Dark(1, "#00FF00")));
+        Assert.Equal((Black, Black), Pair(Show(0, "#FF0000"), Dark(1, "#00FF00"), Out(2, "#0000FF")));
+        Assert.Equal((Green, Green), Pair(Show(0, "#FF0000"), Dark(1, "#00FF00"), Out(2, "#0000FF"), Frozen(3, "#0000FF")));
+
+        ((int, int, int), (int, int, int)) Pair(params FrameInputs[] frames)
+        {
+            var got = Render(frames);
+            return (got.One, got.Two);
+        }
     }
 
     [Fact]

@@ -1468,7 +1468,7 @@ internal sealed class FreezeTake(EngineSnapshot snapshot, FrozenTake picture)
 
     public bool IsDone => _done;
 
-    /// <summary>The frame is drawn, or a blackout has taken the picture's place (render thread).</summary>
+    /// <summary>The frame is drawn (render thread).</summary>
     public void Done() => _done = true;
 
     /// <summary>The take without the outputs named: the same one while none of them is in it.</summary>
