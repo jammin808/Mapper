@@ -296,6 +296,26 @@ public sealed class HeldAirRenderTests
         Assert.Equal(Green, await Centre(rig));
     }
 
+    /// <summary>An output switched off in one freeze and on in the next shows nothing of the first.</summary>
+    [Fact]
+    public async Task AnOutputSwitchedOnInALaterFreezeShowsNothingOfTheFirst()
+    {
+        await using var rig = One();
+        Assert.Equal(Red, await Centre(rig));
+        await rig.Ok("FREEZE ON");
+        await Pass(rig, 100);
+        await rig.Ok("OUTPUT ENABLE op_1 OFF");
+        await Pass(rig, 100);
+        await rig.Ok("FREEZE OFF");
+        await rig.Ok("OUTPUT SOURCE op_1 color:#00FF00");
+        await Pass(rig, 100);
+        await rig.Ok("FREEZE ON");
+        await Pass(rig, 100);
+        await rig.Ok("OUTPUT ENABLE op_1 ON");
+        await Pass(rig, 100);
+        Assert.Equal(Green, await Centre(rig));
+    }
+
     /// <summary>A scan's own frame is black under a blackout that waits, as it is under one that ran, and is shown again if the line is
     /// refused; the scan is told nothing.</summary>
     [Fact]
@@ -625,6 +645,20 @@ public sealed class HeldAirRenderTests
         await leds.Step(100);
         var own = await leds.Slots();
         Assert.Equal([0, 255, 0], own[..3]);
+    }
+
+    /// <summary>A strip on an output that was off as its freeze ended shows what the output does once it is on under the next.</summary>
+    [Fact]
+    public async Task AStripFollowsAnOutputSwitchedOnInALaterFreeze()
+    {
+        await using var leds = await Strips.Start();
+        foreach (var line in (string[])["FREEZE ON", "OUTPUT ENABLE op_1 OFF", "FREEZE OFF", "SET cv_main background \"#00FF00\"", "FREEZE ON", "OUTPUT ENABLE op_1 ON"])
+        {
+            await LedVerbTests.Ok(leds.Rig.Engine, line);
+            await leds.Step(100);
+        }
+        await leds.Step(200);
+        Assert.Equal([0, 255, 0], (await leds.Slots())[..3]);
     }
 
     /// <summary>A strip that samples the output op_1 (slots 0 to 11) and one that samples the canvas it shows (12 to 23), red.</summary>

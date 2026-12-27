@@ -11,7 +11,7 @@ public interface ILedPictures
 {
     GpuTexture? Picture(LedGroup group);
 
-    /// <summary>True on the frame a group's output drew the picture it holds from then on: a frozen frame samples it once.</summary>
+    /// <summary>True on a frame a group's output drew its picture on, the one it holds or its first: a frozen frame samples it once.</summary>
     bool Took(LedGroup group) => false;
 }
 
@@ -34,7 +34,7 @@ public sealed class RendererPictures(RenderEngine renderer) : ILedPictures
     public bool Took(LedGroup group)
     {
         ArgumentNullException.ThrowIfNull(group);
-        return group.Binding == LedBinding.Output && renderer.TookPicture(group.Key);
+        return group.Binding == LedBinding.Output && renderer.DrewPicture(group.Key);
     }
 }
 

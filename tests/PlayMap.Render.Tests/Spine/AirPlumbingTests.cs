@@ -197,6 +197,21 @@ public sealed class AirPlumbingTests(BackendFixture backends)
         }
     }
 
+    /// <summary>An output that was off as the air let go of its picture keeps none: switched on under another freeze it draws the show once,
+    /// as a new output does. Off and on within one freeze it shows what it kept.</summary>
+    [Fact]
+    public void AnOutputThatWasOffKeepsNoPictureOfAFreezeThatHasEnded()
+    {
+        FrameInputs Off(FrameInputs f) => f with { Project = f.Project with { Outputs = [f.Project.Outputs[0] with { Enabled = false }, f.Project.Outputs[1]] } };
+
+        Assert.Equal(Red, Render(Show(0, "#FF0000"), Frozen(1, "#0000FF"), Off(Frozen(2, "#0000FF")), Frozen(3, "#0000FF")).One);
+        Assert.Equal(Green, Render(Show(0, "#FF0000"), Frozen(1, "#0000FF"), Off(Show(2, "#0000FF")), Off(Frozen(3, "#0000FF")), Frozen(4, "#00FF00")).One);
+        Assert.Equal(Green, Render(Show(0, "#FF0000"), Frozen(1, "#0000FF"), Off(Frozen(2, "#0000FF")),
+            Off(Frozen(3, "#0000FF")) with { Take = new FrozenTake(["op1", "op2"], null) }, Frozen(4, "#00FF00")).One);
+        // Off before the only freeze: what it last showed is long gone.
+        Assert.Equal(Green, Render(Show(0, "#FF0000"), Off(Show(1, "#0000FF")), Off(Frozen(2, "#0000FF")), Frozen(3, "#00FF00")).One);
+    }
+
     [Fact]
     public void AnOverrideShowsItsSourceOnItsOutputOnly()
     {
