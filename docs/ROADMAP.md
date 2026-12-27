@@ -256,14 +256,26 @@ The lab checks still to do:
     1.3 and 0.9 px lifted 10 mm. Solved alone the answer is often right as seen from one of the camera's two places, and not always: a
     camera beside the projector at its height, lifted 40 mm, 5.0 px on the box from either. *A projector knocked sideways* is the same from
     every camera place: 40 mm was 3.5 px off on the curved wall and 5.1 px on the box. Both are now said, over half a projector pixel and a
-    third of a camera pixel, whatever is on the wall: the two pictures are laid over each other as they are, and again with the wall taken out
-    by the scan's own white and black, since bricks or paint stand still when the projector alone is knocked. On brick and on a painted
-    picture, in rooms from dark to four fifths as bright as the projector's white, all 448 knocks of one and a half times the mark or more
-    were said, all but one read no less than four fifths of the middle camera pixel's true shift and little over the largest, and none of
-    226 of half the mark was. It takes about 0.3 s at 1920 × 1080 (a debug build on four shared cores), on the scan's own task. Still open,
-    with nothing knocked: a lens that spreads edges by 3 camera pixels more after the columns than before reads 0.1 to 0.7 of a camera pixel
-    (the mark is 0.33), one that zooms by a thousandth as it focuses 0.25 to 0.4, light in standing bands half as deep as itself 0.16 to
-    0.35. Still open too: a projector knocked between two views of one scan, which is said to be unchecked (`docs/SCAN-MULTIVIEW.md`);
+    third of a camera pixel: the two pictures are laid over each other as they are, and again with the wall taken out by the scan's own white
+    and black, since bricks or paint stand still when the projector alone is knocked. That the wall stood still is never told as if the light
+    had: only the second laying says "still", matched where the wall gives enough light back, and where too little of it does the scan says
+    that nobody could judge. On brick and on a painted picture, in rooms from dark to four fifths as bright as the projector's white, all 448
+    knocks of one and a half times the mark or more were said, all but one read no less than four fifths of the middle camera pixel's true
+    shift and little over the largest, and none of 226 of half the mark was. On walls of near-black and near-white patches (3 % and 85 % of
+    the light given back: 5 cm squares, blots, black with a small white square here and there), in rooms from a third to 3.3 times as bright
+    as the projector's white, all 450 such knocks were said, read at 0.7 to 1.1 of the true shift, and with nobody near all 150 scans were
+    still. The words "not checked" cost an ordinary wall nothing: none of 396 scans of plain and brick walls that nobody knocked, nor of
+    192 with one corner of the light in view or a small or slanted picture, was told so. A wall black all over in a room as bright as the
+    projector's white still is, for next to nothing is decoded there. It takes 0.3 to 0.4 s at 1920 × 1080 (a release build on four shared
+    cores), on the scan's own task.
+    *On an object in front of a wall* the promise is smaller: one smooth shift is laid through everything the camera sees, so 8 of 114 knocks
+    of one and a half times the mark and 3 of 114 of twice the mark went unsaid, none of 96 of three times it (a true 0.80 camera pixels read
+    0.28), and one that is said can be told at under half its size (1.17 read 0.40).
+    Still open, with nothing knocked: a lens that spreads edges by 3 camera pixels more after the columns than before reads 0.1 to 0.7 of a
+    camera pixel (the mark is 0.33), one that zooms by a thousandth as it focuses 0.25 to 0.4, light in standing bands two fifths to half as
+    deep as itself 0.16 to 0.46 (a third as deep, once 0.34), a stand that sways by 0.2 of a pixel or more up to 0.38, and a video as bright
+    as the scan from an output that is not in it, which the scan does not darken, 0.4 to 1.5 (from one picture and not the mean of four, up
+    to 26). Still open too: a projector knocked between two views of one scan, which is said to be unchecked (`docs/SCAN-MULTIVIEW.md`);
     a camera and a projector that move together, into the stage's model (5 to 9.5 px wrong for 10 mm or 0.1°, 8 of 72 said; the columns'
     mean picture laid over the rows' sees 35 of 36 of them on a brick wall and none on a plain one, and is not built); a move under the mark
     (0.7 px wrong as a rule, 1.4 at worst, at 1.9 projector pixels a camera pixel); a knock that springs back before the last picture; a
