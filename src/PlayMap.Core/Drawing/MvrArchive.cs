@@ -137,6 +137,7 @@ public sealed class MvrArchive : IDisposable
         var first = _counted.Add(entry);
         var into = new MemoryStream();
         var crc = ~0u;
+        FormatException NotWhatWasPacked() => new($"'{shown}' is damaged: what it unpacks to is not what was packed");
         try
         {
             using var from = entry.Open();
@@ -145,6 +146,9 @@ public sealed class MvrArchive : IDisposable
             while ((n = from.Read(piece)) > 0)
             {
                 ct.ThrowIfCancellationRequested();
+                // Held here to the length its header says: how far the runtime reads a stored entry past it is the runtime's own.
+                if (into.Length + n > entry.Length)
+                    throw NotWhatWasPacked();
                 if (into.Length + n > most)
                     throw Refused(string.Create(Inv, $"holds more than {most:N0} bytes in '{shown}', which is the most taken"));
                 if (first && (_unpacked += n) > _limits.AllBytes)
@@ -162,7 +166,7 @@ public sealed class MvrArchive : IDisposable
         }
         // What came out is held to what the entry was made from: one that says it is shorter than it is comes out short.
         if (~crc != entry.Crc32)
-            throw new FormatException($"'{shown}' is damaged: what it unpacks to is not what was packed");
+            throw NotWhatWasPacked();
         return into.GetBuffer().AsMemory(0, (int)into.Length);
     }
 

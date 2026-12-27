@@ -155,8 +155,8 @@ public sealed class MvrArchiveTests
         var before = GC.GetAllocatedBytesForCurrentThread();
         var e = Assert.ThrowsAny<FormatException>(() => Read(bomb, "bomb.3ds", new DrawingLimits { EntryBytes = 1 << 20 }));
         Assert.True(GC.GetAllocatedBytesForCurrentThread() - before < 6 << 20);
-        // One packed is read no further than its header says, which is not what was packed; one stored is read to its end.
-        Assert.Equal(says == 100u && !stored ? "'bomb.3ds' is damaged: what it unpacks to is not what was packed"
+        // Packed or stored, nothing is taken past the length its header says, which here is not what was packed.
+        Assert.Equal(says == 100u ? "'bomb.3ds' is damaged: what it unpacks to is not what was packed"
             : "stage.mvr holds more than 1,048,576 bytes in 'bomb.3ds', which is the most taken", e.Message);
     }
 
