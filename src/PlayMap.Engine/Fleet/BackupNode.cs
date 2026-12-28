@@ -937,6 +937,7 @@ public sealed class BackupNode : IAsyncDisposable
                 return;
             var project = engine.Store.Project;
             var wanted = project.Media.Where(m => m.IsFile && !SequenceHere.Is(m) && ContentHasher.IsValid(m.ContentHash))
+                .Where(m => !Holds(store, project, m))
                 .Select(m => (Hash: m.ContentHash, Size: m.SizeBytes, Name: m.Location.Length > 0 ? m.Location : m.Name))
                 .Concat(project.Media.SelectMany(m => m.Versions).Where(v => ContentHasher.IsValid(v.ContentHash))
                     .Select(v => (Hash: v.ContentHash, Size: v.SizeBytes, Name: v.Id + "." + v.To)))
@@ -1683,6 +1684,11 @@ public sealed class BackupNode : IAsyncDisposable
     /// (for its connection's life, a quiet spell included).</summary>
     public IReadOnlyList<string> MissingShowFiles => _showMissing;
 
+    /// <summary>The file of this item is here: verified in the node's store, or as a still of a package that is here, which no peer is asked for.
+    /// </summary>
+    internal static bool Holds(IMediaBackend store, Project show, MediaItem item) =>
+        store.PathForHash(item.ContentHash) is not null || (show.PackageOf(item.Id) is not null && store.Readiness(item).Present);
+
     /// <summary>The files and optimised versions the show names that this node does not hold (verified, by hash), and the image sequences it
     /// can play neither from their pictures nor from a version.</summary>
     private (int Files, int Sequences) MissingHere()
@@ -1695,7 +1701,7 @@ public sealed class BackupNode : IAsyncDisposable
         {
             if (SequenceHere.Is(m))
                 sequences += SequenceHere.Plays(store, m) ? 0 : 1;
-            else if (m.IsFile && ContentHasher.IsValid(m.ContentHash) && store.PathForHash(m.ContentHash) is null)
+            else if (m.IsFile && ContentHasher.IsValid(m.ContentHash) && !Holds(store, engine.Store.Project, m))
                 n++;
             foreach (var v in m.Versions)
             {

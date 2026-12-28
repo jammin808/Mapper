@@ -74,6 +74,12 @@ PlayMap engine headless     a rack render node driven by Patterns, with no desk 
   each with its size. A person takes in what they want, a screen, a layer or all of it, as one undo step; nothing already on the stage is
   changed, and a later drawing is told against what is there. Read with files of Capture and Vectorworks, none of which held a screen or a
   projector.
+- **Takes titles in from Patterns.** A folder that Patterns packed, one set of titles for many people, is copied, checked to the last byte and in
+  the library as one undo step, each title by the person's number and never the name. A new release takes the old one's place in the whole
+  show with one line and goes back with one; a second machine that has the package plays the same show with nothing relinked.
+- **Takes pictures of the stage.** From the front, the side and the audience, with the show's content on its screens or for the crew without
+  it, as PNG files beside the show (`STAGE STILL`, or a right-click where MAP is empty). The pieces stand on a
+  floor under a plain light, the towers and trusses whole. They show where things are and what is on them, not how bright it is, the blend or shadows. Refused while armed; what a set had to leave out is named.
 - **Drives LEDs.** Fixtures laid on a canvas, an output, a surface or a source sample its picture in linear light every frame
   and leave as Art-Net 4, sACN or DDP, latched with the projection; patching with an overlap check and a bandwidth guard, test
   patterns and locate, all by verb. The rig follows the air: dark under blackout, black and terminated when the node stops,
@@ -245,6 +251,7 @@ tests (`docs/FLEET.md`); until then it draws PlayMap as a grey app heard on the 
 - `docs/FACADE.md` — buildings: the site frame, survey import, control points, long-throw solves, geodesy, stacks, the light
   plan and the facade guide
 - `docs/DRAWING.md` — a stage taken in from a drawing (MVR): what is read, where it stands, a later drawing, the refusals
+- `docs/PACKAGES.md` — titles from Patterns, taken in as a delivery package: the workflow, a new release, a second machine, who sees the names
 - `docs/ALIGN.md` — camera auto-align of flat screens: warp, blend, white, rescanning one output, the verify pass and the score
 - `docs/PHONESCAN.md` — the phone as a scan camera, fully local
 - `docs/SCAN-MULTIVIEW.md` — many views of many projectors, solved together

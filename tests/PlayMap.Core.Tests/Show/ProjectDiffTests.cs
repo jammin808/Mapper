@@ -36,6 +36,16 @@ public sealed class ProjectDiffTests
     }
 
     [Fact]
+    public void APackageTakenInIsAChangeOfItsOwnAndLands()
+    {
+        var b = Base();
+        var package = new MediaPackage("pk0a0b0c01", "clean", 3, "sha256:" + new string('a', 64), []);
+        var patch = ProjectDiff.Between(b, b with { Packages = [package] }, 1);
+        Assert.Equal(["clean release 3 (package) added"], ProjectDiff.Words(Assert.Single(patch.Changes)));
+        Assert.Equal([package], patch.ApplyTo(b with { Name = "Live" }).Packages.ToArray());
+    }
+
+    [Fact]
     public void AFieldSetBackIsNoChangeAndListsAreDescendedByIndex()
     {
         var b = Base();

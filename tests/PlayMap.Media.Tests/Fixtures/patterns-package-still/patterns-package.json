@@ -1,0 +1,87 @@
+{
+  "kind": "patterns title package",
+  "version": 1,
+  "name": "Stills",
+  "release": 1,
+  "media": {
+    "folder": "media",
+    "list": "media/patterns-export.json",
+    "as": "still",
+    "frames": 1,
+    "picture": {
+      "format": "png",
+      "bits": 8,
+      "alpha": "straight",
+      "clear": "black",
+      "colour": "srgb",
+      "scan": "progressive"
+    },
+    "outputs": [
+      {
+        "folder": "media/id-1042/64x36",
+        "person": "id-1042",
+        "width": 64,
+        "height": 36,
+        "shape": "wide"
+      }
+    ]
+  },
+  "sheet": {
+    "pages": [
+      "sheet/sheet-001.png"
+    ],
+    "shown": 1,
+    "heldBack": 0
+  },
+  "titles": "desk/titles.json",
+  "ograf": null,
+  "fonts": [
+    {
+      "family": "Inter",
+      "style": "Regular",
+      "hash": "sha256:40d692fce188e4471e2b3cba937be967878f631ad3ebbbdcd587687c7ebe0c82",
+      "from": "patterns",
+      "licence": "OFL-1.1"
+    },
+    {
+      "family": "Inter",
+      "style": "SemiBold",
+      "hash": "sha256:78a843fade9d4612a5567302fb595b56976eb5fcebf4fea5a5912d638bafcde3",
+      "from": "patterns",
+      "licence": "OFL-1.1"
+    }
+  ],
+  "notes": [],
+  "files": [
+    {
+      "path": "desk/titles.json",
+      "size": 12889,
+      "hash": "sha256:8a7743d1190b4b36dcdd924d7ec1159baf9894db97339b37a1190cd21cb85e49"
+    },
+    {
+      "path": "media/id-1042/64x36/id-1042_64x36.png",
+      "size": 380,
+      "hash": "sha256:82243a31b7449716b6a3527fb11a39b2497c49fe7ff418f10731858a97491920"
+    },
+    {
+      "path": "media/patterns-export.json",
+      "size": 1337,
+      "hash": "sha256:762bfd8adcd3464c3a41372765b44a3c38a736c89ffe8b1e378d551e81517653"
+    },
+    {
+      "path": "media/people.csv",
+      "size": 66,
+      "hash": "sha256:13591d53e351b080ae1990e5b2e811dd177f08400d56384dd5b56db1bb72f1b1"
+    },
+    {
+      "path": "read-me.txt",
+      "size": 804,
+      "hash": "sha256:60de6dfc1d0583aaa3c0c21c3306ad1f2ba136dd65f50ff9f78f65d81135355d"
+    },
+    {
+      "path": "sheet/sheet-001.png",
+      "size": 25562,
+      "hash": "sha256:73499114948e649228502e9047dc3806184b9a2638bf2a51c5f6f37cef1b0814"
+    }
+  ]
+}

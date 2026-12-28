@@ -337,6 +337,9 @@ public sealed class ShowPolicyTests
                 Assert.Equal(Decide($"SET {node} name \"New\"", role, true).Verdict,
                     Decide($"SET {id} name \"New\"", role, new ShowFacts(true, false, false, false, "paired") { Project = p }).Verdict);
         }
+        // A package's record is the media it brought, whatever its id is.
+        var taken = p with { Packages = [new MediaPackage("sfclean", "clean", 3, "", [])] };
+        Assert.Equal((ShowClass.Media, ShowClass.Media), (ShowPolicy.OfTarget("sfclean", taken), ShowPolicy.OfTarget("pk0a0b0c01")));
         // An id the show does not hold is none of its objects: its prefix says what a node would have made, and mapping is the cautious rest.
         Assert.Equal(ShowClass.Playlists, ShowPolicy.OfTarget("plate2", p));
         Assert.Equal(ShowClass.Mapping, ShowPolicy.OfTarget("snow1", p));

@@ -1,0 +1,43 @@
+{
+  "kind": "patterns lower thirds",
+  "version": 2,
+  "as": "still",
+  "rate": "50",
+  "frames": 1,
+  "holdMs": 100,
+  "atSeconds": 0.65,
+  "picture": "PNG, 8 bits a channel, straight alpha, sRGB values",
+  "sizes": [
+    "64x36"
+  ],
+  "people": [
+    "id-1042"
+  ],
+  "notes": [],
+  "made": {
+    "designs": {
+      "wide": "923333e6053af279ea7c10e4212b42b18bf1c2e3f3374c52e496b2c662d1d025"
+    },
+    "brand": "7b57a802db0363efaac22d66eb049edfb0939bf8a4207f1e21db7e82cf18bdc8",
+    "frames": "cc4fa490c4379d396c64324135922ddfec280a94106ac428ee0c2549461708b4",
+    "maker": "482ae4df63b67774bedacd17abe10e79934adb6a053ed8686635b3e928077c6a",
+    "people": {
+      "id-1042": {
+        "words": "8dadfa35e681b6b14caaa1d19b5eb71825bcf51c38e3799e3db486051e4ae441",
+        "pictures": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    }
+  },
+  "outputs": {
+    "id-1042/64x36": {
+      "fingerprint": "295d8eb881e23316a361bf37de718d0c1e017756e0b42ba55c35564dbe4164c8",
+      "fonts": "0db61f327c9c27edf25276e93c5008bdb141e3234adcdefae7bfeb25d93fdd71",
+      "files": "4e518e6461e40955d72675797d9a32392dda8c6d9955a97f231be1fb35c64b0f"
+    }
+  },
+  "sheet": "0d19adb7c3f3eb9a0d3a47c8dea31cd9f9e0ae71a2f3ff9f8b4c2311b9e6d2dc",
+  "files": {
+    "id-1042/64x36/id-1042_64x36.png": 380,
+    "people.csv": 66
+  }
+}

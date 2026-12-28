@@ -358,6 +358,11 @@ public static class VerbCatalog
         V2("MEDIA RULE", "MEDIA RULE MODE AUTO|NEVER", "Changes the optimise mode: AUTO optimises clips imported from now on as the rules say, NEVER optimises nothing unless a person asks", VerbCategory.Media, VerbRisk.Review, true),
         V2("MEDIA RATE", "MEDIA RATE <media> <rate>", "Says how many pictures a second an image sequence has: 50, 29.97 or 30000/1001, from 1 to 240 (it plays at 25 until it is said)", VerbCategory.Media, VerbRisk.Review, true),
 
+        // Delivery packages of titles (docs/wire/package.md).
+        V2("PACKAGE IMPORT", "PACKAGE IMPORT <path> | PACKAGE IMPORT CANCEL", "Takes a delivery package of titles in: copies its folder into this node's, checks the copy whole and adds its titles to the library in one edit, off the control lane; shows nothing and changes no title that is there. CANCEL stops one that runs", VerbCategory.Media, VerbRisk.Review, true) with { Show = ShowClass.Heavy, RiskWhen = [new(0, "CANCEL", VerbRisk.Low)] },
+        V2("PACKAGE LIST", "PACKAGE LIST", "The delivery packages of the show and of this node's folder: release, approval, titles in use, and the folder each is in", VerbCategory.Media, VerbRisk.Low, false),
+        V2("PACKAGE USE", "PACKAGE USE <package> [NOW] [BY NUMBER]", "Shows this release wherever the show shows another of the same package, the same person at the same size, all or none, in one edit; the way back is the line with the older one. A list goes on with what it has loaded. NOW changes a place that shows a title itself, black until the new one has opened; BY NUMBER takes p0001 for the same person in both", VerbCategory.Media, VerbRisk.High, true) with { Show = ShowClass.Content },
+
         // Network video and texture sharing: NDI, OMT, Spout (wp2-videoio). INPUT DISCOVER CAPTURE and INPUT ADD's capture:, MODE and
         // FORMAT: capture cards (wp3-capture).
         V2("INPUT LIST", "INPUT LIST", "Every live input with its health, its users and whether it is on air", VerbCategory.Video, VerbRisk.Low, false),
@@ -480,6 +485,9 @@ public static class VerbCatalog
         V2("DRAWING LIST", "DRAWING LIST [LAYER <n>] [FROM <row>]", "The rows of the drawing read, 100 at a time, each with how it stands to the stage", VerbCategory.Site, VerbRisk.Low, false),
         V2("DRAWING ACCEPT", "DRAWING ACCEPT <mark> ALL | DRAWING ACCEPT <mark> SCREENS | DRAWING ACCEPT <mark> LAYER <n> | DRAWING ACCEPT <mark> ROWS <row>…", "Adds what the drawing proposes as one edit, at most 200 surfaces: every new piece, the screens, a layer as one surface, or the rows named; replaces nothing", VerbCategory.Site, VerbRisk.Review, true) with { Show = ShowClass.Heavy },
         V2("DRAWING DISCARD", "DRAWING DISCARD", "Drops the drawing read, or stops the reading or the taking in that runs", VerbCategory.Site, VerbRisk.Low, true) with { Show = ShowClass.Perform },
+
+        // Pictures of the stage, made by the renderer between frames.
+        V2("STAGE STILL", "STAGE STILL FRONT|OBLIQUE|AUDIENCE|ALL [FROM <viewpoint>] [CREW] [HIDDEN]", "Pictures of the stage as files in the show's stills folder: from the front, the side, the audience, or all three; CREW shows the pieces in their colours and no content, HIDDEN the hidden pieces too; answers accepted, and STATE's stage.stills says how it ended", VerbCategory.Site, VerbRisk.Review, true) with { Show = ShowClass.Heavy },
 
         V2("PROJECTOR PRIOR", "PROJECTOR PRIOR <projector> THROW <ratio> [±<pct>] | PROJECTOR PRIOR <projector> AT <control> [±<m>] | PROJECTOR PRIOR <projector> AT <x> <y> <z> [±<m>] | PROJECTOR PRIOR <projector> CLEAR", "What a solve may assume about a projector's lens and position", VerbCategory.Mapping, VerbRisk.Review, true),
         V2("SITE GUIDE", "SITE GUIDE", "The facade workflow as steps (survey, control points, pins, priors and solve, stacks, blend, score), each with its state and the line that does it", VerbCategory.Site, VerbRisk.Low, false, "FACADE GUIDE"),

@@ -372,6 +372,16 @@ public sealed class MapViewModel : ObservableObject, IDisposable
 
     private (double W, double H)? _editorPixels;
 
+    /// <summary>The lens of a viewpoint made from this view: a 16:9 one that sees all of it, so wider than the view's own where the view is
+    /// taller than that.</summary>
+    private Intrinsics ViewpointLens()
+    {
+        const int Width = 1920, Height = 1080;
+        var (w, h) = _editorPixels ?? (Width, Height);
+        var across = Math.Tan(Camera.FovDegrees * Math.PI / 360) * Math.Max(1, h / w * Width / Height);
+        return Intrinsics.FromFieldOfView(Width, Height, Math.Atan(across) * 360 / Math.PI);
+    }
+
     public void Select(string kind, string? id)
     {
         var viewed = ViewProjector?.Id;
@@ -420,6 +430,7 @@ public sealed class MapViewModel : ObservableObject, IDisposable
     {
         _project = p;
         Scene.Update(p);
+        ListStills(p);
         var surfaces = Outliner[0];
         surfaces.Nodes.SyncById(p.Stage.Surfaces, s => s.Id, n => n.Id, s => new OutlinerNode(this, "surface", s.Id), (n, s) => n.UpdateSurface(s, p));
         Outliner[1].Nodes.SyncById(p.Stage.Projectors, x => x.Id, n => n.Id, x => new OutlinerNode(this, "projector", x.Id), (n, x) => n.UpdateProjector(x, p));
@@ -503,6 +514,7 @@ public sealed class MapViewModel : ObservableObject, IDisposable
         foreach (var n in Outliner[6].Nodes)
             n.UpdateOutputState(s);
         SayUnloaded(s);
+        SayStills(s);
         foreach (var a in PatternActions)
             a.Refresh();
         if (_project is { } p)
@@ -1186,12 +1198,56 @@ public sealed class MapViewModel : ObservableObject, IDisposable
         Outliner[4].AddActions =
         [
             DeskAction.Send(s, "add.viewpoint", "Viewpoint from this view", () => "ADD viewpoint " + VerbText.Json(new Viewpoint("", "Viewpoint",
-                Intrinsics.FromFieldOfView(1920, 1080, Camera.FovDegrees), Camera.Pose))).Look("plus"),
+                ViewpointLens(), Camera.Pose))).Look("plus"),
+            _stills,
         ];
         Outliner[6].AddActions =
         [
             DeskAction.Send(s, "add.output", "Output", () => "ADD output " + NewOutputJson()).Look("plus"),
         ];
+    }
+
+    // ---- pictures of the stage ---------------------------------------------------------------------------------------------
+
+    private readonly DeskAction _stills = DeskAction.Local("stills", "Pictures of the stage", () => { }).Look("camera", separator: true);
+    private long _stillsEpoch = -1;
+    private (string? Id, string? State, string? Words) _stillsSaid;
+
+    /// <summary>What a right-click on nothing in the stage's view offers: the Viewpoints group's own list.</summary>
+    public IReadOnlyList<DeskAction> StageActions => Outliner[4].AddActions;
+
+    /// <summary>The pictures the node can make of the stage: the hidden pieces' entry is there while the stage has one.</summary>
+    private void ListStills(Project p)
+    {
+        var hidden = p.Stage.Surfaces.Any(s => s.Pixel is null && !s.Visible);
+        if (_stills.Children.Count > 0 && hidden == _stills.Children.Any(a => a.Id == "still.hidden"))
+            return;
+        DeskAction Still(string id, string label, string words) => DeskAction.Send(_session, "still." + id, label, () => "STAGE STILL " + words);
+        _stills.Children.Clear();
+        _stills.Children.Add(Still("front", "Front", "FRONT"));
+        _stills.Children.Add(Still("oblique", "From the side", "OBLIQUE"));
+        _stills.Children.Add(Still("audience", "From the audience", "AUDIENCE"));
+        _stills.Children.Add(Still("all", "All three", "ALL").Look(separator: true));
+        if (hidden)
+            _stills.Children.Add(Still("hidden", "All three, hidden pieces too", "ALL HIDDEN"));
+        _stills.Children.Add(Still("crew", "All three, for the crew (no content)", "ALL CREW"));
+    }
+
+    /// <summary>Says once that a set of pictures is being made and once how it ended, whoever asked for it; never what a link's first
+    /// STATE already held.</summary>
+    private void SayStills(StateSnapshot s)
+    {
+        if (s.Root.ValueKind != System.Text.Json.JsonValueKind.Object || s.Root.Obj("stage") is not { } stage)
+            return;
+        var told = _stillsEpoch != _session.LinkEpoch;
+        _stillsEpoch = _session.LinkEpoch;
+        var now = stage.Obj("stills") is { } set ? (Id: set.Str("id"), State: set.Str("state"), Words: set.Str("words")) : default((string? Id, string? State, string? Words));
+        if (now == _stillsSaid)
+            return;
+        _stillsSaid = now;
+        if (told || now.Words is null)
+            return;
+        _session.Notify(now.State switch { "done" => ToastKind.Done, "failed" => ToastKind.Refused, _ => ToastKind.Info }, now.Words, "STAGE STILL");
     }
 
     private string NewProjectorJson()
@@ -1612,6 +1668,8 @@ public sealed class OutlinerNode : ObservableObject, IMenuTarget
             var list = new List<DeskAction> { DeskAction.Local("select", "Select", () => _map.Select(Kind, Id)).Look("select") };
             if (Kind == "scan")
                 list.Add(DeskAction.Send(session, "apply", "Apply", () => "SCAN APPLY " + Id).Look("scan"));
+            if (Kind == "viewpoint")
+                list.Add(DeskAction.Send(session, "still", "Picture from here", () => "STAGE STILL AUDIENCE FROM " + Id).Look("camera"));
             list.Add(DeskAction.Send(session, "remove", "Remove", () => "REMOVE " + Id).Look("trash", danger: true, separator: true));
             Actions = list;
         }

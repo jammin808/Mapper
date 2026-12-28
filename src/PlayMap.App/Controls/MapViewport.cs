@@ -274,15 +274,17 @@ public sealed class MapViewport : PreviewSurface
     {
         if (Map is not { } map)
             return;
-        var hit = HitTestObject(p);
-        if (hit is null)
-            return;
-        map.Select(hit.Value.Kind, hit.Value.Id);
-        var node = map.Outliner.SelectMany(g => g.Nodes).FirstOrDefault(n => n.Id == hit.Value.Id);
-        if (node is null)
-            return;
+        var actions = map.StageActions;
+        if (HitTestObject(p) is { } hit)
+        {
+            map.Select(hit.Kind, hit.Id);
+            var node = map.Outliner.SelectMany(g => g.Nodes).FirstOrDefault(n => n.Id == hit.Id);
+            if (node is null)
+                return;
+            actions = node.Actions;
+        }
         var menu = new ContextMenu();
-        DeskMenu.Fill(menu.Items, node.Actions);
+        DeskMenu.Fill(menu.Items, actions);
         ContextMenu = menu;
         menu.Open(this);
     }

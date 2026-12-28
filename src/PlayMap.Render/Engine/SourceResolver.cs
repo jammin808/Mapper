@@ -125,8 +125,14 @@ internal sealed class SourceResolver : IDisposable
     /// <summary>The passes a picture resolved now meets: none outside the frame, none for what the air shows instead of the show.</summary>
     private ReadOnlySpan<IFramePass> Passes => _plain > 0 ? default : _passes;
 
+    /// <summary>The generators made and in use, each size of one by itself.</summary>
+    public int Generators => _generators.Count;
+
     /// <summary>The frame being drawn.</summary>
     public long FrameNumber => _frame;
+
+    /// <summary>Where a clip or a live input that was asked for and has no picture is put, while a set is given; null notes nothing.</summary>
+    public ISet<SourceRef>? Missing { get; set; }
 
     /// <summary>A stage surface's content through the frame's passes, in order; the caller keeps what comes back for the frame.</summary>
     public GpuTexture SurfacePicture(Surface surface, GpuTexture picture)
@@ -429,6 +435,8 @@ internal sealed class SourceResolver : IDisposable
             if (lease is not null && entry.Set.Update(lease, _services.List))
                 VideoUploads++;
         }
+        if (entry.Set.Picture is null)
+            Missing?.Add(source);
         return entry.Set.Picture;
     }
 

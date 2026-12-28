@@ -210,7 +210,8 @@ public static partial class ShaderLibrary
 
     /// <summary>A surface's light: its content by mode — 0 a texture through the UVs (uRegion = offset, scale),
     /// 1 projected from a viewpoint, 2 the sweep, 3 the outline, 4 the relight, 5 the editor's tint, 6 a flat
-    /// colour — then the surface mask (UV space) and the opacity.</summary>
+    /// colour, 7 a still's light, 8 the floor under it — then the surface mask (UV space) and the opacity. 9 is no surface: it
+    /// brings a still down to its size and lines what stands before something. The alpha is how far a still's stage is, and 1 of all else.</summary>
     private const string StageFs = """
         in vec3 vWorld;
         in vec3 vNormal;
@@ -286,8 +287,79 @@ public static partial class ShaderLibrary
             return mix(uColorA.rgb * shade, uColorB.rgb, uColorB.a);
         }
 
+        // The way a face looks, from the face itself and not from its corners, which a drawing may share between faces.
+        vec3 facing() {
+            vec3 n = cross(dFdx(vWorld), dFdy(vWorld));
+            float size = length(n);
+            n = size > 0.0 ? n / size : vec3(0.0, 1.0, 0.0);
+            return dot(n, uEye - vWorld) < 0.0 ? -n : n;
+        }
+
+        // The light of a still: from the front, above and a little to one side, and a weak one from the other side. It is less with every
+        // metre behind the front of what is framed (uParams: that front's direction in x and z, how far along it, and how deep the frame
+        // is), and little of it goes past the frame's back, so what the stage stands before is darker than the stage.
+        vec3 still() {
+            vec3 front = vec3(uParams.x, 0.0, uParams.y);
+            vec3 key = front * 0.55 + vec3(0.0, 0.75, 0.0) + vec3(-uParams.y, 0.0, uParams.x) * 0.36;
+            vec3 n = facing();
+            float shade = 0.55 + 1.25 * max(dot(n, key), 0.0) + 0.25 * max(dot(n, vec3(uParams.y, 0.0, -uParams.x)), 0.0);
+            float behind = max(uParams.z - dot(vWorld, front), 0.0);
+            float depth = (0.42 + 0.58 * exp(-behind * 2.55 / max(uParams.w, 4.0))) * (0.3 + 0.7 * exp(-max(behind - uParams.w, 0.0) * 1.2));
+            float up = clamp((vWorld.y - uBoundsMin.y) / max(uBoundsMax.y - uBoundsMin.y, 0.001), 0.0, 1.0);
+            vec3 lit = uColorA.rgb * shade * depth * mix(0.92, 1.0, up);
+            // Past 0.6 it grows less and less, and the most light there is, 1.8, is white: the sides of a white piece stay apart.
+            vec3 over = clamp((lit - 0.6) / 1.2, 0.0, 1.0);
+            return min(lit, 0.6) + 0.4 * over * (2.0 - over);
+        }
+
+        // The floor of a still, gone into the background uParams.x metres beside what is framed.
+        vec3 ground() {
+            vec2 beside = abs(vWorld.xz - (uBoundsMin.xz + uBoundsMax.xz) * 0.5) - (uBoundsMax.xz - uBoundsMin.xz) * 0.5;
+            float off = length(max(beside, vec2(0.0)));
+            float left = 1.0 - smoothstep(0.0, uParams.x, off);
+            return mix(uColorB.rgb, uColorA.rgb, left);
+        }
+
+        // How far a still's face is from the eye, for the alpha: 1 to 254 of 255 over the depth of what is framed, seen from the eye.
+        float away() {
+            vec3 centre = (uBoundsMin + uBoundsMax) * 0.5;
+            float reach = max(length(uBoundsMax - uBoundsMin), 0.001);
+            return 0.004 + 0.992 * clamp(0.5 + (length(vWorld - uEye) - length(centre - uEye)) / reach, 0.0, 1.0);
+        }
+
+        float awayAt(ivec2 p) {
+            return texelFetch(uSource, clamp(p, ivec2(0), textureSize(uSource, 0) - 1), 0).a;
+        }
+
+        // How much nearer the texel one step off is than a face that slopes here, or there, takes it: a step from one thing to another.
+        float nearer(float here, ivec2 p, ivec2 off) {
+            float next = awayAt(p + off);
+            float last = awayAt(p - off);
+            float past = awayAt(p + 2 * off);
+            return here - next - max(last < 1.0 ? last - here : 0.0, max(next - past, 0.0));
+        }
+
+        // The mean of the uParams.x by uParams.x texels a pixel stands for, those of the stage darker beside what stands in front of them.
+        // Two steps of 255 hold what rounding makes of an even slope; from there to five the line comes in, so it breaks nowhere.
+        vec3 lined() {
+            int n = int(uParams.x + 0.5);
+            vec3 sum = vec3(0.0);
+            for (int i = 0; i < n * n; i++) {
+                ivec2 p = ivec2(gl_FragCoord.xy) * n + ivec2(i % n, i / n);
+                vec4 t = texelFetch(uSource, p, 0);
+                if (t.a < 1.0) {
+                    float across = max(nearer(t.a, p, ivec2(n, 0)), nearer(t.a, p, ivec2(-n, 0)));
+                    float down = max(nearer(t.a, p, ivec2(0, n)), nearer(t.a, p, ivec2(0, -n)));
+                    t.rgb *= mix(1.0, uParams.y, smoothstep(0.0079, 0.0196, max(across, down)));
+                }
+                sum += t.rgb;
+            }
+            return sum / float(n * n);
+        }
+
         void main() {
             vec3 c;
+            float far = 1.0;
             if (uMode == 0) {
                 c = sampleRegion(vUv);
             } else if (uMode == 1) {
@@ -306,11 +378,18 @@ public static partial class ShaderLibrary
                 c = relight();
             } else if (uMode == 5) {
                 c = tint();
+            } else if (uMode == 7) {
+                c = still();
+                far = away();
+            } else if (uMode == 8) {
+                c = ground();
+            } else if (uMode == 9) {
+                c = lined();
             } else {
                 c = uColorA.rgb;
             }
             float m = uHasMask == 1 ? texture(uMask, vUv).r : 1.0;
-            oColor = vec4(c * m * uOpacity, 1.0);
+            oColor = vec4(c * m * uOpacity, far);
         }
         """;
 

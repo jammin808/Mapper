@@ -48,6 +48,8 @@ public sealed partial class FakeEngineLink
             ("HANDLE", "PREV") => HandleStep(-1),
             ("OVERLAY", _) => Overlay(line),
             ("CURSOR", _) => WallCursor(line),
+            // The demo draws nothing and has no disk: refused as a node without a renderer refuses it.
+            ("STAGE", "STILL") => Err("this node has no renderer: nothing here can draw the stage"),
             _ => null,
         };
     }

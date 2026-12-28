@@ -11,6 +11,7 @@ using PlayMap.Media;
 using PlayMap.Media.Ffmpeg;
 using PlayMap.Media.Hap;
 using PlayMap.Media.Hw;
+using PlayMap.Media.Packages;
 using PlayMap.Media.Sources;
 using PlayMap.Net;
 
@@ -95,14 +96,78 @@ public sealed class MediaBackend : IMediaBackend, IMediaStore, IAsyncDisposable
     private volatile IUploadArena? _arena;
 
     public MediaBackend(NodeHome home, ILogger log)
+        : this(home, log, new PackageStore((home ?? throw new ArgumentNullException(nameof(home))).Folder))
     {
-        _home = home ?? throw new ArgumentNullException(nameof(home));
+    }
+
+    internal MediaBackend(NodeHome home, ILogger log, PackageStore packages)
+    {
+        _home = home;
+        Packages = packages;
         _log = log ?? throw new ArgumentNullException(nameof(log));
         _cache = new HashCache(Path.Combine(home.Folder, HashCacheFile));
         _hasher = new ContentHasher(_cache);
         Directory.CreateDirectory(home.MediaStore);
         _worker = Task.Run(() => WorkAsync(_stop.Token), CancellationToken.None);
+        Queue(ct =>
+        {
+            Packages.Load(ct);
+            return Task.CompletedTask;
+        });
         QueueReindex();
+    }
+
+    /// <summary>The delivery packages in this node's folder: read once at the start, on the worker, before any check. What they hold is found
+    /// here by its hash; a sequence is no file that a peer can ask for (<see cref="PathForHash"/>).</summary>
+    public PackageStore Packages { get; }
+
+    /// <summary>A package that was just checked whole in this node's folder: what each output of it is is remembered, saved once, and its
+    /// pictures are not read again to learn it.</summary>
+    public async Task RememberAsync(StoredPackage package, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(package);
+        var (manifest, identities, sizes) = (package.Manifest, package.Manifest.Identities(), package.Manifest.Sizes());
+        for (var i = 0; i < identities.Length; i++)
+        {
+            var (output, identity) = (manifest.Outputs[i], identities[i]);
+            var place = package.PlaceOf(output);
+            // What was found there before, of pictures that are gone since, keeps nothing waiting.
+            foreach (var old in _known.Where(k => k.Value.Path == place))
+                _known.TryRemove(old);
+            try
+            {
+                _hasher.Remember(place, identity, sizes[i]);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or MediaOpenException)
+            {
+                _log.LogWarning(ex, "{Output} of a package is read again when it is checked.", output.Folder);
+            }
+        }
+        try
+        {
+            await _cache.SaveAsync(ct);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // It saves time alone: after a restart the pictures are read again to learn what they are.
+            _log.LogWarning(ex, "What a package holds could not be saved.");
+        }
+    }
+
+    /// <summary>Why a package was not taken in after all, without the path that a system's words may name: those go to this node's own log.</summary>
+    internal string NotTaken(Exception why)
+    {
+        _log.LogWarning(why, "A package was not taken in.");
+        return why is OutOfMemoryException ? "it is too large for this machine's memory" : "something went wrong, and this node's own log says what";
+    }
+
+    /// <summary>Items that were missing are looked at again by their next reader: what came may be what they name.</summary>
+    public void LookAgain()
+    {
+        foreach (var (id, check) in _checks)
+            if (check.Path is null)
+                _checks.TryRemove(new KeyValuePair<string, Check>(id, check));
+        Changed?.Invoke();
     }
 
     /// <summary>The sweep runs by itself every few seconds (a test that makes each sweep itself turns this off).</summary>
@@ -455,7 +520,7 @@ public sealed class MediaBackend : IMediaBackend, IMediaStore, IAsyncDisposable
         if (_checks.TryGetValue(item.Id, out var known) && known.Key == key)
             return known.Readiness;
         var path = Resolve(item);
-        var interim = new MediaReadiness(path is not null, false, false, false, path is null ? "missing: " + item.Location : Checking);
+        var interim = new MediaReadiness(path is not null, false, false, false, path is null ? Missing(item) : Checking);
         _checks[item.Id] = new Check(key, interim, path, null, Pending: true);
         Queue(ct => CheckAsync(item, key, null, ct));
         return interim;
@@ -502,23 +567,29 @@ public sealed class MediaBackend : IMediaBackend, IMediaStore, IAsyncDisposable
         _index[hex] = new Indexed(full, stat, name);
         _cache.Put(full, stat.Length, stat.WrittenUtc, ContentHasher.Prefix + hex);
         Queue(ct => _cache.SaveAsync(ct));
-        // Items that were missing are looked at again by their next reader: this file may be the one they name.
-        foreach (var (id, check) in _checks)
-            if (check.Path is null)
-                _checks.TryRemove(new KeyValuePair<string, Check>(id, check));
-        Changed?.Invoke();
+        LookAgain();
     }
 
     private static string Key(MediaItem item) => item.Kind + "|" + item.ContentHash + "|" + item.Location + "|" + item.Info.VideoCodec;
 
-    /// <summary>The bytes this item names on this machine: the indexed file with its hash (verified bytes), else the
-    /// item's own location when something is there; null when neither.</summary>
+    /// <summary>What is said of an item that is not on this machine: the package to import, where it came in one.</summary>
+    private string Missing(MediaItem item) =>
+        _engine?.Store.Project.PackageOf(item.Id) is not { } package ? "missing: " + item.Location
+            : Packages.IsRead ? NotHere(package) : Checking;
+
+    /// <summary>What is said of a package whose files are not in this node's folder.</summary>
+    internal static string NotHere(MediaPackage package) => $"{package.Words} is not on this machine: import it here";
+
+    /// <summary>The bytes this item names on this machine: the indexed file with its hash (verified bytes), the output of a package with it,
+    /// else the item's own location when something is there; null when neither. A package's is answered without the disk.</summary>
     private string? Resolve(MediaItem item)
     {
         if (!item.IsFile)
             return item.Location;
         if (ContentHasher.IsValid(item.ContentHash) && Lookup(item.ContentHash) is { } indexed)
             return indexed.Path;
+        if (ContentHasher.IsValid(item.ContentHash) && Packages.TryFind(item.ContentHash, out var packaged))
+            return packaged;
         var full = MediaLibrary.ResolvePath(item, ProjectFolder());
         try
         {
@@ -543,13 +614,16 @@ public sealed class MediaBackend : IMediaBackend, IMediaStore, IAsyncDisposable
     /// <param name="settled">The other folder the sweep's looks found twice; null for a check a reader asked, which is the first to look.</param>
     private async Task CheckAsync(MediaItem item, string key, Seen? settled, CancellationToken ct)
     {
+        // A package somebody deleted by hand is found here, the one place that asks the disk for it.
+        if (Packages.TryFind(item.ContentHash, out var packaged) && !File.Exists(packaged) && !Directory.Exists(packaged))
+            Packages.ForgetGone();
         var path = Resolve(item);
         MediaReadiness readiness;
         FileStat? stat = null;
         PicturesStamp? pictures = null;
         if (path is null)
         {
-            readiness = new MediaReadiness(false, false, false, false, "missing: " + item.Location);
+            readiness = new MediaReadiness(false, false, false, false, Missing(item));
         }
         else
         {

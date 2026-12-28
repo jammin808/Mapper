@@ -57,7 +57,7 @@ public static class LockGuard
                 || before.GeneratorPresets != after.GeneratorPresets || OutputsChanged(before, after, ContentMoved)
                 || SurfacesChanged(before.Stage, after.Stage, PictureMoved),
             LockAreas.Playlists => before.Playlists != after.Playlists,
-            LockAreas.Media => before.Media != after.Media,
+            LockAreas.Media => before.Media != after.Media || before.Packages != after.Packages,
             LockAreas.Devices => before.Stage.Devices != after.Stage.Devices,
             // The node's links are machine settings, not the document: the show's gate holds the network area.
             _ => false,
@@ -258,6 +258,7 @@ public static class ShowEntities
         Ids.Projector => p.FindProjector(id),
         Ids.Mesh => p.FindMesh(id),
         Ids.Media => p.FindMedia(id),
+        Ids.Package => p.FindPackage(id),
         Ids.Playlist => p.FindPlaylist(id),
         Ids.Generator => p.FindGenerator(id),
         Ids.Canvas => p.FindCanvas(id),
@@ -275,7 +276,7 @@ public static class ShowEntities
             p.FindOutput(id), p.FindSurface(id), p.FindProjector(id), p.FindMesh(id), p.FindMedia(id), p.FindPlaylist(id), p.FindGenerator(id),
             p.FindCanvas(id), p.FindDevice(id), p.FindSend(id), p.Stage.Cameras.Find(id), p.Stage.Viewpoints.Find(id), p.Stage.Scans.Find(id),
             p.FindBinding(id), p.FindControlSurface(id), p.FindTimecodeSource(id), p.FindGeneratorPreset(id), p.FindStack(id), p.FindAlign(id),
-            p.FindCalibration(id), p.Stage.Controls.Find(id), p.Stage.Surveys.Find(id),
+            p.FindCalibration(id), p.Stage.Controls.Find(id), p.Stage.Surveys.Find(id), p.FindPackage(id),
         ];
         var hit = Array.Find(lists, x => x is not null);
         if (hit is not null)
@@ -301,6 +302,7 @@ public static class ShowEntities
         Projector p => (p.Name, "projector"),
         MeshAsset m => (m.Name, "mesh"),
         MediaItem m => (m.Name, "media"),
+        MediaPackage k => (k.ShortWords, "package"),
         Playlist l => (l.Name, "playlist"),
         PlaylistItem i => (i.Label, "item"),
         Generator g => (g.Name, "generator"),

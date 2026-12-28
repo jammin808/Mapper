@@ -1,0 +1,158 @@
+{
+  "kind": "patterns title package",
+  "version": 1,
+  "name": "clean",
+  "release": 3,
+  "media": {
+    "folder": "media",
+    "list": "media/patterns-export.json",
+    "as": "sequence",
+    "rate": {
+      "num": 50,
+      "den": 1
+    },
+    "frames": 2,
+    "hold": {
+      "first": 0,
+      "out": 1
+    },
+    "picture": {
+      "format": "png",
+      "bits": 8,
+      "alpha": "straight",
+      "clear": "black",
+      "colour": "srgb",
+      "scan": "progressive"
+    },
+    "outputs": [
+      {
+        "folder": "media/id-1042/64x36",
+        "person": "id-1042",
+        "width": 64,
+        "height": 36,
+        "shape": "wide"
+      },
+      {
+        "folder": "media/id-1042/36x64",
+        "person": "id-1042",
+        "width": 36,
+        "height": 64,
+        "shape": "tall"
+      },
+      {
+        "folder": "media/p0002/64x36",
+        "person": "p0002",
+        "width": 64,
+        "height": 36,
+        "shape": "wide"
+      },
+      {
+        "folder": "media/p0002/36x64",
+        "person": "p0002",
+        "width": 36,
+        "height": 64,
+        "shape": "tall"
+      }
+    ]
+  },
+  "sheet": {
+    "pages": [
+      "sheet/sheet-001.png"
+    ],
+    "shown": 1,
+    "heldBack": 1
+  },
+  "titles": "desk/titles.json",
+  "ograf": null,
+  "fonts": [
+    {
+      "family": "Inter",
+      "style": "SemiBold",
+      "hash": "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+      "from": "patterns",
+      "licence": "OFL-1.1"
+    },
+    {
+      "family": "Segoe UI",
+      "style": "Regular",
+      "hash": "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "from": "system",
+      "licence": "not known here"
+    }
+  ],
+  "notes": [
+    "element 3 adds light to what is behind it"
+  ],
+  "files": [
+    {
+      "path": "desk/pictures/0001.png",
+      "size": 0,
+      "hash": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    {
+      "path": "desk/titles.json",
+      "size": 4120,
+      "hash": "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+    },
+    {
+      "path": "media/id-1042/36x64/id-1042_36x64_00000.png",
+      "size": 200,
+      "hash": "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+    },
+    {
+      "path": "media/id-1042/36x64/id-1042_36x64_00001.png",
+      "size": 201,
+      "hash": "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+    },
+    {
+      "path": "media/id-1042/64x36/id-1042_64x36_00000.png",
+      "size": 200,
+      "hash": "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+    },
+    {
+      "path": "media/id-1042/64x36/id-1042_64x36_00001.png",
+      "size": 201,
+      "hash": "sha256:5555555555555555555555555555555555555555555555555555555555555555"
+    },
+    {
+      "path": "media/p0002/36x64/p0002_36x64_00000.png",
+      "size": 200,
+      "hash": "sha256:6666666666666666666666666666666666666666666666666666666666666666"
+    },
+    {
+      "path": "media/p0002/36x64/p0002_36x64_00001.png",
+      "size": 201,
+      "hash": "sha256:7777777777777777777777777777777777777777777777777777777777777777"
+    },
+    {
+      "path": "media/p0002/64x36/p0002_64x36_00000.png",
+      "size": 200,
+      "hash": "sha256:8888888888888888888888888888888888888888888888888888888888888888"
+    },
+    {
+      "path": "media/p0002/64x36/p0002_64x36_00001.png",
+      "size": 201,
+      "hash": "sha256:9999999999999999999999999999999999999999999999999999999999999999"
+    },
+    {
+      "path": "media/patterns-export.json",
+      "size": 2048,
+      "hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "path": "media/people.csv",
+      "size": 61,
+      "hash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    {
+      "path": "read-me.txt",
+      "size": 812,
+      "hash": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    },
+    {
+      "path": "sheet/sheet-001.png",
+      "size": 9000,
+      "hash": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+    }
+  ]
+}

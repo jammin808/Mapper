@@ -15,7 +15,7 @@ public sealed class ModelCompatTests
     [
         "$.guides", "$.canvases[].span", "$.stage.viewpoints[].fit",
         "$.outputs[].colorBits", "$.outputs[].hdr", "$.outputs[].nitTarget", "$.outputs[].framesInFlight", "$.outputs[].watermark",
-        "$.outputs[].passThrough", "$.outputs[].blend.gammaOverride", "$.stage.surfaces[].drawing",
+        "$.outputs[].passThrough", "$.outputs[].blend.gammaOverride", "$.stage.surfaces[].drawing", "$.packages",
     ];
 
     /// <summary>Every key round 2 and round 3 add, as a path ("[]" for every element of a list).</summary>
@@ -132,6 +132,26 @@ public sealed class ModelCompatTests
 
         Assert.Null(back.Stage.Surfaces[0].Drawing);
         Assert.Equal(p.Stage.Surfaces[0].Id, back.Stage.Surfaces[0].Id);
+    }
+
+    [Fact]
+    public void WhatAShowRemembersOfAPackageRoundTripsThroughTheFileAndIsNamedAsPeopleReadIt()
+    {
+        var hash = "sha256:1a2b3c4d5e6f" + new string('0', 52);
+        var package = new MediaPackage("pk0a0b0c01", "clean", 3, hash, [new PackageItem("id-1042", 1920, 1080, "md0a0b0c01"), new PackageItem("p0001", 1080, 1920, "md0a0b0c02")]);
+        var p = RoundTwoSample.Build() with { Packages = [package] };
+        var json = ProjectJson.Serialize(p);
+
+        var back = ProjectJson.Deserialize(json);
+
+        Assert.Equal(json, ProjectJson.Serialize(back));
+        Assert.Equal(package.Items.AsEnumerable(), back.FindPackage("pk0a0b0c01")!.Items.AsEnumerable());
+        Assert.Contains("pk0a0b0c01", back.AllIds());
+        Assert.Equal("clean release 3 (1a2b 3c4d 5e6f)", back.Packages[0].Words);
+        // A hash written by hand is no reason for a show not to open, or for a reader to throw.
+        Assert.Equal("clean release 3", (package with { Hash = "sha256:1a" }).Words);
+        var without = ProjectJson.Serialize(Project.CreateDefault("A") with { Packages = [package] }).Replace("\"items\": [", "\"was\": [", StringComparison.Ordinal);
+        Assert.Empty(ProjectJson.Deserialize(without).Packages[0].Items);
     }
 
     [Fact]
