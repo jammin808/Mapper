@@ -435,6 +435,15 @@ public sealed class StageViewsTests
     }
 
     [Fact]
+    public void AFloorThatRunsOnBehindTheLensIsLitWhereItLiesBeforeIt()
+    {
+        var floor = new MeshData([-10, 0, 20, 10, 0, 20, 10, 0, -20, -10, 0, -20], [], [], [0, 1, 2, 0, 2, 3]);
+        var lamp = Lamp(new Vec3d(0, 5, 0), new Vec3d(0, 0, -6), 1.5);
+        var light = StageLight.Of(lamp, [(Shown(Vec3d.Zero, 0, new Vec3d(1, 1, 1)), floor)], new Vec3d(0, 2, 0));
+        Assert.All(Ends(light, lamp).Round, p => Assert.InRange(p.Y, -1e-6, 1e-6));
+    }
+
+    [Fact]
     public void AProjectorsPictureFollowsACurvedScreen()
     {
         // The part of a tube of 5 m that lies behind z = −2.5, 6 m high and hollow towards the projector.

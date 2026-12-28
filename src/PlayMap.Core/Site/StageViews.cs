@@ -521,34 +521,32 @@ public sealed record StageLight(string Color, ImmutableArray<(Vec3d From, Vec3d 
         {
             var (i, j, l) = mesh.Triangle(t);
             var (a, b, c) = (Seen(i), Seen(j), Seen(l));
-            if (CameraModel.ProjectCamera(a, k, projector.Lens) is not { } pa || CameraModel.ProjectCamera(b, k, projector.Lens) is not { } pb
-                || CameraModel.ProjectCamera(c, k, projector.Lens) is not { } pc)
-                continue;
-            // In steps of the raster, where the points are whole numbers.
-            var scale = new Vec2d((double)Steps / k.Width, (double)Steps / k.Height);
-            (pa, pb, pc) = (new Vec2d(pa.X * scale.X, pa.Y * scale.Y), new Vec2d(pb.X * scale.X, pb.Y * scale.Y), new Vec2d(pc.X * scale.X, pc.Y * scale.Y));
-            var turn = Cross(pb - pa, pc - pa);
-            if (!(Math.Abs(turn) > 1e-12))
-                continue;
-            // A point on the edge two faces share is on one of them at least, whatever rounding makes of the edge.
-            var (left, right) = (Math.Max(0, Math.Ceiling(Math.Min(pa.X, Math.Min(pb.X, pc.X)) - OnEdge)), Math.Min(Steps, Math.Floor(Math.Max(pa.X, Math.Max(pb.X, pc.X)) + OnEdge)));
-            var (top, bottom) = (Math.Max(0, Math.Ceiling(Math.Min(pa.Y, Math.Min(pb.Y, pc.Y)) - OnEdge)), Math.Min(Steps, Math.Floor(Math.Max(pa.Y, Math.Max(pb.Y, pc.Y)) + OnEdge)));
             var across = Vec3d.Cross(b - a, c - a);
+            var size = Vec3d.Dot(across, across);
+            if (!(size > 0) || Math.Max(a.Z, Math.Max(b.Z, c.Z)) <= 0)
+                continue;
+            // The points about it, in steps of the raster; one that is not all before the lens may be under any.
+            var (left, right, top, bottom) = (0.0, (double)Steps, 0.0, (double)Steps);
+            if (CameraModel.ProjectCamera(a, k, projector.Lens) is { } pa && CameraModel.ProjectCamera(b, k, projector.Lens) is { } pb
+                && CameraModel.ProjectCamera(c, k, projector.Lens) is { } pc)
+            {
+                var low = new Vec2d(Math.Min(pa.X, Math.Min(pb.X, pc.X)) / k.Width, Math.Min(pa.Y, Math.Min(pb.Y, pc.Y)) / k.Height);
+                var high = new Vec2d(Math.Max(pa.X, Math.Max(pb.X, pc.X)) / k.Width, Math.Max(pa.Y, Math.Max(pb.Y, pc.Y)) / k.Height);
+                (left, right) = (Math.Max(0, Math.Ceiling(low.X * Steps - OnEdge)), Math.Min(Steps, Math.Floor(high.X * Steps + OnEdge)));
+                (top, bottom) = (Math.Max(0, Math.Ceiling(low.Y * Steps - OnEdge)), Math.Min(Steps, Math.Floor(high.Y * Steps + OnEdge)));
+            }
             for (var py = top; py <= bottom; py++)
                 for (var px = left; px <= right; px++)
                 {
-                    var p = new Vec2d(px, py);
-                    var (u, v) = (Cross(p - pa, pc - pa) / turn, Cross(pb - pa, p - pa) / turn);
-                    if (u < -OnEdge || v < -OnEdge || u + v > 1 + OnEdge)
-                        continue;
                     var n = (int)py * (Steps + 1) + (int)px;
                     var deep = Vec3d.Dot(a, across) / Vec3d.Dot(rays[n], across);
-                    if (deep > 0 && !(met[n]?.Deep <= deep))
+                    var p = rays[n] * deep - a;
+                    var (u, v) = (Vec3d.Dot(Vec3d.Cross(p, c - a), across) / size, Vec3d.Dot(Vec3d.Cross(b - a, p), across) / size);
+                    // A point on the edge two faces share is on one of them at least, whatever rounding makes of the edge.
+                    if (deep > 0 && u >= -OnEdge && v >= -OnEdge && u + v <= 1 + OnEdge && !(met[n]?.Deep <= deep))
                         met[n] = new Met(deep, across, Vec3d.Dot(a, across));
                 }
         }
         return met;
     }
-
-    private static double Cross(Vec2d a, Vec2d b) => a.X * b.Y - a.Y * b.X;
 }
