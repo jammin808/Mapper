@@ -145,6 +145,7 @@ public static class ProjectDiff
     private static readonly Coll[] Lists =
     [
         Of("media", p => p.Media, (p, v) => p with { Media = v }),
+        Of("package", p => p.Packages, (p, v) => p with { Packages = v }),
         Of("playlist", p => p.Playlists, (p, v) => p with { Playlists = v }),
         Of("generator", p => p.Generators, (p, v) => p with { Generators = v }),
         Of("canvas", p => p.Canvases, (p, v) => p with { Canvases = v }),

@@ -123,6 +123,13 @@ public sealed record PackageManifest
         })];
     }
 
+    /// <summary>The bytes of each output's pictures, in the outputs' order.</summary>
+    public ImmutableArray<long> Sizes()
+    {
+        var sizes = Files.ToDictionary(f => f.Path, f => f.Size, StringComparer.Ordinal);
+        return [.. Outputs.Select(output => Enumerable.Range(0, Frames).Sum(n => sizes[PictureOf(output, n)]))];
+    }
+
     public static string HashOf(ReadOnlySpan<byte> bytes) => HashPrefix + Convert.ToHexStringLower(SHA256.HashData(bytes));
 
     /// <summary>"sha256:" and 64 small hex digits.</summary>

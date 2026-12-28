@@ -334,6 +334,44 @@ public sealed class PackageStoreTests : IDisposable
         }
     }
 
+    /// <summary>A folder deleted by hand is not said to be here, and an output another release has too is found there.</summary>
+    [Fact]
+    public void WhatIsGoneFromTheDiskIsForgotten()
+    {
+        var isAnswering = true;
+        var store = new PackageStore(_bench.Home, new AskedDisk((_, _) =>
+        {
+            if (!isAnswering)
+                throw new IOException("the disk does not answer");
+        }));
+        var older = store.Import(_bench.Source).Package!;
+        _bench.Say("\"release\": 3", "\"release\": 4");
+        var newer = store.Import(_bench.Source).Package!;
+        var (one, other) = (older.Manifest.Identities()[0], older.Manifest.Identities()[1]);
+        string At(string identity) => store.TryFind(identity, out var place) ? Path.GetRelativePath(_bench.Packages, place).Replace('\\', '/') : "";
+        var (oldFolder, newFolder) = (Path.GetFileName(older.Folder), Path.GetFileName(newer.Folder));
+
+        Directory.Delete(Path.Combine(older.Folder, "media", "p0001", "64x36"), recursive: true);
+        isAnswering = false;
+        store.ForgetGone();
+        Assert.Equal($"{oldFolder}/media/p0001/64x36", At(one));
+        isAnswering = true;
+        store.ForgetGone();
+        Assert.Equal(($"{newFolder}/media/p0001/64x36", $"{oldFolder}/media/id-1042/64x36"), (At(one), At(other)));
+        Assert.Equal([older, newer], store.Packages.ToArray());
+
+        Directory.Delete(older.Folder, recursive: true);
+        store.ForgetGone();
+        Assert.Equal($"{newFolder}/media/id-1042/64x36", At(other));
+        Assert.Equal([newer], store.Packages.ToArray());
+        Directory.Delete(newer.Folder, recursive: true);
+        store.ForgetGone();
+        Assert.Equal(("", "", 0), (At(one), At(other), store.Packages.Length));
+
+        store.Import(_bench.Source);
+        Assert.Equal($"{newFolder}/media/p0001/64x36", At(one));
+    }
+
     [Fact]
     public async Task AStillIsFoundAsItsFile()
     {

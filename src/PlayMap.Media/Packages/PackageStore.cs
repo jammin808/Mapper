@@ -12,7 +12,15 @@ namespace PlayMap.Media.Packages;
 /// <summary>A package in this node's own folder. Its files were read whole when it was copied here, and not since.</summary>
 /// <param name="Standing">What an approval beside it says of it; <see cref="PackageStanding.Unproved"/> for one that was only found here at the
 /// start.</param>
-public sealed record StoredPackage(string Folder, PackageManifest Manifest, PackageStanding Standing);
+public sealed record StoredPackage(string Folder, PackageManifest Manifest, PackageStanding Standing)
+{
+    /// <summary>Where an output of it is: a still's file or a sequence's folder.</summary>
+    public string PlaceOf(PackageOutput output)
+    {
+        ArgumentNullException.ThrowIfNull(output);
+        return PackageDisk.Below(Folder, Manifest.IsStill ? Manifest.PictureOf(output, 0) : output.Folder);
+    }
+}
 
 /// <summary>What became of an import.</summary>
 /// <param name="Package">The package here; null when it was not taken in.</param>
@@ -38,7 +46,11 @@ public sealed partial class PackageStore
     private readonly string _root;
     private readonly PackageDisk _disk;
     private readonly Lock _job = new();
+
+    /// <summary>Held for a change of what is known, never for a copy.</summary>
+    private readonly Lock _change = new();
     private volatile Contents _contents = Contents.None;
+    private volatile bool _isRead;
 
     public PackageStore(string home)
         : this(home, PackageDisk.Real)
@@ -52,31 +64,68 @@ public sealed partial class PackageStore
         _disk = disk;
     }
 
-    /// <summary>What is here, and where each output of it is by its identity.</summary>
-    private sealed record Contents(ImmutableArray<StoredPackage> Packages, ImmutableDictionary<string, string> Places)
+    /// <summary>What is here, and every place where each output of it is by its identity.</summary>
+    private sealed record Contents(ImmutableArray<StoredPackage> Packages, ImmutableDictionary<string, ImmutableArray<string>> Places)
     {
-        public static readonly Contents None = new([], ImmutableDictionary.Create<string, string>(StringComparer.Ordinal));
+        public static readonly Contents None = new([], ImmutableDictionary.Create<string, ImmutableArray<string>>(StringComparer.Ordinal));
 
         /// <summary>An output that two releases share stays where it was found first: what plays from there goes on.</summary>
         public Contents With(StoredPackage package)
         {
-            var manifest = package.Manifest;
-            var identities = manifest.Identities();
             var places = Places.ToBuilder();
-            for (var i = 0; i < identities.Length; i++)
+            foreach (var (output, identity) in package.Manifest.Outputs.Zip(package.Manifest.Identities()))
             {
-                var output = manifest.Outputs[i];
-                places.TryAdd(identities[i], PackageDisk.Below(package.Folder, manifest.IsStill ? manifest.PictureOf(output, 0) : output.Folder));
+                var place = package.PlaceOf(output);
+                ImmutableArray<string> known = places.TryGetValue(identity, out var found) ? found : [];
+                if (!known.Contains(place))
+                    places[identity] = known.Add(place);
             }
             return new Contents([.. Packages.Where(p => p.Folder != package.Folder), package], places.ToImmutable());
         }
+
+        public Contents Without(Func<string, bool> isGone) => new([.. Packages.Where(p => !isGone(p.Folder))],
+            Places.Select(p => KeyValuePair.Create(p.Key, p.Value.RemoveAll(at => isGone(at)))).Where(p => p.Value.Length > 0)
+                .ToImmutableDictionary(StringComparer.Ordinal));
     }
 
     /// <summary>The packages here, as far as they are read. Any thread; no disk.</summary>
     public ImmutableArray<StoredPackage> Packages => _contents.Packages;
 
+    /// <summary>Whether <see cref="Load"/> has looked: until then a package that is here may not be known yet.</summary>
+    public bool IsRead => _isRead;
+
     /// <summary>Where the media with this identity is: a still's file or a sequence's folder. Any thread; no disk.</summary>
-    public bool TryFind(string identity, [NotNullWhen(true)] out string? location) => _contents.Places.TryGetValue(identity, out location);
+    public bool TryFind(string identity, [NotNullWhen(true)] out string? location)
+    {
+        location = _contents.Places.TryGetValue(identity, out var places) ? places[0] : null;
+        return location is not null;
+    }
+
+    /// <summary>Forgets what is no longer on the disk, which it asks: on a worker. It waits for no import.</summary>
+    public void ForgetGone()
+    {
+        lock (_change)
+            _contents = _contents.Without(IsGone);
+    }
+
+    private bool IsGone(string path)
+    {
+        try
+        {
+            return _disk.At(path) is null;
+        }
+        catch (Exception ex) when (PackageDisk.Refuses(ex))
+        {
+            // A disk that does not answer says nothing is gone.
+            return false;
+        }
+    }
+
+    private void Add(StoredPackage package)
+    {
+        lock (_change)
+            _contents = _contents.With(package);
+    }
 
     /// <summary>Removes what a crash left of an import, and reads the list of every package here. Once, on a worker. A folder that is none of
     /// ours is left alone.</summary>
@@ -86,9 +135,8 @@ public sealed partial class PackageStore
         {
             try
             {
-                if (_disk.At(_root) is not { IsFolder: true })
-                    return;
-                foreach (var entry in _disk.In(_root, "").Where(e => e.IsFolder && !e.IsLink).OrderBy(e => e.Path, StringComparer.Ordinal).ToList())
+                IEnumerable<PackageEntry> all = _disk.At(_root) is { IsFolder: true } ? _disk.In(_root, "") : [];
+                foreach (var entry in all.Where(e => e.IsFolder && !e.IsLink).OrderBy(e => e.Path, StringComparer.Ordinal).ToList())
                 {
                     stop.ThrowIfCancellationRequested();
                     var folder = Path.Combine(_root, entry.Path);
@@ -96,13 +144,14 @@ public sealed partial class PackageStore
                         Remove(folder);
                     else if (FolderName().Match(entry.Path) is { Success: true } name && Stored(folder, stop) is { } package
                         && PackageManifest.Digits(package.Manifest.Hash) == name.Groups[1].Value)
-                        _contents = _contents.With(package);
+                        Add(package);
                 }
             }
             catch (Exception ex) when (PackageDisk.Refuses(ex))
             {
                 // The folder cannot be listed: its packages read as not on this machine.
             }
+            _isRead = true;
         }
     }
 
@@ -277,7 +326,7 @@ public sealed partial class PackageStore
 
     private PackageImported Took(StoredPackage package, bool isNew, bool approvalNew = false)
     {
-        _contents = _contents.With(package);
+        Add(package);
         return new PackageImported(package, isNew, approvalNew, "");
     }
 

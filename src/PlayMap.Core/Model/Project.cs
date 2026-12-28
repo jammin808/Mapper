@@ -80,6 +80,9 @@ public sealed record Project(
     /// <summary>The guides begun on this project, oldest first (wp3-workflows).</summary>
     public ImmutableArray<GuideRecord> Guides { get; init; } = [];
 
+    /// <summary>The delivery packages taken in, oldest first.</summary>
+    public ImmutableArray<MediaPackage> Packages { get; init; } = [];
+
     /// <summary>A new project as a fresh install comes up: one 1920×1080 canvas showing the test card,
     /// one output showing that canvas — something on the wall before anything is configured.</summary>
     public static Project CreateDefault(string name = "Untitled")
@@ -95,6 +98,7 @@ public sealed record Project(
     }
 
     public MediaItem? FindMedia(string? id) => Media.Find(id);
+    public MediaPackage? FindPackage(string? id) => Packages.Find(id);
     public Playlist? FindPlaylist(string? id) => Playlists.Find(id);
     public Generator? FindGenerator(string? id) => Generators.Find(id);
     public Canvas? FindCanvas(string? id) => Canvases.Find(id);
@@ -182,6 +186,7 @@ public sealed record Project(
         foreach (var x in Stage.Aligns) yield return x.Id;
         foreach (var x in Stage.Calibrations) yield return x.Id;
         foreach (var x in Fleet.Members) yield return x.Id;
+        foreach (var x in Packages) yield return x.Id;
     }
 
     /// <summary>Every effect chain in the project: each playlist item's, canvas's, layer's, surface's and output's.</summary>

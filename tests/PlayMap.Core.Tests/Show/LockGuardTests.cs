@@ -48,6 +48,20 @@ public sealed class LockGuardTests
     }
 
     [Fact]
+    public void TheMediaAreaHoldsThePackagesTakenIn()
+    {
+        var p = Locked(LockAreas.Media);
+        var package = new MediaPackage("pk0a0b0c01", "clean", 3, "sha256:" + new string('a', 64), []);
+        Assert.StartsWith("media is locked by Desk", LockGuard.Check(p, p with { Packages = [package] }, armed: false), StringComparison.Ordinal);
+        var elsewhere = Locked(LockAreas.Content);
+        Assert.Null(LockGuard.Check(elsewhere, elsewhere with { Packages = [package] }, armed: false));
+
+        // One package held by itself.
+        var held = p with { Packages = [package], Show = p.Show with { Locks = [new ShowLock("pk0a0b0c01", LockKind.Entity, "Desk", 0, "")] } };
+        Assert.StartsWith("clean release 3 (package) is locked by Desk", LockGuard.Check(held, held with { Packages = [] }, armed: false), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void ASurfacesGeometryIsMappingAndItsPictureIsContent()
     {
         var mapping = Locked(LockAreas.Mapping);

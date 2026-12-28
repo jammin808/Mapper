@@ -46,6 +46,32 @@ public sealed class PackageIdentityTests
         Assert.Equal(await ContentHasher.ComputeAsync(picture), Assert.Single(manifest.Identities()));
     }
 
+    /// <summary>Who has just read the pictures says what they are, and nobody reads them again for it.</summary>
+    [Theory]
+    [InlineData(Sequence)]
+    [InlineData(Still)]
+    public async Task AnIdentityThatWasCheckedIsRememberedAndNotSaved(string name)
+    {
+        using var bench = new PackageBench();
+        var folder = bench.Copy("copy", name);
+        var manifest = Read(name);
+        var output = manifest.Outputs[0];
+        var at = Path.Combine(folder, manifest.IsStill ? manifest.PictureOf(output, 0) : output.Folder);
+        var size = manifest.Files.Where(f => f.Path.StartsWith(output.Folder + "/", StringComparison.Ordinal)).Sum(f => f.Size);
+        var said = "sha256:" + new string('2', 64);
+        using var cache = new HashCache(bench.Beside("cache.json"));
+        var hasher = new ContentHasher(cache);
+
+        // What is there is not what was read, or nothing is.
+        hasher.Remember(at, said, size + 1);
+        hasher.Remember(bench.Beside("nowhere"), said, size);
+        Assert.Equal(0, cache.Count);
+
+        hasher.Remember(at, said, size);
+        Assert.Equal(said, manifest.IsStill ? await hasher.HashAsync(at) : (await hasher.HashSequenceAsync(at, ImageSequence.Resolve(at))).Hash);
+        Assert.Equal((1L, 0L), (cache.Hits, cache.Saves));
+    }
+
     /// <summary>The two lists of a package that Patterns made say the same.</summary>
     [Theory]
     [InlineData(Sequence)]
