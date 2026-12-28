@@ -1106,6 +1106,28 @@ Round 2 W1 notes:
   run), and 3 of 3 without it (0 s); the 54 Fleet tests all passed. The watched "peer not live" below is consistent with this, not
   proven: the failing runs kept only the journal, and in this rig, whose node ids are random, a stray hello under B's id is not the
   likely way in; a dial refused or cut is.
+- Done: a fleet monitor's subscription that carries no record ends, and the same test's wait gives a dial under way its deadline.
+  The test failed again on the Windows job (run 544, attempt 1, at a change of the scan alone) after 14 s: "A does not hear B live",
+  B's hello live, one subscription running, not waiting to dial again and with no words. Three things stand so, each reproduced here:
+  a dial never answered while nothing moves the monitor's clock (its 5 s deadline runs on it), a peer that upgrades and says
+  nothing, and a host whose thread pool runs nothing for seconds (the unchanged wait gave that message after 12 looks in 16 s of
+  its 10 s of wall clock, B's hub with no watcher).
+  - The product's fault was the second: a connected subscription had no deadline on any clock, and the monitor never dials a peer
+    whose subscription runs, so a peer that answered and said nothing was unheard until a restart. A subscription that reads no
+    record for 12 s of the fleet's clock (`PeerLink.DropMs`, as every other link; counted from its connect, then from each record) is
+    dropped and dialled again after the backoff. Two tests in `HealthFeedsTests` failed on the code before (125 s of that clock moved
+    and no second dial) and pass.
+  - The wait (`FleetWait.UntilAsync`) moves the clock at a show's pace while a dial is under way, and counts its patience in looks
+    (500, of 20 ms), which a stalled pool does not spend. `BackupRigTests.NodesMeetThoughOnesFirstDialIsNeverAnswered` fails
+    without the first. A subscription that stands still fails it, and the message says where (`FleetMonitor.StandsOf`: dialling
+    which address, connected with no record, hearing, waiting) and how many watchers the peer feeds.
+  - What held run 544's subscription is not proven. Its scheduling probe shows the pool dispatching nothing for about 1.8 s and
+    0.8 s inside the wait and some 4 s of collections, but some 5 s between them in which it dispatched at once. The test took
+    14.2 s, its wait 10 s of them, and a B with a feed open takes 5 s to stop, so the subscription most likely stood in its dial,
+    never upgraded; what kept that dial is not known, and the wait now names the stage.
+  - Open: `HealthHub` counts its watchers under its lock and raises the count outside it, so one that joins as the last one leaves
+    can have the publisher read 0 last and stop its clock (13 of 20 000 raced pairs). The fleet now dials again after 12 s of
+    that; a `SUBSCRIBE HEALTH` line has no such deadline.
 - Done: `OptimiseJobTests.CancelStopsTheRunningJobAndLeavesNoPartialFile` holds its worker after the first frame
   (`OptimiseRig.HeldAtFirstFrame`), so its cancel lands mid-job. The job's partial file is on disk only while the clip encodes and
   until the service takes the end in (a few seconds here), and the test looked for it every 50 ms before it cancelled, so a test
