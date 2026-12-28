@@ -141,6 +141,66 @@ public sealed class PackagePreflightTests : IAsyncLifetime, IAsyncDisposable
         Assert.Equal(Light.Amber, Item()!.Value.Light);
     }
 
+    /// <summary>Releases 3 and 4 in the library, the second title drawn anew in 4 and the first in both, and the show shows 4.</summary>
+    private async Task TwoReleases(bool approved)
+    {
+        await InUse(approved);
+        await _rig.Ok($"PLAYLIST ADD {Show.Playlists[^1].Id} media:{Show.Media[1].Id}");
+        var four = TitlePackages.Make(Path.Combine(_dir.FullName, "later"), release: 4);
+        TitlePackages.Redraw(four, TitlePackages.Second);
+        TitlePackages.Approve(four);
+        await _rig.Ok("PACKAGE IMPORT " + WireGrammar.Quote(four));
+        await _rig.Engine.WhenPackaged.WaitAsync(TimeSpan.FromMinutes(1));
+        await _rig.Ok("PACKAGE USE " + Show.Packages[1].Id);
+        Assert.Equal(Show.Packages[0].Items[0].MediaId, Show.Packages[1].Items[0].MediaId);
+    }
+
+    private string[] State() => [.. _rig.State().GetProperty("packages").GetProperty("rows").EnumerateArray().Select(r => $"{r.GetProperty("release")} {r.GetProperty("light")} {r.GetProperty("used")}")];
+
+    private async Task<string[]> Rows(PreflightDepth depth = PreflightDepth.Quick) => [.. (await Check(depth)).Select(r => $"{r.Item}: {r.Light} {r.Value}")];
+
+    /// <summary>The title that no release changed is in the newer one too, so the older one is asked for nothing.</summary>
+    [FfmpegTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AReleaseThatTheShowNeedsNoLongerIsNotAskedFor(bool here)
+    {
+        await TwoReleases(approved: false);
+        if (!here)
+        {
+            Directory.Delete(Here, recursive: true);
+            _media.Packages.ForgetGone();
+        }
+        Assert.Equal(["Titles release 4: Green approved"], await Rows());
+        Assert.Null(Item());
+        Assert.Equal(["4 green 2", "3 grey 0"], State());
+    }
+
+    [FfmpegFact]
+    public async Task WhereNeitherReleaseIsHereTheLastOneTakenInIsAskedForAlone()
+    {
+        await TwoReleases(approved: true);
+        foreach (var package in _media.Packages.Packages)
+            Directory.Delete(package.Folder, recursive: true);
+        _media.Packages.ForgetGone();
+        Assert.Equal(["Titles release 4: Red missing"], await Rows());
+        Assert.Equal(["4 red 2", "3 grey 0"], State());
+    }
+
+    /// <summary>The shared title plays from the folder that was here first, whichever package it is told for.</summary>
+    [FfmpegFact]
+    public async Task ThePicturesThatPlayAreTheOnesThatAreLookedAt()
+    {
+        await TwoReleases(approved: false);
+        TitlePackages.Spoil(Path.Combine(_media.Packages.Packages[1].Folder, Picture(TitlePackages.First, 5)));
+        Assert.Equal(["Titles release 4: Amber not as listed"], await Rows(PreflightDepth.Full));
+        TitlePackages.Spoil(Path.Combine(Here, Picture(TitlePackages.First, 5)));
+        Assert.Equal(["Titles release 3: Red not as listed", "Titles release 4: Amber not as listed"], await Rows(PreflightDepth.Full));
+        // One that nothing plays from is not looked at for a file the show has elsewhere.
+        await _rig.Ok($"PLAYLIST REMOVE {Show.Playlists[^1].Id} {Show.Playlists[^1].Items[0].Id}");
+        Assert.Equal(["Titles release 4: Amber not as listed"], await Rows(PreflightDepth.Full));
+    }
+
     /// <summary>A check begun as its budget ends.</summary>
     private sealed class Late(IPreflightCheck check) : IPreflightCheck
     {

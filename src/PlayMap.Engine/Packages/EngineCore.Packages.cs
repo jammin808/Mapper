@@ -413,15 +413,13 @@ public sealed partial class EngineCore
             return [];
         // One package twice in the folder, when somebody copied one there by hand, is one package.
         var here = stored.DistinctBy(s => s.Manifest.Hash).ToDictionary(s => s.Manifest.Hash, StringComparer.Ordinal);
-        var used = MediaCheck.UsedMedia(p);
         var library = p.Media.Select(m => m.Id).ToHashSet(StringComparer.Ordinal);
-        var rows = p.Packages.Reverse().Select(k =>
+        var rows = PackageUse.Of(Services.Media as MediaBackend, p).Reverse<PackageUse>().Select(u =>
         {
-            var (inUse, removed) = (k.Items.Count(i => used.Contains(i.MediaId)), k.Items.Count(i => !library.Contains(i.MediaId)));
-            var its = here.GetValueOrDefault(k.Hash);
+            var (k, its, inUse, removed) = (u.Package, u.Here, u.Titles.Length, u.Package.Items.Count(i => !library.Contains(i.MediaId)));
             var light = inUse == 0 ? Light.Grey
-                : its is null ? store is { IsRead: false } || (Services.Media is MediaBackend media && PackagePreflight.PlayedFromPictures(media, p, k, used).Count == 0) ? Light.Amber : Light.Red
-                : its.Standing is PackageStanding.Approved or PackageStanding.Unproved ? Light.Green : Light.Amber;
+                : its is null ? store is { IsRead: false } || !u.NeedsPictures ? Light.Amber : Light.Red
+                : PackageUse.IsApproved(its.Standing) ? Light.Green : Light.Amber;
             var words = string.Create(SiteInv, $"{k.Items.Length} {(k.Items.Length == 1 ? "title" : "titles")}, {inUse} in use{(removed > 0 ? $", {removed} removed" : "")}; ")
                 + (its is not null ? ApprovalWords(its.Standing) : store is { IsRead: false } ? "looking for its files" : MediaBackend.NotHere(k));
             return new PackageRow(k, its, inUse, light, words);
