@@ -116,7 +116,10 @@ float3 Still(StageOut i)
     float behind = max(uParams.z - dot(i.world, front), 0.0);
     float depth = (0.42 + 0.58 * exp(-behind * 2.55 / max(uParams.w, 4.0))) * (0.3 + 0.7 * exp(-max(behind - uParams.w, 0.0) * 1.2));
     float up = clamp((i.world.y - uBoundsMin.y) / max(uBoundsMax.y - uBoundsMin.y, 0.001), 0.0, 1.0);
-    return uColorA.rgb * shade * depth * lerp(0.92, 1.0, up);
+    float3 lit = uColorA.rgb * shade * depth * lerp(0.92, 1.0, up);
+    // Past 0.6 it grows less and less, and the most light there is, 1.8, is white: the sides of a white piece stay apart.
+    float3 over = clamp((lit - 0.6) / 1.2, 0.0, 1.0);
+    return min(lit, 0.6) + 0.4 * over * (2.0 - over);
 }
 
 // The floor of a still, gone into the background uParams.x metres beside what is framed.

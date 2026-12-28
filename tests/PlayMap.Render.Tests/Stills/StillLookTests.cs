@@ -109,6 +109,15 @@ public class StillLookTests(BackendFixture backends)
     }
 
     [Fact]
+    public void AWhitePieceKeepsItsSidesApart()
+    {
+        var camera = Eye(new Vec3d(9, 8, 14), new Vec3d(0, 2, 0));
+        var picture = Draw(Of(Piece("sf_box", "box", new Vec3d(0, 2, 0), new Vec3d(6, 4, 4), colour: "#FFFFFF")), camera);
+        var (front, top, side) = (Light(picture, camera, new Vec3d(0, 3.6, 2)), Light(picture, camera, new Vec3d(0, 4, 1.6)), Light(picture, camera, new Vec3d(3, 3.6, 1.6)));
+        Assert.True(top < 255 && top >= front + 8 && front >= side + 8, $"top {top}, front {front}, side {side}");
+    }
+
+    [Fact]
     public void WhatStandsFartherBackIsDarkerAndWhatStandsBehindTheStageMostOfAll()
     {
         var picture = Draw(Of(
