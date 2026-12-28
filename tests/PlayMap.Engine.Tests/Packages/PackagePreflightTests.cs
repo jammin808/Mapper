@@ -5,7 +5,6 @@ using PlayMap.Core.Model;
 using PlayMap.Core.Preflight;
 using PlayMap.Core.Time;
 using PlayMap.Core.Wire;
-using Microsoft.Extensions.Logging.Abstractions;
 using PlayMap.Engine.Fleet;
 using PlayMap.Engine.Host;
 using PlayMap.Engine.Packages;
@@ -25,7 +24,7 @@ public sealed class PackagePreflightTests : IAsyncLifetime, IAsyncDisposable
     public Task InitializeAsync()
     {
         FfmpegFactAttribute.UseDefaultLibraries();
-        _media = new MediaBackend(new NodeHome(Path.Combine(_dir.FullName, "home")), NullLogger.Instance) { SweepsItself = false };
+        _media = TitlePackages.Media(Path.Combine(_dir.FullName, "home"));
         _rig = new SiteRig(null, s => s with { Media = _media });
         _media.Attach(_rig.Engine);
         return Task.CompletedTask;
@@ -192,7 +191,7 @@ public sealed class PackagePreflightTests : IAsyncLifetime, IAsyncDisposable
         await _rig.Ok("PACKAGE IMPORT " + WireGrammar.Quote(TitlePackages.MakeStills(Path.Combine(_dir.FullName, "stick"))));
         await _rig.Engine.WhenPackaged.WaitAsync(TimeSpan.FromMinutes(1));
         var still = Show.Media[0];
-        await using var started = new MediaBackend(new NodeHome(Path.Combine(_dir.FullName, "home")), NullLogger.Instance) { SweepsItself = false };
+        await using var started = TitlePackages.Media(Path.Combine(_dir.FullName, "home"));
         Assert.True(await Eventually.TrueAsync(() => started.Packages.IsRead));
         Assert.Null(started.PathForHash(still.ContentHash));
         Assert.True(BackupNode.Holds(started, Show, still));

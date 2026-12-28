@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
-using Microsoft.Extensions.Logging.Abstractions;
 using PlayMap.Core.Media.Packages;
 using PlayMap.Core.Model;
 using PlayMap.Core.Playback;
@@ -29,7 +28,7 @@ public sealed class PackageUseTests(ITestOutputHelper log) : IAsyncLifetime, IAs
     public Task InitializeAsync()
     {
         FfmpegFactAttribute.UseDefaultLibraries();
-        _media = new MediaBackend(new NodeHome(Path.Combine(_dir.FullName, "home")), NullLogger.Instance) { SweepsItself = false };
+        _media = TitlePackages.Media(Path.Combine(_dir.FullName, "home"));
         _rig = new SiteRig(null, s => s with { Media = _media });
         _media.Attach(_rig.Engine);
         return Task.CompletedTask;

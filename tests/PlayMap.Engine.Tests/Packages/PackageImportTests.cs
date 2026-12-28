@@ -23,7 +23,7 @@ public sealed class PackageImportTests(ITestOutputHelper log) : IAsyncLifetime, 
     private MediaBackend _media = null!;
 
     /// <summary>The node's disk: the test may hold it at the first picture it writes, and counts them.</summary>
-    private sealed class HeldDisk : PackageDisk, IDisposable
+    private sealed class HeldDisk : RoomyDisk, IDisposable
     {
         private int _written;
 

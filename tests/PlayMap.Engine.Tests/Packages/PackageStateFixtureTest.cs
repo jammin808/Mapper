@@ -1,5 +1,4 @@
 using System.Text.Json.Nodes;
-using Microsoft.Extensions.Logging.Abstractions;
 using PlayMap.Core.Storage;
 using PlayMap.Core.Wire;
 using PlayMap.Engine.Host;
@@ -50,7 +49,7 @@ public sealed class PackageStateFixtureTest
         var dir = Directory.CreateTempSubdirectory("playmap-packagestate-");
         try
         {
-            await using var media = new MediaBackend(new NodeHome(Path.Combine(dir.FullName, "home")), NullLogger.Instance) { SweepsItself = false };
+            await using var media = TitlePackages.Media(Path.Combine(dir.FullName, "home"));
             await using var rig = new SiteRig(null, s => s with { Media = media });
             media.Attach(rig.Engine);
             async Task Import(string folder)

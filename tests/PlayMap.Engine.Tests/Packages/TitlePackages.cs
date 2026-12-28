@@ -2,8 +2,10 @@ using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Microsoft.Extensions.Logging.Abstractions;
 using PlayMap.Core.Media.Packages;
 using PlayMap.Core.Model;
+using PlayMap.Engine.Host;
 using PlayMap.Media.Packages;
 
 namespace PlayMap.Engine.Tests.Packages;
@@ -150,9 +152,12 @@ internal static class TitlePackages
     public static PackageManifest Read(string folder) => PackageManifest.Read(File.ReadAllBytes(Path.Combine(folder, PackageManifest.FileName))).Manifest
         ?? throw new JsonException("the test's own package is refused");
 
+    /// <summary>A node's media, which a test sweeps itself.</summary>
+    public static MediaBackend Media(string home) => new(new NodeHome(home), NullLogger.Instance, new PackageStore(home, new RoomyDisk())) { SweepsItself = false };
+
     /// <summary>A package in a node's folder, as an import leaves it.</summary>
     public static StoredPackage Stored(string home, string folder) =>
-        new PackageStore(home).Import(folder) is { Package: { } package } ? package : throw new IOException("the test's own package was not taken in");
+        new PackageStore(home, new RoomyDisk()).Import(folder) is { Package: { } package } ? package : throw new IOException("the test's own package was not taken in");
 
     /// <summary>Other bytes in a file whose size and time stay.</summary>
     public static void Spoil(string path)
@@ -161,4 +166,10 @@ internal static class TitlePackages
         File.WriteAllBytes(path, new byte[new FileInfo(path).Length]);
         File.SetLastWriteTimeUtc(path, time);
     }
+}
+
+/// <summary>The machine's disk, whose free room nobody can tell: what it has left decides no test of a package.</summary>
+internal class RoomyDisk : PackageDisk
+{
+    public override long? FreeBytes(string folder) => null;
 }

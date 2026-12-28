@@ -58,7 +58,7 @@ public sealed class PackageHereTests : IAsyncLifetime, IAsyncDisposable
     private async Task<(MediaBackend Media, EngineCore Engine)> NodeAsync(string home, PackageStore? packages = null)
     {
         var node = new NodeHome(Home(home));
-        var media = new MediaBackend(node, NullLogger.Instance, packages ?? new PackageStore(node.Folder)) { SweepsItself = false };
+        var media = new MediaBackend(node, NullLogger.Instance, packages ?? new PackageStore(node.Folder, new RoomyDisk())) { SweepsItself = false };
         _made.Add(media);
         var engine = new EngineCore(EngineServices.ForTests(_clock) with { Media = media }, Show());
         _made.Add(engine);
