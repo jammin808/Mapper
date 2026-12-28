@@ -21,7 +21,9 @@ it whole, and has every title in the library. The lines and STATE are in `docs/w
 
 **A new release.** Take it in the same way. The show goes on with the old one, and a title that no release changed is the same item in both.
 Then a title's right-click, "Titles in the whole show", or `PACKAGE USE <package>`: every place that shows a title of this set shows the
-new release's title of the same person. The way back is the same line with the old release. What a list plays, goes on to its end. A title
+new release's title of the same person. The way back is the same line with the old release. A number of the sheet
+means somebody only by a name that no other row has: give people an id in the sheet, or say `BY NUMBER` where the list kept its order. What a
+list plays, goes on to its end. A title
 that an output, a surface or a layer shows itself needs `NOW`, and is black until the new one's first picture is there, so titles that may change in
 front of an audience belong in a list.
 
