@@ -162,6 +162,9 @@ public readonly record struct FrameInputs
     /// <summary>Per-output gain, safe-look override and hold (wp2-show). Null = gain 1, no override, no hold.</summary>
     public IAirLevels? Levels { get; init; }
 
+    /// <summary>The freeze whose picture this frame draws, the rest of the inputs being the show as that freeze met it (null = none).</summary>
+    public FrozenTake? Take { get; init; }
+
     /// <summary>Modulation sources for bindings (wp2-audio's bus; wp2-fx's built-ins when audio is absent). Null = none.</summary>
     public PlayMap.Core.Modulation.IModulationBus? Modulation { get; init; }
 

@@ -159,6 +159,56 @@ public sealed class BindingLearnTests
         Assert.Equal("FREEZE OFF", momentary.Offer(Release(2), () => null, () => null)!.Value.Line);
     }
 
+    /// <summary>What a press would say is what it says at once after, whatever was asked in between: the question moves nothing. A release,
+    /// a bounce and a press that must be held are asked in vain.</summary>
+    [Theory]
+    [InlineData("BLACKOUT ON", ControlBehaviour.Auto, 0)]
+    [InlineData("BLACKOUT TOGGLE", ControlBehaviour.Toggle, 0)]
+    [InlineData("BLACKOUT ON", ControlBehaviour.Toggle, 0)]
+    [InlineData("FREEZE ON", ControlBehaviour.Momentary, 0)]
+    [InlineData("MASTER *%", ControlBehaviour.Toggle, 0)]
+    [InlineData("MASTER *%", ControlBehaviour.Velocity, 0)]
+    [InlineData("MASTER *%", ControlBehaviour.Value, 0)]
+    [InlineData("PANIC", ControlBehaviour.Auto, 600)]
+    public void WhatAPressWouldSayIsWhatItSaysAndAskingMovesNothing(string target, ControlBehaviour behaviour, int holdMs)
+    {
+        var note = InputAddress.Midi(MidiFamily.Note, 1, 9);
+        BindingRuntime Make() => new(new ControlBinding("bd", "", note.Format(), target, ControlShape.Default with { Behaviour = behaviour, DebounceMs = 30, HoldMs = holdMs },
+            ControlFeedback.Default, true), note, Target(target), TargetRange.Unit);
+        var (asked, twin) = (Make(), Make());
+        var fired = 0;
+        bool? fact = null;
+        foreach (var (kind, ms) in new[]
+                 {
+                     (InputKind.Press, 1_000), (InputKind.Press, 1_010), (InputKind.Release, 1_015), (InputKind.Press, 1_100), (InputKind.Release, 1_200),
+                     (InputKind.Press, 1_300), (InputKind.Press, 1_400),
+                 })
+        {
+            var e = new InputEvent(note, kind, kind == InputKind.Press ? 0.8 : 0, kind == InputKind.Press ? 101 : 0, 7, ms * 1_000_000L);
+            var said = asked.WouldSay(e, () => fact);
+            Assert.Equal(said, asked.WouldSay(e, () => fact));
+            var fire = asked.Offer(e, () => null, () => fact);
+            Assert.Equal(twin.Offer(e, () => null, () => fact), fire);
+            Assert.Equal(kind == InputKind.Release ? null : fire?.Line, said);
+            fired += fire is null ? 0 : 1;
+            fact = ms > 1_200 ? ms == 1_300 : null;
+        }
+        Assert.Equal(holdMs > 0, fired == 0);
+    }
+
+    [Fact]
+    public void ALevelWouldPressOnlyAsItRises()
+    {
+        var osc = InputAddress.Osc("/1/push", 0, "");
+        var b = new ControlBinding("bd", "", osc.Format(), "PANIC", ControlShape.Default with { DebounceMs = 0 }, ControlFeedback.Default, true);
+        var r = new BindingRuntime(b, osc, Target(b.Target), TargetRange.Unit);
+        InputEvent At(double v) => new(osc, InputKind.Axis, v, 0, 0, 1);
+        Assert.Null(r.WouldSay(At(0.5), () => null));
+        Assert.Equal("PANIC", r.WouldSay(At(1), () => null));
+        Assert.NotNull(r.Offer(At(1), () => null, () => null));
+        Assert.Null(r.WouldSay(At(1), () => null));
+    }
+
     [Fact]
     public void PressesCloserThanTheDebounceAreDroppedAndAHoldFiresOnlyWhenHeld()
     {

@@ -108,7 +108,9 @@ The router journals who did what and the transports fence by it. The transport i
    for no token`.
 4. Queries (STATE, CONTEXT, PING, HELP, VERBS, GET, *LIST*, *STATUS*) are open; mutating verbs need pairing:
    `ERR not paired — this node asks for its pairing token first: AUTH-PROOF on the wire, X-PlayMap-Token on the web`.
-5. `PING <t1>` → `OK PONG t1 t2 t3` (Unix ms on the node's show clock; t2 at read, t3 at write).
+5. `PING <t1>` → `OK PONG t1 t2 t3` (Unix ms on the node's show clock; t2 at read, t3 at write). With a request id it is answered as it
+   is read, ahead of the lines that wait for their turn, and its sender finds the answer by that id; without one it keeps its turn, so
+   the answers without an id stay in order.
 6. Lines that start `OK` or `ERR` are a peer's replies, never commands: ignored. Patterns' Interactive fact lines
    (`BLACKOUT 1`, `LIVE 0`, `LOOK …`, `DECK p n`…; no request id; `BLACKOUT` only as `0` or `1`) are taken as facts
    and never answered (`BLACKOUT 1` blacks the node out when *Follow Patterns' blackout* is on —
@@ -117,6 +119,54 @@ The router journals who did what and the transports fence by it. The transport i
    answered (`@a1 LIVE 0` is refused as an unknown verb).
 7. Limits: 64 connections, 16 per address; a started line must end within 10 s; one writer per connection,
    replies in order (≤ 256 queued, then closed), pushes latest-wins.
+
+**The air is held while a line that makes the room safe waits.** A connection's lines run one at a time, in the order they were sent,
+each once, and are answered in that order. Some are slow (`SYNC APPLY`, a device's answer, a scan step), so the node reads on while one
+runs, and when `PANIC` (every form but `CLEAR`), `BLACKOUT ON`, `FREEZE ON`, `MASTER 0` or `DEVICE SHUTTER … CLOSE` has waited 0.1 s
+for its turn, the node lays a **hold** over the air: the room goes as dark, or as still, as that line would make it, with the fade it
+would have had, and its sound with it. What counts is the wait, not its cause: a burst that has run within 0.1 s lays none, and a burst
+of quick lines that takes the node longer than that (some hundreds of them) lays one for a line like these far enough back in it,
+even when a line behind it takes it back.
+
+- **A hold is not the line.** Nothing else changes: `air.panic`, `air.blackout`, `air.master` and the playlists say what is so, and a
+  playlist runs on until the line's own turn does to it what it does. STATE says the hold apart, in `air.held` (`docs/wire/show.md`).
+- **What each line holds.** Dark with its sound: `PANIC` at BLACK, HARD, RUN, REWIND, NEXT and SAFE (black, never the look), and
+  `MASTER 0`. Dark with the sound left on: `BLACKOUT ON` (the identify card with it), `PANIC SHUTTER` and `DEVICE SHUTTER … CLOSE` on
+  the outputs whose projector it closes. Still and lit: `FREEZE ON`, `PANIC FREEZE`, `PANIC FX-OFF`. A `TOGGLE` holds as `ON` when the
+  fact is off. An output a waiting `PANIC` names and the show does not have holds every output, for a line before it may make it. A second
+  `PANIC` behind a first is the second press: black at once on the outputs of both. A room already black for a `PANIC` is held black for
+  the next one too, whatever way back runs before its turn; one that stands lit as the `PANIC` would leave it (a safe look, a closed
+  projector) is held from the moment it no longer does.
+- **`PANIC … AT` a later instant** holds from that instant, not before: until then the room is lit, as it would be had the line run,
+  and `air.held` says so (stage `due`).
+- **A freeze keeps the picture of its own turn**: the show as it was when the line ran, at full level under whatever darkens it, so a
+  look sent before it is in it and one sent behind it is not, however long the room was held, whatever picture was frozen before it, and
+  however close together the lines ran. (One case is left: a `PANIC FREEZE AT` whose instant comes before a frame has been drawn since an
+  earlier freeze was let go of keeps that freeze's picture.) A freeze that met a blackout keeps black;
+  a blackout that comes over a frozen room lies over its picture, as `PANIC` does, and gives it back as it goes. An output switched on,
+  or resized, while it is frozen keeps the picture of that turn; one that was only switched off meanwhile, the one it had.
+- **What follows the outputs holds from the turn its own hold began**: the LED fixtures bound to no output from the first output that is
+  frozen until none is; a canvas or source send that follows the air from the turn no output shows the live show any more. An output
+  frozen, or switched on, after that changes neither.
+  Two narrow cases keep another picture: while one output shows a scan's raw frame, a look and a `PANIC FREEZE` of another output that
+  land together leave a send that follows the air on the look before it, not the new one; and a send switched on under a freeze keeps the
+  live show of the first frame it packs. An output that is off, and the fixtures bound to it, keep no promised picture.
+- **When it goes.** Once the line's turn is over and what it did is on the air, so the room does not flash as it takes over: a fade's
+  end, a safe look's start, a projector's answer and 1 s more for its blades (30 s at most; `DEVICE SHUTTER … CLOSE` the same 1 s, taken or
+  refused). If the line was refused, or a way back behind it has run, the light comes back over half a second.
+- **Nothing lifts it early.** A `PANIC CLEAR` behind the line has its turn after it, and one from another connection runs at once in the
+  air's own state while the room stays dark. To end a hold sooner end the slow line: its own stop from another connection (`SCAN CANCEL`),
+  or, on `/ws`, close the socket, which cancels the line that runs.
+- **Who lays one.** A line on the wire, `/ws`, OSC or a bound control (`docs/CONTROL.md`), from a paired peer, that this node would run
+  as it stands: one that Show Mode would refuse, or a hot backup's gate, holds nothing. Neither does a line fired at second hand (`APPROVE`, a cue, a macro,
+  `CONTROL INJECT`), a single HTTP request, or MCP. A sync group's members wait for the leader's line to have its turn (`docs/wire/sync.md`).
+- **When the connection ends** what it had sent still runs, in order, and what it held is let go with each line. On `/ws` the slow line is
+  cancelled with the socket, as it always was, so what waited has its turn at once.
+- **What stays lit**, as it does under a `PANIC` that ran: a scan's own frame (a `BLACKOUT ON` that waits does darken it, as one that ran
+  puts the scan's light out: the scan goes on, and what it captures meanwhile is dark); the edit overlay in rehearsal.
+- **Bounds**: 16 384 lines (1 Mi characters) wait on a connection, then the node reads no further until one is answered; 16 of them may
+  hold the air at once, and a line past that has its turn like any other, but a line that darkens takes the place of the oldest that only
+  keeps the picture (`FREEZE ON`, `PANIC FREEZE`, `PANIC FX-OFF`). Of an unpaired peer the node reads one line at a time.
 
 ## STATE
 

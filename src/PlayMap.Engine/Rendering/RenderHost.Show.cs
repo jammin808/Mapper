@@ -103,6 +103,9 @@ public sealed partial class RenderHost : IPreviewFeed
     {
         if (engine.AirLevelsNow is { } levels)
             inputs = inputs with { Levels = levels };
+        // The identify card is drawn over the picture past its gain: a blackout that waits keeps it out.
+        if (inputs.Identify && inputs.Levels?.IsBlack(inputs.LeaderNs) == true)
+            inputs = inputs with { Identify = false };
         if (snap.Pending is { } pending && inputs.LeaderNs >= pending.EffectiveLeaderNs && ReferenceEquals(inputs.Project, snap.Project.Project))
             inputs = inputs with { Project = pending.Root };
         // The draft views are drawn after this frame, between frames; only what to draw is noted here.

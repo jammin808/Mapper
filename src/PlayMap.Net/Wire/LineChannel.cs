@@ -18,8 +18,9 @@ internal interface ILineChannel : IAsyncDisposable
     /// <summary>Where the session's writer writes whole lines, each ended by "\n".</summary>
     Stream Output { get; }
 
-    /// <summary>The next line; null at the end (the peer closed, or the channel closed itself with its code). A line past the limit
-    /// or one that never ends throws <see cref="InvalidDataException"/> with the words the peer is told before the close.</summary>
+    /// <summary>The next line; null at the end (the peer closed, or the channel will close with a code of its own). A line past the limit
+    /// or one that never ends throws <see cref="InvalidDataException"/> with the words the peer is told before the close. The end is only
+    /// read here: lines read before it may still wait, and are run and answered before the session ends and the channel closes.</summary>
     ValueTask<string?> ReadLineAsync(CancellationToken ct);
 
     /// <summary>Ends the conversation with a close code where the channel has one (a WebSocket's close frame); on TCP the close
@@ -79,6 +80,9 @@ internal sealed class WebSocketLineChannel : ILineChannel
     private readonly byte[] _buffer = new byte[MaxLineBytes + 1];
     private int _closing;
 
+    /// <summary>What the channel closes with once its session has ended: a frame that is no line closes with its own code.</summary>
+    private (WebSocketCloseStatus Code, string Words) _ending = (WebSocketCloseStatus.NormalClosure, "bye");
+
     public WebSocketLineChannel(WebSocket socket, IPAddress? remote)
     {
         _socket = socket ?? throw new ArgumentNullException(nameof(socket));
@@ -105,18 +109,17 @@ internal sealed class WebSocketLineChannel : ILineChannel
             {
                 if (count >= _buffer.Length)
                 {
-                    await CloseAsync((int)WebSocketCloseStatus.MessageTooBig, "a line past 64 KiB is not a command");
+                    _ending = (WebSocketCloseStatus.MessageTooBig, "a line past 64 KiB is not a command");
                     return null;
                 }
                 r = await _socket.ReceiveAsync(_buffer.AsMemory(count), ct);
                 if (r.MessageType == WebSocketMessageType.Close)
                 {
-                    await CloseAsync((int)WebSocketCloseStatus.NormalClosure, "bye");
                     return null;
                 }
                 if (r.MessageType == WebSocketMessageType.Binary)
                 {
-                    await CloseAsync((int)WebSocketCloseStatus.InvalidMessageType, "lines are text frames");
+                    _ending = (WebSocketCloseStatus.InvalidMessageType, "lines are text frames");
                     return null;
                 }
                 count += r.Count;
@@ -124,7 +127,7 @@ internal sealed class WebSocketLineChannel : ILineChannel
             while (!r.EndOfMessage);
             if (count > MaxLineBytes)
             {
-                await CloseAsync((int)WebSocketCloseStatus.MessageTooBig, "a line past 64 KiB is not a command");
+                _ending = (WebSocketCloseStatus.MessageTooBig, "a line past 64 KiB is not a command");
                 return null;
             }
             var length = count;
@@ -177,10 +180,10 @@ internal sealed class WebSocketLineChannel : ILineChannel
         }
     }
 
-    /// <summary>Closes normally if nothing closed it yet; the socket itself is its host's.</summary>
+    /// <summary>Closes with what the reading ended on if nothing closed it yet; the socket itself is its host's.</summary>
     public async ValueTask DisposeAsync()
     {
-        await CloseAsync((int)WebSocketCloseStatus.NormalClosure, "bye");
+        await CloseAsync((int)_ending.Code, _ending.Words);
         _send.Dispose();
     }
 
@@ -194,7 +197,7 @@ internal sealed class WebSocketLineChannel : ILineChannel
                 var nl = bytes.Span.IndexOf((byte)'\n');
                 var line = nl < 0 ? bytes : bytes[..nl];
                 bytes = nl < 0 ? ReadOnlyMemory<byte>.Empty : bytes[(nl + 1)..];
-                if (Volatile.Read(ref _closing) != 0 || _socket.State != WebSocketState.Open)
+                if (Volatile.Read(ref _closing) != 0 || _socket.State is not (WebSocketState.Open or WebSocketState.CloseReceived))
                     throw new IOException("the WebSocket is closing");
                 await _socket.SendAsync(line, WebSocketMessageType.Text, true, ct);
             }

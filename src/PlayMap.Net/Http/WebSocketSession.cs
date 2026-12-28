@@ -14,7 +14,9 @@ namespace PlayMap.Net.Http;
 /// its v, seq and id) at once and on every change, latest-wins — a slow reader gets the newest, never a backlog; at
 /// least one frame or beat every 2 s, <c>{"type":"beat","live":false}</c> (and no frame) while the node's show thread
 /// is stuck; <c>{"cmd":"…","id":"a1"}</c> runs a line and answers its receipt; <c>{"cmd":"ping","t":…}</c> answers a
-/// pong with t2 at read and t3 at send. One sender at a time on the socket.</summary>
+/// pong with t2 at read and t3 at send. Messages are answered in the order they came, one at a time; while one runs the session reads
+/// on (<see cref="LineTurns{T}"/>), so the node hears a make-safe line that waits. When the socket is lost the line that runs is
+/// cancelled with it, and what was heard behind it still runs, in its order. One sender at a time on the socket.</summary>
 internal sealed class WebSocketSession(
     WebSocket socket,
     CommandRunner runner,
@@ -32,6 +34,21 @@ internal sealed class WebSocketSession(
     private readonly TopicSubscriptions _topics = new();
     private readonly PushQueue _pushes = new();
     private long _lastSentAt = Stopwatch.GetTimestamp();
+    private readonly byte[] _buffer = new byte[MaxMessageBytes];
+
+    /// <summary>What the socket closes with once what waited has been answered.</summary>
+    private (WebSocketCloseStatus Code, string Words) _ending = (WebSocketCloseStatus.NormalClosure, "bye");
+
+    /// <summary>A message in its turn: a line to run with its request id, or the answer it has whatever runs.</summary>
+    private sealed class Message(WireLine? line, string? id, Func<byte[]>? answer, long readAtUnixMs, int chars) : LineTurn(line, readAtUnixMs, chars)
+    {
+        public string? Id => id;
+
+        public Func<byte[]>? Answer => answer;
+    }
+
+    /// <summary>A peer that has said it is closing still hears the answers of what it sent before.</summary>
+    private bool CanSend => socket.State is WebSocketState.Open or WebSocketState.CloseReceived;
 
     public async Task RunAsync(CancellationToken ct)
     {
@@ -52,10 +69,10 @@ internal sealed class WebSocketSession(
                 // One side ended the conversation; the other's end is expected.
                 log.LogDebug(ex, "A WebSocket loop ended with its peer.");
             }
-            if (socket.State is WebSocketState.Open or WebSocketState.CloseReceived)
+            if (CanSend)
             {
                 using var bye = new CancellationTokenSource(TimeSpan.FromSeconds(2));
-                await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "bye", bye.Token);
+                await socket.CloseOutputAsync(_ending.Code, _ending.Words, bye.Token);
             }
         }
         catch (Exception ex) when (ex is OperationCanceledException or WebSocketException or IOException or ObjectDisposedException)
@@ -75,7 +92,7 @@ internal sealed class WebSocketSession(
     /// <summary>The package topics' lines this screen subscribed to, as push frames, in order.</summary>
     private async Task PushLoopAsync(CancellationToken ct)
     {
-        while (!ct.IsCancellationRequested && socket.State == WebSocketState.Open)
+        while (!ct.IsCancellationRequested && CanSend)
         {
             await _pushes.WaitAsync(ct);
             foreach (var frame in _pushes.Drain())
@@ -86,7 +103,7 @@ internal sealed class WebSocketSession(
     private async Task SendLoopAsync(CancellationToken ct)
     {
         string? last = null;
-        while (!ct.IsCancellationRequested && socket.State == WebSocketState.Open)
+        while (!ct.IsCancellationRequested && CanSend)
         {
             var next = changes.Next;
             if (!isLive())
@@ -117,35 +134,65 @@ internal sealed class WebSocketSession(
 
     private async Task ReceiveLoopAsync(CancellationToken ct)
     {
-        var buffer = new byte[MaxMessageBytes];
-        while (!ct.IsCancellationRequested && socket.State == WebSocketState.Open)
+        using var turns = new LineTurns<Message>(ReadAsync, _ => false,
+            (message, stop) => runner.RunAsync(message.Line!, session, stop, message.ReadAtUnixMs).AsTask(),
+            runner.Endpoint.Hear, () => session, WireLimits.Default);
+        while (!turns.IsEmpty || (!ct.IsCancellationRequested && CanSend))
+        {
+            if (!CanSend)
+                turns.Lose();
+            if (await turns.NextAsync(ct) is not { } message)
+                return;
+            if (await HandleAsync(message, turns, ct) is { } reply)
+                await AnswerAsync(reply, turns, ct);
+        }
+    }
+
+    /// <summary>Sends an answer. A socket that no longer takes one is lost, and the answers after it have nobody to go to: the lines still
+    /// run.</summary>
+    private async Task AnswerAsync(byte[] reply, LineTurns<Message> turns, CancellationToken ct)
+    {
+        if (ct.IsCancellationRequested || !CanSend)
+            return;
+        try
+        {
+            await SendAsync(reply, ct);
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or WebSocketException or IOException or ObjectDisposedException)
+        {
+            turns.Lose();
+            log.LogDebug(ex, "A WebSocket was lost before its answer.");
+        }
+    }
+
+    /// <summary>The next message, null at the conversation's end. One that is no text is passed over.</summary>
+    private async Task<Message?> ReadAsync(CancellationToken ct)
+    {
+        while (true)
         {
             var count = 0;
             ValueWebSocketReceiveResult r;
             do
             {
-                if (count >= buffer.Length)
+                if (count >= _buffer.Length)
                 {
-                    await socket.CloseAsync(WebSocketCloseStatus.MessageTooBig, "a message past 64 KiB", ct);
-                    return;
+                    _ending = (WebSocketCloseStatus.MessageTooBig, "a message past 64 KiB");
+                    return null;
                 }
-                r = await socket.ReceiveAsync(buffer.AsMemory(count), ct);
+                r = await socket.ReceiveAsync(_buffer.AsMemory(count), ct);
                 if (r.MessageType == WebSocketMessageType.Close)
-                    return;
+                    return null;
                 count += r.Count;
             }
             while (!r.EndOfMessage);
-            if (r.MessageType != WebSocketMessageType.Text)
-                continue;
-            var readAt = runner.Wall.UnixMs;
-            var reply = await HandleAsync(buffer.AsMemory(0, count), readAt, ct);
-            if (reply is not null)
-                await SendAsync(reply, ct);
+            if (r.MessageType == WebSocketMessageType.Text)
+                return Read(_buffer.AsMemory(0, count), runner.Wall.UnixMs);
         }
     }
 
-    private async Task<byte[]?> HandleAsync(ReadOnlyMemory<byte> message, long readAt, CancellationToken ct)
+    private Message Read(ReadOnlyMemory<byte> message, long readAt)
     {
+        Message Answered(Func<byte[]> answer) => new(null, null, answer, readAt, message.Length);
         string? verb;
         string? id;
         long? t1;
@@ -155,7 +202,7 @@ internal sealed class WebSocketSession(
             using var doc = JsonDocument.Parse(message);
             var root = doc.RootElement;
             if (root.ValueKind != JsonValueKind.Object)
-                return Error("a message is a JSON object: {\"cmd\":\"VIDEO SEEK 83\",\"id\":\"a1\"}");
+                return Answered(() => Error("a message is a JSON object: {\"cmd\":\"VIDEO SEEK 83\",\"id\":\"a1\"}"));
             verb = JsonText.Str(root, "cmd");
             id = JsonText.Str(root, "id") is { Length: > 0 } raw && WireGrammar.IsRequestId(raw) ? raw : null;
             t1 = root.TryGetProperty("t", out var t) && t.ValueKind == JsonValueKind.Number && t.TryGetInt64(out var v) ? v : null;
@@ -165,31 +212,39 @@ internal sealed class WebSocketSession(
         }
         catch (JsonException)
         {
-            return Error("bad JSON");
+            return Answered(() => Error("bad JSON"));
         }
         if (string.IsNullOrWhiteSpace(verb))
-            return Error("missing cmd");
+            return Answered(() => Error("missing cmd"));
         if (verb == "ping")
         {
             if (t1 is not { } t)
-                return "{\"type\":\"pong\"}"u8.ToArray();
-            var t3 = runner.Wall.UnixMs;
-            return Encoding.UTF8.GetBytes(string.Create(CultureInfo.InvariantCulture, $"{{\"type\":\"pong\",\"t\":{t},\"t2\":{readAt},\"t3\":{t3}}}"));
+                return Answered(() => "{\"type\":\"pong\"}"u8.ToArray());
+            return Answered(() => Encoding.UTF8.GetBytes(string.Create(CultureInfo.InvariantCulture,
+                $"{{\"type\":\"pong\",\"t\":{t},\"t2\":{readAt},\"t3\":{runner.Wall.UnixMs}}}")));
         }
         var text = args.Count == 0 ? verb : verb + " " + WireGrammar.Join(args);
         if (!WireGrammar.TryParse(text, out var line, out var error))
-            return Encoding.UTF8.GetBytes(CommandRunner.ReceiptJson(id, CommandReply.Fail(error!.Reason)));
+            return Answered(() => Encoding.UTF8.GetBytes(CommandRunner.ReceiptJson(id, CommandReply.Fail(error!.Reason))));
+        return new Message(line, id ?? line.RequestId, null, readAt, message.Length);
+    }
+
+    private async Task<byte[]?> HandleAsync(Message message, LineTurns<Message> turns, CancellationToken ct)
+    {
+        if (message.Line is not { } line)
+            return message.Answer!();
         if (line.Verb == "SUBSCRIBE" && line.Count > 1 && Subscribe(line) is { } subscribed)
         {
             // The receipt first, then what the topic said while it opened.
-            await SendAsync(Encoding.UTF8.GetBytes(CommandRunner.ReceiptJson(id ?? line.RequestId, subscribed)), ct);
+            await AnswerAsync(Encoding.UTF8.GetBytes(CommandRunner.ReceiptJson(message.Id, subscribed)), turns, ct);
             _topics.Release();
             return null;
         }
         if (line.Verb is "HELLO" or "NONCE" or "AUTH" or "AUTH-PROOF" or "SUBSCRIBE")
-            return Encoding.UTF8.GetBytes(CommandRunner.ReceiptJson(id ?? line.RequestId, CommandReply.Fail(WireWords.WireOnly)));
-        var reply = await runner.RunAsync(line, session, ct, readAt);
-        return Encoding.UTF8.GetBytes(CommandRunner.ReceiptJson(id ?? line.RequestId, reply));
+            return Encoding.UTF8.GetBytes(CommandRunner.ReceiptJson(message.Id, CommandReply.Fail(WireWords.WireOnly)));
+        if (await turns.AnswerAsync(message, ct) is not { } reply)
+            return null;
+        return Encoding.UTF8.GetBytes(CommandRunner.ReceiptJson(message.Id, reply));
     }
 
     /// <summary>SUBSCRIBE of a package's topic (STATE reaches every screen already): opened through the endpoint's topics, or OFF to
