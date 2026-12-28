@@ -28,9 +28,11 @@ public sealed record RenderEngineOptions(
 /// <summary>A preview a viewer asked for: a view id, the ring it goes to, its size (at most the ring's), and
 /// what it shows — an output's finished picture (<see cref="OutputId"/>), the editor's free view (<see cref="Editor"/>), or what a
 /// projector puts on the wall (<see cref="ProjectorId"/>: its picture of the stage through the lens lookup of the output that drives
-/// it, before that output's warp, blend, mask and trim, black where it lights nothing).</summary>
+/// it, before that output's warp, blend, mask and trim, black where it lights nothing). An editor's view with
+/// <see cref="Smooth"/> is drawn at twice the size and averaged into its picture, its content still asked for at the picture's size;
+/// <see cref="Missing"/> takes the sources it shows that have no picture.</summary>
 public sealed record PreviewRequest(string ViewId, PreviewRingWriter Ring, int Width, int Height, string? OutputId = null, EditorCamera? Editor = null,
-    string? ProjectorId = null);
+    string? ProjectorId = null, bool Smooth = false, ISet<SourceRef>? Missing = null, (int Width, int Height)? Content = null);
 
 /// <summary>The renderer the engine drives: once a frame, <see cref="Render"/> draws every enabled output of
 /// the project snapshot — sources, canvases, the projector pass, the output stage — into the output's
@@ -114,7 +116,8 @@ public sealed class RenderEngine : IDisposable
         public required PreviewRingWriter Ring { get; set; }
         public long LastFrame;
 
-        /// <summary>A projector view's own picture before the lens lookup (made at the view's size on its first frame).</summary>
+        /// <summary>A projector view's own picture before the lens lookup (at the view's size), or a smooth editor view's before it is
+        /// averaged (at twice the view's size); made on the first frame that needs it.</summary>
         public RenderTarget? Picture;
 
         public void Dispose()
@@ -197,6 +200,9 @@ public sealed class RenderEngine : IDisposable
 
     /// <summary>Meshes uploaded (a mesh instance the stage keeps handing back is uploaded once).</summary>
     public int MeshUploads => _caches.MeshUploads;
+
+    /// <summary>Generators made and in use, each size of one by itself.</summary>
+    public int Generators => _sources.Generators;
 
     /// <summary>Warp meshes uploaded (a warp instance the stage keeps handing back is uploaded once).</summary>
     public int WarpUploads => _caches.WarpUploads;
@@ -426,7 +432,7 @@ public sealed class RenderEngine : IDisposable
         _sources.BeginFrame(inputs.Project, inputs.Sources ?? NoSources.Instance, inputs.LeaderNs, Frame, in _generatorFrame);
         _sources.SetPasses(_passes, in passFrame);
         var (chainWidth, chainHeight) = SurfaceChainSize(inputs.Project);
-        _stage.BeginFrame(chainWidth, chainHeight);
+        _stage.BeginFrame(Frame, chainWidth, chainHeight);
         CollectPreviews();
 
         var (held, took) = (0, 0);
@@ -791,7 +797,7 @@ public sealed class RenderEngine : IDisposable
         }
         else if (request.Editor is { } camera && _project is not null)
         {
-            _stage.RenderEditor(pv.Target, _project, camera, _resources, _sources, in _generatorFrame);
+            PreviewEditor(list, pv, _project, camera, request, w, h);
         }
         else
         {
@@ -803,6 +809,66 @@ public sealed class RenderEngine : IDisposable
             }
         }
         pv.Readback.Request(pv.Target, _leaderNs);
+    }
+
+    /// <summary>The vertices and triangles of new models one call of <see cref="BringInStage"/> takes to the GPU: a few milliseconds.</summary>
+    internal const long BringInMost = 150_000;
+
+    /// <summary>Takes a part of the last frame's stage to the GPU ahead of an editor view of it, the hidden surfaces too where asked: true
+    /// when all of it is there. Call it between frames, once a frame, until it is. With <paramref name="leaveLarge"/> a model that would
+    /// hold the frame by itself is not taken, and its surfaces are named in <paramref name="left"/> for the view to leave out.</summary>
+    public bool BringInStage(bool hidden, bool leaveLarge, ISet<string> left)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (_project is not { } project)
+            return true;
+        using var frame = _services.Frame();
+        return _stage.BringIn(project, _resources, hidden, BringInMost, leaveLarge, left);
+    }
+
+    /// <summary>Makes the generators of an editor view of the last frame's stage ahead of it, one a call: true when all are there. The size
+    /// is that of the view's content. Call it between frames, once a frame, until it is: a card is painted whole as it is made.</summary>
+    public bool BringInContent(EditorCamera camera, int width, int height)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (_project is not { } project)
+            return true;
+        using var frame = _services.Frame();
+        return _stage.BringInContent(project, camera, _sources, width, height);
+    }
+
+    /// <summary>The editor's free view into the preview's target: straight, smooth where the device has room for twice the size, or as a
+    /// still, whose lines are drawn as its picture is brought to its size.</summary>
+    private void PreviewEditor(ICommandList list, PreviewState pv, Project project, EditorCamera camera, PreviewRequest request, int w, int h)
+    {
+        var smooth = request.Smooth && Math.Max(w, h) * 2 <= _device.Features.MaxTextureSize;
+        var times = smooth ? 2 : 1;
+        var apart = smooth || camera.Look is not null;
+        var (contentW, contentH) = request.Content ?? (w, h);
+        if (apart && (pv.Picture is null || pv.Picture.Width != w * times || pv.Picture.Height != h * times))
+        {
+            pv.Picture?.Dispose();
+            pv.Picture = _device.CreateTarget(new TargetDesc(w * times, h * times, TextureFormat.Rgba8, Depth: true));
+        }
+        _sources.Missing = request.Missing;
+        try
+        {
+            _stage.RenderEditor(apart ? pv.Picture! : pv.Target, project, camera, _resources, _sources, in _generatorFrame, contentW, contentH);
+        }
+        finally
+        {
+            _sources.Missing = null;
+        }
+        if (camera.Look is not null)
+        {
+            _stage.Finish(pv.Target, pv.Picture!.Color, times);
+            return;
+        }
+        if (!smooth)
+            return;
+        // Each pixel's centre is the corner four of the larger picture's texels share: the linear copy is their average.
+        using (list.Pass(pv.Target, PassDesc.Keep))
+            list.Draw(_blit, Copied).Set("uSrc", 0, 0, 1, 1).Texture("uTex", pv.Picture!.Color).Fullscreen();
     }
 
     /// <summary>A projector's view: the stage as the projector lights it (at the view's size, so the picture fills the raster as the
