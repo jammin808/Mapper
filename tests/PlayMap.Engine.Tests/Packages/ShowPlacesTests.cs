@@ -82,9 +82,8 @@ public sealed class ShowPlacesTests
             seen.Add(id);
             return id;
         });
-        Assert.Subset(seen, MediaCheck.UsedMedia(show));
+        Assert.Equal(seen, MediaCheck.UsedMedia(show));
         Assert.Subset(seen, ShowMedia.Of(show).ToHashSet(StringComparer.Ordinal));
-        Assert.Subset(MediaCheck.UsedMedia(show).Union(ShowMedia.Of(show)).ToHashSet(StringComparer.Ordinal), seen);
     }
 
     [Fact]

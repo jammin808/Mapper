@@ -629,6 +629,9 @@ public sealed partial class EngineCore
             return CommandReply.Fail(IsPage(live)
                 ? $"{live.Name} is {(live.Kind == MediaKind.Embed ? "an embed" : "a web page")}, not a file, and PlayMap has no browser source for it (ROADMAP L10): never fetched"
                 : $"{live.Name} is a live input: it is received from the network, never fetched");
+        if (args.Count > 0 && !args.Contains("VERSION", StringComparer.OrdinalIgnoreCase) && Store.Project.FindMedia(args[0]) is { Kind: MediaKind.ImageSequence } title
+            && Store.Project.PackageOf(title.Id) is { } package)
+            return CommandReply.Fail($"{title.Name} is a title of {package.Words}, and its pictures do not travel between nodes: import that package here");
         // With the fleet part, pulls go with the peer's proof over its pinned HTTPS; VERSION fetches one optimised version (wp2-backup).
         if (FleetFetch(args) is { } fleet)
             return fleet;

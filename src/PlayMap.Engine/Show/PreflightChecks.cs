@@ -184,7 +184,9 @@ public sealed class MediaCheck : IPreflightCheck
             ct.ThrowIfCancellationRequested();
             var r = media.Readiness(m);
             // No line copies a sequence's pictures from a peer: only a version of it can come.
-            rows.Add(!r.Present && SequenceHere.Is(m) ? new PreflightRow("media:" + m.Id, node, Section, m.Name, Light.Red, "missing",
+            rows.Add(!r.Present && SequenceHere.Is(m) && p.PackageOf(m.Id) is { } package ? new PreflightRow("media:" + m.Id, node, Section, m.Name, Light.Red, "missing",
+                    $"{m.Name} is a title of {package.Words}: import that package here", null)
+                : !r.Present && SequenceHere.Is(m) ? new PreflightRow("media:" + m.Id, node, Section, m.Name, Light.Red, "missing",
                     $"{m.Name} is an image sequence, and its pictures are not on this machine — {SequenceHere.Ways(media, m)}", SequenceHere.Fix(media, m))
                 : !r.Present ? new PreflightRow("media:" + m.Id, node, Section, m.Name, Light.Red, "missing", $"{m.Name} is not on this machine", $"MEDIA FETCH {m.Id}")
                 : r.Words == Host.MediaBackend.Checking ? new PreflightRow("media:" + m.Id, node, Section, m.Name, Light.Amber, "checking",
@@ -199,8 +201,8 @@ public sealed class MediaCheck : IPreflightCheck
         return Task.FromResult<IReadOnlyList<PreflightRow>>(rows);
     }
 
-    /// <summary>The media ids the show uses: playlist items, layers, surfaces, outputs, the panic plans' safe looks, what an enabled
-    /// send taps, and the fallback a live input the show uses shows on loss.</summary>
+    /// <summary>The media ids the show uses: playlist items, layers, surfaces, outputs, generators' inputs, the panic plans' safe looks, what an
+    /// enabled LED fixture samples and an enabled send taps, and the fallback a live input the show uses shows on loss.</summary>
     public static HashSet<string> UsedMedia(Project p)
     {
         ArgumentNullException.ThrowIfNull(p);
@@ -220,6 +222,14 @@ public sealed class MediaCheck : IPreflightCheck
             Add(s.Content.Source);
         foreach (var o in p.Outputs)
             Add(o.Source);
+        foreach (var g in p.Generators)
+            foreach (var input in g.Inputs.Values)
+                Add(input);
+        foreach (var f in p.Leds.Fixtures)
+        {
+            if (f is { Enabled: true, Space: LedSpace.Source } && SourceRef.TryParse(f.SpaceId, out var sampled))
+                Add(sampled);
+        }
         foreach (var plan in p.Show.Panic)
         {
             if (plan.SafeLook is { } look)

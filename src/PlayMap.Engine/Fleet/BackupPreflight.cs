@@ -87,7 +87,8 @@ internal sealed class BackupPreflight : IPreflightCheck
     }
 
     /// <summary>A missing media file or version (fetched by its line), or what no line fetches (<paramref name="MediaId"/> ""): a file the
-    /// show names beside its folder, which the mirror asks for again itself, and an image sequence, whose pictures do not travel.</summary>
+    /// show names beside its folder, which the mirror asks for again itself, an image sequence, whose pictures do not travel, and the package
+    /// that brings such titles.</summary>
     private sealed record MissingFile(string MediaId, string? VersionId, string Words)
     {
         public string? Fix(string of) => MediaId.Length == 0 ? null
@@ -100,14 +101,17 @@ internal sealed class BackupPreflight : IPreflightCheck
         var list = new List<MissingFile>();
         if (store is null)
             return [.. showFiles.Select(Beside)];
+        // A package's titles come together, with the one import.
+        list.AddRange(project.Media.Where(m => SequenceHere.Is(m) && !SequenceHere.Plays(store, m)).Select(m => project.PackageOf(m.Id)).OfType<MediaPackage>().Distinct()
+            .Select(k => new MissingFile("", null, $"import {k.Words} here (a mirror takes nothing in: FLEET SOLO before it, FLEET BACKUP after)")));
         foreach (var m in project.Media.Where(m => m.IsFile))
         {
             if (SequenceHere.Is(m))
             {
-                if (!SequenceHere.Plays(store, m))
+                if (project.PackageOf(m.Id) is null && !SequenceHere.Plays(store, m))
                     list.Add(new MissingFile("", null, $"{m.Name} (an image sequence does not travel: {SequenceHere.Ways(store, m)})"));
             }
-            else if (ContentHasher.IsValid(m.ContentHash) && store.PathForHash(m.ContentHash) is null)
+            else if (ContentHasher.IsValid(m.ContentHash) && !BackupNode.Holds(store, project, m))
                 list.Add(new MissingFile(m.Id, null, m.Name));
             foreach (var v in m.Versions.Where(v => ContentHasher.IsValid(v.ContentHash) && store.PathForHash(v.ContentHash) is null))
                 list.Add(new MissingFile(m.Id, v.Id, $"{m.Name} {v.Id} ({v.To})"));

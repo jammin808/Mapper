@@ -52,7 +52,10 @@ approval that came with a package that is here stays with it whatever becomes of
 `MEDIA IMPORT` of a package's folder is refused with this line. One person's folder inside it is an image sequence as any other.
 
 **Another machine.** A project names its packages by hash. A node that has the package in its own `packages/` plays the show's titles with
-nothing relinked, wherever the show was made; one that has not says which package to import. `MEDIA FETCH` brings files, and not these.
+nothing relinked, wherever the show was made; one that has not says which package to import. `MEDIA FETCH` brings files, and not these: it is
+refused with the package to import. A hot backup asks its main for no folder of pictures, and names the package in preflight's `backup:files`.
+A mirror takes nothing in, so the package goes into a backup before it is joined, or between `FLEET SOLO` and `FLEET BACKUP`.
+A title's optimised version travels, and a node that has it plays that.
 
 **Names.** A person is told by number, in the library, in STATE, in replies and in the journal. The list of people and who approved stay in the
 package's folder. The path is in the journal's row of the line as it was typed, and nowhere else.
@@ -69,9 +72,9 @@ package's folder. The path is in the journal's row of the line as it was typed, 
 ```
 
 `state`, `progress` and `words` are the last import's. `rows` hold 16 at most; `more` counts the rest, which `PACKAGE LIST` has. `digits` are the
-first twelve of the package's hash, by which two releases with one number are told apart. `used` counts the titles that a playlist, a layer, a
-surface, an output, a safe look or a send shows. The light is grey for a package the show uses nothing of, red for one that is not on this
-machine, amber for one that is not approved or is still looked for, and green else. `approval` is empty where the package is not here.
+first twelve of the package's hash, by which two releases with one number are told apart. `used` counts the titles that a place of the show names.
+The light is grey for a package the show uses nothing of, red for one that is not on this machine while a title of it plays from its pictures,
+amber for one that is not approved or is still looked for, and green else. `approval` is empty where the package is not here.
 
 `tests/fixtures/state/packages.json` is the block from real imports, with its cards beside it.
 
@@ -92,4 +95,17 @@ An item removed from the library stays in its record. A project from before has 
 
 ## Context, preflight, hello
 
-None of its own yet. `PACKAGE IMPORT` and `PACKAGE USE` are in the context's command list as every verb that changes the show is.
+**Preflight**, section `packages`: a row for each package the show uses, and none for the rest.
+
+| Light | When |
+|---|---|
+| green | here, as listed by names and sizes, and approved |
+| amber | not approved; not finished; not as listed where the show plays nothing; its titles play from versions of them alone |
+| red | not here, or the pictures of a title the show plays are not the ones listed, while the title plays from its pictures |
+
+Names and sizes do not see a picture whose bytes were changed and whose size was not, and nor does a title's readiness, which reads its first
+picture. The check at full depth reads every byte and names the file, within 10 s: past them it says that it did not finish. `PREFLIGHT` runs no
+check at that depth on this version. What reads a package whole today is `PACKAGE IMPORT` of it again, which reads the one that is here.
+
+**Context.** One item, `packages`, while a package the show uses is red or amber, with the worst one's words. `PACKAGE IMPORT` and `PACKAGE USE`
+are in the context's command list as every verb that changes the show is. The hello says nothing of packages.

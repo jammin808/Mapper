@@ -559,7 +559,7 @@ public sealed class MediaBackend : IMediaBackend, IMediaStore, IAsyncDisposable
 
     /// <summary>What is said of an item that is not on this machine: the package to import, where it came in one.</summary>
     private string Missing(MediaItem item) =>
-        _engine?.Store.Project.Packages.LastOrDefault(p => p.Items.Any(i => i.MediaId == item.Id)) is not { } package ? "missing: " + item.Location
+        _engine?.Store.Project.PackageOf(item.Id) is not { } package ? "missing: " + item.Location
             : Packages.IsRead ? NotHere(package) : Checking;
 
     /// <summary>What is said of a package whose files are not in this node's folder.</summary>

@@ -337,6 +337,7 @@ public sealed partial class EngineCore : IVerbAvailability, IPushTopics
         ContextFx(items, links); ContextAudio(items, links); ContextContent(items, links); ContextLed(items, links);
         ContextSite(items, links); ContextAlign(items, links); ContextPhone(items, links); ContextWall(items, links);
         ContextMachine(items, links); ContextGpu(items, links); ContextObserve(items, links); ContextGuide(items, links);
+        ContextPackages(items);
         ShapeContext(items, links);
     }
 

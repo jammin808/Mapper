@@ -99,6 +99,8 @@ public sealed record Project(
 
     public MediaItem? FindMedia(string? id) => Media.Find(id);
     public MediaPackage? FindPackage(string? id) => Packages.Find(id);
+    /// <summary>The package this item of the library is a title of, the last taken in where more have it; null for any other item.</summary>
+    public MediaPackage? PackageOf(string mediaId) => Packages.LastOrDefault(p => p.Items.Any(i => i.MediaId == mediaId));
     public Playlist? FindPlaylist(string? id) => Playlists.Find(id);
     public Generator? FindGenerator(string? id) => Generators.Find(id);
     public Canvas? FindCanvas(string? id) => Canvases.Find(id);

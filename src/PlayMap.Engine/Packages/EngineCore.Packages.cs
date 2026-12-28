@@ -383,7 +383,7 @@ public sealed partial class EngineCore
         _ => "none",
     };
 
-    private static string ApprovalWords(PackageStanding standing) => standing switch
+    internal static string ApprovalWords(PackageStanding standing) => standing switch
     {
         PackageStanding.Approved => "approved",
         PackageStanding.Unproved => "approved; its files were read whole when it came in, and not since this start",
@@ -412,7 +412,8 @@ public sealed partial class EngineCore
         {
             var (inUse, removed) = (k.Items.Count(i => used.Contains(i.MediaId)), k.Items.Count(i => !library.Contains(i.MediaId)));
             var its = here.GetValueOrDefault(k.Hash);
-            var light = inUse == 0 ? Light.Grey : its is null ? store is { IsRead: false } ? Light.Amber : Light.Red
+            var light = inUse == 0 ? Light.Grey
+                : its is null ? store is { IsRead: false } || (Services.Media is MediaBackend media && PackagePreflight.PlayedFromPictures(media, p, k, used).Count == 0) ? Light.Amber : Light.Red
                 : its.Standing is PackageStanding.Approved or PackageStanding.Unproved ? Light.Green : Light.Amber;
             var words = string.Create(SiteInv, $"{k.Items.Length} {(k.Items.Length == 1 ? "title" : "titles")}, {inUse} in use{(removed > 0 ? $", {removed} removed" : "")}; ")
                 + (its is not null ? ApprovalWords(its.Standing) : store is { IsRead: false } ? "looking for its files" : MediaBackend.NotHere(k));
@@ -457,6 +458,15 @@ public sealed partial class EngineCore
         w.WriteEndArray();
         w.WriteNumber("more", Math.Max(0, rows.Count - PackageStateRows));
         w.WriteEndObject();
+    }
+
+    /// <summary>What the Eye and an AI read of the packages: nothing while each one the show uses is here and approved.</summary>
+    private void ContextPackages(List<ContextItem> items)
+    {
+        var rows = PackageRows().Where(r => r.Light is Light.Red or Light.Amber).OrderByDescending(r => r.Light == Light.Red).ToList();
+        if (rows.Count > 0)
+            items.Add(new ContextItem("packages", "media", "Packages", rows[0].Light,
+                string.Create(SiteInv, $"{rows[0].Package.ShortWords}: {rows[0].Words}{(rows.Count > 1 ? $"; and {rows.Count - 1} more" : "")}")));
     }
 
     /// <summary>Every package, each with its folder's name and its size: a person deletes one by hand.</summary>
