@@ -33,7 +33,7 @@ public sealed class CatalogueTests
         "SYNC RECEIPT", // wp2-sync: a member's answer to its leader's air line
         "MEDIA RATE", // wp2-optimise: how many pictures a second an image sequence has
         "DRAWING READ", "DRAWING LIST", "DRAWING ACCEPT", "DRAWING DISCARD", // E9: a stage drawing (MVR), read and taken in
-        "PACKAGE IMPORT", "PACKAGE LIST", // E15: a delivery package of titles
+        "PACKAGE IMPORT", "PACKAGE LIST", "PACKAGE USE", // E15: a delivery package of titles
     ];
 
     /// <summary>The connection's own verbs: the gate refuses them by design.</summary>

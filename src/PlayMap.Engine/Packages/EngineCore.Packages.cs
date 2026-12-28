@@ -4,8 +4,11 @@ using PlayMap.Core.Bus;
 using PlayMap.Core.Media;
 using PlayMap.Core.Media.Packages;
 using PlayMap.Core.Model;
+using PlayMap.Core.Show;
+using PlayMap.Core.Threading;
 using PlayMap.Core.Wire;
 using PlayMap.Engine.Host;
+using PlayMap.Engine.Packages;
 using PlayMap.Engine.Show;
 using PlayMap.Media;
 using PlayMap.Media.Packages;
@@ -16,7 +19,7 @@ namespace PlayMap.Engine;
 /// no person.</summary>
 public sealed record PackageJob(string State, double Progress, string Words);
 
-/// <summary>PACKAGE IMPORT and LIST. The line is judged on the lane and answers accepted; a worker below the lane's priority copies the package
+/// <summary>PACKAGE IMPORT, LIST and USE. An import's line is judged on the lane and answers accepted; a worker below the lane's priority copies the package
 /// into the node's folder, checks the copy whole and looks at one picture of each output; the lane then adds the titles and the package's record
 /// as one edit, which one UNDO takes back. No item that is there is changed. Any other end leaves neither a folder that was not here before nor
 /// an item. One import runs at a time, and never into an armed show. A person in a package is told by number, here and everywhere.</summary>
@@ -50,6 +53,7 @@ public sealed partial class EngineCore
     {
         routes.Lane("PACKAGE IMPORT", ImportPackage);
         routes.OffLane("PACKAGE LIST", _ => Task.FromResult(ListPackages()));
+        routes.OffLane("PACKAGE USE", UsePackageAsync);
     }
 
     /// <summary>One import while it runs, stopped once with the first words given.</summary>
@@ -307,10 +311,67 @@ public sealed partial class EngineCore
         var words = string.Create(SiteInv, $"{record.Words} is in: {added.Count} new, {record.Items.Length - added.Count} as they were; ")
             + (came.ApprovalNew ? "its approval came with it" : ApprovalWords(came.Package!.Standing));
         if (added.Count > 0 && !came.Package!.Manifest.IsStill)
-            words += "; to play them from the GPU, MEDIA OPTIMISE " + (added.Count > PackageIdsMost ? "ALL (every clip and sequence of the library)" : string.Join(' ', added.Select(m => m.Id)));
+            words += "; to play them from the GPU, " + OptimiseLine([.. added.Select(m => m.Id)]);
         if (came.Package!.Manifest.Files.Any(f => f.Path.StartsWith("ograf/", StringComparison.Ordinal)))
             words += "; its OGraf graphics are not played here";
         return unplayable.Length > 0 ? words + "; " + unplayable : words;
+    }
+
+    /// <summary>The line that makes the versions of these items that play from the GPU.</summary>
+    internal static string OptimiseLine(IReadOnlyCollection<string> ids) =>
+        "MEDIA OPTIMISE " + (ids.Count > PackageIdsMost ? "ALL (every clip and sequence of the library)" : string.Join(' ', ids));
+
+    /// <summary>PACKAGE USE: off the lane, whether the release's files are here and who its numbers are; on it, the one edit
+    /// (<see cref="PackageSwap"/>).</summary>
+    private async Task<CommandReply> UsePackageAsync(VerbCall call)
+    {
+        var (args, atOnce, byNumber) = (call.Args.ToList(), false, false);
+        while (args.Count > 1)
+        {
+            if (!atOnce && args[^1].Equals("NOW", StringComparison.OrdinalIgnoreCase))
+                (atOnce, args) = (true, args[..^1]);
+            else if (!byNumber && args.Count > 2 && args[^2].Equals("BY", StringComparison.OrdinalIgnoreCase) && args[^1].Equals("NUMBER", StringComparison.OrdinalIgnoreCase))
+                (byNumber, args) = (true, args[..^2]);
+            else
+                break;
+        }
+        if (args.Count != 1)
+            return CommandReply.Fail("PACKAGE USE <package> [NOW] [BY NUMBER]");
+        if (Store.Project.FindPackage(args[0]) is not { } package)
+            return CommandReply.Fail($"no package {args[0]} in the show — PACKAGE LIST names them");
+        if (Services.Media is not MediaBackend media)
+            return CommandReply.Fail("no media engine on this node");
+        StoredPackage? Here(MediaPackage k) => media.Packages.Packages.FirstOrDefault(s => s.Manifest.Hash == k.Hash);
+        if (Here(package) is not { } here)
+            return CommandReply.Fail(media.Packages.IsRead ? MediaBackend.NotHere(package) : "this node still reads its packages — again in a moment");
+
+        var people = new Dictionary<string, PackagePeople>(StringComparer.Ordinal);
+        var seen = await Compute.RunAsync(() =>
+        {
+            if (!byNumber)
+                foreach (var one in Store.Project.Packages.Where(k => k.Name == package.Name).Select(Here).OfType<StoredPackage>())
+                    people.TryAdd(one.Manifest.Hash, PackagePeople.Of(one, call.Ct));
+            return PackageCheck.Quick(here.Folder, call.Ct);
+        }, call.Ct).ConfigureAwait(false);
+        if (seen.State != PackageState.Complete || seen.Manifest!.Hash != package.Hash)
+            return CommandReply.Fail($"{package.Words} is not whole on this machine: {(seen.State == PackageState.Complete ? "its list is another" : seen.Words)}");
+
+        var words = "";
+        var r = await EditAsync(call.Session, "use " + package.ShortWords, p =>
+        {
+            // The show may have armed, and a draft may have opened, while the disk was read.
+            if (OwnsDraft(call.Session) || DraftForTests?.Invoke(call.Session) is not null)
+                throw new EditRefusedException("another release is not brought within a blind draft — BLIND COMMIT or BLIND DISCARD first");
+            if (DecideShow(call.Spec, call.Line, call.Session) is { Verdict: not ShowVerdict.Allow } no)
+                throw new EditRefusedException(no.Words ?? "refused by Show Mode");
+            if (p.FindPackage(package.Id) is not { } to || to.Hash != package.Hash)
+                throw new EditRefusedException($"{package.Words} left the show meanwhile");
+            var mine = people.GetValueOrDefault(to.Hash, PackagePeople.Nobody);
+            (var next, words) = PackageSwap.Of(p, to, atOnce, (other, person) => byNumber || mine.Same(people.GetValueOrDefault(other.Hash, PackagePeople.Nobody), person),
+                Playback, LeaderNowNs);
+            return next;
+        }).ConfigureAwait(false);
+        return r.Changed ? CommandReply.Success(effect: words) : FromEdit(r);
     }
 
     private static string ApprovalWord(PackageStanding standing) => standing switch

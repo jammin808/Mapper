@@ -7,6 +7,9 @@ namespace PlayMap.Media.Packages;
 /// here.</summary>
 public sealed class PackagePeople
 {
+    /// <summary>The people of a package whose list is not here: no number of it is anybody.</summary>
+    public static readonly PackagePeople Nobody = new();
+
     private readonly Dictionary<string, string?> _names = new(StringComparer.Ordinal);
 
     private PackagePeople()

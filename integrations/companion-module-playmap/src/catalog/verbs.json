@@ -7094,6 +7094,87 @@
     "press": "instant"
   },
   {
+    "name": "PACKAGE USE",
+    "syntax": "PACKAGE USE \u003Cpackage\u003E [NOW] [BY NUMBER]",
+    "words": "Shows this release wherever the show shows another of the same package, the same person at the same size, all or none, in one edit; the way back is the line with the older one. A list goes on with what it has loaded. NOW changes a place that shows a title itself, black until the new one has opened; BY NUMBER takes p0001 for the same person in both",
+    "category": "media",
+    "risk": "high",
+    "mutates": true,
+    "aliases": [],
+    "show": "content",
+    "riskWhen": [],
+    "ephemeral": false,
+    "gesture": false,
+    "pairedOnly": false,
+    "forms": [
+      "PACKAGE USE \u003Cpackage\u003E [NOW] [BY NUMBER]"
+    ],
+    "available": false,
+    "params": [
+      {
+        "name": "package",
+        "kind": "text"
+      },
+      {
+        "name": "now",
+        "kind": "flag",
+        "optional": true,
+        "values": [
+          "NOW"
+        ]
+      },
+      {
+        "name": "by",
+        "kind": "flag",
+        "optional": true,
+        "values": [
+          "BY"
+        ]
+      },
+      {
+        "name": "number",
+        "kind": "flag",
+        "optional": true,
+        "values": [
+          "NUMBER"
+        ]
+      }
+    ],
+    "formParams": [
+      [
+        {
+          "name": "package",
+          "kind": "text"
+        },
+        {
+          "name": "now",
+          "kind": "flag",
+          "optional": true,
+          "values": [
+            "NOW"
+          ]
+        },
+        {
+          "name": "by",
+          "kind": "flag",
+          "optional": true,
+          "values": [
+            "BY"
+          ]
+        },
+        {
+          "name": "number",
+          "kind": "flag",
+          "optional": true,
+          "values": [
+            "NUMBER"
+          ]
+        }
+      ]
+    ],
+    "press": "hold"
+  },
+  {
     "name": "INPUT LIST",
     "syntax": "INPUT LIST",
     "words": "Every live input with its health, its users and whether it is on air",

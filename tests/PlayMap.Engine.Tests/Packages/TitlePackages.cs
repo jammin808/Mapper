@@ -80,6 +80,30 @@ internal static class TitlePackages
         Change(folder);
     }
 
+    /// <summary>Another name beside one of the people's words, as a list in another order has it.</summary>
+    public static void Rename(string folder, string from, string to)
+    {
+        var people = Path.Combine(folder, PackageManifest.People);
+        File.WriteAllText(people, File.ReadAllText(people).Replace(from, to, StringComparison.Ordinal));
+        Change(folder);
+    }
+
+    /// <summary>The package with one person's titles left out.</summary>
+    public static void LeaveOut(string folder, string person)
+    {
+        Directory.Delete(Path.Combine(folder, "media", person), recursive: true);
+        static void Drop(JsonNode all, Func<JsonNode, bool> gone)
+        {
+            foreach (var one in all.AsArray().Where(n => gone(n!)).ToList())
+                all.AsArray().Remove(one);
+        }
+        Change(folder, list =>
+        {
+            list["sheet"]!["shown"] = 1;
+            Drop(list["media"]!["outputs"]!, o => o["person"]!.GetValue<string>() == person);
+        }, set => Drop(set["people"]!, p => p.GetValue<string>() == person));
+    }
+
     /// <summary>One of the people's first picture with no picture in it: its header and its parts are as they should be.</summary>
     public static void Damage(string folder, string person)
     {

@@ -27,4 +27,19 @@ public sealed class PackageShowClassTests
             Assert.Equal(expected == ShowClass.Query ? ShowVerdict.Allow : ShowVerdict.Refuse,
                 ShowPolicy.Decide(spec, line, role, new ShowFacts(true, false, false, false, "paired")).Verdict);
     }
+
+    /// <summary>Another release changes what is shown: the desk may do it in an armed show, as it may give a layer another picture.</summary>
+    [Theory]
+    [InlineData(ShowRole.Operator, ShowVerdict.Allow, ShowVerdict.Allow)]
+    [InlineData(ShowRole.Remote, ShowVerdict.Refuse, ShowVerdict.Allow)]
+    [InlineData(ShowRole.Approved, ShowVerdict.Refuse, ShowVerdict.Allow)]
+    [InlineData(ShowRole.Assistant, ShowVerdict.Propose, ShowVerdict.Allow)]
+    public void AnotherReleaseIsTheDesksToBringWhileArmed(ShowRole role, ShowVerdict armed, ShowVerdict rehearsal)
+    {
+        var line = Line("PACKAGE USE pk0a0b0c01 NOW");
+        var spec = VerbCatalog.Match(line)!.Value.Spec;
+        Assert.Equal((ShowClass.Content, VerbRisk.High), (ShowPolicy.ClassOf(spec, line), VerbCatalog.RiskOf(line)));
+        Assert.Equal((armed, rehearsal), (ShowPolicy.Decide(spec, line, role, new ShowFacts(true, false, false, false, "paired")).Verdict,
+            ShowPolicy.Decide(spec, line, role, new ShowFacts(false, false, false, false, "paired")).Verdict));
+    }
 }
