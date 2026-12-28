@@ -193,7 +193,7 @@ public sealed partial class EngineCore
         }
         catch (Exception ex)
         {
-            words = ex is OutOfMemoryException ? "it is too large for this machine's memory" : Sayable(ex.Message, path);
+            words = media.NotTaken(ex);
         }
         if (!taken)
         {
@@ -242,7 +242,7 @@ public sealed partial class EngineCore
             var place = package.PlaceOf(output);
             var probe = await (manifest.Rate is { } r ? MediaProbe.ProbeSequenceAsync(place, r, ct) : MediaProbe.ProbeAsync(place, ct)).ConfigureAwait(false);
             if (!probe.Decodable && unplayable.Length == 0)
-                unplayable = $"{output.Person} cannot be shown here: {Sayable(probe.Message, place)}";
+                unplayable = $"{output.Person} cannot be shown: this node makes no picture of it";
             var info = probe.Info with { Width = output.Width, Height = output.Height };
             if (manifest.Rate is { } rate)
                 info = info with { FrameRate = SequenceRate.Word(rate), DurationNs = rate.TimeOf(manifest.Frames) };

@@ -324,7 +324,7 @@ public sealed class PackageImportTests(ITestOutputHelper log) : IAsyncLifetime, 
         // Its list and its header are right, and no decoder makes a picture of it.
         TitlePackages.Damage(_source, TitlePackages.Second);
         var job = await Imported(_source);
-        Assert.Contains("; id-1042 cannot be shown here: ", job.Words, StringComparison.Ordinal);
+        Assert.EndsWith("; id-1042 cannot be shown: this node makes no picture of it", job.Words, StringComparison.Ordinal);
         Assert.DoesNotContain(_dir.Name, job.Words, StringComparison.Ordinal);
         Assert.Equal("24/1", Show.Media[1].Info.FrameRate);
     }
@@ -337,6 +337,21 @@ public sealed class PackageImportTests(ITestOutputHelper log) : IAsyncLifetime, 
         await Imported(_source);
         Assert.Equal((2, 1, 0), (Show.Media.Length, Folders().Length, _media.HashCacheSaves));
         Assert.True(await Eventually.TrueAsync(() => Show.Media.All(m => _media.Readiness(m).Words == "ready")), _media.Readiness(Show.Media[0]).Words);
+    }
+
+    /// <summary>What a system says of a failure names the path it met, and the node's folder may hold a person's name.</summary>
+    [FfmpegTheory]
+    [InlineData(typeof(UnauthorizedAccessException))]
+    [InlineData(typeof(IOException))]
+    [InlineData(typeof(InvalidOperationException))]
+    public async Task AFailureTellsNoPathOfTheNode(Type kind)
+    {
+        var before = Show;
+        var home = Path.Combine(_dir.FullName, "home");
+        Engine.PackageLandedForTests = () => throw (Exception)Activator.CreateInstance(kind, $"Access to the path '{home}/hash-cache.json.tmp' is denied.")!;
+        await Import(_source);
+        AssertNothingLeft(before, "something went wrong, and this node's own log says what");
+        Assert.DoesNotContain(home, string.Join('\n', Engine.State().Json, Engine.Context(), string.Join('\n', Engine.Journal.Recent(100).Select(r => r.Text))), StringComparison.Ordinal);
     }
 
     [FfmpegFact]

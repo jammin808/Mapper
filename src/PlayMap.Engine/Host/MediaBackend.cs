@@ -154,6 +154,13 @@ public sealed class MediaBackend : IMediaBackend, IMediaStore, IAsyncDisposable
         }
     }
 
+    /// <summary>Why a package was not taken in after all, without the path that a system's words may name: those go to this node's own log.</summary>
+    internal string NotTaken(Exception why)
+    {
+        _log.LogWarning(why, "A package was not taken in.");
+        return why is OutOfMemoryException ? "it is too large for this machine's memory" : "something went wrong, and this node's own log says what";
+    }
+
     /// <summary>Items that were missing are looked at again by their next reader: what came may be what they name.</summary>
     public void LookAgain()
     {
