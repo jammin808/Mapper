@@ -78,6 +78,27 @@ internal sealed class ManualTime(DateTimeOffset? start = null) : TimeProvider
         }
     }
 
+    /// <summary>The machine stood still for <paramref name="by"/> (asleep, or its process stopped) while the clock went on: the clock is
+    /// moved first, then each timer that came due in between fires once, late, on the caller's thread, as the runtime's timers do.</summary>
+    public void Pause(TimeSpan by)
+    {
+        List<ManualTimer> late;
+        lock (_gate)
+        {
+            _ticks += by.Ticks;
+            late = [.. _timers.Where(t => t.DueTicks <= _ticks).OrderBy(t => t.DueTicks).ThenBy(t => t.Order)];
+            foreach (var timer in late)
+            {
+                if (timer.PeriodTicks > 0)
+                    timer.DueTicks = _ticks + timer.PeriodTicks;
+                else
+                    _timers.Remove(timer);
+            }
+        }
+        foreach (var timer in late)
+            timer.Fire();
+    }
+
     private void Schedule(ManualTimer timer, TimeSpan due, TimeSpan period)
     {
         lock (_gate)

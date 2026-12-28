@@ -35,7 +35,8 @@ public interface IHealthFeeds
 /// own (its node id is the hello's), as the first link that authenticated sets the node's other pins; a certificate that changed
 /// after is refused, and says so, until the operator removes the old pin from the fleet's pin file (read again on every dial).
 /// A subscription never outlives its records: a peer sends one a second, and one that has sent none for <see cref="DropAfter"/>
-/// (a machine that lost its power, a node that answers and says nothing) is dropped, so its reader can dial again.
+/// (a machine that lost its power, a node that answers and says nothing) is dropped, so its reader can dial again. Only a time this
+/// node was there to hear one counts (<see cref="RecordSilence"/>).
 /// Pins live in their own file (fingerprints are public).</summary>
 public sealed class HealthFeedClient(Func<PinStore> pins, TimeProvider time, ILogger? log = null) : IHealthFeeds
 {
@@ -56,7 +57,7 @@ public sealed class HealthFeedClient(Func<PinStore> pins, TimeProvider time, ILo
     public TimeSpan ConnectTimeout { get; init; } = TimeSpan.FromSeconds(5);
 
     /// <summary>The silence after which a subscription is dropped, counted from its connect and then from each record read (what is no
-    /// record does not count): every other link of the node drops at the same.</summary>
+    /// record is silence too): every other link of the node drops at the same.</summary>
     public TimeSpan DropAfter { get; init; } = TimeSpan.FromMilliseconds(PeerLink.DropMs);
 
     public async Task<FeedEnd> RunAsync(FleetDial dial, Action<HealthRecord> onRecord, Action<string> onPin, CancellationToken ct)
@@ -97,7 +98,8 @@ public sealed class HealthFeedClient(Func<PinStore> pins, TimeProvider time, ILo
             }
             return new FeedEnd($"{dial.Name}'s health at {uri.Authority} did not answer: {ex.Message}", false, false);
         }
-        using var silent = new CancellationTokenSource(DropAfter, time);
+        using var silent = new RecordSilence(time, DropAfter);
+        silent.Start();
         using var reading = CancellationTokenSource.CreateLinkedTokenSource(ct, silent.Token);
         onPin(!dial.Tls ? "plain" : verdict == PinVerdict.Pinned ? "pinned" : "first use");
         var heard = false;
@@ -127,17 +129,98 @@ public sealed class HealthFeedClient(Func<PinStore> pins, TimeProvider time, ILo
                     onPin("pinned");
                 }
                 heard = true;
-                silent.CancelAfter(DropAfter);
+                silent.Stop();
                 onRecord(record);
+                silent.Start();
             }
         }
         catch (Exception ex) when (ex is WebSocketException or OperationCanceledException or ObjectDisposedException)
         {
             _log.LogDebug(ex, "{Peer}'s health feed ended.", dial.Name);
-            if (silent.IsCancellationRequested && !ct.IsCancellationRequested)
+            if (silent.Met && !ct.IsCancellationRequested)
                 return new FeedEnd(string.Create(CultureInfo.InvariantCulture, $"{dial.Name} sent no health record for {DropAfter.TotalSeconds:0.###} s: its feed is dropped"), heard, false);
             return new FeedEnd($"{dial.Name}'s health feed ended: {ex.Message}", heard, false);
         }
         return new FeedEnd($"{dial.Name}'s health feed ended", heard, false);
+    }
+
+    /// <summary>The time a subscription has gone without a record, as the clock counts it while this node could have read one: none while
+    /// the last record is still being handed on, and at most <see cref="Step"/> between two looks, so a machine that slept or a process
+    /// that stood still counts one step for all of it and what the peer sent meanwhile is read before the peer is called silent. Once the
+    /// quiet is met the read is cut (<see cref="Token"/>).</summary>
+    private sealed class RecordSilence : IDisposable
+    {
+        private static readonly TimeSpan Step = TimeSpan.FromSeconds(1);
+        private readonly TimeProvider _time;
+        private readonly TimeSpan _quiet;
+        private readonly Lock _gate = new();
+        private readonly CancellationTokenSource _cut = new();
+        private readonly ITimer _look;
+        private TimeSpan _left;
+        private long _lookedTs;
+        private bool _counting;
+
+        public RecordSilence(TimeProvider time, TimeSpan quiet)
+        {
+            _time = time;
+            _quiet = quiet;
+            _look = time.CreateTimer(_ => Look(), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+        }
+
+        public CancellationToken Token => _cut.Token;
+
+        public bool Met => _cut.IsCancellationRequested;
+
+        /// <summary>Counts the whole quiet from now.</summary>
+        public void Start()
+        {
+            lock (_gate)
+            {
+                _counting = true;
+                _left = _quiet;
+                Await();
+            }
+        }
+
+        public void Stop()
+        {
+            lock (_gate)
+            {
+                _counting = false;
+                _look.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+            }
+        }
+
+        private void Look()
+        {
+            lock (_gate)
+            {
+                // A look that was already on its way when the count stopped or began again counts only what passed since.
+                if (!_counting)
+                    return;
+                var passed = _time.GetElapsedTime(_lookedTs);
+                _left -= passed < Step ? passed : Step;
+                if (_left > TimeSpan.Zero)
+                {
+                    Await();
+                    return;
+                }
+                _counting = false;
+                _ = _cut.CancelAsync();   // cancelled now; what the read's end runs is not run under this lock
+            }
+        }
+
+        private void Await()
+        {
+            _lookedTs = _time.GetTimestamp();
+            _look.Change(_left < Step ? _left : Step, Timeout.InfiniteTimeSpan);
+        }
+
+        public void Dispose()
+        {
+            Stop();
+            _look.Dispose();
+            _cut.Dispose();
+        }
     }
 }

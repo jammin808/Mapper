@@ -15,7 +15,8 @@ namespace PlayMap.Net.Tests.Fleet;
 
 /// <summary>A peer's health dial: a dial the peer fails before the monitor stops ends with words that say so; one the peer fails as
 /// the monitor's stop is taken ends as the stop, never as a fault of the feed. And its silence: a peer that upgrades and then sends no
-/// record is dropped once it has said nothing for a link's drop time on the feed's clock, and dialled again.</summary>
+/// record is dropped once it has said nothing for a link's drop time on the feed's clock, and dialled again; what is no record is
+/// silence too, and the time this node's reader or the whole machine stood still is not the peer's silence.</summary>
 public sealed class HealthFeedsTests
 {
     private const string PeerId = "0badc0de";
@@ -87,6 +88,7 @@ public sealed class HealthFeedsTests
         using (await UpgradeAsync(listener))
         {
             await connected.Task.WaitAsync(Patience);
+            await CountedAsync(time);
             time.Advance(Drop - Moment);
             Assert.False(silent.IsCompleted);
             time.Advance(Moment);
@@ -105,6 +107,7 @@ public sealed class HealthFeedsTests
                 records = Signal();
                 await SayAsync(peer);
                 await records.Task.WaitAsync(Patience);
+                await CountedAsync(time);
                 time.Advance(Drop - Moment);
                 Assert.False(spoke.IsCompleted);
             }
@@ -113,6 +116,116 @@ public sealed class HealthFeedsTests
             Assert.Equal("FOH-B sent no health record for 12 s: its feed is dropped", end.Words);
             Assert.True(end.Heard && !end.Refused);
         }
+    }
+
+    [Fact]
+    public async Task WhatIsNoRecordDoesNotKeepASubscriptionUp()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var time = new ManualTime();
+        var client = new HealthFeedClient(new PinStore(), time);
+        var dial = new FleetDial(PeerId, "FOH-B", "127.0.0.1", ((IPEndPoint)listener.LocalEndpoint).Port, null);
+
+        // The peer says a word that is no record ten times a second, and a record never: each word is on its way before the clock's step.
+        var heard = 0;
+        var connected = Signal();
+        var run = client.RunAsync(dial, _ => Interlocked.Increment(ref heard), _ => connected.TrySetResult(), CancellationToken.None);
+        using var peer = await UpgradeAsync(listener);
+        await connected.Task.WaitAsync(Patience);
+        await CountedAsync(time);
+        var step = TimeSpan.FromMilliseconds(100);
+        var said = TimeSpan.Zero;
+        while (said < Drop)
+        {
+            Assert.False(run.IsCompleted, string.Create(CultureInfo.InvariantCulture, $"ended after {said.TotalSeconds:0.0} s"));
+            await peer.SendAsync("{\"no\":\"record\"}"u8.ToArray(), WebSocketMessageType.Text, true, CancellationToken.None);
+            await Task.Delay(5);   // the reader takes the word in before the clock moves on
+            time.Advance(step);
+            said += step;
+        }
+        var end = await run.WaitAsync(Patience);
+        Assert.Equal("FOH-B sent no health record for 12 s: its feed is dropped", end.Words);
+        Assert.False(end.Heard || end.Refused);
+        Assert.Equal(0, heard);
+    }
+
+    [Fact]
+    public async Task ASubscriptionWhoseReaderStoodStillReadsWhatThePeerSentMeanwhile()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var time = new ManualTime();
+        var client = new HealthFeedClient(new PinStore(), time);
+        var dial = new FleetDial(PeerId, "FOH-B", "127.0.0.1", ((IPEndPoint)listener.LocalEndpoint).Port, null);
+
+        // The first record's reader is held while the peer goes on saying one a second, past the drop time.
+        var records = 0;
+        var held = Signal();
+        var all = Signal();
+        using var go = new ManualResetEventSlim();
+        var run = Task.Run(() => client.RunAsync(dial, _ =>
+        {
+            var n = Interlocked.Increment(ref records);
+            if (n == 1)
+            {
+                held.TrySetResult();
+                go.Wait(Patience);
+            }
+            if (n == 14)
+                all.TrySetResult();
+        }, _ => { }, CancellationToken.None));
+        using var peer = await UpgradeAsync(listener);
+        await SayAsync(peer);
+        await held.Task.WaitAsync(Patience);
+        for (var i = 1; i < 14; i++)
+        {
+            time.Advance(TimeSpan.FromSeconds(1));
+            await SayAsync(peer);
+        }
+        go.Set();
+        Assert.Same(all.Task, await Task.WhenAny(all.Task, run).WaitAsync(Patience));
+
+        // The subscription stands, and its silence is counted from the last record read.
+        await CountedAsync(time);
+        time.Advance(Drop - Moment);
+        Assert.False(run.IsCompleted);
+        time.Advance(Moment);
+        var end = await run.WaitAsync(Patience);
+        Assert.Equal("FOH-B sent no health record for 12 s: its feed is dropped", end.Words);
+        Assert.Equal(14, records);
+    }
+
+    [Fact]
+    public async Task ASubscriptionOutlivesAPauseOfThisMachineLongerThanTheDropTime()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var time = new ManualTime();
+        var client = new HealthFeedClient(new PinStore(), time);
+        var dial = new FleetDial(PeerId, "FOH-B", "127.0.0.1", ((IPEndPoint)listener.LocalEndpoint).Port, null);
+
+        var records = Signal();
+        var run = client.RunAsync(dial, _ => records.TrySetResult(), _ => { }, CancellationToken.None);
+        using var peer = await UpgradeAsync(listener);
+        await SayAsync(peer);
+        await records.Task.WaitAsync(Patience);
+        await CountedAsync(time);
+
+        // This machine stood still past the drop time: its timers come late, before the reader has looked at its socket again.
+        time.Pause(TimeSpan.FromSeconds(14));
+        records = Signal();
+        await SayAsync(peer);
+        Assert.Same(records.Task, await Task.WhenAny(records.Task, run).WaitAsync(Patience));
+
+        // A peer that went away meanwhile is still dropped, once this machine has waited for it while it ran.
+        await CountedAsync(time);
+        time.Pause(TimeSpan.FromSeconds(14));
+        Assert.False(run.IsCompleted);
+        time.Advance(Drop);
+        var end = await run.WaitAsync(Patience);
+        Assert.Equal("FOH-B sent no health record for 12 s: its feed is dropped", end.Words);
+        Assert.True(end.Heard && !end.Refused);
     }
 
     [Fact]
@@ -154,6 +267,17 @@ public sealed class HealthFeedsTests
         while (monitor.Peers().Count == 0 && looked++ < 500)
             await Task.Delay(20);
         Assert.Equal(PeerId, Assert.Single(monitor.Peers()).Health!.Facts.Node);
+    }
+
+    /// <summary>Waits until the silence of a subscription known to be connected is counted on the clock the feed was given: the one timer
+    /// that stands on it (none does while a record is handed on). Before the connect the one timer may be the dial's own deadline.</summary>
+    private static async Task CountedAsync(ManualTime time)
+    {
+        for (var looks = 0; time.Waiting != 1; looks++)
+        {
+            Assert.True(looks < 1500, $"{time.Waiting} timers stand on the feed's clock: its silence is not counted on it");
+            await Task.Delay(20);
+        }
     }
 
     private static TaskCompletionSource Signal() => new(TaskCreationOptions.RunContinuationsAsynchronously);

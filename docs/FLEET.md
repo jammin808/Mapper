@@ -73,7 +73,10 @@ last record on the monitor's clock (an injected `TimeProvider`): stale at 3 s, g
 "gone quiet 12 s", until it is heard again — never removed silently. A subscription that ends is dialled again after 0.5 s, doubling
 to 8 s while nothing is heard. A dial has 5 s to connect and upgrade, and a subscription that has read no record for 12 s (from its
 connect, then from each record) is dropped as every link of the node is, and dialled again the same way: a machine that lost its power,
-or one that answers and says nothing, is never waited on for good. A changed certificate is refused and shown red with words until the
+or one that answers and says nothing, is never waited on for good. Only the time this node was there to read a record counts: a laptop
+that slept counts one second for all of it, and reads what the peer sent meanwhile before it calls the peer silent. A peer that sent
+one record on each subscription and then nothing would read live, quiet and gone in turn, about every 13 s: what the board shows is
+what was heard, and no node is known to stay so. A changed certificate is refused and shown red with words until the
 operator decides (the pins are
 `keys/fleet-pins.json` beside the node's own): removing the machine's line pins its new certificate on its next record — the file
 is read again whenever it changes, with no restart, and a pin set afterwards never writes the removed line back. The monitor keeps at most 64 machines (twice its subscriptions, at least 64): when it is
