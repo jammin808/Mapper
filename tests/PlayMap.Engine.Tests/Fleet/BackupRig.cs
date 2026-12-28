@@ -87,10 +87,11 @@ internal static class BackupRig
 
     /// <summary>Introduces the nodes to each other and waits until each hears the others' hellos, at the web port each serves (so the
     /// machine a fleet monitor dials under that id is the rig's own), and their health. A monitor whose subscription ended without a
-    /// record dials again only once its backoff has run out on the fleet's clock, and a dial that is lost ends only at its deadline on it,
-    /// and these tests move that clock by hand: while a node lacks a peer's health and its monitor dials or waits to dial any machine
-    /// again, the looks move every node's fleet clock on (<see cref="FleetWait.UntilAsync"/>). A step also moves any dial another node
-    /// has under way and ages every record a node holds; no look moves the clock once the node holds the peer's health.</summary>
+    /// record dials again only once its backoff has run out on the fleet's clock, and a dial to a machine that never answers ends only at its
+    /// deadline on it, and these tests move that clock by hand: while a node lacks a peer's health and its monitor dials a machine that is
+    /// none of these or waits to dial any again, the looks move every node's fleet clock on (<see cref="FleetWait.UntilAsync"/>), and age
+    /// every record a node holds. No look moves the clock once the node holds the peer's health, or while one of these nodes dials another
+    /// where it serves: such a dial that is never answered fails the meeting, named.</summary>
     public static async Task MeetAsync(params HostRig[] rigs)
     {
         foreach (var a in rigs)
@@ -104,9 +105,9 @@ internal static class BackupRig
             {
                 Assert.True(await Eventually.TrueAsync(() => a.Network.Hello!.Peers.Find(b.Id)?.Hello.Port("http") == b.Network.HttpPort),
                     $"{a.Id} does not hear {b.Id} at its web port: {FleetWait.Knows(a, b)}");
-                var (held, _) = await FleetWait.UntilAsync(() => a.Engine.Services.FleetPeers!.Peers().Any(p => p.Id == b.Id && p.Health is not null),
-                    a.Engine.Services.FleetPeers as FleetMonitor, clocks);
-                Assert.True(held, $"{a.Id} has no health of {b.Id}: {FleetWait.Knows(a, b)}");
+                var met = await FleetWait.UntilAsync(() => a.Engine.Services.FleetPeers!.Peers().Any(p => p.Id == b.Id && p.Health is not null),
+                    a, b, rigs, clocks);
+                Assert.True(met.Held, $"{a.Id} has no health of {b.Id}: {FleetWait.Knows(a, b, [.. rigs.Where(r => r != a && r != b)])}");
             }
         }
     }

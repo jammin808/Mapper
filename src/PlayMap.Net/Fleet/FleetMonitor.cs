@@ -76,14 +76,14 @@ public sealed class FleetMonitor : IFleetPeers, IAsyncDisposable
         }
     }
 
-    /// <summary>Subscriptions whose dial is under way (the connect, the TLS handshake or the upgrade): the transport's deadline for it
-    /// runs on <see cref="FleetMonitorOptions.Time"/>.</summary>
-    public int Dialling
+    /// <summary>The dials under way (the connect, the TLS handshake or the upgrade), each to the address it was given: the transport's
+    /// deadline for it runs on <see cref="FleetMonitorOptions.Time"/>.</summary>
+    public IReadOnlyList<FleetDial> Dialling
     {
         get
         {
             lock (_gate)
-                return _entries.Values.Count(e => e.Stands == FeedStands.Dialling);
+                return [.. _entries.Values.Where(e => e.Stands == FeedStands.Dialling).Select(e => e.Dialled)];
         }
     }
 

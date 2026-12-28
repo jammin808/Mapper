@@ -11,9 +11,10 @@ using PlayMap.Net.Fleet;
 namespace PlayMap.Engine.Tests.Fleet;
 
 /// <summary>The meeting the hot-backup tests start from: each node hears the others' hellos at the web port each serves and their
-/// health, however a fleet monitor's first subscription to a peer ended — refused, never answered, or made to another machine under the
-/// peer's id — since the monitor's dial ends at its deadline, and it dials again once its backoff has run out, on the fleet's clock,
-/// which these nodes' tests move only by hand.</summary>
+/// health, however a fleet monitor's first subscription to a peer ended — refused, or made to another machine under the peer's id that
+/// refused it or never answered — since the monitor's dial ends at its deadline, and it dials again once its backoff has run out, on the fleet's clock,
+/// which these nodes' tests move only by hand. A node that never answers another at the port it serves is a fault of the nodes, and no
+/// wait moves the clock past it.</summary>
 public sealed class BackupRigTests
 {
     private const long Second = SyncRig.Second;
@@ -40,7 +41,7 @@ public sealed class BackupRigTests
     }
 
     [Fact]
-    public async Task NodesMeetThoughOnesFirstDialIsNeverAnswered()
+    public async Task NodesMeetThoughOnesFirstDialWentToAMachineThatNeverAnswers()
     {
         var clock = new ManualClock(1_000 * Second);
         var time = new ManualTime();
@@ -55,13 +56,39 @@ public sealed class BackupRigTests
         var port = ((IPEndPoint)mute.LocalEndpoint).Port;
         await SayBackupAtAsync(primary, port);
         using var dialled = await mute.AcceptSocketAsync().WaitAsync(TimeSpan.FromSeconds(30));
-        Assert.Equal((1, 0, 1), (monitor.Dialling, monitor.Redialling, monitor.Subscriptions));
+        Assert.Equal((1, 0, 1), (monitor.Dialling.Count, monitor.Redialling, monitor.Subscriptions));
         Assert.Equal(string.Create(CultureInfo.InvariantCulture, $"dialling 127.0.0.1:{port}, not connected"), monitor.StandsOf(BackupRig.BackupId));
 
         await BackupRig.MeetAsync(primary, backup);
         AssertHeard(monitor, BackupRig.BackupId);
-        Assert.Equal((0, 0, 1), (monitor.Dialling, monitor.Redialling, monitor.Subscriptions));
+        Assert.Equal((0, 0, 1), (monitor.Dialling.Count, monitor.Redialling, monitor.Subscriptions));
         Assert.Equal("connected (pinned), records heard", monitor.StandsOf(BackupRig.BackupId));
+    }
+
+    [Fact]
+    public async Task ADialTheHealthyPeerNeverAnswersFailsTheWaitWhichNamesIt()
+    {
+        var clock = new ManualClock(1_000 * Second);
+        var time = new ManualTime();
+        using var mute = new TcpListener(IPAddress.Loopback, 0);
+        mute.Start();
+        var lost = ((IPEndPoint)mute.LocalEndpoint).Port;
+        await using var primary = await BackupRig.StartAsync("FOH-A", BackupRig.PrimaryId, new OffsetClock(clock, 2 * Second), time,
+            feeds: pins => new LosesFirst(new HealthFeedClient(pins.Current, time), lost));
+        await using var backup = await BackupRig.StartAsync("FOH-B", BackupRig.BackupId, clock, time);
+        var monitor = Assert.IsType<FleetMonitor>(primary.Engine.Services.FleetPeers);
+
+        // The primary dials its backup where it serves, and that dial is lost: the wait spends its looks, moves no clock to help the dial
+        // to its deadline, and says which dial stands.
+        HostRig.Introduce(primary, backup);
+        var underWay = string.Create(CultureInfo.InvariantCulture, $"{BackupRig.PrimaryId} dials {BackupRig.BackupId} at 127.0.0.1:{backup.Network.HttpPort}");
+        Assert.True(await Eventually.TrueAsync(() => FleetWait.Between([primary, backup]).Contains(underWay)), FleetWait.Knows(primary, backup));
+        var met = await FleetWait.UntilAsync(() => monitor.Peers().Any(p => p.Id == BackupRig.BackupId), primary, backup, [primary, backup], [time], looks: 100);
+        Assert.Equal(new Waited(false, TimeSpan.Zero, ""), met);
+        Assert.Equal(0, time.GetTimestamp());
+        Assert.Contains(string.Create(CultureInfo.InvariantCulture, $"dialling 127.0.0.1:{backup.Network.HttpPort}, not connected"),
+            FleetWait.Knows(primary, backup), StringComparison.Ordinal);
+        Assert.Contains("under way between them: " + underWay, FleetWait.Knows(primary, backup), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -107,6 +134,16 @@ public sealed class BackupRigTests
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
         return ((IPEndPoint)listener.LocalEndpoint).Port;
+    }
+
+    /// <summary>A monitor's transport whose first dial reaches a port that never says a word in place of the peer's own; every later one is
+    /// the real dial's.</summary>
+    private sealed class LosesFirst(IHealthFeeds real, int mutePort) : IHealthFeeds
+    {
+        private int _lost;
+
+        public Task<FeedEnd> RunAsync(FleetDial dial, Action<HealthRecord> onRecord, Action<string> onPin, CancellationToken ct) =>
+            real.RunAsync(Interlocked.Exchange(ref _lost, 1) == 0 ? dial with { Port = mutePort } : dial, onRecord, onPin, ct);
     }
 
     /// <summary>A monitor's transport whose first subscription ends at once with no record; every later one is the real dial's.</summary>

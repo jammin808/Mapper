@@ -12,14 +12,15 @@ using PlayMap.Engine.Host;
 using PlayMap.Engine.Tests.Host;
 using PlayMap.Net.Bus;
 using PlayMap.Net.Fleet;
+using Xunit.Abstractions;
 
 namespace PlayMap.Engine.Tests.Fleet;
 
 /// <summary>Two nodes on loopback, each with the fleet's part on its own hand-moved clock: B appears in A's FLEET when B's first HEALTH
-/// arrives (the subscription is pushed, over TLS pinned by B's hello; A's clock moves only while A's monitor dials or waits to dial again); B
+/// arrives (the subscription is pushed, over TLS pinned by B's hello; A's clock moves only while A's monitor waits to dial again, or dials another machine under B's id); B
 /// stopped is stale at 3 s and gone, red with words, at 6 s of A's clock, and stays on the board. The web port's /health and /fleet are
 /// open reads that change nothing.</summary>
-public sealed class FleetMonitorTests
+public sealed class FleetMonitorTests(ITestOutputHelper output)
 {
     private static readonly string[] Reads = ["/health", "/fleet"];
 
@@ -53,13 +54,16 @@ public sealed class FleetMonitorTests
             HostRig.Introduce(a, b);
 
             // Event-driven: B's hello, the subscription, B's first record pushed at once — no clock moved but by the steps the wait gives
-            // A's monitor while it dials or waits to dial again, whose deadlines run on A's clock (none when its first dial to B is
-            // answered at once). Each step is the monitor's sweep (250 ms), so B's record is heard at an instant a sweep ages from, as
+            // A's monitor while it waits to dial again, whose backoff runs on A's clock (none when its first subscription to B carries a
+            // record). A dial B never answers is not helped on: it fails here, named. A subscription to B that ended without a record is
+            // dialled again, and the test's output says what ended it. Each step is the monitor's sweep (250 ms), so B's record is heard at an instant a sweep ages from, as
             // on the unmoved clock, and the advances below cross 3 s and 6 s of its silence at a sweep.
-            var (live, redial) = await FleetWait.UntilAsync(() => Machine(a, b.Id) is { } m && m.GetProperty("heard").GetString() == "live",
-                a.Engine.Services.FleetPeers as FleetMonitor, [timeA], SweepEvery);
-            Assert.True(live, $"A does not hear B live: {FleetWait.Knows(a, b)}\n{a.Journal()}");
-            Assert.Equal(redial.Ticks, timeA.GetTimestamp());
+            var met = await FleetWait.UntilAsync(() => Machine(a, b.Id) is { } m && m.GetProperty("heard").GetString() == "live",
+                a, b, [a, b], [timeA], SweepEvery);
+            Assert.True(met.Held, $"A does not hear B live: {FleetWait.Knows(a, b)}; before that: {met.Met}\n{a.Journal()}");
+            if (met.Moved > TimeSpan.Zero)
+                output.WriteLine(string.Create(CultureInfo.InvariantCulture, $"A's first subscription to B carried no record ({met.Met}); heard after {met.Moved.TotalSeconds:0.##} s of A's clock"));
+            Assert.Equal(met.Moved.Ticks, timeA.GetTimestamp());
             var peer = a.Engine.Services.FleetPeers!.Peers().Single(p => p.Id == b.Id);
             Assert.Equal("pinned", peer.Pin);   // B's hello offers TLS: the certificate is checked and pinned on its first record
             Assert.Equal("FOH-B", peer.Health!.Facts.Name);
