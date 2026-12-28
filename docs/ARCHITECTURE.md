@@ -449,6 +449,10 @@ either; on every frame a slot whose kind the node's quarantine holds draws bypas
   At each open the media backend asks `VersionChoice` which file to play — under `use: auto` a version this GPU samples
   whose file is here, the best measured first, else the source; `MEDIA USE` pins the source or a version — so a change
   reaches the air at the item's next open (docs/OPTIMISE.md).
+- **Delivery packages** (`PACKAGE IMPORT`, `PACKAGE USE`): Core reads the list as a stranger's file; Media copies what it lists into
+  `packages/` in the node's home, checks the copy whole and only then names it (`PackageStore`); the lane adds the titles and the package's record
+  as one edit. The media backend finds such an item by its hash, wherever the show was made. `ShowPlaces` is the one walk over the places that
+  name an item, and `PackageSwap` the exchange of one release for another (docs/PACKAGES.md).
 
 ## 8. Reliability rules (inherited from Patterns, enforced by the analyzers and tests)
 

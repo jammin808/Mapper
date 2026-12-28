@@ -17,6 +17,9 @@ internal static class TitlePackages
     private static string Fixture(string name, [CallerFilePath] string here = "") =>
         Path.GetFullPath(Path.Combine(Path.GetDirectoryName(here)!, "..", "..", "PlayMap.Media.Tests", "Fixtures", name));
 
+    /// <summary>Patterns' own package as it made it, of one person at 960 × 540 and 59.94 pictures a second.</summary>
+    public static string Wide => Fixture("patterns-package-wide");
+
     private static string Copy(string from, string folder)
     {
         foreach (var file in Directory.EnumerateFiles(from, "*", SearchOption.AllDirectories))

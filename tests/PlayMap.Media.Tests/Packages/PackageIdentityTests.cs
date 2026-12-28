@@ -4,10 +4,10 @@ using PlayMap.Core.Media.Packages;
 
 namespace PlayMap.Media.Tests.Packages;
 
-/// <summary>What a package's list says its media are, beside the hasher that says what they are. <c>Fixtures/patterns-package</c> and
-/// <c>patterns-package-still</c> are packages whole and unchanged: Patterns' own command-line tool (tools/Patterns.LowerThirds at its e07cd75)
-/// made them, of a made-up design and two made-up people. The first is 28 pictures a person of 64 × 36 at 24 a second, the other one still of
-/// one of them.</summary>
+/// <summary>What a package's list says its media are, beside the hasher that says what they are. <c>Fixtures/patterns-package</c>,
+/// <c>patterns-package-still</c> and <c>patterns-package-wide</c> are packages whole and unchanged: Patterns' own command-line tool
+/// (tools/Patterns.LowerThirds at its e07cd75) made them, of made-up people. The first is 28 pictures a person of 64 × 36 at 24 a second, the
+/// second one still of one of them, the third a person's 9 pictures of 960 × 540 at 60000/1001 for the node's renderer to draw.</summary>
 public sealed class PackageIdentityTests
 {
     internal const string Sequence = "patterns-package", Still = "patterns-package-still";
@@ -76,6 +76,7 @@ public sealed class PackageIdentityTests
     [Theory]
     [InlineData(Sequence)]
     [InlineData(Still)]
+    [InlineData("patterns-package-wide")]
     public void ThePackageAndItsSetAgree(string name) =>
         Assert.Null(Read(name).Disagreement(File.ReadAllBytes(Path.Combine(Fixture(name), PackageManifest.SetList))));
 }

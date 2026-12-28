@@ -88,6 +88,15 @@ The lab checks still to do:
   as objects (MVR says no direction, lens or raster), an MVR's fixtures (LED's), materials, a drop on MAP, replacing a piece whose
   shape has changed, MVR out and the live MVR exchange. No drawing with a video screen or a projector in it has been read, and on
   the show laptop none at all.
+- Delivery packages (docs/PACKAGES.md), what stands open beside what that paper leaves out:
+  - A place that shows a title itself is black from `PACKAGE USE … NOW` until the new title's first picture is decoded: 10 to 16 ms for a title
+    of 64 × 36 on the build machine, not measured at a wall's size, on a cold disk or on a show machine. Opening the new title before the edit
+    closes it.
+  - On a second machine `MEDIA OPTIMISE` looks for a package's pictures where the show was made (`OptimiseService.SourcePath`) and finds none.
+    Asking the media backend, as the player does, closes it.
+  - `PREFLIGHT` has no line for the full depth, so nothing reads a package whole again but its import. A depth on the line closes it.
+  - The restart reads an approval by the package it names and not the files again, so it says `unproved`.
+  - A second machine is told "copy the folder" of a sequence where the words come from `SequenceHere`, a package's title among them.
 - A scan's own folder is read back as this node wrote it (`ScanArchive.Load` in `ScanOutcome.cs`): its `mesh.ply` is held to the
   bytes of its file but to no import's rules, and a scan's `dataPath` in a project is followed wherever it leads. A show folder or
   a backup from elsewhere brings both.
