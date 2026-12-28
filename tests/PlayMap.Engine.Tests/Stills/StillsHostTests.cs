@@ -3,6 +3,8 @@ using System.Diagnostics;
 using PlayMap.Core.Media;
 using PlayMap.Core.Model;
 using PlayMap.Core.Numerics;
+using PlayMap.Core.Show;
+using PlayMap.Core.Wire;
 using PlayMap.Engine.Rendering;
 using PlayMap.Engine.Tests.Rendering;
 using PlayMap.Render.Projection;
@@ -389,6 +391,66 @@ public sealed class StillsHostTests
         Assert.Null((await making).Failed);
         Assert.True(during > 1, "the set was made between two readings");
         Assert.Equal(before, await rig.Read("op_1"));
+    }
+
+    /// <summary>Moves the show's clock on in steps the node's lane and a frame see each of.</summary>
+    private static async Task Pass(HostRig rig, double ms)
+    {
+        for (var left = ms; left > 0; left -= 100)
+        {
+            rig.Clock.AdvanceMs(Math.Min(left, 100));
+            var now = rig.Engine.LeaderNowNs;
+            Assert.True(await OpsRig.Eventually(() => rig.Engine.ShowTickedNs >= now), "the lane did not tick");
+            await rig.Host.FramesAsync(2).WaitAsync(HostRig.Patience);
+        }
+    }
+
+    /// <summary>What holds the air holds it as before: the dark a waiting line laid, and a freeze's own picture. A set is no line that makes
+    /// the room safe, and what it shows is the show's content under them.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ASetLaysNoHoldOverTheAirAndLiftsNone(bool waiting)
+    {
+        Assert.True(WireGrammar.TryParse("STAGE STILL ALL", out var still, out _));
+        Assert.True(WireGrammar.TryParse("BLACKOUT ON", out var black, out _));
+        Assert.False(MakeSafe.Holds(still));
+        var project = Of(Wall("sf_1", 0, SourceRef.Solid("#0000FF"))) with { Outputs = [HostRig.Screen("op_1", SourceRef.Solid("#FF0000"), W, H)] };
+        await using var rig = HostRig.Start(project);
+        async Task<(int R, int G, int B)> Air() => HostRig.At(await rig.Read("op_1"), W, W / 2, H / 2);
+        var red = (255, 0, 0);
+        Assert.Equal(red, await Air());
+
+        using var line = new HeldLine(black, new SessionInfo("w1", "wire", "10.0.0.9", false, "Remote desk", true));
+        if (waiting)
+        {
+            rig.Engine.Hear(line);
+            await Pass(rig, MakeSafe.TurnWaitMs + 2);
+            await Pass(rig, 10);
+        }
+        else
+        {
+            await rig.Ok("FREEZE ON");
+            await rig.Ok("OUTPUT SOURCE op_1 color:#00FF00");
+        }
+        var held = waiting ? (0, 0, 0) : red;
+        Assert.Equal(held, await Air());
+
+        var making = Make(rig, Slow, At("front", 0), At("side", 10), At("front again", 0));
+        do
+            Assert.Equal(held, await Air());
+        while (!making.IsCompleted);
+        var set = await making;
+        Assert.Null(set.Failed);
+        Assert.Equal((0, 0, 255), Middle(set.Pictures[0]));
+        Assert.Equal(held, await Air());
+
+        if (waiting)
+            line.Dispose();
+        else
+            await rig.Ok("FREEZE OFF");
+        await Pass(rig, 2000);
+        Assert.Equal(waiting ? red : (0, 255, 0), await Air());
     }
 
     [Fact]
