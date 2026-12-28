@@ -68,6 +68,7 @@ public partial class NodeMenuTests
         [Ids.Align] = null,
         [Ids.Calibration] = null,
         [Ids.FleetMember] = null,
+        [Ids.Package] = null,
     };
 
     private const string Inputs = """{"inputs":[{"id":"in_arena","name":"Arena (NDI)"}]}""";
