@@ -181,6 +181,28 @@ public sealed class StageLookTests(ITestOutputHelper log)
                         }
             }
     }
+
+    /// <summary>The test card's circle on the portrait screen, seen from straight ahead, is a circle: what is light in the card's upper
+    /// half, between its corners and under its name, is as wide as high.</summary>
+    [Fact]
+    public async Task ACircleOnAPortraitScreenIsRound()
+    {
+        await using var stage = await SampleStage.Start(shared: false);
+        var picture = (await stage.Make())["front"];
+        var camera = SampleStage.Cameras().FromFront;
+        var side = SampleStage.Pieces.Single(p => p.Name == "Side screen").Whole;
+        var (a, b) = (On(camera, new Vec3d(side.Min.X, side.Max.Y, side.Max.Z)), On(camera, new Vec3d(side.Max.X, side.Min.Y, side.Max.Z)));
+        int Across(double part) => (int)(a.X + (b.X - a.X) * part);
+        int Down(double part) => (int)(a.Y + (b.Y - a.Y) * part);
+        var lit = (from y in Enumerable.Range(Down(0.15), Down(0.575) - Down(0.15))
+                   from x in Enumerable.Range(Across(0.2), Across(0.8) - Across(0.2))
+                   where Light(picture, x, y) > 60
+                   select (X: x, Y: y)).ToArray();
+        var (wide, high) = (lit.Max(p => p.X) - lit.Min(p => p.X) + 1, lit.Max(p => p.Y) - lit.Min(p => p.Y) + 1);
+        log.WriteLine($"{wide} wide, {high} high");
+        Assert.InRange(wide, 40, Across(0.8) - Across(0.2) - 2);
+        Assert.InRange(high / (double)wide, 0.95, 1.05);
+    }
 }
 
 file static class Along

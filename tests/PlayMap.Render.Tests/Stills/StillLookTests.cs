@@ -8,7 +8,8 @@ using PlayMap.Render.Projection;
 namespace PlayMap.Render.Tests.Stills;
 
 /// <summary>What <see cref="StillLook"/> brings to a view of the stage: light by the way a face itself looks, by how far behind the front
-/// it is, a line where a piece stands beside one in front of it, a floor under everything, screens told from the rest, and a projector's lines whole. MAP's own view on the same engine is what it was.</summary>
+/// it is, a line where a piece stands beside one in front of it, a floor under everything, content at the shape of its
+/// surface, screens told from the rest, and a projector's lines whole. MAP's own view on the same engine is what it was.</summary>
 [Collection("gpu")]
 public class StillLookTests(BackendFixture backends)
 {
@@ -154,6 +155,48 @@ public class StillLookTests(BackendFixture backends)
         // From under it there is none.
         var under = Eye(new Vec3d(0, -3, 24), new Vec3d(0, 1, 0), 70);
         Assert.Equal((18, 19, 23), Pixels.At(Draw(Of(Piece("sf_deck", "box", new Vec3d(0, 0.5, 0), new Vec3d(8, 1, 4))), under), W, W / 2, 170));
+    }
+
+    [Fact]
+    public void AGeneratorFillsASurfaceAtTheSurfacesOwnShapeUnderItsName()
+    {
+        // The surface, 1 wide and 2 high, fills the picture's height exactly; an output of its shape and name shows what it ought to.
+        var card = Scene.Gen("pattern.testcard");
+        var surface = Piece("sf_tall", "flat", Vec3d.Zero, new Vec3d(1, 2, 1), SourceRef.Generator("gn_test")) with { Name = "Tall screen" };
+        var project = Scene.Project([card], [Scene.SourceOutput("op1", SourceRef.Generator("gn_test"), H / 2, H) with { Name = "Tall screen" }],
+            stage: Stage.Empty with { Surfaces = [surface] });
+        var camera = new EditorCamera(new Intrinsics(H, H, W / 2.0, H / 2.0, W, H), Pose.LookAt(new Vec3d(0, 0, 2), Vec3d.Zero, Vec3d.UnitY), true, null, false, false)
+        {
+            Look = new StillLook(new Vec3d(-1, -1, 0), new Vec3d(1, 1, 0), Vec3d.UnitZ),
+        };
+        double Off(EditorCamera from) => backends.Run(leg =>
+        {
+            using var engine = new RenderEngine(leg.Device, new RenderEngineOptions(GpuTiming: false));
+            var path = PreviewRing.PathFor("look", Guid.NewGuid().ToString("N"));
+            using var writer = new PreviewRingWriter(path, W, H);
+            using var reader = new PreviewRingReader(path);
+            engine.Render(Scene.Inputs(project, 1, null, Meshes));
+            var have = 0L;
+            var still = Take(engine, reader, ref have, project, null, new PreviewRequest("~still", writer, W, H, Editor: from));
+            // The output's own picture, at the size it has on the surface.
+            var shown = new byte[H / 2 * H * 4];
+            var plain = PreviewRing.PathFor("look", Guid.NewGuid().ToString("N"));
+            using var into = new PreviewRingWriter(plain, H / 2, H);
+            using var back = new PreviewRingReader(plain);
+            engine.Preview(new PreviewRequest("out", into, H / 2, H, OutputId: "op1"));
+            for (var f = 0; f < 30 && !back.TryRead(shown, 0, out _); f++)
+            {
+                engine.Render(Scene.Inputs(project, 1, null, Meshes));
+                engine.CollectPreviews();
+            }
+            var sum = 0L;
+            for (var y = 0; y < H; y++)
+                for (var x = 0; x < H / 2 * 4; x++)
+                    sum += Math.Abs(shown[y * H / 2 * 4 + x] - still[(y * W + (W - H / 2) / 2) * 4 + x]);
+            return sum / (double)(H * H / 2 * 4);
+        });
+        Assert.InRange(Off(camera), 0, 1);
+        Assert.True(Off(camera with { Look = null }) > 5, "the card is the same without the surface's shape");
     }
 
     [Fact]

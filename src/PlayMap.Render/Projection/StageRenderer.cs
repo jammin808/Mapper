@@ -43,7 +43,8 @@ public sealed record EditorCamera(
 
 /// <summary>How a picture of the stage looks: a surface that shows nothing is lit from the front and above, darker with every metre
 /// behind the front and past the frame's back, and lined where it stands beside one in front of it; a screen without content is told from
-/// the rest; a floor lies under the stage and fades out, the grid on it where the view has one; and a projector's lines are whole, to the screen it is aimed at.</summary>
+/// the rest; a floor lies under the stage and fades out, the grid on it where the view has one; a generator on a surface draws at that
+/// surface's own shape and under its name; and a projector's lines are whole, to the screen it is aimed at.</summary>
 /// <param name="Min">The least corner of what is framed, on the floor.</param>
 /// <param name="Max">Its greatest corner.</param>
 /// <param name="Front">The way its front looks: across the floor, one metre long.</param>
@@ -351,7 +352,8 @@ internal sealed class StageRenderer : IDisposable
         var viewProj = ViewProjection(k, camera.Pose, near, far);
         var context = new GeneratorContext("Editor", 0, "#3EC1F3", false);
         var (contentW, contentH) = contentWidth > 0 && contentHeight > 0 ? (contentWidth, contentHeight) : (target.Width, target.Height);
-        var surfaces = Resolve(contentW, contentH, project, sources, context, tint: !camera.ShowContent, null, camera.ShowHidden, camera.LeftOut);
+        var surfaces = Resolve(contentW, contentH, project, sources, context, tint: !camera.ShowContent, null, camera.ShowHidden, camera.LeftOut,
+            camera.Look is null ? null : resources);
         if (camera.Look is { } look)
         {
             RenderStill(target, project, camera, look, resources, sources, in frame, k, viewProj, far, haveBounds ? min : Vec3d.Zero,
@@ -489,10 +491,12 @@ internal sealed class StageRenderer : IDisposable
     }
 
     /// <summary>Every surface's source the pass samples, resolved before the pass begins: a source may draw (a generator, a canvas)
-    /// and must not do so between this pass's draws. Answers how many surfaces there are (the textures to clear after the pass).</summary>
+    /// and must not do so between this pass's draws. With <paramref name="shaped"/>, a still's, a generator draws at the shape of its
+    /// surface and under the surface's name. Answers how many surfaces there are (the textures to clear after the pass).</summary>
     private int Resolve(int width, int height, Project project, SourceResolver sources, GeneratorContext context, bool tint,
-        string? pixelProjector, bool hidden = false, IReadOnlySet<string>? leftOut = null)
+        string? pixelProjector, bool hidden = false, IReadOnlySet<string>? leftOut = null, IStageResources? shaped = null)
     {
+        var (w, h) = (width, height);
         var surfaces = project.Stage.Surfaces;
         if (_textures.Length < surfaces.Length)
         {
@@ -506,6 +510,11 @@ internal sealed class StageRenderer : IDisposable
             var s = surfaces[i];
             var drawn = Shows(s, hidden, leftOut) && s.Opacity > 0 && !tint && sources.EffectOf(s.Content.Source) is null
                 && (s.Pixel is null || string.Equals(s.Pixel.ProjectorId, pixelProjector, StringComparison.Ordinal));
+            if (shaped is not null && drawn)
+            {
+                context = new GeneratorContext(s.Name, 0, context.Color, true);
+                (width, height) = s.Content.Source.Kind == SourceKind.Generator ? Shaped(s, project, shaped.Mesh(s.MeshId), w, h) : (w, h);
+            }
             _textures[i] = !drawn ? null
                 : s.Pixel is not null && s.Content.Source.IsNone ? UvChecker()
                 : !FxChains.Draws(s.Fx) ? sources.Resolve(s.Content.Source, width, height, context)
@@ -605,6 +614,56 @@ internal sealed class StageRenderer : IDisposable
     {
         var (a, b) = (Vec3d.Dot(look.Min, look.Front), Vec3d.Dot(look.Max, look.Front));
         return (Math.Max(a, b), Math.Abs(a - b));
+    }
+
+    /// <summary>The size a generator draws at to fill a surface undistorted, no larger than the size given: the shape its whole picture has
+    /// where the surface shows it, read off the surface's largest triangle, or the shape of the viewpoint it is projected from. The size
+    /// given where the surface says nothing of a shape.</summary>
+    private static (int Width, int Height) Shaped(Surface s, Project project, MeshData? mesh, int width, int height)
+    {
+        var aspect = 0.0;
+        if (s.Content.Mode == SurfaceMapping.Projection)
+        {
+            if (s.Content.ViewpointId is { } id && project.Stage.Viewpoints.Find(id) is { Intrinsics: { Width: > 0, Height: > 0 } lens })
+                aspect = lens.Width / (double)lens.Height;
+        }
+        else if (s.Content.Mode != SurfaceMapping.CanvasRegion && mesh is { HasUvs: true })
+        {
+            var region = s.Content.Region;
+            aspect = Aspect(s, mesh) * (region.IsEmpty ? 1 : region.H / region.W);
+        }
+        if (!(aspect >= 1.0 / 64 && aspect <= 64))
+            return (width, height);
+        return aspect * height > width
+            ? (width, Math.Max(16, (int)Math.Round(width / aspect)))
+            : (Math.Max(16, (int)Math.Round(height * aspect)), height);
+    }
+
+    /// <summary>How many times as wide as high in the world a square of a surface's own coordinates is, on its largest triangle that has
+    /// any; 0 when none has.</summary>
+    private static double Aspect(Surface s, MeshData mesh)
+    {
+        var (largest, aspect) = (0.0, 0.0);
+        var count = s.Faces.IsDefaultOrEmpty ? mesh.TriangleCount : s.Faces.Length;
+        for (var n = 0; n < count; n++)
+        {
+            var t = s.Faces.IsDefaultOrEmpty ? n : s.Faces[n];
+            if (t < 0 || t >= mesh.TriangleCount)
+                continue;
+            var (a, b, c) = mesh.Triangle(t);
+            var (ab, ac) = (mesh.Uv(b) - mesh.Uv(a), mesh.Uv(c) - mesh.Uv(a));
+            var turn = ab.X * ac.Y - ab.Y * ac.X;
+            if (Math.Abs(turn) < 1e-12)
+                continue;
+            var at = s.Transform.Apply(mesh.Position(a));
+            var (p, q) = (s.Transform.Apply(mesh.Position(b)) - at, s.Transform.Apply(mesh.Position(c)) - at);
+            var area = Vec3d.Cross(p, q).Length;
+            if (area <= largest)
+                continue;
+            var (u, v) = ((p * ac.Y - q * ab.Y).Length, (q * ab.X - p * ac.X).Length);
+            (largest, aspect) = (area, v > 0 ? u / v : 0);
+        }
+        return aspect;
     }
 
     private GpuTexture?[] _textures = new GpuTexture?[16];
