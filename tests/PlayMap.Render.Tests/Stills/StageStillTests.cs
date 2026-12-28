@@ -71,7 +71,8 @@ public class StageStillTests(BackendFixture backends)
             new("~still", _writer, W, H, Editor: camera, Smooth: smooth, Missing: missing);
 
         /// <summary>One draw, read back; frames without a view follow until the read lands.</summary>
-        public byte[] Take(RenderEngine engine, Project project, EditorCamera camera, bool smooth, ISet<SourceRef>? missing = null, ISourceProvider? sources = null)
+        public byte[] Take(RenderEngine engine, Project project, EditorCamera camera, bool smooth, ISet<SourceRef>? missing = null, ISourceProvider? sources = null,
+            TestStage? stage = null)
         {
             var bytes = new byte[W * H * 4];
             engine.Preview(Ask(camera, smooth, missing));
@@ -79,7 +80,7 @@ public class StageStillTests(BackendFixture backends)
             {
                 if (_reader.TryRead(bytes, 0, out _))
                     return bytes;
-                engine.Render(Scene.Inputs(project, 1, sources, Meshes));
+                engine.Render(Scene.Inputs(project, 1, sources, stage ?? Meshes));
                 engine.CollectPreviews();
             }
             throw new InvalidOperationException("the picture did not reach the ring");
@@ -247,6 +248,93 @@ public class StageStillTests(BackendFixture backends)
             Assert.Equal(map, Draw(project, camera with { EmptyInColour = false, ShowHidden = false, NearM = 0 }));
             Assert.Equal(map, Draw(project, camera with { EmptyInColour = true, ShowHidden = true }));
         }
+    }
+
+    /// <summary>A square of so many squares each way, facing the eye.</summary>
+    private static MeshData Fine(int segments) => Primitives.Plane(1, 1, segments, segments);
+
+    private static Surface Of(string id, string mesh, double x, string colour = "#FFFFFF") =>
+        Wall(id, new Vec3d(x, 0, 0), new Vec3d(3, 3, 1), colour, SourceRef.Solid(colour)) with { MeshId = mesh };
+
+    [Fact]
+    public void TheStagesModelsReachTheGpuAFewAtAFrameAheadOfTheDraw()
+    {
+        // 250 squares each way are 188,001 vertices and triangles, and 200 are 120,401.
+        var stage = new TestStage();
+        foreach (var id in (string[])["a", "b", "c"])
+            stage.Meshes[id] = Fine(200);
+        stage.Meshes["large"] = Fine(250);
+        stage.Meshes["small"] = Fine(1);
+        stage.Meshes["hidden"] = Fine(200);
+        var project = Of(Of("sf_1", "a", -6), Of("sf_2", "b", -3), Of("sf_3", "small", 0), Of("sf_4", "large", 3), Of("sf_5", "c", 6),
+            Of("sf_6", "hidden", 0) with { Visible = false }, Of("sf_7", "a", 0));
+        var (steps, drawn) = backends.Run(leg =>
+        {
+            using var engine = new RenderEngine(leg.Device, new RenderEngineOptions(GpuTiming: false));
+            using var views = new Views();
+            var left = new HashSet<string>();
+            var each = new List<int>();
+            bool all;
+            do
+            {
+                engine.Render(Scene.Inputs(project, 1, null, stage));
+                var before = engine.MeshUploads;
+                all = engine.BringInStage(hidden: true, leaveLarge: false, left);
+                each.Add(engine.MeshUploads - before);
+            }
+            while (!all && each.Count < 20);
+            Assert.Empty(left);
+            engine.Render(Scene.Inputs(project, 1, null, stage));
+            var had = engine.MeshUploads;
+            engine.Preview(views.Ask(Eye() with { ShowHidden = true }, smooth: true));
+            return (each.ToArray(), engine.MeshUploads - had);
+        });
+
+        // The small one goes with the first; the large one goes alone; the seventh surface shows the first one's model.
+        Assert.Equal([2, 1, 1, 1, 1], steps);
+        Assert.Equal(0, drawn);
+    }
+
+    [Fact]
+    public void AModelThatWouldHoldAFrameIsLeftOutWhereAskedUnlessItIsThereAlready()
+    {
+        var stage = new TestStage();
+        stage.Meshes["large"] = Fine(250);
+        stage.Meshes["small"] = Fine(1);
+        var project = Of(Of("sf_small", "small", -4, "#00FF00"), Of("sf_large", "large", 4, "#FF0000"));
+        var (left, uploads, without, kept, with, gone) = backends.Run(leg =>
+        {
+            using var engine = new RenderEngine(leg.Device, new RenderEngineOptions(GpuTiming: false));
+            using var views = new Views();
+            HashSet<string> Leave()
+            {
+                var ids = new HashSet<string>();
+                engine.Render(Scene.Inputs(project, 1, null, stage));
+                Assert.True(engine.BringInStage(hidden: false, leaveLarge: true, ids));
+                return ids;
+            }
+
+            var first = Leave();
+            var picture = views.Take(engine, project, Eye() with { LeftOut = first }, smooth: true, stage: stage);
+            var had = engine.MeshUploads;
+            // A view that shows it takes it there; from then on it costs a still nothing.
+            _ = views.Take(engine, project, Eye(), smooth: false, stage: stage);
+            var second = Leave();
+            var whole = views.Take(engine, project, Eye(), smooth: true, stage: stage);
+            Assert.Equal(had + 1, engine.MeshUploads);
+            for (var f = 0; f < 130; f++)
+                engine.Render(Scene.Inputs(project, 1, null, stage));
+            return (first, had, picture, second, whole, Leave());
+        });
+
+        Assert.Equal(["sf_large"], left);
+        Assert.Equal(1, uploads);
+        Assert.Equal((0, 255, 0), Pixels.At(without, W, 16, 18));
+        Assert.Equal(Background, Pixels.At(without, W, 48, 18));
+        Assert.Empty(kept);
+        Assert.Equal((255, 0, 0), Pixels.At(with, W, 48, 18));
+        // No longer used, it went; it is as new.
+        Assert.Equal(["sf_large"], gone);
     }
 
     [Fact]

@@ -21,6 +21,12 @@ internal sealed class StillsRenderer : IRenderHost, IStageStills
 
     public string? Unready { get; set; }
 
+    /// <summary>The surfaces it says are too large to bring in.</summary>
+    public ImmutableHashSet<string> LeftOut { get; set; } = [];
+
+    /// <summary>Whether the last set asked for the hidden surfaces' models.</summary>
+    public bool Hidden { get; private set; }
+
     public string? Failed { get; set; }
 
     /// <summary>The size the last set was asked for.</summary>
@@ -35,7 +41,11 @@ internal sealed class StillsRenderer : IRenderHost, IStageStills
 
     public void Let() => _held?.TrySetResult();
 
-    public Task<string?> StageInUseAsync(long revision, StillLimits limits, CancellationToken ct) => Task.FromResult(Unready);
+    public Task<StageInUse> StageInUseAsync(long revision, bool hidden, StillLimits limits, CancellationToken ct)
+    {
+        Hidden = hidden;
+        return Task.FromResult(new StageInUse(Unready is null ? LeftOut : [], Unready));
+    }
 
     public async Task<StillSet> MakeStillsAsync(long revision, ImmutableArray<StillShot> shots, int width, int height, StillLimits limits, CancellationToken ct)
     {
@@ -44,8 +54,8 @@ internal sealed class StillsRenderer : IRenderHost, IStageStills
         _reached.TrySetResult();
         if (_held is { } held)
             await held.Task.WaitAsync(ct);
-        return Failed is { } why ? new StillSet([], [], why)
-            : new StillSet([.. shots.Select((s, i) => new StillPicture(s.Name, [.. Enumerable.Repeat((byte)(40 * (i + 1)), 16 * 9 * 4)], 16, 9))], Missing, null);
+        return Failed is { } why ? new StillSet([], [], [], why)
+            : new StillSet([.. shots.Select((s, i) => new StillPicture(s.Name, [.. Enumerable.Repeat((byte)(40 * (i + 1)), 16 * 9 * 4)], 16, 9))], Missing, LeftOut, null);
     }
 
     public string RendererName => "pictures only";

@@ -63,8 +63,9 @@ public sealed partial class EngineCore
     private sealed record StillsRequest(string Id, StillsAsk Ask, Project Project, long Revision, Viewpoint? Viewpoint, string Folder, string Stamp,
         IStageStills Renderer, StillLimits Limits, SessionInfo Session, string Line);
 
-    /// <summary>The stage as a set takes it: where the pictures are taken from, or why nowhere, and the pieces whose model did not load.</summary>
-    private sealed record StillsStage(StageCameras? Cameras, string Why, ImmutableArray<string> Unloaded);
+    /// <summary>The stage as a set takes it: where the pictures are taken from, or why nowhere, and the pieces whose model did not load
+    /// or was left out for its size.</summary>
+    private sealed record StillsStage(StageCameras? Cameras, string Why, ImmutableArray<string> Unloaded, ImmutableArray<string> TooLarge);
 
     private static StillsAsk? ParseStills(IReadOnlyList<string> args)
     {
@@ -283,9 +284,10 @@ public sealed partial class EngineCore
         var old = DateTimeOffset.FromUnixTimeMilliseconds(Services.Wall.UnixMs).UtcDateTime - StillLeftFor;
         if (await disk.DoAsync(() => StillStep("folder", () => StillsHeld(files.Folder, old))).ConfigureAwait(false) >= StillsMost)
             return (string.Create(SiteInv, $"{StillsFolder}/ holds {StillsMost} files: move some away first"), "");
-        if (await r.Renderer.StageInUseAsync(r.Revision, r.Limits, ct).ConfigureAwait(false) is { } unready)
+        var inUse = await r.Renderer.StageInUseAsync(r.Revision, r.Ask.Hidden, r.Limits, ct).ConfigureAwait(false);
+        if (inUse.Unready is { } unready)
             return (StillsOver(r) ?? unready, "");
-        var stage = await Compute.RunAsync(() => StageOf(r), ct).ConfigureAwait(false);
+        var stage = await Compute.RunAsync(() => StageOf(r, inUse.LeftOut), ct).ConfigureAwait(false);
         if (stage.Cameras is not { } cameras)
             return (StillsOver(r) ?? stage.Why, "");
         ImmutableArray<StillShot> shots = [.. r.Ask.Views.Select(v => StillShot.Of(NameOf(v), cameras.Of(v), r.Ask.Crew, r.Ask.Hidden))];
@@ -333,13 +335,15 @@ public sealed partial class EngineCore
     }
 
     /// <summary>On the compute threads: the boxes of what will be drawn, and the cameras they give.</summary>
-    private StillsStage StageOf(StillsRequest r)
+    private StillsStage StageOf(StillsRequest r, ImmutableHashSet<string> leftOut)
     {
         var stage = r.Project.Stage;
         var boxes = new List<StageBox>();
         var unloaded = new List<string>();
         string? why = null;
-        foreach (var s in stage.Surfaces.Where(s => Stands(s) && (s.Visible || r.Ask.Hidden)))
+        ImmutableArray<Surface> asked = [.. stage.Surfaces.Where(s => Stands(s) && (s.Visible || r.Ask.Hidden))];
+        ImmutableArray<string> tooLarge = [.. asked.Where(s => leftOut.Contains(s.Id)).Select(s => DrawingProposal.Shown(s.Name))];
+        foreach (var s in asked.Where(s => !leftOut.Contains(s.Id)))
         {
             var asset = stage.Meshes.Find(s.MeshId);
             if (asset is null || Meshes.Get(asset) is not { } mesh)
@@ -354,9 +358,12 @@ public sealed partial class EngineCore
             boxes.Add(StageBox.Of(s, min, max));
         }
         var cameras = StageViews.Of(boxes, r.Viewpoint);
-        return new StillsStage(cameras, cameras is not null ? "" : unloaded.Count > 0 ? $"no model of the stage loads: {unloaded[0]}: {why}"
-            : "no model of the stage has a shape a picture can hold", [.. unloaded]);
+        return new StillsStage(cameras, cameras is not null ? "" : tooLarge.Length > 0 ? "what there is to draw is " + TooLargeWords + ": " + Listed(tooLarge)
+            : unloaded.Count > 0 ? $"no model of the stage loads: {unloaded[0]}: {why}"
+            : "no model of the stage has a shape a picture can hold", [.. unloaded], tooLarge);
     }
+
+    private const string TooLargeWords = "too large to load while a picture leaves this node";
 
     /// <summary>A view's name in a picture's file.</summary>
     private static string NameOf(StageView view) => view switch
@@ -384,6 +391,8 @@ public sealed partial class EngineCore
             words.Add("no picture yet, drawn black: " + Listed([.. missing.Select(m => DrawingProposal.Shown(MissingName(r.Project, m))).Distinct(StringComparer.Ordinal)]));
         if (stage.Unloaded.Length > 0)
             words.Add("model not loaded, left out: " + Listed(stage.Unloaded));
+        if (stage.TooLarge.Length > 0)
+            words.Add(TooLargeWords + ", left out: " + Listed(stage.TooLarge));
         var hidden = r.Ask.Hidden ? 0 : r.Project.Stage.Surfaces.Count(s => Stands(s) && !s.Visible);
         if (hidden > 0)
             words.Add(string.Create(SiteInv, $"{hidden} hidden {(hidden == 1 ? "piece" : "pieces")} left out"));

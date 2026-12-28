@@ -290,6 +290,30 @@ public sealed partial class StageStillVerbTests
     }
 
     [Fact]
+    public async Task AModelTooLargeToLoadNowIsNamedAndNoPartOfWhatIsFramed()
+    {
+        var (rig, renderer) = Node(Of(Screen(), Piece("sf_scan", "Hall scan", new Vec3d(0, 1, 2), new Vec3d(12, 2, 1)),
+            Piece("sf_truss", "Truss", new Vec3d(0, 6, 0), new Vec3d(8, 1, 1), visible: false)));
+        await using var _ = rig;
+
+        await Made(rig, "STAGE STILL FRONT");
+        var whole = Assert.Single(renderer.Asked.Last()).Camera.Pose.Position;
+        Assert.False(renderer.Hidden);
+        renderer.LeftOut = ["sf_scan"];
+        var end = await Made(rig, "STAGE STILL FRONT HIDDEN");
+
+        Assert.True(renderer.Hidden);
+        Assert.Equal("done", end.State);
+        Assert.EndsWith(" · front is +Z · too large to load while a picture leaves this node, left out: Hall scan", end.Words, StringComparison.Ordinal);
+        // The screen's own picture, and not that of 12 m of scan.
+        Assert.True(Assert.Single(renderer.Asked.Last()).Camera.Pose.Position.Z < whole.Z * 0.8, $"{whole}");
+
+        renderer.LeftOut = ["sf_scan", "sf_screen", "sf_truss"];
+        end = await Made(rig, "STAGE STILL ALL");
+        Assert.Equal(("failed", "no pictures were made — what there is to draw is too large to load while a picture leaves this node: Main screen, Hall scan"), (end.State, end.Words));
+    }
+
+    [Fact]
     public async Task ASecondSetInTheSameSecondIsNumberedAndReplacesNothing()
     {
         var (rig, _) = Node(Of(Screen()));

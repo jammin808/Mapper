@@ -401,7 +401,7 @@ public sealed class RenderEngine : IDisposable
         _sources.BeginFrame(inputs.Project, inputs.Sources ?? NoSources.Instance, inputs.LeaderNs, Frame, in _generatorFrame);
         _sources.SetPasses(_passes, in passFrame);
         var (chainWidth, chainHeight) = SurfaceChainSize(inputs.Project);
-        _stage.BeginFrame(chainWidth, chainHeight);
+        _stage.BeginFrame(Frame, chainWidth, chainHeight);
         CollectPreviews();
 
         var outputs = inputs.Project.Outputs;
@@ -709,6 +709,21 @@ public sealed class RenderEngine : IDisposable
             }
         }
         pv.Readback.Request(pv.Target, _leaderNs);
+    }
+
+    /// <summary>The vertices and triangles of new models one call of <see cref="BringInStage"/> takes to the GPU: a few milliseconds.</summary>
+    internal const long BringInMost = 150_000;
+
+    /// <summary>Takes a part of the last frame's stage to the GPU ahead of an editor view of it, the hidden surfaces too where asked: true
+    /// when all of it is there. Call it between frames, once a frame, until it is. With <paramref name="leaveLarge"/> a model that would
+    /// hold the frame by itself is not taken, and its surfaces are named in <paramref name="left"/> for the view to leave out.</summary>
+    public bool BringInStage(bool hidden, bool leaveLarge, ISet<string> left)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (_project is not { } project)
+            return true;
+        using var frame = _services.Frame();
+        return _stage.BringIn(project, _resources, hidden, BringInMost, leaveLarge, left);
     }
 
     /// <summary>The editor's free view into the preview's target: straight, or smooth where the device has room for twice the size.</summary>

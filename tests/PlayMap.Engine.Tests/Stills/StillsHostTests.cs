@@ -169,6 +169,41 @@ public sealed class StillsHostTests
     }
 
     [Fact]
+    public async Task AModelThatWouldHoldAFrameIsLeftOutWhileAPictureLeavesThisNode()
+    {
+        var large = new MeshAsset("ms_large", "Large", MeshOrigin.Primitive, "", "", "plane", ParamSet.Empty.With("segments", 1000), 0, 0);
+        var project = Of(Wall("sf_back", 0, SourceRef.Solid("#FF0000")), Wall("sf_front", 0, SourceRef.Solid("#0000FF"), "ms_large"));
+        project = project with
+        {
+            Stage = project.Stage with
+            {
+                Meshes = [Square, large],
+                Surfaces = [project.Stage.Surfaces[0], project.Stage.Surfaces[1] with { Transform = new Transform3(new Vec3d(0, 0, 0.5), Vec3d.Zero, new Vec3d(2, 2, 2)) }],
+            },
+            Outputs = [HostRig.Screen("op_1", SourceRef.Solid("#FFFFFF"), 64, 36, OutputKind.Ndi)],
+        };
+        await using var rig = HostRig.Start(project);
+        Task<int> Uploads() => rig.Host.InvokeAsync(r => r.MeshUploads).WaitAsync(HostRig.Patience);
+
+        var set = await Make(rig, Slow, At("front", 0));
+
+        Assert.Null(set.Failed);
+        Assert.Equal(["sf_front"], set.LeftOut);
+        var middle = Middle(Assert.Single(set.Pictures));
+        Assert.True(middle is { R: > 200, G: < 20, B: < 20 }, $"{middle}");
+        Assert.Equal(1, await Uploads());
+
+        // Nothing leaves the node: there is no frame to hold.
+        await rig.Ok("OUTPUT ENABLE op_1 OFF");
+        set = await Make(rig, Slow, At("front", 0));
+        Assert.Null(set.Failed);
+        Assert.Empty(set.LeftOut);
+        middle = Middle(Assert.Single(set.Pictures));
+        Assert.True(middle is { R: < 20, G: < 20, B: > 200 }, $"{middle}");
+        Assert.Equal(2, await Uploads());
+    }
+
+    [Fact]
     public async Task ADrawThatThrowsFailsItsSetAloneAndTheNextOneIsMade()
     {
         await using var rig = HostRig.Start(Of(Wall("sf_1", 0, SourceRef.Solid("#FF0000"))));
@@ -258,7 +293,7 @@ public sealed class StillsHostTests
     public async Task ARendererThatDoesNotAnswerEndsTheSetAtItsLimit()
     {
         await using var rig = HostRig.Start(Of(Wall("sf_1", 0, SourceRef.Solid("#FF0000"))));
-        await ((IStageStills)rig.Host).StageInUseAsync(rig.Engine.Store.Current.Revision, Slow, CancellationToken.None).WaitAsync(HostRig.Patience);
+        await ((IStageStills)rig.Host).StageInUseAsync(rig.Engine.Store.Current.Revision, false, Slow, CancellationToken.None).WaitAsync(HostRig.Patience);
         using var held = new ManualResetEventSlim();
         using var reached = new ManualResetEventSlim();
         var holding = rig.Host.InvokeAsync(_ =>

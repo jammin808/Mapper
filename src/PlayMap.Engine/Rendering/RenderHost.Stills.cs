@@ -45,16 +45,24 @@ public sealed record StillShot(string Name, EditorCamera Camera, bool Smooth)
 /// <summary>A picture made: BGRA, top row first, rows tightly packed.</summary>
 public sealed record StillPicture(string Name, byte[] Bgra, int Width, int Height);
 
-/// <summary>What became of a set: every picture asked for and the sources they show that had no frame yet; or why there is none.</summary>
+/// <summary>What became of a set: every picture asked for, the sources they show that had no frame yet and the surfaces they leave out; or
+/// why there is none.</summary>
 /// <param name="Failed">Null when every picture was made; else why not, and there are no pictures.</param>
-public sealed record StillSet(ImmutableArray<StillPicture> Pictures, ImmutableArray<SourceRef> Missing, string? Failed);
+/// <param name="LeftOut">As <see cref="StageInUse.LeftOut"/>.</param>
+public sealed record StillSet(ImmutableArray<StillPicture> Pictures, ImmutableArray<SourceRef> Missing, ImmutableHashSet<string> LeftOut, string? Failed);
+
+/// <summary>The stage as the renderer has it for a set.</summary>
+/// <param name="LeftOut">The surfaces, by id, whose models are too large to take in while a picture leaves this node.</param>
+/// <param name="Unready">Null when the rest is in use; else why not.</param>
+public sealed record StageInUse(ImmutableHashSet<string> LeftOut, string? Unready);
 
 /// <summary>Pictures of the stage, made by what draws the show: a node without a renderer has none.</summary>
 public interface IStageStills
 {
-    /// <summary>Waits until every model of the project's revision (or a later one) has been tried and is in use by the renderer; null, or
-    /// why not.</summary>
-    Task<string?> StageInUseAsync(long revision, StillLimits limits, CancellationToken ct);
+    /// <summary>Waits until every model of the project's revision (or a later one) has been tried and is in use by the renderer, those of
+    /// the hidden surfaces too where <paramref name="hidden"/>. The models reach the GPU a few at a frame; one that would hold a frame by
+    /// itself is left out while a picture leaves this node, unless it is there already.</summary>
+    Task<StageInUse> StageInUseAsync(long revision, bool hidden, StillLimits limits, CancellationToken ct);
 
     /// <summary>Makes the pictures of the stage at a revision, one after another, each of its own moment. Ends as a failure, never as an
     /// exception, when the show is armed, a limit passes, a draw faults or the renderer stops; throws only for <paramref name="ct"/>.</summary>
@@ -79,6 +87,7 @@ public sealed partial class RenderHost : IStageStills
     private const int SettleShrink = 4;
 
     private const string StoppedWords = "the renderer has stopped";
+    private const string ArmedWords = "stopped: the show armed";
 
     private int _stillSets;
     private Task _stillsLeaving = Task.CompletedTask;
@@ -110,11 +119,36 @@ public sealed partial class RenderHost : IStageStills
         public long DrawnFrame = -1;
     }
 
-    async Task<string?> IStageStills.StageInUseAsync(long revision, StillLimits limits, CancellationToken ct)
+    async Task<StageInUse> IStageStills.StageInUseAsync(long revision, bool hidden, StillLimits limits, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(limits);
-        if (_stopping || _stage is not { } stage)
-            return StoppedWords;
+        if (_stopping || _stage is not { } stage || Volatile.Read(ref _engine) is not { } engine)
+            return new StageInUse([], StoppedWords);
+        if (await StageLoadedAsync(stage, revision, limits, ct).ConfigureAwait(false) is { } unready)
+            return new StageInUse([], unready);
+        const string Name = "the stage's models";
+        var left = new HashSet<string>(StringComparer.Ordinal);
+        while (true)
+        {
+            var (all, failed) = await OnRendererAsync(Name, renderer => engine.Services.ShowGate.Armed ? (bool?)null
+                : renderer.BringInStage(hidden, leaveLarge: IsSending(engine), left), limits, ct).ConfigureAwait(false);
+            if (failed is null && all == true)
+                return new StageInUse([.. left], null);
+            if ((failed ?? (all is null ? ArmedWords : await FrameAfterAsync(Name, limits, ct).ConfigureAwait(false))) is { } why)
+                return new StageInUse([], why);
+        }
+    }
+
+    /// <summary>Whether a picture leaves this node: a frame that takes long would be seen in a window, a sender's picture or the LEDs.</summary>
+    private bool IsSending(EngineCore engine)
+    {
+        var project = engine.Store.Project;
+        return Health().Any(h => h.Open) || project.Outputs.Any(o => o is { Enabled: true, Kind: OutputKind.Ndi }) || project.Sends.Any(s => s.Enabled)
+            || (engine.Led.Output is { Master: true } && engine.Led.Current.Pixels > 0);
+    }
+
+    private async Task<string?> StageLoadedAsync(StageResources stage, long revision, StillLimits limits, CancellationToken ct)
+    {
         try
         {
             await stage.WhenSettledAsync(revision).WaitAsync(limits.Wait, ct).ConfigureAwait(false);
@@ -142,8 +176,11 @@ public sealed partial class RenderHost : IStageStills
         ArgumentNullException.ThrowIfNull(limits);
         ArgumentOutOfRangeException.ThrowIfLessThan(width, SettleShrink);
         ArgumentOutOfRangeException.ThrowIfLessThan(height, SettleShrink);
-        if (await ((IStageStills)this).StageInUseAsync(revision, limits, ct).ConfigureAwait(false) is { } unready)
+        var stage = await ((IStageStills)this).StageInUseAsync(revision, shots.Any(s => s.Camera.ShowHidden), limits, ct).ConfigureAwait(false);
+        if (stage.Unready is { } unready)
             return NoStills(unready);
+        if (stage.LeftOut.Count > 0)
+            shots = [.. shots.Select(s => s with { Camera = s.Camera with { LeftOut = stage.LeftOut } })];
         if (Volatile.Read(ref _engine) is not { } engine)
             return NoStills(StoppedWords);
         PreviewRingWriter ring;
@@ -165,7 +202,7 @@ public sealed partial class RenderHost : IStageStills
         try
         {
             using var reader = new PreviewRingReader(ring.Path);
-            return await MakeAsync(run, reader, shots, width, height, limits, ct).ConfigureAwait(false);
+            return await MakeAsync(run, reader, shots, width, height, limits, ct).ConfigureAwait(false) with { LeftOut = stage.LeftOut };
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
@@ -220,7 +257,7 @@ public sealed partial class RenderHost : IStageStills
                 if (!missing.Contains(source))
                     missing.Add(source);
         }
-        return new StillSet(pictures.ToImmutable(), missing.ToImmutable(), null);
+        return new StillSet(pictures.ToImmutable(), missing.ToImmutable(), [], null);
     }
 
     /// <summary>Draws the stage small until a draw finds every clip it shows with a frame, or the time for it has passed; null, or why the
@@ -245,39 +282,50 @@ public sealed partial class RenderHost : IStageStills
     {
         while (true)
         {
-            StillDraw drawn;
-            try
-            {
-                drawn = await InvokeAsync(renderer => Draw(run, renderer, request)).WaitAsync(limits.Wait, ct).ConfigureAwait(false);
-            }
-            catch (TimeoutException)
-            {
-                return $"{name}: the renderer did not answer within {Seconds(limits.Wait)}";
-            }
-            catch (ObjectDisposedException) when (_stopping)
-            {
-                return StoppedWords;
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
-            {
-                return $"{name}: the draw failed{Told(ex)}";
-            }
+            var (drawn, failed) = await OnRendererAsync(name, renderer => Draw(run, renderer, request), limits, ct).ConfigureAwait(false);
+            if (failed is not null)
+                return failed;
             switch (drawn)
             {
                 case StillDraw.Drawn:
                     return null;
                 case StillDraw.Armed:
-                    return "stopped: the show armed";
+                    return ArmedWords;
             }
-            switch (await FramesWithinAsync(1, limits.Wait, ct).ConfigureAwait(false))
-            {
-                case null:
-                    return StoppedWords;
-                case false:
-                    return $"{name}: the renderer drew no frame within {Seconds(limits.Wait)}";
-            }
+            if (await FrameAfterAsync(name, limits, ct).ConfigureAwait(false) is { } none)
+                return none;
         }
     }
+
+    /// <summary>One piece of work on the render thread between frames: its answer, or why the set ends.</summary>
+    private async Task<(T? Answer, string? Failed)> OnRendererAsync<T>(string name, Func<RenderEngine, T> work, StillLimits limits, CancellationToken ct)
+    {
+        try
+        {
+            return (await InvokeAsync(work).WaitAsync(limits.Wait, ct).ConfigureAwait(false), null);
+        }
+        catch (TimeoutException)
+        {
+            return (default, $"{name}: the renderer did not answer within {Seconds(limits.Wait)}");
+        }
+        catch (ObjectDisposedException) when (_stopping)
+        {
+            return (default, StoppedWords);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            return (default, $"{name}: the draw failed{Told(ex)}");
+        }
+    }
+
+    /// <summary>Waits for the next frame; null, or why the set ends.</summary>
+    private async Task<string?> FrameAfterAsync(string name, StillLimits limits, CancellationToken ct) =>
+        await FramesWithinAsync(1, limits.Wait, ct).ConfigureAwait(false) switch
+        {
+            true => null,
+            false => $"{name}: the renderer drew no frame within {Seconds(limits.Wait)}",
+            null => StoppedWords,
+        };
 
     /// <summary>Render thread, between frames.</summary>
     private static StillDraw Draw(StillRun run, RenderEngine renderer, PreviewRequest request)
@@ -360,7 +408,7 @@ public sealed partial class RenderHost : IStageStills
     private static string Told(Exception ex) =>
         ex is IOException or UnauthorizedAccessException || ex.Message.AsSpan().ContainsAny('/', '\\') ? $" ({ex.GetType().Name})" : $" ({ex.GetType().Name}: {ex.Message})";
 
-    private static StillSet NoStills(string why) => new([], [], why);
+    private static StillSet NoStills(string why) => new([], [], [], why);
 
     private static string Seconds(TimeSpan limit) => string.Create(CultureInfo.InvariantCulture, $"{limit.TotalSeconds:0.###} s");
 }
