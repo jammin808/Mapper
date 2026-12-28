@@ -121,6 +121,31 @@ It says a doubt of:
   the first's may be right in itself and stand metres wrong. In a row of three or more the far ones do not reach the first, however well
   each overlaps its neighbour: give the stage's model, or scan them so that every picture overlaps the first.
 - *Too little read* (`little`): too few points to judge the answer by.
+- *The camera or a projector moved while the patterns ran* (`moved`). The columns are then read from one place and the rows from another, and
+  the fit can be perfect all the same, so this is not worked out from the answer: a picture with marks all over it is shown before the
+  patterns and again after them, and the two are laid over each other mark by mark: once as they are, and once with the wall's own bricks and
+  paint taken out, for those stand still when the projector alone is knocked. A move of half a projector pixel or a third of a camera pixel,
+  whichever is the larger, is said with how far it was, and the scan is C at best. On an object that stands in front of a wall a move of up
+  to two and a half times that can go unsaid, and the size told can be under half the true one; with several views, `SCAN DROP` of that view
+  is the line offered where every projector it saw keeps a view in which nothing moved, and else "scan that view again". A phone's scan stops
+  by itself for a move of more than a camera pixel, and says a smaller one, of half a pixel or more, in this way.
+- *The picture changed while the patterns ran* (`changed`): the marks are gone from where they were, so something moved a long way, or stood
+  in the light at one end of the scan and not at the other. A person who walked through and left is no doubt.
+
+  What could not be judged is no doubt and is not passed as still either: the finished scan's words, and the wizard's line above Apply, begin
+  it "standing still:", and so do the last words of the score once the scan is applied, wherever the score is read; the grade is no lower for
+  it. That is said when the camera sent no picture after the patterns, when it sees too little of the projector's, when it is so coarse that a
+  move of more than a projector pixel would not show, when the projector's light does not stand out enough from what is on the wall, when an
+  output was switched off, resized or blacked out before its last look (the patterns are all taken by then, so the scan is done), of the time
+  between two projectors of a folder of photographs, or of a phone that did not look again, and of a projector between two views
+  (`docs/SCAN-MULTIVIEW.md`).
+
+  A lamp switched on or off, house lights that go down or come up and a camera that changes its exposure are no move, in a room up to twice as
+  bright as the projector's white. A brighter one burns the camera's picture out, and a change of light there can read as `changed` or as a
+  small move. A lens that focuses anew can be read as one: edges spread by three camera pixels more than before were read as 0.1 to 0.7 of a
+  pixel, and a lens that zooms as it focuses did move the picture. Lock the camera's focus. A stand that sways by a fifth of a pixel or more,
+  lamps that lie on the wall in deep standing bands, and a video as bright as the scan from an output that is not in it can be read as a small
+  move as well: hold the camera firm, and black the outputs you leave out, for the scan darkens only its own.
 - *A lens shift nobody typed, a lens left out, a camera or projector that moved between the pictures* (`disagrees`), when part of the picture
   then disagrees with the rest. Often it does not: below. With no model it takes a quarter of a pixel shared by neighbours on the surface, as
   a right answer leaves far less. Into the model there is one more cause: *something stands there that the model has not*, a lectern or a
@@ -138,9 +163,16 @@ good as a right answer's, and the grade can be A:
   cannot, and holds the shift the project has. "Taken as given" then names it, and nothing else does: no doubt is raised. With the projector
   straight below its picture and vertical shift nobody typed, the picture was right to a hundredth of a pixel on the wall and the zoom wrong
   by 10 % for a shift of 5 %, 18 % for 10 % and 34 % for 20 %, which is 1.5, 2.5 and 4 pixels off half a metre in front of the wall.
-- *The projector knocked sideways during the scan*, wherever the camera stands, model or not (40 mm: 3.5 to 5 pixels), and *the camera
-  knocked*, most ways: into the model, one lifted 40 mm was 3.5 to 5 pixels off wherever it stood, and one lifted a centimetre about 1. A
-  camera beside the projector and above it, moved sideways 40 mm, is said on a box, and on a curved wall alone not always.
+- *The projector, or the camera, knocked during the scan*: a projector moved sideways 40 mm was 3.5 to 5 pixels off, model or not, and into
+  the model so was a camera lifted 40 mm; one lifted a centimetre, about 1. The answer does not show it, so the marks shown before the
+  patterns and after them do (`moved`, above). What that does not see: a move under its mark, worked out to be 0.7 projector pixel off as a
+  rule and 1.4 at worst where a camera pixel covers 1.9 of the projector's (a camera of 320 × 240 pixels, about 3 and at worst 5.7; the words
+  then name how small a move would not show); a knock that springs back before the last picture; *a projector knocked between two views of one
+  scan*, which is said to be unchecked (`docs/SCAN-MULTIVIEW.md` has the sizes); and *the camera and the projector moved
+  together*, on one table or one truss. Between themselves nothing moved, so alone the answer is under 0.7 pixel off; into the stage's model
+  it is 5 to 9.5 for a centimetre or a tenth of a degree, and mostly nothing is said. **Into a model, do not stand the camera on the
+  projector's table.** The camera of a scan from a folder of photographs is judged within each projector's turn and not between two, which the
+  scan says; a phone looks at each projector once more after the last one's turn, whether or not it shares its motion.
 - *A calibrated camera whose zoom or lens is not what the project holds*. With no model, a zoom 2 % off was up to 1 pixel off on the
   surface, 5 % up to 2 and 10 % up to 5.2, and most were not said. Into the model no surface shows it always, a box included: of 37 scans
   each, 21 went unsaid at 2 % (up to 3.5 pixels off), 13 at 5 % (up to 8.1) and 3 at 10 % (up to 14).
@@ -156,8 +188,8 @@ good as a right answer's, and the grade can be A:
 
 So the scan names what it took as it was told, in its words and above the wizard's Apply: "taken as given: the camera's zoom and lens, no lens
 shift for Left, as none is typed". A lens shift the project holds is named too, whether a person typed it or an earlier scan left it there.
-Check those by hand. Type the lens shift, or centre it; stand the camera and the projector on something that cannot be knocked; and look at
-the picture on the wall afterwards.
+Check those by hand. Type the lens shift, or centre it; stand the camera and the projector on something that cannot be knocked, and not
+the same thing; and look at the picture on the wall afterwards.
 
 A flat or gently curved wall into the model is near the limit: read to a quarter of a pixel or worse it is now and then called in doubt
 while it is right. "No doubt" means that none of the doubts was found, not that the answer is right. An answer of many views is not judged

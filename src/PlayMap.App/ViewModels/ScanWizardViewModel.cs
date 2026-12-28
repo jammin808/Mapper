@@ -5,6 +5,7 @@ using PlayMap.App.Link;
 using PlayMap.App.State;
 using PlayMap.Core.Calibration;
 using PlayMap.Core.Model;
+using PlayMap.Core.Scan;
 
 namespace PlayMap.App.ViewModels;
 
@@ -257,10 +258,10 @@ public sealed class ScanWizardViewModel : ObservableObject
 
     public string NewCameraHint => _newCameraKind switch
     {
-        CameraSourceKind.Phone => "Open the node's /scan page on the phone and stand it near the projector lens.",
+        CameraSourceKind.Phone => "Open the node's /scan page on the phone and stand it near the projector lens, on a stand nobody will touch.",
         CameraSourceKind.Folder => "Photograph each pattern by hand from a tripod; drop the photos in this folder.",
         CameraSourceKind.Ndi => "An NDI source name on the show network.",
-        _ => "A webcam or capture device on this machine — put it near the projector lens.",
+        _ => "A webcam or capture device on this machine — put it near the projector lens, on a stand nobody will touch.",
     };
 
     private string NewCameraName => _newCameraKind switch
@@ -453,7 +454,7 @@ public sealed class ScanWizardViewModel : ObservableObject
     {
         var picked = Projectors.Where(p => p.IsPicked).Select(p => p.Name).ToList();
         Steps[0].Sentence = _camera is null
-            ? "Pick the camera that will watch the patterns — or add one — and stand it near the projector lens."
+            ? "Pick the camera that will watch the patterns — or add one — and stand it near the projector lens, where nobody will touch it."
             : $"The scan will watch through {_camera.Name}{(_lockExposure ? ", with its exposure, white balance and focus locked first" : "")}.";
         Steps[1].Sentence = picked.Count == 0
             ? "Tick the projectors to scan."
@@ -461,20 +462,23 @@ public sealed class ScanWizardViewModel : ObservableObject
         Steps[2].Sentence = _scan switch
         {
             { IsRunning: true } => "Scanning — the outputs show patterns until it is done; Cancel gives them back at once.",
-            { IsDone: true } => "The scan is done — review what it found." + Doubt,
+            { IsDone: true } => "The scan is done — review what it found." + Doubt + Unseen,
             _ => $"Pressing Scan takes the picked outputs off the show for {ScanSeconds} while the patterns run.",
         };
         Steps[3].Sentence = _scan is { IsDone: true }
             ? "This is what the camera saw, from the projector's point of view. Click an object to make it a surface."
             : "The review appears when a scan is done.";
         Steps[4].Sentence = _scan is { IsDone: true }
-            ? "Apply turns the scan into the mesh, the projectors' poses and the surfaces you made." + Doubt + Given
+            ? "Apply turns the scan into the mesh, the projectors' poses and the surfaces you made." + Doubt + Unseen + Given
             : "Apply is ready after a scan.";
     }
 
     /// <summary>What a finished scan could not be sure of, as a sentence to follow another ("" with no doubt): read on the scan's own step and
     /// again above Apply.</summary>
     private string Doubt => Said(ScanDoubt.In) is { Length: > 0 } doubt ? " It is " + doubt + "." : "";
+
+    /// <summary>Whether something moved, where the scan could not tell: a person who touched the camera knows better.</summary>
+    private string Unseen => Said(ScanStillness.In) is { Length: > 0 } unseen ? string.Concat(" ", unseen[..1].ToUpperInvariant(), unseen.AsSpan(1)) + "." : "";
 
     /// <summary>What the scan took as it was told, for a person to check before Apply.</summary>
     private string Given => Said(ScanDoubt.GivenIn) is { Length: > 0 } given ? " It has " + given + "." : "";

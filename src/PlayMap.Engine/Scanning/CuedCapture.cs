@@ -141,9 +141,13 @@ public sealed partial class ScanRunner
         public int Moves;
     }
 
-    /// <summary>One projector through a cued camera: its frames (plan order, the camera's raster), the tag shadow to leave out of the
-    /// decode and the pairing facts.</summary>
-    private async Task<(byte[][] Frames, int Width, int Height, CellLocateResult Located, ScanPairing Pairing)> CaptureCuedAsync(IScanDisplay display,
+    /// <summary>What one projector's turn before a cued camera left: its frames (plan order, the camera's raster), where its tags are (their
+    /// shadow is left out of the decode), the pairing facts, the locate run's rasters by number, and the pictures of the
+    /// first of them (every mark lit) from before the patterns and after them.</summary>
+    private sealed record CuedRun(byte[][] Frames, int Width, int Height, CellLocateResult Located, ScanPairing Pairing, Func<int, byte[]> Marks, byte[] Opening, byte[] Closing);
+
+    /// <summary>One projector through a cued camera.</summary>
+    private async Task<CuedRun> CaptureCuedAsync(IScanDisplay display,
         ICuedScanCamera camera, string cameraId, (int Width, int Height) rigRaster, CuedScan scan, int j, Part part, Track track, List<string> notes,
         CancellationToken ct)
     {
@@ -187,7 +191,7 @@ public sealed partial class ScanRunner
         return 0;
     }
 
-    private async Task<(byte[][] Frames, int Width, int Height, CellLocateResult Located, ScanPairing Pairing)> CaptureCuedViewAsync(ICuedScanCamera camera,
+    private async Task<CuedRun> CaptureCuedViewAsync(ICuedScanCamera camera,
         string cameraId, (int Width, int Height) rigRaster, CuedScan scan, int j, Part part, Track track, List<string> notes, CuedPrepared prepared,
         Func<byte[], CancellationToken, Task<long>> show, long framePeriodNs, ScanViews? views, CancellationToken ct)
     {
@@ -304,22 +308,7 @@ public sealed partial class ScanRunner
         var closing = await TakeAsync(camera, c => show(closingRaster, c), (present, retake) => LocateCue(0, present, retake), facts,
             "the closing check", ct).ConfigureAwait(false);
         Size(closing, w, h);
-        if (tagged && MovedPx(locate[0], closing.Gray, located.Chosen, w, h) is { } px)
-        {
-            if (px > _options.MoveCheckPx)
-                throw new InvalidOperationException(double.IsFinite(px)
-                    ? string.Create(CultureInfo.InvariantCulture,
-                        $"{camera.Name} moved during the view: its tag places stand {px:0.0} px from where they were — set it down, keep it still and scan again")
-                    : $"{camera.Name} moved during the view: its tag places are no longer where they were — set it down, keep it still and scan again");
-        }
-        else
-        {
-            // No tag place to find again (none, or all at the picture's edge): the two pictures level by level.
-            var moved = MovedLevels(locate[0], closing.Gray, located.Lit, w);
-            if (moved > _options.MoveCheckLevels)
-                throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture,
-                    $"{camera.Name} moved during the view: the closing picture differs from the first by {moved:0.0} levels — set it down, keep it still and scan again"));
-        }
+        ThrowIfMoved(camera, located, locate[0], closing.Gray, w, h);
 
         var drift = 0.0;
         if (steady)
@@ -330,8 +319,69 @@ public sealed partial class ScanRunner
         var words = tagged
             ? string.Create(CultureInfo.InvariantCulture, $"paired by tag at {located.Chosen.Length} place{(located.Chosen.Length == 1 ? "" : "s")}")
             : "the camera sees none of the tag places: paired by timing, keep the phone very still";
-        return (frames, w, h, located, new ScanPairing(mode, located.Chosen.Length, facts.Rolling, facts.Retakes, facts.Caught, facts.TimingDisagrees,
-            drift, prepared.Exposure, words));
+        return new CuedRun(frames, w, h, located, new ScanPairing(mode, located.Chosen.Length, facts.Rolling, facts.Retakes, facts.Caught, facts.TimingDisagrees,
+            drift, prepared.Exposure, words), LocateRaster, locate[0], closing.Gray);
+    }
+
+    /// <summary>A projector whose turn is over shown once more by its marks, when the last has had its turn: a phone that shares no motion was
+    /// watched by nobody between two turns. The camera pairs a picture by what has changed since its last: the locate run's second raster goes up
+    /// first, for two projectors laid on each other show the same marks. A camera seen to have moved ends the scan, as in a turn; a
+    /// picture that does not come is none, with the reason, and whether it is the camera that sends nothing.</summary>
+    private async Task<(byte[]? Picture, string Why, bool Silent)> LookAgainAsync(IScanDisplay display, ICuedScanCamera camera, CuedScan scan, Part part, CuedRun run,
+        CancellationToken ct)
+    {
+        var facts = new Pairing { Moves = scan.Moves!.Value };
+        var output = part.Output!;
+        var shown = true;
+        async Task<CameraFrame> Take(int k) => await TakeAsync(camera, async c =>
+            {
+                shown = false;
+                var at = await display.ShowAsync(output.Id, run.Marks(k), output.Width, output.Height, c).ConfigureAwait(false);
+                shown = true;
+                return at;
+            }, (present, retake) => new("locate", part.Projector.Id, k, 0, present, present, retake, ChangeLevel), facts, "the last look", ct).ConfigureAwait(false);
+        CameraFrame frame;
+        try
+        {
+            await camera.SetSitesAsync(part.Projector.Id, run.Located, ct).ConfigureAwait(false);
+            await Take(1).ConfigureAwait(false);
+            frame = await Take(0).ConfigureAwait(false);
+        }
+        catch (InvalidOperationException ex) when (camera.Moves <= facts.Moves)
+        {
+            return (null, ex.Message, shown);
+        }
+        if (frame.Width != run.Width || frame.Height != run.Height)
+            return (null, "the camera changed its picture size", false);
+        // The camera set its exposure anew since: with no tag place to find again the two are laid over each other and not compared by level.
+        if (run.Located.Chosen.Length > 0 && MovedPx(run.Opening, frame.Gray, run.Located.Chosen, run.Width, run.Height) is { } px)
+            ThrowIfMoved(camera, px);
+        return (frame.Gray, "", false);
+    }
+
+    /// <summary>The marks again, against a turn's own first picture of them: a camera that moved by more than its check allows fails the
+    /// view.</summary>
+    private void ThrowIfMoved(ICuedScanCamera camera, CellLocateResult located, byte[] opening, byte[] closing, int w, int h)
+    {
+        if (located.Chosen.Length > 0 && MovedPx(opening, closing, located.Chosen, w, h) is { } px)
+        {
+            ThrowIfMoved(camera, px);
+            return;
+        }
+        // No tag place to find again (none, or all at the picture's edge): the two pictures level by level.
+        var moved = MovedLevels(opening, closing, located.Lit, w);
+        if (moved > _options.MoveCheckLevels)
+            throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture,
+                $"{camera.Name} moved during the view: the closing picture differs from the first by {moved:0.0} levels — set it down, keep it still and scan again"));
+    }
+
+    private void ThrowIfMoved(ICuedScanCamera camera, double px)
+    {
+        if (px > _options.MoveCheckPx)
+            throw new InvalidOperationException(double.IsFinite(px)
+                ? string.Create(CultureInfo.InvariantCulture,
+                    $"{camera.Name} moved during the view: its tag places stand {px:0.0} px from where they were — set it down, keep it still and scan again")
+                : $"{camera.Name} moved during the view: its tag places are no longer where they were — set it down, keep it still and scan again");
     }
 
     /// <summary>The level a grid sample must move by for a picture paired by change to count as changed (PictureGrid).</summary>
