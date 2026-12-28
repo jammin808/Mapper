@@ -14,7 +14,8 @@ namespace PlayMap.App.ViewModels.Generated;
 /// <summary>The entries every object's menu gains from the round-2 packages, generated from what the node says it can do:
 /// Add effect ▸ (FX KINDS) on outputs, surfaces, layers and canvases; Modulate ▸ (a generator's continuous numbers ×
 /// MOD SOURCES); Bind ▸ (BIND LEARN for each of the object's own actions); Optimise ▸ on a clip and an image sequence, the latter by the
-/// show's rules first, which keep its alpha; Rate ▸ on an image sequence, whose pictures carry none; Use input ▸ (STATE.videoio.inputs) on surfaces.
+/// show's rules first, which keep its alpha; Rate ▸ on an image sequence, whose pictures carry none; a delivery package's other releases on a
+/// title of it, each with its approval; Use input ▸ (STATE.videoio.inputs) on surfaces.
 /// Each is a catalogue verb line; an entry whose verb the node does not run hides, and one the object as it is would have refused is
 /// greyed with the node's words. The same instances sit on the object's inspector toolbar, so the menu and the toolbar never disagree;
 /// Bind ▸ holds the actions of whichever asked last, a row or an inspector, for only those follow the show. The lists are asked quietly
@@ -51,6 +52,7 @@ public sealed class ObjectMenusModule : DeskModule
     private ImmutableArray<(string Id, string Name)> _fxKinds = [];
     private ImmutableArray<(string Source, string Words)> _sources = PureSources;
     private ImmutableArray<(string Id, string Name)> _inputs = [];
+    private ImmutableArray<(string Id, string Approval)> _packages = [];
     private Project? _project;
     private BlindState? _blind;
     private bool _asked;
@@ -74,7 +76,14 @@ public sealed class ObjectMenusModule : DeskModule
     /// landed as an image sequence.</summary>
     public override void OnProject(Project project)
     {
+        // A package's record is never edited: which there are says which releases a title has.
+        var packages = _project?.Packages ?? [];
         _project = project;
+        if (!packages.Select(k => k.Id).SequenceEqual(project.Packages.Select(k => k.Id)))
+        {
+            Rebuild();
+            return;
+        }
         var stale = _entries.Where(e => e.Value.MadeFor is { } made && e.Key.IndexOf('|', StringComparison.Ordinal) is var cut
             && MadeFor(project, e.Key[..cut], e.Key[(cut + 1)..]) != made).Select(e => e.Key).ToList();
         if (stale.Count == 0)
@@ -92,10 +101,10 @@ public sealed class ObjectMenusModule : DeskModule
         _learning = state.Root.ValueKind == JsonValueKind.Object && state.Root.TryGetProperty("control", out var control)
             && control.ValueKind == JsonValueKind.Object && control.TryGetProperty("learning", out var learning) && learning.ValueKind == JsonValueKind.Object;
         _blind = state.Section("show", ShowSection.Read).Blind;
-        var inputs = state.Section("videoio", ReadInputs);
-        if (!inputs.SequenceEqual(_inputs))
+        var (inputs, packages) = (state.Section("videoio", ReadInputs), state.Section("packages", ReadPackages));
+        if (!inputs.SequenceEqual(_inputs) || !packages.SequenceEqual(_packages))
         {
-            _inputs = inputs;
+            (_inputs, _packages) = (inputs, packages);
             Rebuild();
         }
     }
@@ -117,6 +126,22 @@ public sealed class ObjectMenusModule : DeskModule
         return [.. list.EnumerateArray().Where(e => e.ValueKind == JsonValueKind.Object && e.TryGetProperty("id", out var id) && id.ValueKind == JsonValueKind.String)
             .Select(e => (e.GetProperty("id").GetString()!, e.TryGetProperty("name", out var n) && n.ValueKind == JsonValueKind.String ? n.GetString()! : e.GetProperty("id").GetString()!))];
     }
+
+    private static ImmutableArray<(string Id, string Approval)> ReadPackages(JsonElement? packages)
+    {
+        if (packages is not { ValueKind: JsonValueKind.Object } p || !p.TryGetProperty("rows", out var rows) || rows.ValueKind != JsonValueKind.Array)
+            return [];
+        return [.. rows.EnumerateArray().Where(e => e.ValueKind == JsonValueKind.Object).Select(e => (e.Str("id"), e.Str("approval")))];
+    }
+
+    /// <summary>What an entry says of a release: the node's word, or nothing for one that STATE has no room for.</summary>
+    private string Approval(string package) => _packages.FirstOrDefault(k => k.Id == package) switch
+    {
+        { Id: null } => "",
+        { Approval: "approved" or "unproved" } => ", approved",
+        { Approval: "" } => ", not on this machine",
+        _ => ", not approved",
+    };
 
     /// <summary>Asks the node for its effect kinds and its modulation sources (quietly: a node without them answers ERR,
     /// and the entries stay empty, so they hide).</summary>
@@ -274,6 +299,20 @@ public sealed class ObjectMenusModule : DeskModule
                     () => $"it is {words} already", () => TakesOpaqueOnly(id, to) ? words + " (opaque pictures only)" : words));
             opt.Children.Add(Entry("gen.optimise.versions", "Versions", () => $"MEDIA VERSIONS {id}").Look(separator: true));
             list.Add(opt);
+        }
+        if (target.Kind == "media" && _project?.PackageOf(id) is { } package)
+        {
+            // The line is the whole show's: every title of the package goes with this one. A title no release changed is in each of them.
+            var releases = Menu("gen.package", $"{package.Name} in the whole show", "image");
+            var alone = _project.Packages.Count(k => k.Items.Any(i => i.MediaId == id)) == 1;
+            foreach (var other in _project.Packages.Where(k => k.Name == package.Name && !(alone && k.Id == package.Id)).OrderByDescending(k => k.Release))
+            {
+                var words = $"Use {other.Words}{Approval(other.Id)}";
+                releases.Children.Add(Entry("gen.package." + other.Id, words, () => $"PACKAGE USE {other.Id}").Look(separator: releases.Children.Count > 0));
+                releases.Children.Add(Entry($"gen.package.{other.Id}.now", words + ", now", () => $"PACKAGE USE {other.Id} NOW"));
+            }
+            if (releases.HasChildren)
+                list.Add(releases);
         }
         if (target.Kind == "surface" && _inputs.Length > 0)
         {

@@ -76,6 +76,9 @@ first twelve of the package's hash, by which two releases with one number are to
 The light is grey for a package the show uses nothing of, red for one that is not on this machine while a title of it plays from its pictures,
 amber for one that is not approved or is still looked for, and green else. `approval` is empty where the package is not here.
 
+**On the desk.** A folder dropped on the media bin that holds `patterns-package.json` is sent as `PACKAGE IMPORT`, any other as `MEDIA IMPORT`. A
+title's right-click, "Titles in the whole show", and a package's card send `PACKAGE USE <package>`, with `NOW` as an entry of its own.
+
 `tests/fixtures/state/packages.json` is the block from real imports, with its cards beside it.
 
 ## Measured

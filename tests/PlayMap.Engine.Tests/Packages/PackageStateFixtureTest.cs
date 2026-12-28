@@ -39,7 +39,7 @@ public sealed class PackageStateFixtureTest
             ["light"] = "light",
             ["words"] = "release {release} ({digits}): {words}",
             ["fields"] = Fields(("Release", "release"), ("Digits", "digits"), ("Approval", "approval"), ("Titles", "outputs"), ("In use", "used")),
-            ["actions"] = Actions(("All packages", "PACKAGE LIST")),
+            ["actions"] = Actions(("Use this release", "PACKAGE USE {id}"), ("Use it now", "PACKAGE USE {id} NOW"), ("All packages", "PACKAGE LIST")),
         },
     ];
 

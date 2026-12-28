@@ -64,6 +64,14 @@
     ],
     "actions": [
       {
+        "label": "Use this release",
+        "line": "PACKAGE USE {id}"
+      },
+      {
+        "label": "Use it now",
+        "line": "PACKAGE USE {id} NOW"
+      },
+      {
         "label": "All packages",
         "line": "PACKAGE LIST"
       }
