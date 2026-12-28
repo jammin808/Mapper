@@ -18,8 +18,46 @@ public interface IAirLevels
     /// <summary>Hold this output's last picture (the FREEZE outcome).</summary>
     bool Hold(string outputId, long leaderNs);
 
+    /// <summary>True when the air itself holds the picture, false when only a line that waits for its turn does: the picture is taken
+    /// again as the air takes the hold over.</summary>
+    bool Keeps(string outputId, long leaderNs) => Hold(outputId, leaderNs);
+
+    /// <summary>A blackout is waited for: every output is at no gain, and what is drawn past the gain (a raw frame, the identify card) is
+    /// out too.</summary>
+    bool IsBlack(long leaderNs) => false;
+
     /// <summary>The air's sound gain (master × panic) at the leader instant, from the same fades as the picture.</summary>
     float AudioGain(long leaderNs) => 1f;
+}
+
+/// <summary>The frame a freeze's picture is drawn on: the outputs whose picture is drawn once more, at full level, and kept from then on,
+/// whatever they held or showed until then. The frame draws the show as it was when the freeze began, so everything sent before the freeze
+/// is in it and nothing sent after, whether a frame was drawn between them or not.</summary>
+/// <param name="Outputs">The outputs the freeze took hold of, one switched on or resized under it included.</param>
+/// <param name="Look">The air's levels as the freeze began (null: untouched), for a safe look it met and for what it froze. The gain is
+/// the frame's own.</param>
+public sealed record FrozenTake(ImmutableArray<string> Outputs, IAirLevels? Look)
+{
+    /// <summary>A blackout came after the freeze: the picture is drawn and kept, and nothing is lit on the frame that draws it.</summary>
+    public bool Dark { get; init; }
+
+    /// <summary>The LED fixtures bound to no output keep the colours of this frame: the rig, which holds with the first output that is
+    /// frozen, began to with this freeze.</summary>
+    public bool Rig { get; init; }
+
+    /// <summary>The sends that follow the air keep the picture of this frame: with this freeze no output shows the live show.</summary>
+    public bool Sends { get; init; }
+
+    /// <summary>Nothing keeps its picture.</summary>
+    public bool IsEmpty => Outputs.IsEmpty && !Rig && !Sends;
+
+    public bool Covers(string outputId)
+    {
+        foreach (var id in Outputs)
+            if (string.Equals(id, outputId, StringComparison.Ordinal))
+                return true;
+        return false;
+    }
 }
 
 /// <summary>Per output, the measured correction the output stage draws (wp2-align fills it; built on the lane, read lock-free).</summary>
@@ -108,10 +146,26 @@ public readonly record struct PassFrame(long Frame, long LeaderNs, Project Proje
     /// <summary>Per-output gain, safe look and hold (null = none).</summary>
     public IAirLevels? Levels { get; init; }
 
+    /// <summary>The freeze whose picture this frame draws (null = none).</summary>
+    public FrozenTake? Take { get; init; }
+
+    /// <summary>Said at the frame's end: what holds with the outputs takes its own picture on this frame: on a freeze's own as that freeze
+    /// says, on any other when every output that is held drew the picture it keeps.</summary>
+    public bool Takes { get; init; }
+
+    /// <summary>The safe look a panic shows on the output, or null: on the frame a freeze's picture is drawn, the one the freeze met.</summary>
+    public SourceRef? Look(string outputId) => (Take is { } take && take.Covers(outputId) ? take.Look : Levels)?.Override(outputId, LeaderNs);
+
     /// <summary>True when the output shows the air's test pattern or a panic's safe look this frame instead of the show.</summary>
     public bool Covered(string outputId) =>
-        FrameInputs.PatternCovers(PatternOverride, PatternOutputs, outputId) || Levels?.Override(outputId, LeaderNs) is { IsNone: false };
+        FrameInputs.PatternCovers(PatternOverride, PatternOutputs, outputId) || Look(outputId) is { IsNone: false };
 
-    /// <summary>True when the output holds its last picture this frame (FREEZE, or a FREEZE outcome on it).</summary>
-    public bool Held(string outputId) => Freeze || (Levels?.Hold(outputId, LeaderNs) ?? false);
+    /// <summary>True when the output holds its last picture this frame (FREEZE, a FREEZE outcome on it, or a line that waits to still
+    /// it).</summary>
+    public bool Held(string outputId) => Kept(outputId) || (Levels?.Hold(outputId, LeaderNs) ?? false);
+
+    /// <summary>True when the air itself holds the output's picture, not only a line that waits. A freeze's own frame draws the show of its
+    /// turn, so what was frozen then is held on it too: an output let go of since shows nothing of a show that is past.</summary>
+    public bool Kept(string outputId) =>
+        Freeze || (Levels?.Keeps(outputId, LeaderNs) ?? false) || (Take?.Look?.Keeps(outputId, LeaderNs) ?? false);
 }

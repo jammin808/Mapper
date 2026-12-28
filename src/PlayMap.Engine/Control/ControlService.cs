@@ -11,6 +11,7 @@ using PlayMap.Core.Control.Osc;
 using PlayMap.Core.Dmx;
 using PlayMap.Core.Machine;
 using PlayMap.Core.Model;
+using PlayMap.Core.Show;
 using PlayMap.Core.Tc;
 using PlayMap.Core.Wire;
 using PlayMap.Devices.Midi;
@@ -46,12 +47,23 @@ public sealed record ControlServiceOptions
 /// input is on; ArtTimeCode for timecode sources; ArtPoll answered), the sACN receiver (DMX for bindings when sACN input is on, the
 /// sources of a universe merged by priority), and the timecode inputs (LTC through the audio inputs, MTC through the MIDI ports,
 /// Art-Net). Driver threads parse and enqueue; one control loop drains in arrival order (an axis keeps only its latest value per
-/// drain; edges are never dropped) and runs every 10 ms for the timed work. Ports and sockets that cannot open say why in STATE
-/// and the node's faults; the node runs on without them.</summary>
+/// drain; edges are never dropped) and runs every 10 ms for the timed work. A driver thread tells the node of the make-safe lines its
+/// input would fire (<see cref="MakeSafe"/>), so the air is held while they wait behind a slow one; each still runs in its
+/// turn. Ports and sockets that cannot open say why in STATE and the node's faults; the node runs on without them.</summary>
 public sealed class ControlService : IAsyncDisposable, INodeFaults
 {
     private readonly ControlServiceOptions _options;
-    private readonly Channel<Work> _work = Channel.CreateBounded<Work>(new BoundedChannelOptions(8192) { FullMode = BoundedChannelFullMode.DropWrite, SingleReader = true });
+    private const long DroppedRowEveryNs = 1_000_000_000;
+
+    private readonly Channel<Work> _work;
+
+    /// <summary>The make-safe lines of all control input that wait: one reader's, whatever surface they come from.</summary>
+    private readonly HeldTickets _tickets = new();
+    private long _droppedRowNs = long.MinValue;
+    private int _disposed;
+
+    /// <summary>The make-safe lines of control input heard whose turns are not over.</summary>
+    internal int Held => _tickets.Open;
     private readonly CancellationTokenSource _stop = new();
     private readonly OscServer _osc;
     private readonly bool _ownsMidi;
@@ -89,6 +101,7 @@ public sealed class ControlService : IAsyncDisposable, INodeFaults
     public ControlService(ControlServiceOptions? options = null)
     {
         _options = options ?? new ControlServiceOptions();
+        _work = Channel.CreateBounded<Work>(new BoundedChannelOptions(8192) { FullMode = BoundedChannelFullMode.DropWrite, SingleReader = true }, OnDropped);
         _osc = new OscServer(OnOsc);
         _ownsMidi = _options.Midi is null;
         _midi = _options.Midi ?? new MidiBackends.NoMidi("not started");
@@ -129,6 +142,8 @@ public sealed class ControlService : IAsyncDisposable, INodeFaults
 
     public async ValueTask DisposeAsync()
     {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+            return;
         await _stop.CancelAsync().ConfigureAwait(false);
         _work.Writer.TryComplete();
         foreach (var t in new[] { _loop, _ticker })
@@ -144,6 +159,10 @@ public sealed class ControlService : IAsyncDisposable, INodeFaults
                 // The loop stops on cancellation.
             }
         }
+        // The loop has ended and the channel takes nothing more: what was heard and not run is let go.
+        while (_work.Reader.TryRead(out var left))
+            LetGo(left.Held);
+        _tickets.Dispose();
         _osc.Dispose();
         foreach (var p in _midiInputs.Values)
             p.Input.Dispose();
@@ -191,6 +210,12 @@ public sealed class ControlService : IAsyncDisposable, INodeFaults
             {
                 _engine?.Journal.Add("fault", "control: " + Journal.Describe(ex), "control", null, false);
             }
+            finally
+            {
+                // Items a fault or the stop left unrun, and an axis reading passed over for a later one.
+                foreach (var w in batch)
+                    LetGo(w.Held);
+            }
         }
     }
 
@@ -210,11 +235,15 @@ public sealed class ControlService : IAsyncDisposable, INodeFaults
             {
                 case WorkKind.Event:
                     if (w.Event.Kind == InputKind.Axis && lastAxis[w.Event.Address] != i)
+                    {
+                        LetGo(w.Held);
                         continue;
+                    }
+                    Begin(w.Held?[0]);
                     await engine.ControlInput.ProcessAsync(w.Event, ct).ConfigureAwait(false);
                     break;
                 case WorkKind.Osc:
-                    await OscAsync(w.Bytes!, w.From!, ct).ConfigureAwait(false);
+                    await OscAsync(w.Bytes!, w.From!, w.Held, ct).ConfigureAwait(false);
                     break;
                 case WorkKind.ArtNet:
                     await ArtNetAsync(w.Bytes!, w.Address, w.AtNs, ct).ConfigureAwait(false);
@@ -243,6 +272,7 @@ public sealed class ControlService : IAsyncDisposable, INodeFaults
                     ticked = true;
                     break;
             }
+            LetGo(w.Held);
         }
         if (ticked)
             await TickAsync(ct).ConfigureAwait(false);
@@ -373,8 +403,87 @@ public sealed class ControlService : IAsyncDisposable, INodeFaults
     {
         if (_osc.Local is { } local && from.Port == local.Port && (from.Address.Equals(local.Address) || IPAddress.IsLoopback(from.Address) && IPAddress.IsLoopback(local.Address)))
             return;
-        _work.Writer.TryWrite(new Work(WorkKind.Osc, default, packet.ToArray(), from, 0));
+        var bytes = packet.ToArray();
+        Enqueue(new Work(WorkKind.Osc, default, bytes, from, 0) { Held = Hears(bytes, from) });
     }
+
+    /// <summary>Hands an item to the loop. One the channel no longer takes (it is completed) is let go here; one it has no room for, in
+    /// <see cref="OnDropped"/>.</summary>
+    private void Enqueue(in Work w)
+    {
+        if (!_work.Writer.TryWrite(w))
+            LetGo(w.Held);
+    }
+
+    /// <summary>The channel is full: the item is lost, and is said once a second.</summary>
+    private void OnDropped(Work w)
+    {
+        LetGo(w.Held);
+        if (w.Kind is not (WorkKind.Event or WorkKind.Osc) || _engine is not { } engine)
+            return;
+        var now = engine.Services.Mono.NowNs;
+        var last = Volatile.Read(ref _droppedRowNs);
+        if ((last == long.MinValue || now - last >= DroppedRowEveryNs) && Interlocked.CompareExchange(ref _droppedRowNs, now, last) == last)
+            engine.Journal.Add("fault", "control input is lost: more of it waits than the node holds", "control", null, false);
+    }
+
+    private static void Begin(HeldLine[]? held)
+    {
+        foreach (var t in held ?? [])
+            t.Begin();
+    }
+
+    private static void LetGo(HeldLine[][]? held)
+    {
+        foreach (var message in held ?? [])
+            LetGo(message);
+    }
+
+    private static void LetGo(HeldLine[] held)
+    {
+        foreach (var t in held)
+            t.Dispose();
+    }
+
+    /// <summary>The make-safe lines an input would fire, told to the node as they are heard.</summary>
+    private HeldLine[] Hears(in InputEvent e) => Hears(_engine?.ControlInput.Hears(e) ?? []);
+
+    private HeldLine[] Hears(IEnumerable<(WireLine Line, SessionInfo Session)> lines)
+    {
+        List<HeldLine>? held = null;
+        foreach (var (line, session) in lines)
+        {
+            if (_tickets.Hear(line, session) is not { } ticket)
+                continue;
+            (held ??= []).Add(ticket);
+            _engine!.Hear(ticket);
+        }
+        return held?.ToArray() ?? [];
+    }
+
+    /// <summary>What each message of a datagram would run, by message; null when none of it makes the room safe. Only a paired sender is
+    /// heard. A message the node itself was just sent back is passed over at its turn, and holds the air until then.</summary>
+    private HeldLine[][]? Hears(byte[] packet, IPEndPoint from)
+    {
+        if (_engine is null || !Paired(from) || !OscCodec.TryRead(packet, out var read, out _))
+            return null;
+        var messages = new List<OscMessage>();
+        Flatten(read!, messages);
+        var held = messages.Select(m => Hears(Lines(m, from))).ToArray();
+        return held.Any(h => h.Length > 0) ? held : null;
+    }
+
+    private IEnumerable<(WireLine Line, SessionInfo Session)> Lines(OscMessage m, IPEndPoint from)
+    {
+        if (!m.Address.StartsWith(OscAddressMap.Prefix, StringComparison.Ordinal))
+            return Events(m, from, _engine!.Services.Mono.NowNs).SelectMany(_engine.ControlInput.Hears);
+        return OscAddressMap.Map(m, _engine!.Store.Project).Lines
+            .Select(text => WireGrammar.TryParse(text, out var line, out _) ? line : null)
+            .OfType<WireLine>().Select(line => (line, SessionOf(from)));
+    }
+
+    private SessionInfo SessionOf(IPEndPoint from) =>
+        new("osc:" + from, "osc", from.Address.ToString(), IPAddress.IsLoopback(from.Address), "OSC " + from, Paired(from));
 
     /// <summary>Whether a sender's lines count as paired: an open node, a trusted loopback, an address the node trusts or OSC allows.</summary>
     private bool Paired(IPEndPoint from)
@@ -385,7 +494,7 @@ public sealed class ControlService : IAsyncDisposable, INodeFaults
             || node.TrustedAddresses.Contains(address, StringComparer.Ordinal) || _engine.ControlInput.Settings.OscAllow.Contains(address, StringComparer.Ordinal);
     }
 
-    private async Task OscAsync(byte[] packet, IPEndPoint from, CancellationToken ct)
+    private async Task OscAsync(byte[] packet, IPEndPoint from, HeldLine[][]? held, CancellationToken ct)
     {
         _oscSenders[from.Address.ToString()] = _engine!.Services.Wall.UnixMs;
         if (!OscCodec.TryRead(packet, out var read, out var why))
@@ -396,8 +505,8 @@ public sealed class ControlService : IAsyncDisposable, INodeFaults
         }
         var messages = new List<OscMessage>();
         Flatten(read!, messages);
-        foreach (var m in messages)
-            await OscMessageAsync(m, from, ct).ConfigureAwait(false);
+        for (var i = 0; i < messages.Count; i++)
+            await OscMessageAsync(messages[i], from, held?[i] ?? [], ct).ConfigureAwait(false);
     }
 
     private static void Flatten(IOscPacket packet, List<OscMessage> into)
@@ -411,12 +520,14 @@ public sealed class ControlService : IAsyncDisposable, INodeFaults
             Flatten(e, into);
     }
 
-    private async Task OscMessageAsync(OscMessage m, IPEndPoint from, CancellationToken ct)
+    private async Task OscMessageAsync(OscMessage m, IPEndPoint from, HeldLine[] held, CancellationToken ct)
     {
         var engine = _engine!;
         if (!m.Address.StartsWith(OscAddressMap.Prefix, StringComparison.Ordinal))
         {
+            Begin(held);
             await OscBoundAsync(m, from, ct).ConfigureAwait(false);
+            LetGo(held);
             return;
         }
         var route = OscAddressMap.Map(m, engine.Store.Project);
@@ -439,7 +550,7 @@ public sealed class ControlService : IAsyncDisposable, INodeFaults
                 Reply(false, route.Why, route.RequestId, from);
                 return;
         }
-        var session = new SessionInfo("osc:" + from, "osc", from.Address.ToString(), IPAddress.IsLoopback(from.Address), "OSC " + from, Paired(from));
+        var session = SessionOf(from);
         foreach (var text in route.Lines)
         {
             if (!WireGrammar.TryParse(text, out var line, out var error))
@@ -449,6 +560,8 @@ public sealed class ControlService : IAsyncDisposable, INodeFaults
                 continue;
             }
             CommandReply reply;
+            var ticket = held.FirstOrDefault(t => t.IsHeardAs(line));
+            ticket?.Begin();
             try
             {
                 reply = await engine.HandleAsync(line, session, ct).ConfigureAwait(false);
@@ -457,6 +570,7 @@ public sealed class ControlService : IAsyncDisposable, INodeFaults
             {
                 reply = CommandReply.Fail($"fault {ex.GetType().Name}");
             }
+            ticket?.Dispose();
             if (!reply.Ok)
                 Interlocked.Increment(ref _oscRefused);
             if (!reply.Silent)
@@ -483,13 +597,16 @@ public sealed class ControlService : IAsyncDisposable, INodeFaults
         }
         if (!_feedback.Heard(from, m, now))
             return;
+        foreach (var e in Events(m, from, now))
+            await engine.ControlInput.ProcessAsync(e, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>The input events of a message to a bound address.</summary>
+    private IEnumerable<InputEvent> Events(OscMessage m, IPEndPoint from, long now)
+    {
         var surface = SurfaceOfSender(from);
         if (m.Args.Length == 0)
-        {
-            await engine.ControlInput.ProcessAsync(new InputEvent(InputAddress.Osc(m.Address, 0, surface), InputKind.Trigger, 1, 1, 0, now) { Origin = from.ToString() }, ct)
-                .ConfigureAwait(false);
-            return;
-        }
+            yield return new InputEvent(InputAddress.Osc(m.Address, 0, surface), InputKind.Trigger, 1, 1, 0, now) { Origin = from.ToString() };
         for (var i = 0; i < m.Args.Length; i++)
         {
             var a = m.Args[i];
@@ -501,7 +618,7 @@ public sealed class ControlService : IAsyncDisposable, INodeFaults
                 _ when a.IsNumber => new InputEvent(address, InputKind.Axis, a.Number, (int)Math.Round(a.Number), 0, now),
                 _ => new InputEvent(address, InputKind.Trigger, 1, 1, 0, now),
             };
-            await engine.ControlInput.ProcessAsync(e with { Origin = from.ToString() }, ct).ConfigureAwait(false);
+            yield return e with { Origin = from.ToString() };
         }
     }
 
@@ -594,7 +711,7 @@ public sealed class ControlService : IAsyncDisposable, INodeFaults
     /// <summary>A port's parsed messages: control events to the loop; MTC to every MTC source on this port.</summary>
     private sealed class MidiSink(ControlService owner, string port) : IMidiSink
     {
-        public void Input(in InputEvent e) => owner._work.Writer.TryWrite(new Work(WorkKind.Event, e, null, null, 0));
+        public void Input(in InputEvent e) => owner.Enqueue(new Work(WorkKind.Event, e, null, null, 0) { Held = owner.Hears(e) is { Length: > 0 } held ? [held] : null });
 
         public void QuarterFrame(int piece, int value, long monoNs) => owner.Mtc(port, piece, value, monoNs);
 
@@ -1088,6 +1205,9 @@ public sealed class ControlService : IAsyncDisposable, INodeFaults
     {
         /// <summary>When a packet arrived (mono ns).</summary>
         public long AtNs { get; init; }
+
+        /// <summary>The make-safe lines it would run, by its messages (an input event is one): let go once it has run, or never will.</summary>
+        public HeldLine[][]? Held { get; init; }
 
         public static readonly Work Tick = new(WorkKind.Tick, default, null, null, 0);
         public static readonly Work Settings = new(WorkKind.Settings, default, null, null, 0);

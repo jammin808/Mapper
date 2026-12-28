@@ -54,7 +54,8 @@ public sealed class ConnectionLedger
 
 /// <summary>The wire's ceilings (Patterns' numbers): connections in all and per address, the bytes and seconds a
 /// line may take, the replies a connection may leave unread, how long one write may take, the wrong proofs a
-/// connection may send before it is closed.</summary>
+/// connection may send before it is closed, the lines (and their characters) a connection may have waiting behind the one that runs
+/// before the node reads no more of it until one is answered.</summary>
 public sealed record WireLimits(
     int MaxConnections = 64,
     int MaxPerAddress = 16,
@@ -62,7 +63,9 @@ public sealed record WireLimits(
     double LineSeconds = 10,
     int MaxQueuedReplies = 256,
     double WriteSeconds = 10,
-    int WrongProofsBeforeClose = 5)
+    int WrongProofsBeforeClose = 5,
+    int MaxWaitingLines = 16 * 1024,
+    int MaxWaitingChars = 1024 * 1024)
 {
     public static readonly WireLimits Default = new();
 

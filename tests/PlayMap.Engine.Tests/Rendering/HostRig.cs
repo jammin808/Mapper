@@ -78,15 +78,16 @@ internal sealed class HostRig : IAsyncDisposable
     /// <summary>The heartbeat every rig's render thread writes, as a supervised node's does, so every allocation fence counts it.</summary>
     public Core.Machine.EngineBeatMemory Beat { get; }
 
-    public static HostRig Start(Project project, IMediaBackend? media = null, RenderHostOptions? options = null)
+    public static HostRig Start(Project project, IMediaBackend? media = null, RenderHostOptions? options = null, ManualClock? clock = null,
+        Func<EngineServices, EngineServices>? services = null)
     {
         var host = RenderHost.TryCreate(options ?? RenderHostOptions.Default with { Windows = false }, out var why)
             ?? throw new InvalidOperationException("no render host: " + why);
-        var clock = new ManualClock(5_000_000_000);
-        var services = EngineServices.ForTests(clock);
+        clock ??= new ManualClock(5_000_000_000);
+        var parts = EngineServices.ForTests(clock);
         var node = Guid.NewGuid().ToString("N")[..8];
-        services = services with { Settings = services.Settings with { NodeId = node }, Outputs = host, Media = media };
-        var engine = new EngineCore(services, project);
+        parts = parts with { Settings = parts.Settings with { NodeId = node }, Outputs = host, Media = media };
+        var engine = new EngineCore(services?.Invoke(parts) ?? parts, project);
         // A folder run whatever the test machine holds: STATE's machine.install never reads the host's install key (the output fixture
         // this rig writes carries the folder-run block).
         engine.InstallSource = () => PlayMap.Engine.Install.InstallFacts.NotInstalled;
