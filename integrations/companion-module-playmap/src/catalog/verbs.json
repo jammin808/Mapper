@@ -12493,6 +12493,43 @@
     "press": "instant"
   },
   {
+    "name": "EXPORT CHECK",
+    "syntax": "EXPORT CHECK [\u003Cplaylist\u003E]",
+    "words": "What the outputs would be as files: a playlist\u0027s runs from GO to wait and how long each is, or the outputs as they stand, and what each file leaves out and why; changes nothing",
+    "category": "output",
+    "risk": "low",
+    "mutates": false,
+    "aliases": [],
+    "show": "query",
+    "riskWhen": [],
+    "ephemeral": false,
+    "gesture": false,
+    "pairedOnly": false,
+    "forms": [
+      "EXPORT CHECK [\u003Cplaylist\u003E]"
+    ],
+    "available": false,
+    "params": [
+      {
+        "name": "playlist",
+        "kind": "entity",
+        "optional": true,
+        "prefix": "pl"
+      }
+    ],
+    "formParams": [
+      [
+        {
+          "name": "playlist",
+          "kind": "entity",
+          "optional": true,
+          "prefix": "pl"
+        }
+      ]
+    ],
+    "press": "instant"
+  },
+  {
     "name": "PROJECTOR PRIOR",
     "syntax": "PROJECTOR PRIOR \u003Cprojector\u003E THROW \u003Cratio\u003E [\u00B1\u003Cpct\u003E] | PROJECTOR PRIOR \u003Cprojector\u003E AT \u003Ccontrol\u003E [\u00B1\u003Cm\u003E] | PROJECTOR PRIOR \u003Cprojector\u003E AT \u003Cx\u003E \u003Cy\u003E \u003Cz\u003E [\u00B1\u003Cm\u003E] | PROJECTOR PRIOR \u003Cprojector\u003E CLEAR",
     "words": "What a solve may assume about a projector\u0027s lens and position",

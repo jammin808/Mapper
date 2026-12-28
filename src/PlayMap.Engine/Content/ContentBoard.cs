@@ -2,8 +2,8 @@ using System.Globalization;
 using System.Text.Json;
 using PlayMap.Core.Bus;
 using PlayMap.Core.Content;
+using PlayMap.Core.Export;
 using PlayMap.Core.Model;
-using PlayMap.Core.Modulation;
 using PlayMap.Render.Generators;
 
 namespace PlayMap.Engine.Content;
@@ -94,8 +94,7 @@ internal sealed class ContentBoard
     {
         ArgumentNullException.ThrowIfNull(g);
         var traits = GeneratorTraits.Of(g.Kind);
-        var listens = Listens(g, traits);
-        var time = TimeOf(g, traits, listens);
+        var time = ExportJudge.TimeOf(g, traits, ExportJudge.Listens(g, traits));
         var stats = _frame?.Stats;
         var warnings = new List<string>();
         if (GeneratorCatalog.Find(g.Kind) is null)
@@ -127,35 +126,6 @@ internal sealed class ContentBoard
         var words = state == "idle" ? "not drawn lately: nothing shows it" : live.Words;
         return new GeneratorView(g, state, state == "idle" ? 0 : live.Progress, time, seconds, live.GpuMs, live.GpuMsP95, live.Count,
             onAir && state != "faulted", words, warnings, bound);
-    }
-
-    /// <summary>A generator's time class: live when it listens to this node's sound; history when a GPU field reads a picture (its
-    /// births and drift follow the frames that picture had when they were drawn); else its kind's.</summary>
-    public static TimeClass TimeOf(Generator g, GeneratorTraits traits, bool listens)
-    {
-        ArgumentNullException.ThrowIfNull(g);
-        ArgumentNullException.ThrowIfNull(traits);
-        if (listens)
-            return TimeClass.Live;
-        if (ParticleFlowSettings.IsKind(g.Kind) && g.Inputs.TryGetValue("source", out var source) && !source.IsNone
-            && GeneratorCatalog.Find(g.Kind) is { } kind
-            && ParticleFlowSettings.Resolve(g.Params, kindId: g.Kind).ReadsPicture(ParamValues.Number(g.Params, kind, "flow")))
-            return TimeClass.History;
-        return traits.Time;
-    }
-
-    /// <summary>True when a generator reads this node's own sound: its kind listens and its sound is up, or a binding reads a live source.</summary>
-    public static bool Listens(Generator g, GeneratorTraits traits)
-    {
-        ArgumentNullException.ThrowIfNull(g);
-        ArgumentNullException.ThrowIfNull(traits);
-        if (traits.ReadsAudio && GeneratorCatalog.Find(g.Kind) is { } kind && kind.Param("sound") is not null
-            && ParamValues.Number(g.Params, kind, "sound") > 0)
-            return true;
-        foreach (var b in g.Bindings)
-            if (b.Enabled && ModSource.TryParse(b.Source, out var s, out _) && s.IsAudio)
-                return true;
-        return false;
     }
 
     /// <summary>The content light: red when a faulted generator or one on the air at twice the budget, amber over the budget or

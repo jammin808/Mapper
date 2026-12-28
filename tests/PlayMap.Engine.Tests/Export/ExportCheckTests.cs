@@ -1,0 +1,218 @@
+using System.Collections.Immutable;
+using System.Text.Json;
+using PlayMap.Core.Effects;
+using PlayMap.Core.Export;
+using PlayMap.Core.Model;
+using PlayMap.Core.Playback;
+using PlayMap.Engine.Playback;
+using PlayMap.Engine.Tests.Show;
+using PlayMap.Render.Effects;
+
+namespace PlayMap.Engine.Tests.Export;
+
+/// <summary>EXPORT CHECK: the runs a playlist would be, what each output's file would hold, and nothing of the show touched.</summary>
+public sealed class ExportCheckTests
+{
+    private const long Second = 1_000_000_000;
+
+    private static MediaItem Media(string id, string name, MediaKind kind, long seconds = 0) =>
+        new(id, name, kind, name, "", 0, MediaInfo.Unknown with { DurationNs = seconds * Second }, []);
+
+    private static Output Out(Project p, string id, string name, SourceRef source) => p.Outputs[0] with { Id = id, Name = name, Mode = OutputMode.Source, Source = source };
+
+    /// <summary>Main: a 10 s clip and a held logo of 5 s, then a slide until told. Left shows it, right a camera, centre another playlist.</summary>
+    private static Project Show()
+    {
+        var p = Project.CreateDefault("Export");
+        return p with
+        {
+            Settings = p.Settings with { FrameRate = "25" },
+            Media = [Media("clip", "Opening.mov", MediaKind.Video, 10), Media("logo", "Logo.png", MediaKind.Image), Media("cam", "camera 1", MediaKind.Stream)],
+            Playlists =
+            [
+                new Playlist("pl_main", "Main",
+                [
+                    PlaylistItem.For("it_open", SourceRef.Media("clip"), "Opening") with { Transition = TransitionKind.Fade, TransitionNs = Second },
+                    PlaylistItem.For("it_logo", SourceRef.Media("logo"), "Logo") with { DurationNs = 5 * Second, End = EndAction.Hold },
+                    PlaylistItem.For("it_slide", SourceRef.Media("logo"), "Slide"),
+                ], false, null),
+                new Playlist("pl_side", "Side", [PlaylistItem.For("it_side", SourceRef.Media("clip"), "Side clip")], false, null),
+                new Playlist("pl_none", "None", [], false, null),
+            ],
+            Outputs =
+            [
+                Out(p, "op_left", "Stage left", SourceRef.Playlist("pl_main")), Out(p, "op_right", "Stage right", SourceRef.Media("cam")),
+                Out(p, "op_centre", "Centre", SourceRef.Playlist("pl_side")), Out(p, "op_off", "Spare", SourceRef.Playlist("pl_main")) with { Enabled = false },
+            ],
+        };
+    }
+
+    private static async Task<JsonElement> Check(ShowRig rig, string line) => JsonDocument.Parse(await rig.Ok(line)).RootElement.Clone();
+
+    private static string[] Words(JsonElement array) => [.. array.EnumerateArray().Select(e => e.ValueKind == JsonValueKind.String ? e.GetString()! : e.GetProperty("words").GetString()!)];
+
+    [Fact]
+    public async Task APlaylistIsAnsweredAsItsRunsAndItsOutputs()
+    {
+        await using var rig = new ShowRig(Show());
+        var check = await Check(rig, "EXPORT CHECK main");
+
+        Assert.Equal("pl_main", check.GetProperty("playlist").GetString());
+        Assert.Equal("25", check.GetProperty("rate").GetString());
+        var runs = check.GetProperty("runs");
+        Assert.Equal(2, runs.GetArrayLength());
+        Assert.Equal("it_open", runs[0].GetProperty("from").GetString());
+        Assert.Equal(["it_open", "it_logo"], runs[0].GetProperty("items").EnumerateArray().Select(i => i.GetString()));
+        Assert.Equal((15.0, 375L, "holds"), (runs[0].GetProperty("seconds").GetDouble(), runs[0].GetProperty("frames").GetInt64(), runs[0].GetProperty("ends").GetString()));
+        Assert.Equal("holds Logo's last picture; it cuts to Opening, for the GO's own fade is in no file", runs[0].GetProperty("words").GetString());
+        // A still on which nothing moves needs no length.
+        Assert.Equal((10.0, 250L, "told"), (runs[1].GetProperty("seconds").GetDouble(), runs[1].GetProperty("frames").GetInt64(), runs[1].GetProperty("ends").GetString()));
+
+        Assert.Equal(["", "all it shows is left out: camera 1 is live", "all it shows is left out: Side is not in this run: nobody can know where it would be", "it is off"],
+            check.GetProperty("outputs").EnumerateArray().Select(o => o.GetProperty("refused").GetString()));
+        Assert.Equal(["camera 1 is live"], Words(check.GetProperty("outputs")[1].GetProperty("notes")));
+        Assert.Empty(check.GetProperty("notInFiles").EnumerateArray());
+        Assert.Contains("1 of 4 outputs", (await rig.Run("EXPORT CHECK pl_main")).Effect, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AnItemUntilToldOnWhichSomethingMovesNeedsSeconds()
+    {
+        var p = Show();
+        await using var rig = new ShowRig(p with { Outputs = [p.Outputs[0] with { Source = SourceRef.Canvas("cv_main") }], Canvases = [Under(p, SourceRef.Media("clip"))] });
+        var slide = (await Check(rig, "EXPORT CHECK pl_main")).GetProperty("runs")[1];
+        Assert.Equal((JsonValueKind.Null, JsonValueKind.Null), (slide.GetProperty("seconds").ValueKind, slide.GetProperty("frames").ValueKind));
+        Assert.Equal("Slide plays until told: say SECONDS", slide.GetProperty("words").GetString());
+
+        // Nor is it called still where no output shows it.
+        await using var dark = new ShowRig(p with { Outputs = [p.Outputs[1]] });
+        Assert.Equal(JsonValueKind.Null, (await Check(dark, "EXPORT CHECK pl_main")).GetProperty("runs")[1].GetProperty("seconds").ValueKind);
+
+        static Canvas Under(Project p, SourceRef under)
+        {
+            var layer = p.Canvases[0].Layers[0];
+            return p.Canvases[0] with { Layers = [layer with { Source = under }, layer with { Id = "ly_2", Source = SourceRef.Playlist("pl_main") }] };
+        }
+    }
+
+    [Fact]
+    public async Task ARunThatIsAllLeftOutOnAnOutputIsNamedInThatRun()
+    {
+        var p = Show();
+        var main = p.Playlists[0];
+        await using var rig = new ShowRig(p with { Playlists = [main with { Items = main.Items.SetItem(2, main.Items[2] with { Source = SourceRef.Media("cam") }) }] });
+        var check = await Check(rig, "EXPORT CHECK pl_main");
+        Assert.Equal("", check.GetProperty("outputs")[0].GetProperty("refused").GetString());
+        Assert.Empty(check.GetProperty("runs")[0].GetProperty("without").EnumerateArray());
+        Assert.Equal(["all it shows is left out: camera 1 is live"], Words(check.GetProperty("runs")[1].GetProperty("without")));
+    }
+
+    [Fact]
+    public async Task APlaylistOfTheSameSyncGroupIsInTheRun()
+    {
+        var p = Show();
+        await using var rig = new ShowRig(p with { Playlists = [.. p.Playlists.Select(l => l with { SyncGroup = "wall" })] });
+        var check = await Check(rig, "EXPORT CHECK pl_main");
+        Assert.Equal(["pl_side"], check.GetProperty("runs")[0].GetProperty("with").EnumerateArray().Select(l => l.GetString()));
+        Assert.Equal("", check.GetProperty("outputs")[2].GetProperty("refused").GetString());
+    }
+
+    [Fact]
+    public async Task WithNoPlaylistTheOutputsAreReadAsTheyStand()
+    {
+        await using var rig = new ShowRig(Show());
+        var check = await Check(rig, "EXPORT CHECK");
+        Assert.Equal(JsonValueKind.Null, check.GetProperty("playlist").ValueKind);
+        var run = check.GetProperty("runs")[0];
+        Assert.Equal((60.0, 1500L), (run.GetProperty("seconds").GetDouble(), run.GetProperty("frames").GetInt64()));
+        Assert.Equal("all it shows is left out: Main is not in this run: nobody can know where it would be", check.GetProperty("outputs")[0].GetProperty("refused").GetString());
+    }
+
+    [Fact]
+    public async Task WhatThisNodeKeepsInQuarantineIsNamed()
+    {
+        const string source = "void main() { gl_FragColor = vec4(1.0); }";
+        var hash = FxCatalog.ContentHash(source, null);
+        var p = Show();
+        var slot = new FxSlot("fx_1", FxCatalog.AssetKindId("fa00000001"), "Melt", ParamSet.Empty, false, 1, FxBlend.Normal, 1, 0);
+        await using var rig = new ShowRig(p with
+        {
+            FxAssets = [new FxAsset("fa00000001", "Melt", FxFormat.Isf, "", hash) { Source = source }],
+            Outputs = [p.Outputs[0] with { Fx = new FxChain([slot]) }],
+        });
+        var notes = (await Check(rig, "EXPORT CHECK pl_main")).GetProperty("outputs")[0].GetProperty("notes");
+        Assert.Empty(notes.EnumerateArray());
+
+        Assert.True(rig.Engine.Services.Quarantine.Add(new QuarantineEntry(hash, "Melt", QuarantineReason.GpuTime, "too slow", 1, "test")).Applied);
+        notes = (await Check(rig, "EXPORT CHECK pl_main")).GetProperty("outputs")[0].GetProperty("notes");
+        Assert.Equal(["Melt is in quarantine on this node: it is passed over, as on the air"], Words(notes));
+        Assert.True(notes[0].GetProperty("out").GetBoolean());
+    }
+
+    [Fact]
+    public async Task WhatIsOnTheAirOverTheShowIsSaidWhileItIs()
+    {
+        await using var rig = new ShowRig(Show());
+        foreach (var line in new[] { "BLACKOUT ON", "FREEZE ON", "PATTERN pattern.grid", "IDENTIFY ALL 5" })
+            await rig.Ok(line);
+        Assert.Equal(["blackout: on the air now", "freeze: on the air now", "a test pattern: on the air now", "identify: on the air now"],
+            Words((await Check(rig, "EXPORT CHECK")).GetProperty("notInFiles")));
+        rig.Advance(6000);
+        Assert.DoesNotContain("identify: on the air now", Words((await Check(rig, "EXPORT CHECK")).GetProperty("notInFiles")));
+    }
+
+    [Fact]
+    public async Task CheckChangesNothing()
+    {
+        await using var rig = new ShowRig(Show());
+        await rig.Ok("PLAYLIST GO pl_main #1");
+        await rig.Ticked();
+        var before = (rig.Engine.Store.Current.Revision, rig.Engine.Snapshot.Playback.Revision, rig.Engine.Air, State: rig.State().GetRawText(), rig.Engine.Journal.Recent(1)[0].AtUnixMs, Rows: rig.Engine.Journal.Recent(500).Count);
+        var project = rig.Engine.Store.Project;
+        foreach (var line in new[] { "EXPORT CHECK", "EXPORT CHECK pl_main", "EXPORT CHECK Main" })
+            await rig.Ok(line, ShowRig.Remote);
+        Assert.Same(project, rig.Engine.Store.Project);
+        Assert.Equal(before, (rig.Engine.Store.Current.Revision, rig.Engine.Snapshot.Playback.Revision, rig.Engine.Air, rig.State().GetRawText(), rig.Engine.Journal.Recent(1)[0].AtUnixMs, rig.Engine.Journal.Recent(500).Count));
+    }
+
+    [Fact]
+    public async Task APlaylistThatIsNotThereAnEmptyOneAndAWordTooManyAreRefused()
+    {
+        await using var rig = new ShowRig(Show());
+        Assert.Equal("no playlist 'Encore'", await rig.Refused("EXPORT CHECK Encore"));
+        Assert.Equal("None has no items", await rig.Refused("EXPORT CHECK None"));
+        Assert.Equal("syntax: EXPORT CHECK [<playlist>]", await rig.Refused("EXPORT CHECK Main now"));
+        Assert.Equal("", (await Check(rig, "EXPORT CHECK Main")).GetProperty("outputs")[0].GetProperty("refused").GetString());
+    }
+
+    /// <summary>A run's items start where the playlist's own lanes put them, through cuts, fades, a goto, a rate and a loop.</summary>
+    [Fact]
+    public void ARunIsWhatTheLanesPlay()
+    {
+        static PlaylistItem Clip(string id, TransitionKind transition, double rate = 1, EndAction end = EndAction.Next, string? to = null) =>
+            PlaylistItem.For(id, SourceRef.Media("md_" + id), id) with { Transition = transition, TransitionNs = 1_500_000_000, Rate = rate, End = end, GotoItemId = to };
+        var list = new Playlist("pl_1", "Main",
+        [
+            Clip("a", TransitionKind.Fade), Clip("b", TransitionKind.Fade, 1.5), Clip("c", TransitionKind.Dip, end: EndAction.Goto, to: "e"), Clip("d", TransitionKind.Cut),
+            Clip("e", TransitionKind.Fade) with { InNs = Second, OutNs = 3 * Second }, Clip("f", TransitionKind.Dip, 0.5),
+        ], true, null);
+        static long Length(string id) => 4 * Second;
+        var run = ExportPlan.Run(list, 0, Length);
+        Assert.Equal(["a", "b", "c", "e", "f"], run.Items.Select(i => i.Item.Id));
+
+        const long go = 7 * Second;
+        var project = Project.CreateDefault("p") with { Playlists = [list] };
+        var lanes = new PlaybackLanes(Length);
+        lanes.Reconcile(project);
+        Assert.True(lanes.Go(list, 0, go).Ok);
+        var switches = run.Items.Skip(1).Select(i => i.FromNs).Append(run.EndNs).ToList();
+        for (var i = 0; i < run.Items.Length; i++)
+        {
+            var lane = lanes.Lane(list.Id)!;
+            Assert.Equal(run.Items[i].Item.Id, lane.ItemId);
+            Assert.Equal(go + switches[i], lane.SwitchAtLeaderNs);
+            lanes.Tick(project, lane.SwitchAtLeaderNs);
+        }
+        Assert.Equal((RunEnd.Loops, "a", "a"), (run.End, run.LoopsTo!.Id, lanes.Lane(list.Id)!.ItemId));
+    }
+}

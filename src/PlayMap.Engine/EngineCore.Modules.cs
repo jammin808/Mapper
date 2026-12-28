@@ -251,6 +251,7 @@ public sealed partial class EngineCore : IVerbAvailability, IPushTopics
         // Round 3's, by hook word (docs/round3/PLAN.md §2.3).
         RouteMachine(_routes); RouteGpu(_routes); RouteObserve(_routes); RouteShaders(_routes); RouteUndo(_routes); RouteHandles(_routes);
         RouteCanvas(_routes); RouteGuide(_routes); RouteCapture(_routes);
+        RouteExport(_routes);
     }
 
     /// <summary>Every package's lane work each 10 ms tick, after the playlists' own tick, with the leader's now.</summary>
@@ -530,6 +531,7 @@ public sealed partial class EngineCore : IVerbAvailability, IPushTopics
     partial void RouteCanvas(VerbRoutes routes);
     partial void RouteGuide(VerbRoutes routes);
     partial void RouteCapture(VerbRoutes routes);
+    partial void RouteExport(VerbRoutes routes);
 
     partial void StateGpu(Utf8JsonWriter w);
     partial void StateObserve(Utf8JsonWriter w);

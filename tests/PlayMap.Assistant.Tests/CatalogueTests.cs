@@ -34,6 +34,7 @@ public sealed class CatalogueTests
         "MEDIA RATE", // wp2-optimise: how many pictures a second an image sequence has
         "DRAWING READ", "DRAWING LIST", "DRAWING ACCEPT", "DRAWING DISCARD", // E9: a stage drawing (MVR), read and taken in
         "STAGE STILL", // E12: pictures of the stage, as files beside the show
+        "EXPORT CHECK", // E10: what the outputs would be as files
     ];
 
     /// <summary>The connection's own verbs: the gate refuses them by design.</summary>

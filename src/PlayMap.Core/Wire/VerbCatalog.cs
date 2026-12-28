@@ -484,6 +484,9 @@ public static class VerbCatalog
         // Pictures of the stage, made by the renderer between frames.
         V2("STAGE STILL", "STAGE STILL FRONT|OBLIQUE|AUDIENCE|ALL [FROM <viewpoint>] [CREW] [HIDDEN]", "Pictures of the stage as files in the show's stills folder: from the front, the side, the audience, or all three; CREW shows the pieces in their colours and no content, HIDDEN the hidden pieces too; answers accepted, and STATE's stage.stills says how it ended", VerbCategory.Site, VerbRisk.Review, true) with { Show = ShowClass.Heavy },
 
+        // The show's outputs as files.
+        V2("EXPORT CHECK", "EXPORT CHECK [<playlist>]", "What the outputs would be as files: a playlist's runs from GO to wait and how long each is, or the outputs as they stand, and what each file leaves out and why; changes nothing", VerbCategory.Output, VerbRisk.Low, false),
+
         V2("PROJECTOR PRIOR", "PROJECTOR PRIOR <projector> THROW <ratio> [±<pct>] | PROJECTOR PRIOR <projector> AT <control> [±<m>] | PROJECTOR PRIOR <projector> AT <x> <y> <z> [±<m>] | PROJECTOR PRIOR <projector> CLEAR", "What a solve may assume about a projector's lens and position", VerbCategory.Mapping, VerbRisk.Review, true),
         V2("SITE GUIDE", "SITE GUIDE", "The facade workflow as steps (survey, control points, pins, priors and solve, stacks, blend, score), each with its state and the line that does it", VerbCategory.Site, VerbRisk.Low, false, "FACADE GUIDE"),
         V2("PLAN LIGHT", "PLAN LIGHT [<surface>|ALL] [AMBIENT <lux>] [ALBEDO <0-1>] [TARGET <lux>] [DERATE <0-1>]", "Predicted illuminance, luminance, contrast and pixel pitch per surface from the projectors as placed", VerbCategory.Site, VerbRisk.Low, false),
