@@ -135,7 +135,8 @@ internal sealed class StageRenderer : IDisposable
     /// <summary>What is left of a piece's light on its line beside a piece in front of it.</summary>
     private const float LineLeft = 0.45f;
 
-    private static readonly ColorRgb DarkGlass = new(0.085f, 0.095f, 0.12f);
+    /// <summary>A screen without content, a little over half as light in the picture: seen on the background, and not the show's black.</summary>
+    private static readonly ColorRgb EmptyGrey = new(0.4f, 0.445f, 0.55f);
     private static readonly ColorRgb ScreenBlue = new(0.24f, 0.76f, 0.95f);
     private static readonly ColorRgb FloorGrey = new(0.15f, 0.155f, 0.17f);
 
@@ -578,11 +579,15 @@ internal sealed class StageRenderer : IDisposable
                 var c = ColorRgb.Parse(s.Color, new ColorRgb(0.6f, 0.6f, 0.6f));
                 if (look is not null)
                 {
-                    if (StageViews.IsScreen(s))
-                        c = tint ? ColorRgb.Lerp(c, ScreenBlue, 0.8f) : DarkGlass;
+                    var empty = !tint && StageViews.IsScreen(s);
+                    if (empty)
+                        c = EmptyGrey;
+                    else if (StageViews.IsScreen(s))
+                        c = ColorRgb.Lerp(c, ScreenBlue, 0.8f);
                     draw.SetInt(ProgramIds.Stage.uMode, 7)
                         .Set(ProgramIds.Stage.uColorA, c.R, c.G, c.B, 1)
-                        .Set(ProgramIds.Stage.uParams, (float)look.Front.X, (float)look.Front.Z, (float)frontAt, (float)deep)
+                        // With no front there is no key light and no depth: an empty screen is one grey wherever it hangs.
+                        .Set(ProgramIds.Stage.uParams, empty ? 0 : (float)look.Front.X, empty ? 0 : (float)look.Front.Z, empty ? 0 : (float)frontAt, empty ? 0 : (float)deep)
                         .Set(ProgramIds.Stage.uBoundsMin, (float)look.Min.X, (float)look.Min.Y, (float)look.Min.Z)
                         .Set(ProgramIds.Stage.uBoundsMax, (float)look.Max.X, (float)look.Max.Y, (float)look.Max.Z)
                         .Texture(ProgramIds.Stage.uSource, _services.Black)

@@ -353,9 +353,32 @@ public class StillLookTests(BackendFixture backends)
         var screen = Pixels.At(picture, W, x, y);
         Assert.InRange(Math.Abs(wall.B - wall.R), 0, 3);
         Assert.True(screen.B > screen.R + 40, $"wall {wall}, screen {screen}");
-        // As people are shown it, an empty screen is dark glass.
+        // As people are shown it, an empty screen is a grey of its own.
         var shown = Draw(project, Straight);
-        Assert.True(Pixels.At(shown, W, x, y).G < 30, $"{Pixels.At(shown, W, x, y)}");
+        Assert.True(Pixels.At(shown, W, x, y).G < Pixels.At(shown, W, W - x, y).G / 2, $"{Pixels.At(shown, W, x, y)}");
+    }
+
+    /// <summary>How much lighter one colour is than another, as WCAG counts it.</summary>
+    private static double Contrast((int R, int G, int B) light, (int R, int G, int B) dark)
+    {
+        static double One(int c) => c / 255.0 <= 0.04045 ? c / 255.0 / 12.92 : Math.Pow((c / 255.0 + 0.055) / 1.055, 2.4);
+        static double Of((int R, int G, int B) c) => 0.2126 * One(c.R) + 0.7152 * One(c.G) + 0.0722 * One(c.B);
+        return (Of(light) + 0.05) / (Of(dark) + 0.05);
+    }
+
+    /// <summary>An empty screen is seen on the background, at the front of the stage and at its back, and it is the same grey there.</summary>
+    [Fact]
+    public void AnEmptyScreenIsSeenWithNothingBehindIt()
+    {
+        var picture = Draw(Of(Piece("sf_front", "flat", new Vec3d(-4, 4.5, 2), new Vec3d(5, 5, 1), null, "#C8C8C8", "screen"),
+            Piece("sf_back", "flat", new Vec3d(4, 4.5, -6), new Vec3d(5, 5, 1), null, "#C8C8C8", "screen")), Straight);
+        var background = Pixels.At(picture, W, 2, 2);
+        Assert.Equal((18, 19, 23), background);
+        var shown = new[] { new Vec3d(-4, 4.5, 2), new Vec3d(4, 4.5, -6) }.Select(at => At(Straight, at)).Select(p => Pixels.At(picture, W, p.X, p.Y)).ToArray();
+        Assert.All(shown, screen => Assert.True(Contrast(screen, background) >= 1.5, $"{screen}"));
+        Assert.Equal(shown[0], shown[1]);
+        // The show's black is not this grey.
+        Assert.True(Contrast(shown[0], (0, 0, 0)) >= 1.5);
     }
 
     [Fact]
