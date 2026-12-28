@@ -190,13 +190,23 @@ public sealed class PackageStoreTests : IDisposable
         Refused("something is in it that is not listed", Import(quiet));
         File.Delete(_bench.At("more.txt"));
         File.WriteAllText(_bench.At(PackageManifest.UnfinishedName), "");
-        Refused("it is not whole yet", Import(quiet));
+        Refused("it is not whole yet: import it when Patterns has finished it", Import(quiet));
         File.Delete(_bench.At(PackageManifest.UnfinishedName));
         _bench.List(PackageManifest.SetList, list => list.AsSpan().Replace((byte)'8', (byte)'9'));
         Refused("its list is refused", Import(quiet));
         _bench.Say("\"version\": 1", "\"version\": 2");
         Refused("made by a newer Patterns", Import(quiet));
         Assert.False(Directory.Exists(_bench.Home));
+    }
+
+    /// <summary>A wrong path is told as one, and not as a package to wait for or a disk to look to.</summary>
+    [Fact]
+    public void AFolderThatIsNoPackagesSaysWhatItIs()
+    {
+        PackageImported From(string path) => new PackageStore(_bench.Home).Import(path);
+        Refused("there is no folder there", From(_bench.Beside("nowhere")));
+        Refused("there is no folder there", From(_bench.At(PackageManifest.FileName)));
+        Refused("no patterns-package.json is in that folder: choose the package's own folder, or wait until all of it is copied", From(_bench.At("media")));
     }
 
     [Fact]

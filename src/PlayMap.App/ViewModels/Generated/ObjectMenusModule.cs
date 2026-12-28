@@ -310,6 +310,11 @@ public sealed class ObjectMenusModule : DeskModule
                 var words = $"Use {other.Words}{Approval(other.Id)}";
                 releases.Children.Add(Entry("gen.package." + other.Id, words, () => $"PACKAGE USE {other.Id}").Look(separator: releases.Children.Count > 0));
                 releases.Children.Add(Entry($"gen.package.{other.Id}.now", words + ", now", () => $"PACKAGE USE {other.Id} NOW"));
+                // An id is one person's in every release; a number is a row of the sheet.
+                if (!other.Items.Any(i => i.Person.StartsWith('p')))
+                    continue;
+                releases.Children.Add(Entry($"gen.package.{other.Id}.number", words + ", by number", () => $"PACKAGE USE {other.Id} BY NUMBER"));
+                releases.Children.Add(Entry($"gen.package.{other.Id}.number.now", words + ", now and by number", () => $"PACKAGE USE {other.Id} NOW BY NUMBER"));
             }
             if (releases.HasChildren)
                 list.Add(releases);

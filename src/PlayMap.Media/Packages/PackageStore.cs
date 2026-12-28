@@ -198,11 +198,15 @@ public sealed partial class PackageStore
 
     private PackageImported Import(string source, PackageBytes bytes, CancellationToken stop)
     {
+        if (_disk.At(source) is not { IsFolder: true })
+            return No("there is no folder there");
         var seen = PackageCheck.Run(source, bytes, whole: false, stop);
         if (seen is not { State: PackageState.Complete, Manifest: { } manifest })
         {
             return No(seen.State switch
             {
+                PackageState.Unfinished when seen.Refusal is not null =>
+                    $"no {PackageManifest.FileName} is in that folder: choose the package's own folder, or wait until all of it is copied",
                 PackageState.Unfinished => "it is not whole yet: import it when Patterns has finished it, or when all of it is copied",
                 PackageState.Differs => NotAsListed(seen.Words),
                 _ => seen.Words,

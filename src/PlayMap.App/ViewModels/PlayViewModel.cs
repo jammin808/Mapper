@@ -8,6 +8,7 @@ using PlayMap.Core.Content;
 using PlayMap.Core.Media;
 using PlayMap.Core.Media.Packages;
 using PlayMap.Core.Model;
+using PlayMap.Core.Threading;
 
 namespace PlayMap.App.ViewModels;
 
@@ -259,7 +260,7 @@ public sealed class PlayViewModel : ObservableObject
         foreach (var path in paths)
         {
             // Off the desk's thread: the folder may be on a share that takes its time to answer.
-            var package = await Task.Run(() => File.Exists(Path.Combine(path, PackageManifest.FileName)), ct);
+            var package = await Compute.RunAsync(() => File.Exists(Path.Combine(path, PackageManifest.FileName)), ct);
             await _session.SendAsync((package ? "PACKAGE IMPORT " : "MEDIA IMPORT ") + VerbText.Word(path), ct);
         }
     }

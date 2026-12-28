@@ -67,18 +67,19 @@ public class PackageDeskTests
         desk.Link.SetSection("packages", Rows("none"));
         await desk.FlushThrottle();
         const string Four = "Use Titles release 4 (bbbb bbbb bbbb), not approved", Five = "Use Titles release 5 (cccc cccc cccc), not on this machine";
-        Assert.Equal([(Five, "PACKAGE USE pk_five"), (Five + ", now", "PACKAGE USE pk_five NOW"), (Four, "PACKAGE USE pk_four"), (Four + ", now", "PACKAGE USE pk_four NOW")],
-            Said(Releases(desk, "md_three")));
+        static (string, string)[] Ways(string words, string line) =>
+            [(words, line), (words + ", now", line + " NOW"), (words + ", by number", line + " BY NUMBER"), (words + ", now and by number", line + " NOW BY NUMBER")];
+        Assert.Equal([.. Ways(Five, "PACKAGE USE pk_five"), .. Ways(Four, "PACKAGE USE pk_four")], Said(Releases(desk, "md_three")));
         // What is no title of a package offers none.
         Assert.Empty(Releases(desk, desk.Main.Play.Media[0].Id));
         // A title that two releases share is shown by both, and says neither which is on: each is offered.
-        Assert.Equal(["pk_five", "pk_four", "pk_three"], Releases(desk, Same).Where(a => !a.Verb.EndsWith(" NOW", StringComparison.Ordinal)).Select(a => a.Verb.Split(' ')[2]));
+        Assert.Equal(["pk_five", "pk_four", "pk_three"], Releases(desk, Same).Select(a => a.Verb.Split(' ')[2]).Distinct());
 
         // The approval came since: the menu says it as it is opened next.
         desk.Link.SetSection("packages", Rows("approved"));
         await desk.FlushThrottle();
-        Assert.Equal("Use Titles release 4 (bbbb bbbb bbbb), approved", Releases(desk, "md_three")[2].Label);
-        Assert.Equal("Use Titles release 3 (aaaa aaaa aaaa), approved", Releases(desk, "md_four")[2].Label);
+        Assert.Equal("Use Titles release 4 (bbbb bbbb bbbb), approved", Releases(desk, "md_three")[4].Label);
+        Assert.Equal("Use Titles release 3 (aaaa aaaa aaaa), approved", Releases(desk, "md_four")[4].Label);
     }
 
     [AvaloniaFact]
@@ -90,7 +91,7 @@ public class PackageDeskTests
         var menu = Releases(desk, "md_three").Where(a => a.Verb.Contains("pk_four", StringComparison.Ordinal)).ToList();
         var card = desk.Main.Cards.Shown.Single(c => c.Title == "Package · Titles" && c.Words.StartsWith("release 4 ", StringComparison.Ordinal));
         var used = card.Actions.Where(a => a.Verb.StartsWith("PACKAGE USE ", StringComparison.Ordinal)).ToList();
-        Assert.Equal(["PACKAGE USE pk_four", "PACKAGE USE pk_four NOW"], menu.Select(a => a.Verb));
+        Assert.Equal(["PACKAGE USE pk_four", "PACKAGE USE pk_four NOW", "PACKAGE USE pk_four BY NUMBER", "PACKAGE USE pk_four NOW BY NUMBER"], menu.Select(a => a.Verb));
         Assert.Equal(menu.Select(a => a.Verb), used.Select(a => a.Verb));
         foreach (var action in menu.Concat(used))
         {

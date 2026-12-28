@@ -72,6 +72,14 @@
         "line": "PACKAGE USE {id} NOW"
       },
       {
+        "label": "Use it by number",
+        "line": "PACKAGE USE {id} BY NUMBER"
+      },
+      {
+        "label": "Use it now, by number",
+        "line": "PACKAGE USE {id} NOW BY NUMBER"
+      },
+      {
         "label": "All packages",
         "line": "PACKAGE LIST"
       }

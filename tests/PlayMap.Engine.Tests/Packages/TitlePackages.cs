@@ -71,12 +71,12 @@ internal static class TitlePackages
         return folder;
     }
 
-    /// <summary>A package of as many people as asked, no two of whom have the same two pictures.</summary>
-    public static string MakeLarge(string folder, int people)
+    /// <summary>A package of as many people as asked, no two of whom have the same two pictures, nor two releases from 3 on.</summary>
+    public static string MakeLarge(string folder, int people, int release = 3)
     {
-        Make(folder);
+        Make(folder, release);
         var pictures = Directory.GetFiles(Path.Combine(folder, "media"), "*.png", SearchOption.AllDirectories).Order(StringComparer.Ordinal).ToArray();
-        var (bytes, seen) = (pictures.Select(File.ReadAllBytes).DistinctBy(b => PackageManifest.HashOf(b)).ToArray(), 0);
+        var (bytes, seen) = (pictures.Select(File.ReadAllBytes).DistinctBy(b => PackageManifest.HashOf(b)).ToArray(), (release - 3) * people);
         Directory.Delete(Path.Combine(folder, "media", First), recursive: true);
         Directory.Delete(Path.Combine(folder, "media", Second), recursive: true);
         string[] names = [.. Enumerable.Range(1, people).Select(n => "p" + n.ToString("D4", CultureInfo.InvariantCulture))];

@@ -5,6 +5,7 @@ using PlayMap.Core.Media.Packages;
 using PlayMap.Core.Model;
 using PlayMap.Core.Wire;
 using PlayMap.Engine.Host;
+using PlayMap.Engine.Packages;
 using PlayMap.Engine.Tests.Facade;
 using PlayMap.Engine.Tests.Host;
 using PlayMap.Media.Packages;
@@ -444,5 +445,44 @@ public sealed class PackageImportTests(ITestOutputHelper log) : IAsyncLifetime, 
         builds.Sort();
         log.WriteLine(string.Create(CultureInfo.InvariantCulture, $"the lane was held {held[0]:0.00} to {held[^1]:0.00} ms, {held[2]:0.00} in the middle; STATE took {builds[0]:0.00} to {builds[^1]:0.00} ms, {builds[4]:0.00} in the middle and {first:0.00} the first"));
         Assert.InRange(held[2], 0, SurveyImportTests.LaneSliceBudgetMs);
+
+        // Every one of them shown by a list, and the other release in their place.
+        await Imported(TitlePackages.MakeLarge(Path.Combine(_dir.FullName, "next"), PackageLimits.Outputs, release: 4));
+        Assert.Equal(2 * PackageLimits.Outputs, Show.Media.Length);
+        await _rig.Ok("PLAYLIST NEW All");
+        Engine.Store.Apply("list", p => p with { Playlists = p.Playlists.Update(p.Playlists[^1].Id, l => l with
+        {
+            Items = [.. p.Packages[0].Items.Select((t, i) => PlaylistItem.For("it_" + i, SourceRef.Media(t.MediaId), p.FindMedia(t.MediaId)!.Name))],
+        }) });
+        var uses = new List<double>();
+        for (var i = 0; i < 9; i++)
+        {
+            var began = System.Diagnostics.Stopwatch.GetTimestamp();
+            PackageSwap.Of(Show, Show.Packages[1], atOnce: false, (_, _) => true, Engine.Playback, 0);
+            uses.Add(System.Diagnostics.Stopwatch.GetElapsedTime(began).TotalMilliseconds);
+        }
+        Assert.StartsWith("1000 places show Titles release 4 now", (await _rig.Run($"PACKAGE USE {Show.Packages[1].Id} BY NUMBER")).Effect, StringComparison.Ordinal);
+        List<double> States(bool context = false)
+        {
+            var times = new List<double>();
+            for (var i = 0; i < 9; i++)
+            {
+                Engine.Store.Apply("a name", p => p with { Name = "Show " + i.ToString(CultureInfo.InvariantCulture) });
+                var began = System.Diagnostics.Stopwatch.GetTimestamp();
+                _ = context ? Engine.Context() : Engine.State().Json;
+                times.Add(System.Diagnostics.Stopwatch.GetElapsedTime(began).TotalMilliseconds);
+            }
+            return times;
+        }
+        var both = States();
+        foreach (var package in _media.Packages.Packages)
+            Directory.Delete(package.Folder, recursive: true);
+        _media.Packages.ForgetGone();
+        foreach (var (what, times) in new[] { ("PACKAGE USE's edit", uses), ("STATE with both here", both), ("STATE with neither here", States()), ("the context then", States(context: true)) })
+        {
+            times.Sort();
+            log.WriteLine(string.Create(CultureInfo.InvariantCulture, $"{what} took {times[0]:0.00} to {times[^1]:0.00} ms, {times[4]:0.00} in the middle"));
+        }
+        Assert.InRange(uses[4], 0, SurveyImportTests.LaneSliceBudgetMs);
     }
 }

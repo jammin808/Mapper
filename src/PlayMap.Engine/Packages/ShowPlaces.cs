@@ -24,12 +24,13 @@ internal static class ShowPlaces
         string InText(ShowPlace place, string text) =>
             SourceRef.TryParse(text, out var source) && At(place, source) is var next && !ReferenceEquals(next, source) ? next.ToString() : text;
 
+        var names = project.Media.DistinctBy(m => m.Id).ToDictionary(m => m.Id, m => m.Name, StringComparer.Ordinal);
         PlaylistItem InList(Playlist list, PlaylistItem title)
         {
             var next = At(new ShowPlace(list.Name, list, title), title.Source);
             if (ReferenceEquals(next, title.Source))
                 return title;
-            var named = title.Label == project.FindMedia(title.Source.Id)?.Name ? project.FindMedia(next.Id)?.Name : null;
+            var named = title.Label == names.GetValueOrDefault(title.Source.Id) ? names.GetValueOrDefault(next.Id) : null;
             return title with { Source = next, Label = named ?? title.Label };
         }
 
