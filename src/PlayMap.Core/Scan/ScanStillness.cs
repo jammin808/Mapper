@@ -65,13 +65,10 @@ public static class ScanStillness
     /// trembles, which is a third of a camera pixel in the mean of a few pictures and half of one in a single picture.</summary>
     public const double MarkProjectorPx = 0.5, MarkCameraPx = 1 / 3.0, MarkCameraPxOfOne = 0.5;
 
-    /// <summary>How many tiles must have something to ask, and what share of them must be found again.</summary>
+    /// <summary>How many tiles must have something to ask, and what share of them must be found again. The light's are not counted against the
+    /// wall's: bricks put marks in every tile, the light only where its squares have corners, and a close camera sees few of those.</summary>
     public const int LeastTiles = 6;
     private const double LeastFound = 0.5;
-
-    /// <summary>What share of the tiles the camera has something to know by must have answered for the light: on a wall whose own marks are
-    /// everywhere, about half of them have a mark of the light in them.</summary>
-    private const double LeastJudged = 0.25;
 
     /// <summary>What share of a tile must have been decoded for it to be asked; and, with the wall taken out, what share of it must stand out
     /// from the black by <see cref="LeastWay"/>. It is matched by that share alone: what the light does not show on stands still in both
@@ -173,8 +170,7 @@ public static class ScanStillness
             return StillnessReading.NotChecked("the picture before or after the patterns is not of the scan's size");
         var step = Step(map);
         var seen = step > 0 ? AsSeen(before, after, map) : default;
-        var enough = Math.Max(LeastTiles, LeastJudged * seen.Asked);
-        var light = step > 0 ? AsLight(before, after, map, enough) : default;
+        var light = step > 0 ? AsLight(before, after, map) : default;
         if (seen.Asked < LeastTiles && light.Asked < LeastTiles)
             return StillnessReading.NotChecked("the camera sees too little of the projector's picture, or sees it too small or too dark") with { Asked = seen.Asked };
         var mark = Math.Max(single ? MarkCameraPxOfOne : MarkCameraPx, MarkProjectorPx / step);
@@ -183,7 +179,7 @@ public static class ScanStillness
             return new StillnessReading(Moved, most.Moved, most.Moved * step, mark * step, most.Asked, most.Found, "");
         // Only the light says that the light stood still: a wall stands where it stood without it. A lamp changes how a wall looks, so the
         // light says too whether the picture is the one it was, wherever enough tiles have some of it to ask.
-        var lit = light.Asked >= enough;
+        var lit = light.Asked >= LeastTiles;
         var by = lit ? light : seen;
         if (!by.Holds)
             return new StillnessReading(Changed, 0, 0, mark * step, by.Asked, by.Found, "");
@@ -204,8 +200,7 @@ public static class ScanStillness
         Lay(new Pair(before, after, map, [.. map.Flags.Select(f => (f & DecodeStatus.Valid) != 0)], null), LeastDecoded);
 
     /// <summary>The two pictures with the wall taken out of them; nothing when the scan kept no white picture.</summary>
-    /// <param name="enough">How many tiles are not too few.</param>
-    private static Laid AsLight(float[] before, float[] after, CorrespondenceMap map, double enough)
+    private static Laid AsLight(float[] before, float[] after, CorrespondenceMap map)
     {
         if (map.White is not { } white)
             return default;
@@ -222,7 +217,7 @@ public static class ScanStillness
         }
         var pair = new Pair(Shares(before), Shares(after), map, [.. way.Select(w => w >= LeastWay)], way);
         var whole = Lay(pair, LitWhole);
-        return whole.Asked >= enough ? whole : Lay(pair, LitInPart);
+        return whole.Asked >= LeastTiles ? whole : Lay(pair, LitInPart);
     }
 
     /// <param name="least">What share of a tile must have something to say.</param>

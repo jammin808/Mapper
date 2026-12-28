@@ -293,6 +293,25 @@ public sealed class ScanStillnessTests(ITestOutputHelper output)
         }
     }
 
+    /// <summary>A wall that has marks of its own everywhere, seen by a camera close enough to see only the inside of the light: that few of its
+    /// tiles have an edge of the light in them is how the light is, and says nothing against it.</summary>
+    [Theory]
+    [InlineData(28, 0.1)]
+    [InlineData(28, 0.8)]
+    [InlineData(22, 0.3)]
+    [InlineData(22, 0.8)]
+    public void ACloseCameraJudgesABrickWall(double fov, double room)
+    {
+        var stage = Wall("bricks", room) with { Fov = fov };
+        Assert.Equal((ScanStillness.Still, ""), Say("nothing", stage.Shoot().Read()) is var still ? (still.Answer, still.Words) : default);
+        foreach (var (what, knocked) in new[]
+        {
+            ("the projector 6 mm", stage with { ProjectorBy = new Vec3d(-0.005, 0.0035, 0) }),
+            ("the camera 6 mm", stage with { CameraBy = new Vec3d(0, 0.006, 0) }),
+        })
+            Assert.Equal(ScanStillness.Moved, Say(what, knocked.Shoot().Read()).Answer);
+    }
+
     /// <summary>The camera sees only the inside of the picture, so none of the light's own edges, on a plain wall: the stripes of the columns
     /// laid on those of the rows cannot say, and this can.</summary>
     [Theory]
