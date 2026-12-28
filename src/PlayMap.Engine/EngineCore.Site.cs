@@ -23,7 +23,7 @@ public sealed partial class EngineCore
         routes.Lane("SITE GUIDE", SiteGuideQuery);
         RouteStacks(routes);
         RouteDrawing(routes);
-        routes.OffLane("STAGE STILL", StageStillAsync);
+        routes.Lane("STAGE STILL", StageStill);
     }
 
     partial void StageSite(Utf8JsonWriter w)

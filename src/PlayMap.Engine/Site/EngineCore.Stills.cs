@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Globalization;
 using System.Text.Json;
@@ -17,9 +18,10 @@ namespace PlayMap.Engine;
 public sealed record StillsView(string Id, string State, string Words, ImmutableArray<string> Files);
 
 /// <summary>STAGE STILL: pictures of the stage from the front, the side and the audience, as files beside the show. The line is checked and
-/// answered accepted at once; the set is made behind its row, off the lane, so nothing any connection says waits for it. One set is made at
-/// a time and never into a show: arming ends it, as another project and the node's stop do, and a set that ends that way, or on a fault,
-/// leaves no file. The project is not touched. The end is said once in the journal and stays in STATE.stage.stills until the next set. What
+/// answered accepted from what is in memory; the set is made behind its row, off the lane, its folder looked at there too, so nothing any
+/// connection or control says waits for it or for a disk. One set is made at a time and never into a show: arming ends it, as another
+/// project and the node's stop do, and a set that ends that way, or on a fault, leaves no file. A disk that does not answer ends it at its
+/// limit, and until that disk answers no other set is taken. The project is not touched. The end is said once in the journal and stays in STATE.stage.stills until the next set. What
 /// the pictures hold is told to nobody: words and file names only, and no name out of the project in a file's name.</summary>
 public sealed partial class EngineCore
 {
@@ -35,6 +37,7 @@ public sealed partial class EngineCore
     private readonly CancellationTokenSource _stillsStop = new();
     private StillsView? _stills;
     private Task? _stillsTask;
+    private Task? _stillsSilent;
     private int _stillSets;
 
     /// <summary>The set being made or the last one (null before the first).</summary>
@@ -46,7 +49,8 @@ public sealed partial class EngineCore
     /// <summary>How long a set may take over each of its steps.</summary>
     internal StillLimits StillsWithin { get; set; } = StillLimits.Default;
 
-    /// <summary>Called on the set's worker as it begins a step ("write front", "land front"): a test holds it there.</summary>
+    /// <summary>Called on the disk's thread as a step of the set begins ("folder", "write front", "land front"): a test holds it there, as a
+    /// disk that does not answer would.</summary>
     internal Action<string>? StillStepForTests { get; set; }
 
     /// <summary>What a line asks for: the views in the order they are made.</summary>
@@ -105,16 +109,6 @@ public sealed partial class EngineCore
     /// <summary>A surface the stage's pictures can hold: one in the room, not one that lives in a projector's own raster.</summary>
     private static bool Stands(Surface s) => s.Pixel is null && s.Opacity > 0;
 
-    /// <summary>Checks the line, counts the files off the lane (a share that does not answer holds this line alone), and hands over on it.</summary>
-    private async Task<CommandReply> StageStillAsync(VerbCall call)
-    {
-        if (ParseStills(call.Args) is not { } ask)
-            return CommandReply.Fail(VerbCatalog.Find("STAGE STILL")!.Syntax);
-        var folder = ProjectFolderForFiles;
-        var full = folder is not null && StillsHeld(Path.Combine(folder, StillsFolder)) >= StillsMost;
-        return await _lane.RunAsync(() => ForLine(call, () => BeginStills(call, ask, full))).ConfigureAwait(false);
-    }
-
     private static int StillsHeld(string folder)
     {
         try
@@ -128,8 +122,10 @@ public sealed partial class EngineCore
         }
     }
 
-    private CommandReply BeginStills(VerbCall call, StillsAsk ask, bool full)
+    private CommandReply StageStill(VerbCall call)
     {
+        if (ParseStills(call.Args) is not { } ask)
+            return CommandReply.Fail(VerbCatalog.Find("STAGE STILL")!.Syntax);
         if (Stopping)
             return CommandReply.Fail("the node is stopping — no pictures are made");
         if (OwnsDraft(call.Session) || DraftForTests?.Invoke(call.Session) is not null)
@@ -154,8 +150,6 @@ public sealed partial class EngineCore
                 ? "every surface of the stage is hidden — HIDDEN draws the hidden ones too"
                 : "the stage has no surface to draw");
         }
-        if (full)
-            return CommandReply.Fail(string.Create(SiteInv, $"{StillsFolder}/ holds {StillsMost} files — move some away first"));
         StillsRequest request;
         string words;
         var begin = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -163,6 +157,9 @@ public sealed partial class EngineCore
         {
             if (Volatile.Read(ref _stills) is { State: "making" } running)
                 return CommandReply.Fail($"{running.Id} is being made — one set at a time; STATE.stage.stills says when it has ended");
+            // A disk asked again before it has answered would hold one more thread each time.
+            if (Volatile.Read(ref _stillsSilent) is { IsCompleted: false })
+                return CommandReply.Fail($"the show's disk has not answered since {Stills?.Id} — no pictures are made until it does");
             var id = "st" + (++_stillSets).ToString(SiteInv);
             words = ask.Views.Length == 1 ? "making 1 picture of the stage" : string.Create(SiteInv, $"making {ask.Views.Length} pictures of the stage");
             var stamp = DateTimeOffset.FromUnixTimeMilliseconds(Services.Wall.UnixMs).ToLocalTime().ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
@@ -201,15 +198,22 @@ public sealed partial class EngineCore
     {
         await begun.ConfigureAwait(false);
         var files = new StillFiles(Path.Combine(r.Folder, StillsFolder));
+        var disk = new StillDisk(r.Limits.Wait);
         string? failed;
         var words = "";
+        var silent = false;
         try
         {
-            (failed, words) = await MakeStillsAsync(r, files, _stillsStop.Token).ConfigureAwait(false);
+            (failed, words) = await MakeStillsAsync(r, files, disk, _stillsStop.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
             failed = "stopped: the node is stopping";
+        }
+        catch (TimeoutException)
+        {
+            silent = true;
+            failed = "";
         }
         catch (OutOfMemoryException)
         {
@@ -219,8 +223,28 @@ public sealed partial class EngineCore
         {
             failed = Sayable(ex.Message, Path.Combine(files.Folder, "."), r.Folder);
         }
+        if (failed is not null && !silent)
+        {
+            try
+            {
+                failed += string.Concat((await disk.DoAsync(files.Remove).ConfigureAwait(false)).Select(left => $" ({StillsFolder}/{left} could not be deleted)"));
+            }
+            catch (TimeoutException)
+            {
+                silent = true;
+            }
+        }
+        if (silent)
+        {
+            failed = string.Create(SiteInv, $"the show's disk did not answer within {r.Limits.Wait.TotalSeconds:0.###} s; what was written is removed when it does");
+            // Behind the step the disk still holds, so what that one writes goes too.
+            disk.Later(() => files.Remove());
+        }
         if (failed is not null)
-            words = "no pictures were made — " + failed + string.Concat(files.Remove().Select(left => $" ({StillsFolder}/{left} could not be deleted)"));
+            words = "no pictures were made — " + failed;
+        var ended = disk.End();
+        if (silent)
+            Volatile.Write(ref _stillsSilent, ended);
         if (!Stopping)
             Journal.Add(failed is null ? "verb" : "refused", words, r.Session.ClientName, r.Line, failed is null);
         Volatile.Write(ref _stills, new StillsView(r.Id, failed is null ? "done" : "failed", words,
@@ -228,10 +252,12 @@ public sealed partial class EngineCore
         FactsChanged();
     }
 
-    private async Task<(string? Failed, string Words)> MakeStillsAsync(StillsRequest r, StillFiles files, CancellationToken ct)
+    private async Task<(string? Failed, string Words)> MakeStillsAsync(StillsRequest r, StillFiles files, StillDisk disk, CancellationToken ct)
     {
         if (StillsOver(r) is { } already)
             return (already, "");
+        if (await disk.DoAsync(() => StillStep("folder", () => StillsHeld(files.Folder))).ConfigureAwait(false) >= StillsMost)
+            return (string.Create(SiteInv, $"{StillsFolder}/ holds {StillsMost} files: move some away first"), "");
         if (await r.Renderer.StageInUseAsync(r.Revision, r.Limits, ct).ConfigureAwait(false) is { } unready)
             return (StillsOver(r) ?? unready, "");
         var stage = await Compute.RunAsync(() => StageOf(r), ct).ConfigureAwait(false);
@@ -241,23 +267,42 @@ public sealed partial class EngineCore
         var set = await r.Renderer.MakeStillsAsync(r.Revision, shots, StageViews.Width, StageViews.Height, r.Limits, ct).ConfigureAwait(false);
         if (set.Failed is { } failed)
             return (StillsOver(r) ?? failed, "");
-        files.Begin(r.Stamp, [.. shots.Select(s => s.Name + (r.Ask.Crew ? "-crew" : ""))]);
+        ImmutableArray<string> names = [.. shots.Select(s => s.Name + (r.Ask.Crew ? "-crew" : ""))];
         for (var i = 0; i < set.Pictures.Length; i++)
         {
-            var picture = set.Pictures[i];
+            var (at, picture) = (i, set.Pictures[i]);
             var png = await Compute.RunAsync(() => Posters.Encode(picture.Bgra, picture.Width, picture.Height, jpeg: false), ct).ConfigureAwait(false);
-            StillStepForTests?.Invoke("write " + picture.Name);
-            await files.WriteAsync(i, png, ct).ConfigureAwait(false);
+            await disk.DoAsync(() => StillStep("write " + picture.Name, () =>
+            {
+                if (at == 0)
+                    files.Begin(r.Stamp, names);
+                files.Write(at, png);
+                return true;
+            })).ConfigureAwait(false);
         }
         for (var i = 0; i < set.Pictures.Length; i++)
         {
-            StillStepForTests?.Invoke("land " + set.Pictures[i].Name);
+            ct.ThrowIfCancellationRequested();
+            var at = i;
             // The pictures were drawn a moment ago: the show may have armed since.
-            if (StillsOver(r) is { } over)
+            var over = await disk.DoAsync(() => StillStep("land " + set.Pictures[at].Name, () =>
+            {
+                if (StillsOver(r) is { } stopped)
+                    return stopped;
+                files.Land(at);
+                return null;
+            })).ConfigureAwait(false);
+            if (over is not null)
                 return (over, "");
-            files.Land(i);
         }
         return (null, StillsWords(r, stage, cameras, set.Missing, files.Landed));
+    }
+
+    /// <summary>On the disk's thread: one step, where a test may hold it.</summary>
+    private T StillStep<T>(string name, Func<T> step)
+    {
+        StillStepForTests?.Invoke(name);
+        return step();
     }
 
     /// <summary>On the compute threads: the boxes of what will be drawn, and the cameras they give.</summary>
@@ -359,7 +404,61 @@ public sealed partial class EngineCore
         w.WriteEndObject();
     }
 
-    /// <summary>A set's files: written whole under names of their own, then renamed, so no one ever finds half a picture; none replaces a
+    /// <summary>A set's work on the show's disk: one step after another on a thread of its own, since a disk that has gone answers no call
+    /// and nothing takes a call back. A step is waited for no longer than the limit; one the disk holds past it stays with this thread, and
+    /// the steps behind it are done when it lets go.</summary>
+    private sealed class StillDisk
+    {
+        private readonly BlockingCollection<Action> _steps = [];
+        private readonly TaskCompletionSource _ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TimeSpan _limit;
+
+        public StillDisk(TimeSpan limit)
+        {
+            _limit = limit;
+            new Thread(Work) { IsBackground = true, Name = "stills disk", Priority = ThreadPriority.BelowNormal }.Start();
+        }
+
+        /// <summary>The step's answer, or its exception; a <see cref="TimeoutException"/> once the limit has passed.</summary>
+        public Task<T> DoAsync<T>(Func<T> step)
+        {
+            var done = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _steps.Add(() =>
+            {
+                try
+                {
+                    done.SetResult(step());
+                }
+                catch (Exception ex)
+                {
+                    done.SetException(ex);
+                    // Seen here: nobody waits any more for a step that outlasted its limit.
+                    _ = done.Task.Exception;
+                }
+            });
+            return done.Task.WaitAsync(_limit);
+        }
+
+        /// <summary>Does <paramref name="step"/>, which throws nothing, behind the others; nobody waits for it.</summary>
+        public void Later(Action step) => _steps.Add(step);
+
+        /// <summary>Takes no more steps; completes once the last one is done.</summary>
+        public Task End()
+        {
+            _steps.CompleteAdding();
+            return _ended.Task;
+        }
+
+        private void Work()
+        {
+            using (_steps)
+                foreach (var step in _steps.GetConsumingEnumerable())
+                    step();
+            _ended.SetResult();
+        }
+    }
+
+    /// <summary>A set's files, on the disk's thread: written whole under names of their own, then renamed, so no one ever finds half a picture; none replaces a
     /// file that is there. Kept count of, so a set that fails leaves none.</summary>
     private sealed class StillFiles(string folder)
     {
@@ -388,10 +487,10 @@ public sealed partial class EngineCore
 
         private string Part(int i) => _names[i] + ".part";
 
-        public async Task WriteAsync(int i, byte[] png, CancellationToken ct)
+        public void Write(int i, byte[] png)
         {
             _made.Add(Part(i));
-            await File.WriteAllBytesAsync(Path.Combine(Folder, Part(i)), png, ct).ConfigureAwait(false);
+            File.WriteAllBytes(Path.Combine(Folder, Part(i)), png);
         }
 
         public void Land(int i)

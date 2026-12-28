@@ -14,7 +14,7 @@ public sealed record StillLimits
 {
     public static readonly StillLimits Default = new();
 
-    /// <summary>The longest any one wait lasts: the stage's models, a draw, a picture's read-back.</summary>
+    /// <summary>The longest any one wait lasts: the stage's models, a draw, a picture's read-back, a step of the show's disk.</summary>
     public TimeSpan Wait { get; init; } = TimeSpan.FromSeconds(5);
 
     /// <summary>How long clips are given to show their first frame before the pictures are drawn without them.</summary>

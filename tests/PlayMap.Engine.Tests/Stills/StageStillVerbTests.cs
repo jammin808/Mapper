@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using PlayMap.Core.Control;
 using PlayMap.Core.Model;
 using PlayMap.Core.Numerics;
 using PlayMap.Core.Wire;
@@ -41,7 +42,41 @@ public sealed partial class StageStillVerbTests
     private static (SiteRig Rig, StillsRenderer Renderer) Node(Project project)
     {
         var renderer = new StillsRenderer();
-        return (new SiteRig(project, s => s with { Outputs = renderer }), renderer);
+        var rig = new SiteRig(project, s => s with { Outputs = renderer });
+        // A test that holds a step holds it for as long as a loaded machine needs; those of the limits set their own.
+        rig.Engine.StillsWithin = new StillLimits { Wait = Soon * 2 };
+        return (rig, renderer);
+    }
+
+    /// <summary>A disk that takes one of a set's steps and does not answer it until it is let.</summary>
+    private sealed class SilentDisk : IDisposable
+    {
+        private readonly ManualResetEventSlim _reached = new();
+        private readonly ManualResetEventSlim _let = new();
+        private readonly EngineCore _engine;
+        private int _holding = 1;
+
+        public SilentDisk(EngineCore engine, string at)
+        {
+            _engine = engine;
+            engine.StillStepForTests = step =>
+            {
+                if (step != at || Interlocked.Exchange(ref _holding, 0) == 0)
+                    return;
+                _reached.Set();
+                _let.Wait(Soon * 4);
+            };
+        }
+
+        public Task Reached => Task.Run(() => Assert.True(_reached.Wait(Soon), "the step was never begun"));
+
+        public void Let() => _let.Set();
+
+        public void Dispose()
+        {
+            _engine.StillStepForTests = null;
+            _let.Set();
+        }
     }
 
     private static string Stills(SiteRig rig) => Path.Combine(rig.Folder, "stills");
@@ -125,6 +160,76 @@ public sealed partial class StageStillVerbTests
         await rig.Engine.WhenStilled.WaitAsync(Soon);
         Assert.Equal("done", rig.Engine.Stills!.State);
         Assert.Equal(rig.Engine.Stills.Files.Select(f => f["stills/".Length..]), FilesIn(Path.Combine(rig.Dir.FullName, "stills")));
+    }
+
+    /// <summary>The stage in a node with a wire and a folder of its own, and a control bound to STAGE STILL beside one bound to PANIC.</summary>
+    private static async Task<HostRig> Bound(StillsRenderer renderer)
+    {
+        var rig = await HostRig.StartAsync(parts: new() { RenderHost = _ => renderer });
+        var r = await rig.Engine.EditAsync(SessionInfo.Desk("test"), "a stage", p => p.WithStage(st => st with { Meshes = [Plane], Surfaces = [Screen()] }));
+        Assert.True(r.Changed, r.Effect);
+        await rig.OkAsync("PROJECT SAVE " + WireGrammar.Quote(Path.Combine(rig.Dir.FullName, "show.playmap")));
+        await rig.OkAsync("BIND ADD OSC /still TO STAGE STILL FRONT");
+        await rig.OkAsync("BIND ADD OSC /panic TO PANIC");
+        return rig;
+    }
+
+    [Theory]
+    [InlineData("folder")]
+    [InlineData("write front")]
+    [InlineData("land front")]
+    public async Task ADiskThatDoesNotAnswerHoldsNoLineBehindTheStillOnItsConnection(string at)
+    {
+        await using var rig = await Bound(new StillsRenderer());
+        using var disk = new SilentDisk(rig.Engine, at);
+        await using var wire = await rig.WireAsync();
+
+        Assert.StartsWith("OK {\"stage\":\"accepted\"", await wire.AskAsync("STAGE STILL FRONT").WaitAsync(Soon), StringComparison.Ordinal);
+        await disk.Reached;
+        Assert.StartsWith("OK", await wire.AskAsync("PANIC").WaitAsync(Soon), StringComparison.Ordinal);
+        Assert.NotEqual(JsonValueKind.Null, rig.State().GetProperty("show").GetProperty("panic").ValueKind);
+    }
+
+    [Fact]
+    public async Task ADiskThatDoesNotAnswerHoldsNoControlPressedAfterTheStills()
+    {
+        await using var rig = await Bound(new StillsRenderer());
+        using var disk = new SilentDisk(rig.Engine, "folder");
+
+        // One control's event after another, as every surface's are taken.
+        foreach (var address in new[] { "/still", "/panic" })
+            await rig.Engine.ControlInput.ProcessAsync(new InputEvent(InputAddress.Osc(address, 0, ""), InputKind.Trigger, 1, 1, 0, rig.Engine.Services.Clock.NowNs), CancellationToken.None).WaitAsync(Soon);
+
+        await disk.Reached;
+        Assert.NotEqual(JsonValueKind.Null, rig.State().GetProperty("show").GetProperty("panic").ValueKind);
+        Assert.Equal("making", rig.Engine.Stills!.State);
+    }
+
+    [Theory]
+    [InlineData("folder")]
+    [InlineData("write oblique")]
+    [InlineData("land oblique")]
+    public async Task ADiskThatDoesNotAnswerEndsTheSetAtItsLimitAndTheNextOneWaitsForNothing(string at)
+    {
+        var (rig, _) = Node(Of(Screen()));
+        await using var __ = rig;
+        rig.Engine.StillsWithin = new StillLimits { Wait = TimeSpan.FromMilliseconds(700) };
+        using var disk = new SilentDisk(rig.Engine, at);
+
+        var end = await Made(rig, "STAGE STILL ALL");
+
+        Assert.Equal(("failed", "no pictures were made — the show's disk did not answer within 0.7 s; what was written is removed when it does"), (end.State, end.Words));
+        Assert.Empty(end.Files);
+        Assert.Equal("the show's disk has not answered since st1 — no pictures are made until it does", await rig.Refused("STAGE STILL ALL"));
+        Assert.Equal("st1", rig.Engine.Stills!.Id);
+
+        // It answers after all: what the set wrote goes, what it had not begun is not begun, and the next one is made.
+        rig.Engine.StillsWithin = new StillLimits { Wait = Soon };
+        disk.Let();
+        Assert.True(await Eventually.TrueAsync(async () => (await rig.Run("STAGE STILL FRONT")).Ok, (int)Soon.TotalMilliseconds), "the disk answered and no set was taken");
+        await rig.Engine.WhenStilled.WaitAsync(Soon);
+        Assert.Equal(("st2", "done"), (rig.Engine.Stills!.Id, rig.Engine.Stills.State));
+        Assert.Equal(rig.Engine.Stills.Files.Select(f => f["stills/".Length..]), FilesIn(Stills(rig)));
     }
 
     [Fact]
@@ -252,14 +357,6 @@ public sealed partial class StageStillVerbTests
         await Refused("this node has no renderer: nothing here can draw the stage", Of(Screen()), renderer: false);
         await Refused("a picture of the stage is heavy work and shows the live stage, not a blind draft — BLIND COMMIT or BLIND DISCARD first", Of(Screen()),
             rig => rig.Ok("BLIND ON"));
-        await Refused("stills/ holds 300 files — move some away first", Of(Screen()), rig =>
-        {
-            Directory.CreateDirectory(Stills(rig));
-            for (var i = 0; i < 300; i++)
-                File.WriteAllBytes(Path.Combine(Stills(rig), $"a{i}.png"), []);
-            return Task.CompletedTask;
-        });
-
         var (armed, untouched) = Node(Of(Screen()));
         await using var __ = armed;
         await armed.Ok("SHOW ARM");
@@ -268,6 +365,23 @@ public sealed partial class StageStillVerbTests
 
         await using var homeless = new SiteRig(Of(Screen()), s => s with { Outputs = new StillsRenderer(), ProjectFolder = null });
         Assert.Equal("the project has no folder yet — PROJECT SAVE it first: the pictures are written beside it", await homeless.Refused("STAGE STILL ALL"));
+    }
+
+    [Fact]
+    public async Task AFullFolderEndsTheSetBeforeAnythingIsDrawn()
+    {
+        var (rig, renderer) = Node(Of(Screen()));
+        await using var _ = rig;
+        Directory.CreateDirectory(Stills(rig));
+        for (var i = 0; i < 300; i++)
+            await File.WriteAllBytesAsync(Path.Combine(Stills(rig), $"a{i}.png"), []);
+
+        var end = await Made(rig, "STAGE STILL ALL");
+        Assert.Equal(("failed", "no pictures were made — stills/ holds 300 files: move some away first"), (end.State, end.Words));
+        Assert.Empty(renderer.Asked);
+
+        File.Delete(Path.Combine(Stills(rig), "a0.png"));
+        Assert.Equal("done", (await Made(rig, "STAGE STILL ALL")).State);
     }
 
     [Fact]
