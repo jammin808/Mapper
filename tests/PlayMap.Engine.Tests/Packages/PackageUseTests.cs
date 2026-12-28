@@ -179,6 +179,58 @@ public sealed class PackageUseTests(ITestOutputHelper log) : IAsyncLifetime, IAs
         Assert.Equal((Of(Four, TitlePackages.First), Of(Four, TitlePackages.Second)), (Shown("it_0"), Shown("it_1")));
     }
 
+    /// <summary>Releases 3 and 4 of a package of stills in the library, of these people, and release 3's in a list.</summary>
+    private async Task Stills((string Word, string Name, int Picture)[] three, (string Word, string Name, int Picture)[] four, params string[] shown)
+    {
+        await Import(TitlePackages.MakeStills(Path.Combine(_dir.FullName, "r3"), 3, three));
+        await Import(TitlePackages.MakeStills(Path.Combine(_dir.FullName, "r4"), 4, four));
+        List(shown);
+    }
+
+    /// <summary>A copied row whose name was mended: the picture that both people had is one of them's now.</summary>
+    [FfmpegFact]
+    public async Task AStillThatTwoPeopleHadIsEachOnesOwnTitle()
+    {
+        await Stills([("id-1", "Bo Lark", 2), ("id-2", "Bo Lark", 2)], [("id-1", "Ada Quill", 3), ("id-2", "Bo Lark", 2)], "id-1", "id-2");
+        Assert.Equal(["Stills r3 id-1 64x36", "Stills r3 id-2 64x36", "Stills r4 id-1 64x36"], Show.Media.Select(m => m.Name));
+        var before = Show;
+        Assert.Equal("1 place shows Stills release 4 now: Main", await Use(Four));
+        Assert.Equal((Of(Four, "id-1"), Of(Three, "id-2")), (Shown("it_0"), Shown("it_1")));
+        Assert.Equal(Of(Three, "id-2"), Of(Four, "id-2"));
+        await Use(Three);
+        Assert.Equal(ProjectJson.Serialize(before), ProjectJson.Serialize(Show));
+        // Taken in again, each is the item it is.
+        await _rig.Ok("PACKAGE IMPORT " + WireGrammar.Quote(Path.Combine(_dir.FullName, "r3")));
+        await Engine.WhenPackaged.WaitAsync(TimeSpan.FromMinutes(1));
+        Assert.StartsWith($"{Three.Words} is here already", Engine.PackageImport!.Words, StringComparison.Ordinal);
+    }
+
+    /// <summary>Two names that stood the wrong way round are put right, and a third title is drawn anew.</summary>
+    [FfmpegTheory]
+    [InlineData("id-1", "id-2", "")]
+    [InlineData("p0001", "p0002", " BY NUMBER")]
+    public async Task AStillThatIsAnotherPersonsNowGoesWithThePerson(string one, string two, string more)
+    {
+        await Stills([(one, "Bo Lark", 2), (two, "Ada Quill", 3), ("id-9", "Cy Moss", 4)], [(one, "Ada Quill", 3), (two, "Bo Lark", 2), ("id-9", "Cy Moss", 5)], one, two, "id-9");
+        var before = Show;
+        Assert.Equal("3 places show Stills release 4 now: Main (3)", await Use(Four, more));
+        Assert.Equal((Of(Four, one), Of(Four, two), Of(Four, "id-9")), (Shown("it_0"), Shown("it_1"), Shown("it_2")));
+        var pictures = TitlePackages.Read(Path.Combine(_dir.FullName, "r4")).Identities();
+        Assert.Equal(pictures.AsEnumerable(), Show.FindPlaylist(Playing)!.Items.Skip(1).Select(i => Show.FindMedia(i.Source.Id)!.ContentHash));
+        await Use(Three, more);
+        Assert.Equal(ProjectJson.Serialize(before), ProjectJson.Serialize(Show));
+    }
+
+    /// <summary>A show in which one item is two people's: nobody can tell whose a place meant, so nothing says that it is right.</summary>
+    [FfmpegFact]
+    public async Task AnItemThatIsTwoPeoplesInOneReleaseIsNotDecidedForThePerson()
+    {
+        await Stills([("id-1", "Bo Lark", 2), ("id-2", "Bo Lark", 2)], [("id-1", "Ada Quill", 3), ("id-2", "Bo Lark", 2)], "id-1", "id-2");
+        Change(p => p with { Packages = p.Packages.Update(Three.Id, k => k with { Items = [k.Items[0] with { MediaId = k.Items[1].MediaId }, k.Items[1]] }) });
+        List("id-1");
+        await No("one title is shown for id-1, id-2, and Stills release 4 has more than one for them: change those places by hand", Four);
+    }
+
     [FfmpegFact]
     public async Task ANumberWhoseNameNobodyCanReadIsRefused()
     {

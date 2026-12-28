@@ -36,6 +36,33 @@ internal static class TitlePackages
     /// <summary>Patterns' own package of stills: one picture a person.</summary>
     public static string MakeStills(string folder) => Copy(Fixture("patterns-package-still"), folder);
 
+    /// <summary>A package of stills of these people: the word for each, the name beside it and which of the 28 pictures of one title, which two may share.</summary>
+    public static string MakeStills(string folder, int release, params (string Word, string Name, int Picture)[] people)
+    {
+        MakeStills(folder);
+        Directory.Delete(Path.Combine(folder, "media", Second), recursive: true);
+        foreach (var (word, _, picture) in people)
+        {
+            var own = Directory.CreateDirectory(Path.Combine(folder, "media", word, "64x36")).FullName;
+            File.Copy(Path.Combine(Fixture("patterns-package"), "media", Second, "64x36", string.Create(CultureInfo.InvariantCulture, $"{Second}_64x36_{picture:00000}.png")),
+                Path.Combine(own, word + "_64x36.png"));
+        }
+        File.WriteAllText(Path.Combine(folder, PackageManifest.People), "Number,Name,Role,Company\r\n" + string.Concat(people.Select(p => $"{p.Word},{p.Name},,\r\n")));
+        string[] words = [.. people.Select(p => p.Word)];
+        Change(folder, list =>
+        {
+            list["release"] = release;
+            list["sheet"]!["shown"] = words.Length;
+            list["media"]!["outputs"] = Outputs(words);
+        }, set => set["people"] = new JsonArray([.. words.Select(w => (JsonNode)w)]));
+        return folder;
+    }
+
+    private static JsonArray Outputs(IEnumerable<string> people) => new([.. people.Select(n => new JsonObject
+    {
+        ["folder"] = $"media/{n}/64x36", ["person"] = n, ["width"] = 64, ["height"] = 36, ["shape"] = "wide",
+    })]);
+
     /// <summary>Patterns' own package, as <paramref name="release"/>.</summary>
     public static string Make(string folder, int release = 3)
     {
@@ -65,10 +92,7 @@ internal static class TitlePackages
             list["media"]!["frames"] = 2;
             list["media"]!.AsObject().Remove("hold");
             list["sheet"]!["shown"] = people;
-            list["media"]!["outputs"] = new JsonArray([.. names.Select(n => new JsonObject
-            {
-                ["folder"] = $"media/{n}/64x36", ["person"] = n, ["width"] = 64, ["height"] = 36, ["shape"] = "wide",
-            })]);
+            list["media"]!["outputs"] = Outputs(names);
         }, set =>
         {
             (set["frames"], set["firstHoldFrame"], set["firstOutFrame"]) = (2, null, null);

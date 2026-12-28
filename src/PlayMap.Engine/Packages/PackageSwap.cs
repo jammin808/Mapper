@@ -20,11 +20,13 @@ internal static class PackageSwap
         PlaybackLanes lanes, long nowLeaderNs)
     {
         static (string, int, int) Title(PackageItem i) => (i.Person, i.Width, i.Height);
-        // A title no release changed is one item in both, and stays.
         var own = to.Items.Select(i => i.MediaId).ToHashSet(StringComparer.Ordinal);
         var others = project.Packages.Where(k => k.Name == to.Name && k.Id != to.Id).SelectMany(k => k.Items, (k, i) => (Release: k, Item: i))
-            .Where(x => !own.Contains(x.Item.MediaId)).ToLookup(x => x.Item.MediaId, StringComparer.Ordinal);
+            .ToLookup(x => x.Item.MediaId, StringComparer.Ordinal);
         var titles = to.Items.DistinctBy(Title).ToDictionary(Title, i => i.MediaId);
+        // A title no release changed is one item in both, of the same person, and stays.
+        bool Stays(string id) => others[id].All(x => titles.GetValueOrDefault(Title(x.Item)) == id);
+        var library = project.Media.DistinctBy(m => m.Id).ToDictionary(m => m.Id, StringComparer.Ordinal);
         var made = new Dictionary<string, string>(StringComparer.Ordinal);
         var (missing, removed, unlike, unclear) = (new SortedSet<string>(StringComparer.Ordinal), new SortedSet<string>(StringComparer.Ordinal),
             new SortedSet<string>(StringComparer.Ordinal), new SortedSet<string>(StringComparer.Ordinal));
@@ -41,7 +43,7 @@ internal static class PackageSwap
                 unlike.Add(there[^1].Item.Person);
             else if (alike.Count > 1)
                 unclear.UnionWith(there.Select(x => x.Item.Person));
-            else if (project.FindMedia(alike[0]) is null)
+            else if (!library.ContainsKey(alike[0]))
                 removed.Add(there[^1].Item.Person);
             else
                 return alike[0];
@@ -51,7 +53,7 @@ internal static class PackageSwap
         var next = ShowPlaces.With(project, (place, id) =>
         {
             shown |= own.Contains(id);
-            if (!others.Contains(id))
+            if (Stays(id))
                 return id;
             places.Add(place);
             if (!made.ContainsKey(id))
@@ -86,14 +88,14 @@ internal static class PackageSwap
             // A chase loads the list's title again whenever the code moves, also the one on the air.
             if (lanes.GuardOf(list.Id) is { } chased && (Changes(lane.ItemId) || Changes(lane.NextItemId)))
                 throw new EditRefusedException($"{chased}; a title it has loaded would change on the air");
-            if (lane.Source.Kind == SourceKind.Media && others.Contains(lane.Source.Id))
+            if (lane.Source.Kind == SourceKind.Media && !Stays(lane.Source.Id))
                 stays.Add($"{list.Name} stays on release {others[lane.Source.Id].Last().Release.Release.ToString(CultureInfo.InvariantCulture)} of {Person(lane.Source)} until it is loaded again");
         }
         string Person(SourceRef source) => others[source.Id].Select(x => x.Item.Person).LastOrDefault() ?? "a title";
 
         var said = places.GroupBy(p => p.List?.Name ?? p.Words).Select(g => g.Count() == 1 ? g.Key : string.Create(CultureInfo.InvariantCulture, $"{g.Key} ({g.Count()})"));
         List<string> words = [string.Create(CultureInfo.InvariantCulture, $"{places.Count} {(places.Count == 1 ? "place shows" : "places show")} {name} now: {Listed(said)}"), .. stays];
-        var slower = made.Where(m => project.FindMedia(m.Key)?.Versions is { IsEmpty: false } && project.FindMedia(m.Value) is { Versions.IsEmpty: true }).Select(m => m.Value).ToList();
+        var slower = made.Where(m => library.GetValueOrDefault(m.Key)?.Versions is { IsEmpty: false } && library.GetValueOrDefault(m.Value) is { Versions.IsEmpty: true }).Select(m => m.Value).ToList();
         if (slower.Count > 0)
             words.Add("the titles before played from the GPU, and these do not yet: " + EngineCore.OptimiseLine(slower));
         var bound = project.Control.Bindings.Count(b => made.Keys.Any(id => b.Target.Contains(id, StringComparison.Ordinal)));

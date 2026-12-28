@@ -279,15 +279,22 @@ public sealed partial class EngineCore
                 }
                 // What an output is, and not where it lies or who made it: a title that no release changed stays the item it was.
                 static (MediaKind, string, string) What(MediaItem m) => (m.Kind, m.ContentHash, m.Kind == MediaKind.Image ? "" : m.Info.FrameRate);
-                var here = p.Media.Where(m => ContentHasher.IsValid(m.ContentHash)).DistinctBy(What).ToDictionary(What, m => m.Id);
+                var here = p.Media.Where(m => ContentHasher.IsValid(m.ContentHash)).ToLookup(What);
+                // Two people's stills may be one picture, and are two titles: a release may mend one of them.
+                var whose = p.Packages.SelectMany(k => k.Items).ToLookup(i => i.MediaId, i => (i.Person, i.Width, i.Height), StringComparer.Ordinal);
+                var taken = new HashSet<string>(StringComparer.Ordinal);
                 var outputs = ImmutableArray.CreateBuilder<PackageItem>(made.Items.Length);
                 foreach (var (output, item) in manifest.Outputs.Zip(made.Items))
                 {
-                    if (!here.TryGetValue(What(item), out var id))
+                    // Its own before one that is nobody's title yet.
+                    var id = here[What(item)].Where(m => !taken.Contains(m.Id) && whose[m.Id].All(w => w == (output.Person, output.Width, output.Height)))
+                        .OrderByDescending(m => whose.Contains(m.Id)).FirstOrDefault()?.Id;
+                    if (id is null)
                     {
-                        here[What(item)] = id = Id(Ids.Media);
+                        id = Id(Ids.Media);
                         added.Add(item with { Id = id });
                     }
+                    taken.Add(id);
                     outputs.Add(new PackageItem(output.Person, output.Width, output.Height, id));
                 }
                 var old = p.Packages.FirstOrDefault(k => k.Hash == manifest.Hash);
