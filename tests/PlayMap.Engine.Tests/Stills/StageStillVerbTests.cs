@@ -270,6 +270,41 @@ public sealed partial class StageStillVerbTests
     }
 
     [Fact]
+    public async Task ForTheCrewTheProjectorsLinesGoToTheirScreenAndAreInThePicture()
+    {
+        // The screen is turned 40°, its projector square on 8 m away and as wide as it: the mark over the light stands 0.64 m over the frame.
+        var (centre, turn) = (new Vec3d(0, 2.5, 0), 40 * Math.PI / 180);
+        var normal = new Vec3d(Math.Sin(turn), 0, Math.Cos(turn));
+        var screen = Screen();
+        var project = Of(screen with { Transform = screen.Transform with { Rotation = new Vec3d(0, turn, 0), Scale = new Vec3d(6, 3.375, 1) } });
+        project = project with
+        {
+            Stage = project.Stage with
+            {
+                Projectors = [new Projector("pj_1", "Lamp", Intrinsics.FromThrowRatio(1920, 1080, 8.0 / 6), LensDistortion.None, Pose.LookAt(centre + normal * 8, centre, Vec3d.UnitY), 0, "#FF0000", false, [], SolveLocks.None, 0)],
+            },
+        };
+        var (rig, renderer) = Node(project);
+        await using var _ = rig;
+
+        Assert.Equal("done", (await Made(rig, "STAGE STILL ALL CREW")).State);
+
+        var shots = renderer.Asked.Last();
+        var light = Assert.Single(shots[0].Camera.Look!.Lights);
+        var corner = light.Lines[0].To - (centre + new Vec3d(-3 * Math.Cos(turn), 1.6875, 3 * Math.Sin(turn)));
+        Assert.True(corner.Length < 1e-3, $"{corner} off the screen's corner");
+        foreach (var shot in shots.Take(2))
+            foreach (var end in light.Lines.SelectMany(l => new[] { l.From, l.To }))
+            {
+                var pixel = CameraModel.Project(end, shot.Camera.Intrinsics, LensDistortion.None, shot.Camera.Pose)!.Value;
+                Assert.True(pixel is { X: > 0 and < 1920, Y: > 0 and < 1080 }, $"{shot.Name}: {end} is out of the picture");
+            }
+
+        Assert.Equal("done", (await Made(rig, "STAGE STILL FRONT")).State);
+        Assert.Empty(renderer.Asked.Last()[0].Camera.Look!.Lights);
+    }
+
+    [Fact]
     public async Task WhatIsMissingFromAPictureIsNamedAsAPersonKnowsIt()
     {
         var item = new PlaylistItem("it_1", SourceRef.Media("md_side"), "", 0, 0, 0, default, null, default, 0, 1, 1);

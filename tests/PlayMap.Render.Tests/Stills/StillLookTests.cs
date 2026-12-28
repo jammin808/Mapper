@@ -2,6 +2,7 @@ using PlayMap.Core.Geometry;
 using PlayMap.Core.Media;
 using PlayMap.Core.Model;
 using PlayMap.Core.Numerics;
+using PlayMap.Core.Site;
 using PlayMap.Render.Engine;
 using PlayMap.Render.Projection;
 
@@ -217,16 +218,26 @@ public class StillLookTests(BackendFixture backends)
         Projectors = [new Projector("pj1", "Lamp", Intrinsics.FromThrowRatio(1920, 1080, 2), LensDistortion.None, Pose.LookAt(at, to, Vec3d.UnitY), 0, "#FF0000", false, [], SolveLocks.None, 0)],
     });
 
+    /// <summary>The view with the lines of the project's projectors.</summary>
+    private static EditorCamera Lined(EditorCamera view, Project project) => view with
+    {
+        ShowFrusta = true,
+        Look = view.Look! with
+        {
+            Lights = [.. project.Stage.Projectors.Select(p => StageLight.Of(p, project.Stage.Surfaces.Where(StageViews.IsScreen).Select(s => (s, Meshes.Meshes[s.MeshId])), Vec3d.Zero))],
+        },
+    };
+
     private static bool IsRed(byte[] picture, int x, int y) => Pixels.At(picture, W, x, y) is { Item1: > 200, Item2: < 60 };
 
     [Fact]
     public void AProjectorsLinesAreWholeAndEndOnTheScreenItIsAimedAt()
     {
-        var crew = Eye(new Vec3d(12, 9, 16), new Vec3d(0, 4, 0)) with { ShowContent = false, EmptyInColour = false, ShowFrusta = true };
+        var crew = Eye(new Vec3d(12, 9, 16), new Vec3d(0, 4, 0)) with { ShowContent = false, EmptyInColour = false };
         // A block stands in the light's way, and the light falls down on the screen: its corners are on the screen's plane all the same.
         var project = Lit(new Vec3d(0, 8, 8), new Vec3d(0, 4, -2),
             Piece("sf_screen", "box", new Vec3d(0, 4, -2.05), new Vec3d(8, 6, 0.1), null, "#C8C8C8", "screen"), Piece("sf_block", "box", new Vec3d(1, 5, 3), new Vec3d(3, 8, 1)));
-        var picture = Draw(project, crew, smooth: false);
+        var picture = Draw(project, Lined(crew, project), smooth: false);
         var lamp = project.Stage.Projectors[0];
         foreach (var corner in new[] { new Vec2d(0, 0), new Vec2d(1920, 0), new Vec2d(1920, 1080), new Vec2d(0, 1080) })
         {
@@ -238,6 +249,34 @@ public class StillLookTests(BackendFixture backends)
                 Assert.True(Enumerable.Range(-1, 3).Any(dy => Enumerable.Range(-1, 3).Any(dx => IsRed(picture, x + dx, y + dy))), $"{corner}: broken at {part:0.00} of the way");
             }
         }
+    }
+
+    /// <summary>A projector whose light fills a flat screen edge to edge, on a screen turned to the side and through a lens shifted down
+    /// on to it: its lines lie on the screen's four edges.</summary>
+    [Theory]
+    [InlineData(45, 0)]
+    [InlineData(-35, 0)]
+    [InlineData(0, 3.5)]
+    [InlineData(30, 2)]
+    public void WhatAProjectorFillsIsLinedOnTheScreensOwnEdges(double turned, double above)
+    {
+        var (centre, turn, away, width) = (new Vec3d(0, 4, -1), turned * Math.PI / 180, 7.0, 4.0);
+        var (across, normal) = (new Vec3d(Math.Cos(turn), 0, -Math.Sin(turn)), new Vec3d(Math.Sin(turn), 0, Math.Cos(turn)));
+        var straight = Intrinsics.FromThrowRatio(1920, 1080, away / width);
+        var lamp = new Projector("pj1", "Lamp", straight with { Cy = straight.Cy - straight.Fy * above / away }, LensDistortion.None,
+            Pose.LookAt(centre + Vec3d.UnitY * above + normal * away, centre + Vec3d.UnitY * above, Vec3d.UnitY), 0, "#FF0000", false, [], SolveLocks.None, 0);
+        var screen = Piece("sf_screen", "flat", centre, new Vec3d(width, width * 9 / 16, 1), null, "#C8C8C8", "screen");
+        screen = screen with { Transform = screen.Transform with { Rotation = new Vec3d(0, turn, 0) } };
+        var project = Scene.Project([], [], stage: Stage.Empty with { Surfaces = [screen], Projectors = [lamp] });
+        var crew = Eye(new Vec3d(6, 7, 13), new Vec3d(0, 4, 0), 40) with { ShowContent = false, EmptyInColour = false };
+        var picture = Draw(project, Lined(crew, project), smooth: false);
+        Vec3d On(double u, double v) => centre + across * (u * width / 2) + Vec3d.UnitY * (v * width * 9 / 32);
+        for (var part = -0.95; part <= 0.95; part += 0.1)
+            foreach (var on in new[] { On(part, 1), On(part, -1), On(1, part), On(-1, part) })
+            {
+                var (x, y) = At(crew, on);
+                Assert.True(Enumerable.Range(-1, 3).Any(dy => Enumerable.Range(-1, 3).Any(dx => IsRed(picture, x + dx, y + dy))), $"no line at {on}");
+            }
     }
 
     [Fact]
@@ -265,7 +304,7 @@ public class StillLookTests(BackendFixture backends)
         var map = new EditorCamera(Straight.Intrinsics, Straight.Pose, ShowContent: true, Selected: new HashSet<string> { "sf_block" });
         foreach (var content in new[] { true, false })
         {
-            var pictures = Draw(project, smooth: true, null, map with { ShowContent = content }, Straight with { ShowFloor = true, ShowFrusta = true }, map with { ShowContent = content });
+            var pictures = Draw(project, smooth: true, null, map with { ShowContent = content }, Lined(Straight with { ShowFloor = true }, project), map with { ShowContent = content });
             Assert.Equal(pictures[0], pictures[2]);
             Assert.NotEqual(pictures[0], pictures[1]);
         }

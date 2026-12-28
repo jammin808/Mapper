@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using PlayMap.Core.Drawing;
+using PlayMap.Core.Geometry;
 using PlayMap.Core.Model;
 using PlayMap.Core.Site;
 using PlayMap.Core.Storage;
@@ -11,6 +12,7 @@ using PlayMap.Core.Threading;
 using PlayMap.Core.Wire;
 using PlayMap.Engine.Companion;
 using PlayMap.Engine.Rendering;
+using PlayMap.Render.Projection;
 
 namespace PlayMap.Engine;
 
@@ -63,9 +65,9 @@ public sealed partial class EngineCore
     private sealed record StillsRequest(string Id, StillsAsk Ask, Project Project, long Revision, Viewpoint? Viewpoint, string Folder, string Stamp,
         IStageStills Renderer, StillLimits Limits, SessionInfo Session, string Line);
 
-    /// <summary>The stage as a set takes it: where the pictures are taken from, or why nowhere, and the pieces whose model did not load
-    /// or was left out for its size.</summary>
-    private sealed record StillsStage(StageCameras? Cameras, string Why, ImmutableArray<string> Unloaded, ImmutableArray<string> TooLarge);
+    /// <summary>The stage as a set takes it: where the pictures are taken from and how they look, or why nowhere, and the pieces whose
+    /// model did not load or was left out for its size.</summary>
+    private sealed record StillsStage(StageCameras? Cameras, StillLook? Look, string Why, ImmutableArray<string> Unloaded, ImmutableArray<string> TooLarge);
 
     private static StillsAsk? ParseStills(IReadOnlyList<string> args)
     {
@@ -288,9 +290,9 @@ public sealed partial class EngineCore
         if (inUse.Unready is { } unready)
             return (StillsOver(r) ?? unready, "");
         var stage = await Compute.RunAsync(() => StageOf(r, inUse.LeftOut), ct).ConfigureAwait(false);
-        if (stage.Cameras is not { } cameras)
+        if (stage is not { Cameras: { } cameras, Look: { } look })
             return (StillsOver(r) ?? stage.Why, "");
-        ImmutableArray<StillShot> shots = [.. r.Ask.Views.Select(v => StillShot.Of(NameOf(v), cameras, v, r.Ask.Crew, r.Ask.Hidden))];
+        ImmutableArray<StillShot> shots = [.. r.Ask.Views.Select(v => StillShot.Of(NameOf(v), cameras.Of(v), look, r.Ask.Crew, r.Ask.Hidden))];
         var set = await r.Renderer.MakeStillsAsync(r.Revision, shots, StageViews.Width, StageViews.Height, r.Limits, ct).ConfigureAwait(false);
         if (set.Failed is { } failed)
             return (StillsOver(r) ?? failed, "");
@@ -339,6 +341,7 @@ public sealed partial class EngineCore
     {
         var stage = r.Project.Stage;
         var boxes = new List<StageBox>();
+        var screens = new List<(Surface, MeshData)>();
         var unloaded = new List<string>();
         string? why = null;
         ImmutableArray<Surface> asked = [.. stage.Surfaces.Where(s => Stands(s) && (s.Visible || r.Ask.Hidden))];
@@ -354,9 +357,14 @@ public sealed partial class EngineCore
             }
             if (StageBox.Of(s, mesh) is { } box)
                 boxes.Add(box);
+            if (StageViews.IsScreen(s))
+                screens.Add((s, mesh));
         }
-        var cameras = StageViews.Of(boxes, r.Viewpoint, r.Ask.Crew ? [.. stage.Projectors.Select(p => p.Pose.Position)] : null);
-        return new StillsStage(cameras, cameras is not null ? "" : tooLarge.Length > 0 ? "what there is to draw is " + TooLargeWords + ": " + Listed(tooLarge)
+        ImmutableArray<StageLight> lights = r.Ask.Crew && StageViews.Frame(boxes) is { } frame
+            ? [.. stage.Projectors.Select(p => StageLight.Of(p, screens, (frame.Min + frame.Max) * 0.5))] : [];
+        var cameras = StageViews.Of(boxes, r.Viewpoint, [.. lights.SelectMany(l => l.Lines).SelectMany(line => new[] { line.From, line.To })]);
+        var look = cameras is null ? null : new StillLook(cameras.Rigged.Min, cameras.Rigged.Max, cameras.Towards) { Lights = lights };
+        return new StillsStage(cameras, look, cameras is not null ? "" : tooLarge.Length > 0 ? "what there is to draw is " + TooLargeWords + ": " + Listed(tooLarge)
             : unloaded.Count > 0 ? $"no model of the stage loads: {unloaded[0]}: {why}"
             : "no model of the stage has a shape a picture can hold", [.. unloaded], tooLarge);
     }

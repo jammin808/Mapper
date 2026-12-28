@@ -345,6 +345,80 @@ public sealed class StageViewsTests
         Assert.Null(StageBox.Of(surface, new MeshData(mesh.Positions, [], [], [])));
     }
 
+    private static Projector Lamp(Vec3d at, Vec3d to, double throwRatio) => new("pj_1", "Lamp", Intrinsics.FromThrowRatio(1920, 1080, throwRatio), LensDistortion.None,
+        Pose.LookAt(at, to, Vec3d.UnitY), 0, "#FF0000", false, [], SolveLocks.None, 0);
+
+    private static Surface Shown(Vec3d at, double turned, Vec3d size, params int[] faces) =>
+        new("sf_1", "Screen", "ms_1", new Transform3(at, new Vec3d(0, turned, 0), size), [.. faces], SurfaceContent.Empty, 1, [], true, false, "#808080", ["screen"]);
+
+    /// <summary>Where a projector's lines go from its lens (the picture's corners, from the upper left on), and all round the picture.</summary>
+    private static (Vec3d[] Corners, Vec3d[] Round) Ends(StageLight light, Projector lamp) =>
+        ([.. light.Lines.Take(4).Select(l => l.To)], [.. light.Lines.Skip(4).SkipLast(2).Select(l => l.From)]);
+
+    [Fact]
+    public void AProjectorsLinesGoToWhatItLightsOnATurnedScreen()
+    {
+        // 4 m wide, turned 45°, its projector square on 7 m away: a lens of 1.75 fills it, one of 1.6 goes 4 % past each edge.
+        var (centre, turn) = (new Vec3d(1, 3, -2), Math.PI / 4);
+        var (across, normal) = (new Vec3d(Math.Cos(turn), 0, -Math.Sin(turn)), new Vec3d(Math.Sin(turn), 0, Math.Cos(turn)));
+        var screen = (Shown(centre, turn, new Vec3d(4, 2.25, 1)), Primitives.Plane());
+        // Another stands behind it, in the light that goes past.
+        var behind = (Shown(centre - normal * 3, turn, new Vec3d(12, 9, 1)), Primitives.Plane());
+        foreach (var (ratio, part) in new[] { (1.75, 1.0), (1.6, 1.75 / 1.6) })
+        {
+            var lamp = Lamp(centre + normal * 7, centre, ratio);
+            var (corners, round) = Ends(StageLight.Of(lamp, [behind, screen], Vec3d.Zero), lamp);
+            foreach (var (corner, u, v) in new[] { (corners[0], -1, 1), (corners[1], 1, 1), (corners[2], 1, -1), (corners[3], -1, -1) })
+                Near(centre + across * (2 * u * part) + Vec3d.UnitY * (1.125 * v * part), corner, 1e-3);
+            Assert.All(round, p => Assert.Equal(0, Vec3d.Dot(p - centre, normal), 1e-6));
+        }
+    }
+
+    [Fact]
+    public void ALensShiftedToItsScreenIsFollowedAndNotItsAxis()
+    {
+        // The lens is level, 3.5 m over the middle of the screen it fills, so its axis passes over the screen.
+        var lamp = Lamp(new Vec3d(0, 6.5, 12.3), new Vec3d(0, 6.5, 0), 12.3 / 6);
+        lamp = lamp with { Intrinsics = lamp.Intrinsics with { Cy = 540 - lamp.Intrinsics.Fy * 3.5 / 12.3 } };
+        var (corners, _) = Ends(StageLight.Of(lamp, [(Shown(new Vec3d(0, 3, 0), 0, new Vec3d(6, 3.375, 1)), Primitives.Plane())], Vec3d.Zero), lamp);
+        Near(new Vec3d(-3, 4.6875, 0), corners[0], 1e-3);
+        Near(new Vec3d(3, 1.3125, 0), corners[2], 1e-3);
+    }
+
+    [Fact]
+    public void AProjectorsPictureFollowsACurvedScreen()
+    {
+        // The part of a tube of 5 m that lies behind z = −2.5, 6 m high and hollow towards the projector.
+        var tube = Primitives.Cylinder(5, 6, 240, caps: false);
+        int[] back = [.. Enumerable.Range(0, tube.TriangleCount).Where(t => tube.Position(tube.Triangle(t).A).Z < -2.5 && tube.Position(tube.Triangle(t).B).Z < -2.5 && tube.Position(tube.Triangle(t).C).Z < -2.5)];
+        var screen = (Shown(Vec3d.Zero, 0, new Vec3d(1, 1, 1), back), tube);
+        static double Out(Vec3d p) => Math.Sqrt(p.X * p.X + p.Z * p.Z);
+        var inside = Lamp(new Vec3d(0, 0, 4), new Vec3d(0, 0, -5), 1.5);
+        Assert.All(Ends(StageLight.Of(inside, [screen], Vec3d.Zero), inside).Round, p => Assert.InRange(Out(p), 4.999, 5.0001));
+        // Past the screen's sides the picture goes on as the screen does at its edge, and jumps nowhere.
+        var wide = Lamp(new Vec3d(0, 0, 4), new Vec3d(0, 0, -5), 0.7);
+        var round = Ends(StageLight.Of(wide, [screen], Vec3d.Zero), wide).Round;
+        Assert.Contains(round, p => p.Z > -2.4);
+        for (var i = 0; i < round.Length; i++)
+        {
+            Assert.InRange(Out(round[i]), 4.999, 5.6);
+            Assert.InRange(Vec3d.Distance(round[i], round[(i + 1) % round.Length]), 0, 0.8);
+        }
+    }
+
+    [Fact]
+    public void AProjectorThatLightsNoScreenIsDrawnAsDeepAsTheStageIsAway()
+    {
+        var lamp = Lamp(new Vec3d(0, 2, 10), new Vec3d(0, 2, 0), 2);
+        foreach (var screens in new[] { Array.Empty<(Surface, MeshData)>(), [(Shown(new Vec3d(0, 2, 20), 0, new Vec3d(4, 2, 1)), Primitives.Plane())] })
+        {
+            var light = StageLight.Of(lamp, screens, new Vec3d(0, 2, 2));
+            Near(new Vec3d(-2, 3.125, 2), light.Lines[0].To, 1e-9);
+            // The mark over the top edge.
+            Near(new Vec3d(0, 3.125 + 0.08 * 8, 2), light.Lines[^1].From, 1e-9);
+        }
+    }
+
     [Fact]
     public void NoNumberOfACameraIsAnythingButANumber()
     {

@@ -44,11 +44,16 @@ public sealed record EditorCamera(
 /// <summary>How a picture of the stage looks: a surface that shows nothing is lit from the front and above, darker with every metre
 /// behind the front and past the frame's back, and lined where it stands beside one in front of it; a screen without content is told from
 /// the rest; a floor lies under the stage and fades out, the grid on it where the view has one; a generator on a surface draws at that
-/// surface's own shape and under its name; and a projector's lines are whole, to the screen it is aimed at.</summary>
+/// surface's own shape and under its name; and a projector's lines are whole, to the screen it is aimed at. What takes a walk over the
+/// models is in it, worked out before the draw.</summary>
 /// <param name="Min">The least corner of what is framed, on the floor.</param>
 /// <param name="Max">Its greatest corner.</param>
 /// <param name="Front">The way its front looks: across the floor, one metre long.</param>
-public sealed record StillLook(Vec3d Min, Vec3d Max, Vec3d Front);
+public sealed record StillLook(Vec3d Min, Vec3d Max, Vec3d Front)
+{
+    /// <summary>The projectors' lines, drawn where the view shows them.</summary>
+    public ImmutableArray<StageLight> Lights { get; init; } = [];
+}
 
 /// <summary>Draws the stage — each visible surface's mesh, placed by its transform, lit by its content — from
 /// a camera: a projector (the projector pass, what that lamp must emit) or the editor's eye.
@@ -411,8 +416,12 @@ internal sealed class StageRenderer : IDisposable
         var grid = _lineCount;
         if (camera.ShowFrusta)
         {
-            foreach (var pj in project.Stage.Projectors)
-                AddCone(pj, project, camera, look, resources);
+            foreach (var light in look.Lights)
+            {
+                var c = ColorRgb.Parse(light.Color, ColorRgb.White);
+                foreach (var (from, to) in light.Lines)
+                    AddLine(from, to, c.R, c.G, c.B, 1);
+            }
         }
         if (_lineCount > 0)
             _services.Device.SetBufferData<float>(_lineBuffer, _lines.AsSpan(0, _lineCount * LineFloats));
@@ -862,7 +871,7 @@ internal sealed class StageRenderer : IDisposable
         p.Set(ProgramIds.Stage.uNormalMat, normal);
     }
 
-    private void AddFrustum(Projector pj, double distance, ColorRgb c, (Vec3d On, Vec3d Across)? screen = null)
+    private void AddFrustum(Projector pj, double distance, ColorRgb c)
     {
         var k = pj.Intrinsics;
         Span<Vec3d> far = stackalloc Vec3d[4];
@@ -872,10 +881,6 @@ internal sealed class StageRenderer : IDisposable
             var dir = CameraModel.PixelRayCamera(corners[i], k, pj.Lens);
             var cam = dir / Math.Max(1e-6, dir.Z) * distance;
             far[i] = pj.Pose.CameraToWorldPoint(cam);
-            if (screen is not { } s)
-                continue;
-            var ray = far[i] - pj.Pose.Position;
-            far[i] = pj.Pose.Position + ray * (Vec3d.Dot(s.On - pj.Pose.Position, s.Across) / Vec3d.Dot(ray, s.Across));
         }
         for (var i = 0; i < 4; i++)
         {
@@ -887,64 +892,6 @@ internal sealed class StageRenderer : IDisposable
         var lift = pj.Pose.CameraToWorld * new Vec3d(0, -distance * 0.08, 0);
         AddLine(far[0], top + lift, c.R, c.G, c.B, 1);
         AddLine(top + lift, far[1], c.R, c.G, c.B, 1);
-    }
-
-    /// <summary>A projector's lines in a still: from its lens to the corners of what it lights on the screen its middle falls on, and
-    /// round them, with the mark that says which way is up.</summary>
-    private void AddCone(Projector pj, Project project, EditorCamera camera, StillLook look, IStageResources resources)
-    {
-        var c = ColorRgb.Parse(pj.Color, ColorRgb.White);
-        var from = pj.Pose.Position;
-        var ray = pj.Pose.CameraToWorld * Vec3d.UnitZ;
-        (double Away, Vec3d Across)? hit = null;
-        foreach (var s in project.Stage.Surfaces)
-        {
-            if (!Shows(s, camera.ShowHidden, camera.LeftOut) || !StageViews.IsScreen(s) || resources.Mesh(s.MeshId) is not { VertexCount: > 0 } mesh)
-                continue;
-            var gpu = OnGpu(mesh, s.Faces);
-            if (Met(StageBox.Of(s, gpu.Min, gpu.Max), from, ray) is { } met && !(hit?.Away <= met.Away))
-                hit = met;
-        }
-        if (hit is { } at && Reaches(pj, at.Across))
-            AddFrustum(pj, at.Away, c, (from + ray * at.Away, at.Across));
-        else
-            AddFrustum(pj, hit?.Away ?? Math.Max(0.3, Vec3d.Distance((look.Min + look.Max) * 0.5, from)), c);
-    }
-
-    /// <summary>Where a ray from outside a box meets it: how far along, and the way the side it meets looks; null where it does not.</summary>
-    private static (double Away, Vec3d Across)? Met(StageBox box, Vec3d from, Vec3d ray)
-    {
-        var (near, far, across) = (0.0, double.MaxValue, Vec3d.Zero);
-        foreach (var axis in (ReadOnlySpan<Vec3d>)[Vec3d.UnitX, Vec3d.UnitY, Vec3d.UnitZ])
-        {
-            var (at, along, lo, hi) = (Vec3d.Dot(from, axis), Vec3d.Dot(ray, axis), Vec3d.Dot(box.Min, axis), Vec3d.Dot(box.Max, axis));
-            if (Math.Abs(along) < 1e-9)
-            {
-                if (at < lo || at > hi)
-                    return null;
-                continue;
-            }
-            var (a, b) = ((lo - at) / along, (hi - at) / along);
-            if (Math.Min(a, b) > near)
-                (near, across) = (Math.Min(a, b), axis);
-            far = Math.Min(far, Math.Max(a, b));
-        }
-        return near > 0 && near <= far ? (near, across) : null;
-    }
-
-    /// <summary>Whether all four corners of a projector's light meet the plane its middle meets within twice as far.</summary>
-    private static bool Reaches(Projector pj, Vec3d across)
-    {
-        var k = pj.Intrinsics;
-        var middle = Vec3d.Dot(pj.Pose.CameraToWorld * Vec3d.UnitZ, across);
-        foreach (var corner in (ReadOnlySpan<Vec2d>)[new(0, 0), new(k.Width, 0), new(k.Width, k.Height), new(0, k.Height)])
-        {
-            var dir = CameraModel.PixelRayCamera(corner, k, pj.Lens);
-            var along = Vec3d.Dot(pj.Pose.CameraToWorld * (dir / Math.Max(1e-6, dir.Z)), across);
-            if (!(along * Math.Sign(middle) > Math.Abs(middle) / 2))
-                return false;
-        }
-        return true;
     }
 
     private void AddLine(Vec3d a, Vec3d b, float r, float g, float bl, float alpha)

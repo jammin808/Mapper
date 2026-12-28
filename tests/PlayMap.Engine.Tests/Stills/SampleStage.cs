@@ -57,11 +57,9 @@ internal sealed class SampleStage : IAsyncDisposable
             await rig.Engine.WhenDrawn.WaitAsync(HostRig.Patience);
             await rig.Ok($"DRAWING ACCEPT {rig.Engine.Drawing!.Proposal!.Mark} ALL");
             await rig.Engine.WhenDrawn.WaitAsync(HostRig.Patience);
-            var lamp = new Projector("pj_1", "Lamp", Intrinsics.FromThrowRatio(1920, 1080, 2.2), LensDistortion.None,
-                Pose.LookAt(LampAt, new Vec3d(0, 3.2875, -3.35), Vec3d.UnitY), 0, "#3EC1F3", false, [], SolveLocks.None, 0);
             await rig.Engine.Lane.RunAsync(() => rig.Engine.Store.Apply("the show on the drawing", p => p.WithStage(s => s with
             {
-                Projectors = [lamp],
+                Projectors = [Lamp],
                 Surfaces = [.. s.Surfaces.Select(f => f with
                 {
                     Visible = true,
@@ -106,7 +104,15 @@ internal sealed class SampleStage : IAsyncDisposable
         One("Video", "Side screen", new Vec3d(3.8, 1.6, -3.4), new Vec3d(5.7, 4.978, -3.3)),
     ];
 
-    public static readonly Vec3d LampAt = new(0, 6.2, 10);
+    public static readonly Projector Lamp = new("pj_1", "Lamp", Intrinsics.FromThrowRatio(1920, 1080, 2.2), LensDistortion.None,
+        Pose.LookAt(new Vec3d(0, 6.2, 10), new Vec3d(0, 3.2875, -3.35), Vec3d.UnitY), 0, "#3EC1F3", false, [], SolveLocks.None, 0);
+
+    /// <summary>The ends of the projector's lines.</summary>
+    private static IReadOnlyList<Vec3d> LampLines() =>
+        [.. StageLight.Of(Lamp, Pieces.Where(p => p.Screen).Select(p => (Standing(p.Whole), Primitives.Box())), Vec3d.Zero).Lines.SelectMany(l => new[] { l.From, l.To })];
+
+    private static Surface Standing(StageBox box) =>
+        new("sf_box", "Box", "ms_box", new Transform3((box.Min + box.Max) * 0.5, Vec3d.Zero, box.Max - box.Min), [], SurfaceContent.Empty, 1, [], true, false, "#808080", ["screen"]);
 
     private static Piece One(string layer, string name, Vec3d min, Vec3d max) => new(layer, name, [(min, max)]);
 
@@ -129,7 +135,7 @@ internal sealed class SampleStage : IAsyncDisposable
     /// <summary>The cameras its pictures are taken with.</summary>
     public static StageCameras Cameras(bool crew = false) => StageViews.Of(
         [.. Pieces.GroupBy(p => p.Screen ? p.Name : p.Layer).Select(s => new StageBox(s.Select(p => p.Whole.Min).Aggregate(Vec3d.Min), s.Select(p => p.Whole.Max).Aggregate(Vec3d.Max), s.First().Screen))],
-        null, crew ? [LampAt] : null)!;
+        null, crew ? LampLines() : null)!;
 
     private static DrawingFile Drawn(bool shared)
     {

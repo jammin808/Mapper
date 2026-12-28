@@ -40,10 +40,8 @@ public readonly record struct StageBox(Vec3d Min, Vec3d Max, bool Screen)
             return Of(surface, least, most);
         }
         (Vec3d Min, Vec3d Max)? held = null;
-        foreach (var face in surface.Faces)
+        foreach (var face in StageViews.Faces(surface, mesh))
         {
-            if (face < 0 || face >= mesh.TriangleCount)
-                continue;
             for (var i = 0; i < 3; i++)
             {
                 var p = mesh.Position((int)mesh.Indices[face * 3 + i]);
@@ -153,7 +151,7 @@ public static class StageViews
     }
 
     /// <summary>The three cameras for the surfaces drawn; null when no box of them is one. FRONT and OBLIQUE hold the points of
-    /// <paramref name="with"/> too (the projectors), but for those that would put the eye farther than <see cref="FurtherFor"/> times as
+    /// <paramref name="with"/> too (the projectors and their lines), but for those that would put the eye farther than <see cref="FurtherFor"/> times as
     /// far; what they cut away is the same with them and without.</summary>
     public static StageCameras? Of(IReadOnlyList<StageBox> drawn, Viewpoint? viewpoint = null, IReadOnlyList<Vec3d>? with = null)
     {
@@ -231,6 +229,11 @@ public static class StageViews
 
     private static StageBox Around(StageBox? a, StageBox b) =>
         a is { } have ? new StageBox(Vec3d.Min(have.Min, b.Min), Vec3d.Max(have.Max, b.Max), have.Screen || b.Screen) : b;
+
+    /// <summary>The triangles a surface draws of its mesh: those it lists, or all of them.</summary>
+    internal static IEnumerable<int> Faces(Surface surface, MeshData mesh) => surface.Faces.IsDefaultOrEmpty
+        ? Enumerable.Range(0, mesh.TriangleCount)
+        : surface.Faces.Where(face => face >= 0 && face < mesh.TriangleCount);
 
     internal static ImmutableArray<Vec3d> Corners(Vec3d min, Vec3d max)
     {
@@ -320,4 +323,123 @@ public static class StageViews
         && double.IsFinite(v.Pose.Position.Length + v.Pose.Rotation.Length);
 
     private static double Radians(double degrees) => degrees * Math.PI / 180;
+}
+
+/// <summary>A projector as the crew's pictures draw it, in lines and the projector's own colour: from its lens to the corners of its
+/// picture on the screen it is aimed at, round that picture, and a mark over its top edge that says which way is up.</summary>
+public sealed record StageLight(string Color, ImmutableArray<(Vec3d From, Vec3d To)> Lines)
+{
+    /// <summary>The points of a projector's raster its light is followed from: as many and one more each way, the edges among them.</summary>
+    private const int Steps = 32;
+
+    private const double OnEdge = 1e-6;
+
+    /// <summary>What the light through one point of the raster meets: how deep into the picture, and the plane of the face there, in the
+    /// projector's own axes.</summary>
+    private readonly record struct Met(double Deep, Vec3d Across, double At);
+
+    /// <summary>A projector's light on the screen the middle of its raster falls on, or the one lit nearest to its middle. Light that goes
+    /// past the screen is drawn as far as the screen would reach were it larger: on the plane of the last of it on the way out from the
+    /// middle. A projector that lights no screen is drawn as deep as <paramref name="middle"/> is away. The work grows with the screens'
+    /// triangles: it is no work for the render thread.</summary>
+    public static StageLight Of(Projector projector, IEnumerable<(Surface Surface, MeshData Mesh)> screens, Vec3d middle)
+    {
+        ArgumentNullException.ThrowIfNull(projector);
+        ArgumentNullException.ThrowIfNull(screens);
+        var (k, pose) = (projector.Intrinsics, projector.Pose);
+        var rays = new Vec3d[(Steps + 1) * (Steps + 1)];
+        for (var i = 0; i < rays.Length; i++)
+        {
+            var ray = CameraModel.PixelRayCamera(new Vec2d(i % (Steps + 1) * (double)k.Width / Steps, i / (Steps + 1) * (double)k.Height / Steps), k, projector.Lens);
+            rays[i] = ray / Math.Max(1e-6, ray.Z);
+        }
+        var (lit, aim) = (default(Met?[]), (Off: double.MaxValue, Deep: double.MaxValue));
+        foreach (var (surface, mesh) in screens)
+        {
+            var on = On(projector, surface, mesh, rays);
+            var nearest = Enumerable.Range(0, rays.Length).Where(i => on[i] is not null).Select(i => (Off: (double)FromMiddle(i), on[i]!.Value.Deep)).DefaultIfEmpty(aim).Min();
+            if (nearest.CompareTo(aim) < 0)
+                (lit, aim) = (on, nearest);
+        }
+        var otherwise = Math.Max(0.3, Vec3d.Distance(middle, pose.Position));
+        Vec3d End(int x, int y)
+        {
+            var ray = rays[y * (Steps + 1) + x];
+            for (var part = Steps / 2; lit is not null && part >= 0; part--)
+            {
+                int In(int at) => Steps / 2 + (int)Math.Round((at - Steps / 2) * (2.0 * part / Steps));
+                if (lit[In(y) * (Steps + 1) + In(x)] is not { } met)
+                    continue;
+                var deep = met.At / Vec3d.Dot(ray, met.Across);
+                // Light along a face meets its plane far off, or behind.
+                return pose.CameraToWorldPoint(ray * (deep >= met.Deep / 2 && deep <= met.Deep * 2 ? deep : met.Deep));
+            }
+            return pose.CameraToWorldPoint(ray * otherwise);
+        }
+        ImmutableArray<Vec3d> round =
+        [
+            .. Enumerable.Range(0, Steps).Select(i => End(i, 0)), .. Enumerable.Range(0, Steps).Select(i => End(Steps, i)),
+            .. Enumerable.Range(0, Steps).Select(i => End(Steps - i, Steps)), .. Enumerable.Range(0, Steps).Select(i => End(0, Steps - i)),
+        ];
+        var top = round[Steps / 2] + pose.CameraToWorld * new Vec3d(0, -0.08 * pose.WorldToCamera(round[Steps / 2]).Z, 0);
+        return new StageLight(projector.Color,
+        [
+            .. Enumerable.Range(0, 4).Select(i => (pose.Position, round[i * Steps])),
+            .. Enumerable.Range(0, round.Length).Select(i => (round[i], round[(i + 1) % round.Length])),
+            (round[0], top), (top, round[Steps]),
+        ]);
+    }
+
+    private static int FromMiddle(int i)
+    {
+        var (x, y) = (i % (Steps + 1) - Steps / 2, i / (Steps + 1) - Steps / 2);
+        return x * x + y * y;
+    }
+
+    /// <summary>What the light through each point meets of one surface, nearest first; null where it meets nothing.</summary>
+    private static Met?[] On(Projector projector, Surface surface, MeshData mesh, Vec3d[] rays)
+    {
+        var (k, pose, at) = (projector.Intrinsics, projector.Pose, surface.Transform);
+        var met = new Met?[rays.Length];
+        var zero = pose.WorldToCamera(at.Apply(Vec3d.Zero));
+        var (x, y, z) = (pose.WorldToCamera(at.Apply(Vec3d.UnitX)) - zero, pose.WorldToCamera(at.Apply(Vec3d.UnitY)) - zero, pose.WorldToCamera(at.Apply(Vec3d.UnitZ)) - zero);
+        Vec3d Seen(int vertex)
+        {
+            var p = mesh.Position(vertex);
+            return zero + x * p.X + y * p.Y + z * p.Z;
+        }
+        foreach (var t in StageViews.Faces(surface, mesh))
+        {
+            var (i, j, l) = mesh.Triangle(t);
+            var (a, b, c) = (Seen(i), Seen(j), Seen(l));
+            if (CameraModel.ProjectCamera(a, k, projector.Lens) is not { } pa || CameraModel.ProjectCamera(b, k, projector.Lens) is not { } pb
+                || CameraModel.ProjectCamera(c, k, projector.Lens) is not { } pc)
+                continue;
+            // In steps of the raster, where the points are whole numbers.
+            var scale = new Vec2d((double)Steps / k.Width, (double)Steps / k.Height);
+            (pa, pb, pc) = (new Vec2d(pa.X * scale.X, pa.Y * scale.Y), new Vec2d(pb.X * scale.X, pb.Y * scale.Y), new Vec2d(pc.X * scale.X, pc.Y * scale.Y));
+            var turn = Cross(pb - pa, pc - pa);
+            if (!(Math.Abs(turn) > 1e-12))
+                continue;
+            // A point on the edge two faces share is on one of them at least, whatever rounding makes of the edge.
+            var (left, right) = (Math.Max(0, Math.Ceiling(Math.Min(pa.X, Math.Min(pb.X, pc.X)) - OnEdge)), Math.Min(Steps, Math.Floor(Math.Max(pa.X, Math.Max(pb.X, pc.X)) + OnEdge)));
+            var (top, bottom) = (Math.Max(0, Math.Ceiling(Math.Min(pa.Y, Math.Min(pb.Y, pc.Y)) - OnEdge)), Math.Min(Steps, Math.Floor(Math.Max(pa.Y, Math.Max(pb.Y, pc.Y)) + OnEdge)));
+            var across = Vec3d.Cross(b - a, c - a);
+            for (var py = top; py <= bottom; py++)
+                for (var px = left; px <= right; px++)
+                {
+                    var p = new Vec2d(px, py);
+                    var (u, v) = (Cross(p - pa, pc - pa) / turn, Cross(pb - pa, p - pa) / turn);
+                    if (u < -OnEdge || v < -OnEdge || u + v > 1 + OnEdge)
+                        continue;
+                    var n = (int)py * (Steps + 1) + (int)px;
+                    var deep = Vec3d.Dot(a, across) / Vec3d.Dot(rays[n], across);
+                    if (deep > 0 && !(met[n]?.Deep <= deep))
+                        met[n] = new Met(deep, across, Vec3d.Dot(a, across));
+                }
+        }
+        return met;
+    }
+
+    private static double Cross(Vec2d a, Vec2d b) => a.X * b.Y - a.Y * b.X;
 }
