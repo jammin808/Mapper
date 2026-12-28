@@ -2268,18 +2268,20 @@ of §7 is claimed. On the show laptop, with a camera and a projector: scan a fla
 the wizard before Apply and in the score after it.
 
 **E12, pictures of the stage**, is built outside this round's waves too. The owner said yes to its design, to its row above and to every
-file the row names, and it is built: `STAGE STILL` writes PNG pictures of the stage into the show's folder: from the front, from the side
-and above, and from a seat in the audience, with the content MAP shows at that moment, or for the crew without content. PlayMap draws them
-itself, one frame of MAP's view each, between two frames of the show, and never while the machine is armed; a model too large to take in
-between two is left out, by name, while a picture leaves the node; no other program is installed or run. With no viewpoint on the stage
-the audience sits at the front of the drawing. A still shows where things are and what is on them; it does not show brightness, the
-projectors' light and blend, or shadows. The owner saw the first pictures and asked for ones fit for a client: the pieces now stand apart
-under a light of the picture's own, with a line where one stands before another, on a floor, the rigging whole, a generated picture at its
-screen's shape and under its name. Preflight, undo and the Show Bus change nothing for it. Every field it adds to the renderer is
-off by default: a test holds that the defaults written out draw the picture of the fields left out, and MAP's picture of one stage was
-compared once, by hash, with the commit before the work and was the same. A still goes to no model: the assistant gets file names (§9
-decision 19 stays the only door). Not run, for want of the hardware: the frame time of a set on a real graphics card while an output
-plays; its pass mark is no missed present at 60 Hz.
+file the row names, and it is built: `STAGE STILL` writes PNG pictures of the stage into the show's folder: from the front, from the
+side and above, and from a seat in the audience, with the content MAP shows at that moment, or for the crew without content. PlayMap
+draws them itself, one frame of MAP's view each, between two frames of the show, and never while the machine is armed; a model too large
+to take in between two is left out, by name, while a picture leaves the node, and the test cards are painted one a frame; no other
+program is installed or run. With no viewpoint on the stage the audience sits at the front of the drawing. A still shows where things
+are and what is on them; it does not show brightness, the projectors' light and blend, or shadows. The owner saw the first pictures and
+asked for ones fit for a client: the pieces now stand apart under a light of the picture's own, with a line where one stands before
+another, on a floor, the rigging whole, a generated picture at its screen's shape and under its name; the projectors' lines end on their
+light's own edges on the screen, an empty screen is seen on the background, and a stage that came in as one surface with its hall is
+framed by its pieces. Preflight, undo and the Show Bus change nothing for it. Every field it adds to the renderer is off by default: a
+test holds that the defaults written out draw the picture of the fields left out, and MAP's picture of one stage was compared once, by
+hash, with the commit before the work and was the same. A still goes to no model: the assistant gets file names (§9 decision 19 stays
+the only door). Not run, for want of the hardware: the frame time of a set on a real graphics card while an output plays; its pass mark
+is no missed present at 60 Hz.
 
 ---
 

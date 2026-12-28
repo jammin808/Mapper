@@ -91,11 +91,15 @@ The lab checks still to do:
 - Pictures of the stage (`STAGE STILL`, docs/MAPPING.md) have a light of their own and show none of the projectors' light, and no shadows. Not run, for want of the
   hardware: a set made on the show laptop's graphics card while one output plays; its pass mark is no missed present at 60 Hz. A clip
   that is black inside a canvas an output drew in the same frame is not named among the missing.
-- What a first set of pictures of a drawn stage showed, still open: in a still a see-through piece with no content is drawn as a dark solid,
-  and the test card prints, under its screen's name, the size it was drawn at in the picture, which is not the screen's own
-  (`TestCardPattern.cs`). In MAP's 3D view the card still says "EDITOR" and is stretched on a screen of another shape, and flat pieces whose
-  faces share corners in the file shade as if they were round (a mesh without normals is given averaged ones, `GpuCaches.cs`). The crew's
-  pictures are not smoothed: their lines are one pixel wide. The stills' light on Direct3D 12 is seen by the online machines only.
+- What a first set of pictures of a drawn stage showed, still open: in a still a see-through piece with no content is drawn as a dark
+  solid, and the test card prints, under its screen's name, the size it was drawn at in the picture, which is not the screen's own
+  (`TestCardPattern.cs`). In MAP's 3D view the card still says "EDITOR" and is stretched on a screen of another shape, and flat pieces
+  whose faces share corners in the file shade as if they were round (a mesh without normals is given averaged ones, `GpuCaches.cs`). The
+  crew's pictures are not smoothed: their lines are one pixel wide, and the joins of an LED wall's tiles can show in them. The stills'
+  light on Direct3D 12 is seen by the online machines only. The picture from the side cuts away what stands before the stage at one
+  distance from the eye, so a piece there can be drawn cut through; the crew's grid ends at a straight edge on a wide stage; and a
+  scanned model, whose faces look every way, is grainy under the stills' light. Each test card on a screen is painted at the size of the
+  picture, up to 8 MB on the graphics card a screen while a set is made (`GeneratorHost.cs` lets it go after 120 frames).
 - A model reaches the graphics card in one piece, on the render thread: MAP's 3D view and the first frame of a projector's output hold
   the frame for a large one (2 million triangles: 0.05 to 0.1 s in a release build on the development machine, drawing in software;
   not measured on a graphics card). Pictures of the stage leave such a model out while a picture leaves the node. The mend is in
