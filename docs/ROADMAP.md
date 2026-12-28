@@ -282,10 +282,17 @@ The lab checks still to do:
     shift and little over the largest, and none of 226 of half the mark was. On walls of near-black and near-white patches (3 % and 85 % of
     the light given back: 5 cm squares, blots, black with a small white square here and there), in rooms from a third to 3.3 times as bright
     as the projector's white, all 450 such knocks were said, read at 0.7 to 1.1 of the true shift, and with nobody near all 150 scans were
-    still. The words "not checked" cost an ordinary wall nothing: none of 396 scans of plain and brick walls that nobody knocked, nor of
-    192 with one corner of the light in view or a small or slanted picture, was told so. A wall black all over in a room as bright as the
-    projector's white still is, for next to nothing is decoded there. It takes 0.3 to 0.4 s at 1920 × 1080 (a release build on four shared
-    cores), on the scan's own task.
+    still. It takes 0.3 to 0.4 s at 1920 × 1080 (a release build on four shared cores), on the scan's own task.
+    What it costs was measured on fifteen kinds of wall on four stages, the camera 18° to 60° wide in chance places. On ordinary walls (plain,
+    grey, plaster, wood, brick, stone, wallpaper, a poster), in rooms from dark to twice as bright as the projector's white, all 194 scans
+    nobody touched were still, and so were all 280 where the room or the exposure changed between the two pictures: the house lights gone,
+    halved, come up, or half as bright again. On the hard walls (black, near-black, checks, blots, stripes, a painted picture) nothing was
+    read as a move or a change in 283 such scans; 42 of them, most on walls black all over, were told "not checked", for next to nothing is
+    decoded there. Of 623 knocks of one and a half to six times the mark, 144 of them with the room changed as well, 566 were said to be a
+    move and 7 a change, 49 were not checked, all on the hard walls, and one was called still: a projector knocked twice the mark on a
+    near-black wall as the room went half dark, where seven tiles had light enough to ask. In a room 3.3 times as bright as the projector's
+    white the camera's picture burns out: 3 of 20 changes of the light on ordinary walls read "changed" and one a move of 0.44 of a camera
+    pixel.
     *On an object in front of a wall* the promise is smaller: one smooth shift is laid through everything the camera sees, so 8 of 114 knocks
     of one and a half times the mark and 3 of 114 of twice the mark went unsaid, none of 96 of three times it (a true 0.80 camera pixels read
     0.28), and one that is said can be told at under half its size (1.17 read 0.40).

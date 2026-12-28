@@ -132,18 +132,20 @@ It says a doubt of:
 - *The picture changed while the patterns ran* (`changed`): the marks are gone from where they were, so something moved a long way, or stood
   in the light at one end of the scan and not at the other. A person who walked through and left is no doubt.
 
-  What could not be judged is no doubt and is not passed as still either: the finished scan's words, and the wizard's line above Apply,
-  begin it "standing still:". That is said when the camera sent no picture after the patterns, when it sees too little of the projector's,
-  when it is so coarse that a move of more than a projector pixel would not show, when the projector's light does not stand out enough from
-  what is on the wall, when an output was switched off, resized or blacked out before its last look (the patterns are all taken by then, so
-  the scan is done), of the time between two projectors of a folder of photographs, or of a phone that did not look again, and of a
-  projector between two views (`docs/SCAN-MULTIVIEW.md`).
+  What could not be judged is no doubt and is not passed as still either: the finished scan's words, and the wizard's line above Apply, begin
+  it "standing still:", and so do the last words of the score once the scan is applied, wherever the score is read; the grade is no lower for
+  it. That is said when the camera sent no picture after the patterns, when it sees too little of the projector's, when it is so coarse that a
+  move of more than a projector pixel would not show, when the projector's light does not stand out enough from what is on the wall, when an
+  output was switched off, resized or blacked out before its last look (the patterns are all taken by then, so the scan is done), of the time
+  between two projectors of a folder of photographs, or of a phone that did not look again, and of a projector between two views
+  (`docs/SCAN-MULTIVIEW.md`).
 
-  A lamp switched on or off and a camera that changes its exposure are no move. A lens that focuses anew can be read as one: edges spread by
-  three camera pixels more than before were read as 0.1 to 0.7 of a pixel, and a lens that zooms as it focuses did move the picture. Lock the
-  camera's focus. A stand that sways by a fifth of a pixel or more, lamps that lie on the wall in deep standing bands, and a video as bright as
-  the scan from an output that is not in it can be read as a small move as well: hold the camera firm, and black the outputs you leave out,
-  for the scan darkens only its own.
+  A lamp switched on or off, house lights that go down or come up and a camera that changes its exposure are no move, in a room up to twice as
+  bright as the projector's white. A brighter one burns the camera's picture out, and a change of light there can read as `changed` or as a
+  small move. A lens that focuses anew can be read as one: edges spread by three camera pixels more than before were read as 0.1 to 0.7 of a
+  pixel, and a lens that zooms as it focuses did move the picture. Lock the camera's focus. A stand that sways by a fifth of a pixel or more,
+  lamps that lie on the wall in deep standing bands, and a video as bright as the scan from an output that is not in it can be read as a small
+  move as well: hold the camera firm, and black the outputs you leave out, for the scan darkens only its own.
 - *A lens shift nobody typed, a lens left out, a camera or projector that moved between the pictures* (`disagrees`), when part of the picture
   then disagrees with the rest. Often it does not: below. With no model it takes a quarter of a pixel shared by neighbours on the surface, as
   a right answer leaves far less. Into the model there is one more cause: *something stands there that the model has not*, a lectern or a

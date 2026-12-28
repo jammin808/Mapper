@@ -93,7 +93,9 @@ Every calibration result carries one explainable `QualityScore`, in one vocabula
   surface found is flat to 0.3 % of its distance, or one plane explains the pairs. For the second one homography is fitted from the camera's
   picture to the projector's, both without their lenses, and the wall is one plane where the tiles' middles are left no more than about
   twice what the pairs' own noise leaves in them. It asks nothing of the surface or the zoom found, for a wrong zoom bends a flat wall. Too
-  few points for the sums is a doubt too, and so is a distance not tied to the first projector's.
+  few points for the sums is a doubt too, and so is a distance not tied to the first projector's. What nobody could judge of whether
+  anything moved ("standing still: …", docs/MAPPING.md) is no doubt: it costs nothing, and the score's words end with it, in
+  `CALIBRATION STATUS`, the context and preflight too.
 - **Alignments** (points, higher is better): 100 less coverage, seam, stack, uniformity and colour deductions.
 
 Grades: px A ≤ 1.0, B ≤ 1.5, C ≤ 4, else F; points A ≥ 85, B ≥ 70, C ≥ 50, else F. The words give the grade, the value and the two
