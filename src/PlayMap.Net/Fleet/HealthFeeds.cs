@@ -4,6 +4,7 @@ using System.Net.WebSockets;
 using System.Text;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using PlayMap.Core.Bus;
 using PlayMap.Core.Fleet;
 using PlayMap.Net.Tls;
 
@@ -23,9 +24,9 @@ public sealed record FeedEnd(string Words, bool Heard, bool Refused);
 /// <summary>The fleet monitor's transport: one subscription to a peer's health until it ends (a fake in tests).</summary>
 public interface IHealthFeeds
 {
-    /// <summary>Runs one subscription until the peer closes, goes, sends what is not its own record, or <paramref name="ct"/> stops
-    /// it. <paramref name="onPin"/> hears the pin's verdict ("pinned", "first use", "plain", "refused") once it is known. A dial that ends
-    /// once <paramref name="ct"/> is cancelled ends as that cancel, whatever it met.</summary>
+    /// <summary>Runs one subscription until the peer closes, goes, falls silent, sends what is not its own record, or
+    /// <paramref name="ct"/> stops it. <paramref name="onPin"/> hears the pin's verdict ("pinned", "first use", "plain", "refused") once
+    /// it is known. A dial that ends once <paramref name="ct"/> is cancelled ends as that cancel, whatever it met.</summary>
     Task<FeedEnd> RunAsync(FleetDial dial, Action<HealthRecord> onRecord, Action<string> onPin, CancellationToken ct);
 }
 
@@ -33,6 +34,8 @@ public interface IHealthFeeds
 /// fingerprint) when the hello offers TLS, <c>ws://</c> when it offers none. The pin is set on the first record that is the peer's
 /// own (its node id is the hello's), as the first link that authenticated sets the node's other pins; a certificate that changed
 /// after is refused, and says so, until the operator removes the old pin from the fleet's pin file (read again on every dial).
+/// A subscription never outlives its records: a peer sends one a second, and one that has sent none for <see cref="DropAfter"/>
+/// (a machine that lost its power, a node that answers and says nothing) is dropped, so its reader can dial again.
 /// Pins live in their own file (fingerprints are public).</summary>
 public sealed class HealthFeedClient(Func<PinStore> pins, TimeProvider time, ILogger? log = null) : IHealthFeeds
 {
@@ -51,6 +54,10 @@ public sealed class HealthFeedClient(Func<PinStore> pins, TimeProvider time, ILo
 
     /// <summary>How long a dial and its upgrade may take.</summary>
     public TimeSpan ConnectTimeout { get; init; } = TimeSpan.FromSeconds(5);
+
+    /// <summary>The silence after which a subscription is dropped, counted from its connect and then from each record read (what is no
+    /// record does not count): every other link of the node drops at the same.</summary>
+    public TimeSpan DropAfter { get; init; } = TimeSpan.FromMilliseconds(PeerLink.DropMs);
 
     public async Task<FeedEnd> RunAsync(FleetDial dial, Action<HealthRecord> onRecord, Action<string> onPin, CancellationToken ct)
     {
@@ -90,6 +97,8 @@ public sealed class HealthFeedClient(Func<PinStore> pins, TimeProvider time, ILo
             }
             return new FeedEnd($"{dial.Name}'s health at {uri.Authority} did not answer: {ex.Message}", false, false);
         }
+        using var silent = new CancellationTokenSource(DropAfter, time);
+        using var reading = CancellationTokenSource.CreateLinkedTokenSource(ct, silent.Token);
         onPin(!dial.Tls ? "plain" : verdict == PinVerdict.Pinned ? "pinned" : "first use");
         var heard = false;
         var buffer = new byte[16 * 1024];
@@ -98,7 +107,7 @@ public sealed class HealthFeedClient(Func<PinStore> pins, TimeProvider time, ILo
         {
             while (!ct.IsCancellationRequested && socket.State == WebSocketState.Open)
             {
-                var r = await socket.ReceiveAsync(buffer, ct);
+                var r = await socket.ReceiveAsync(buffer, reading.Token);
                 if (r.MessageType == WebSocketMessageType.Close)
                     return new FeedEnd($"{dial.Name} closed its health feed", heard, false);
                 await message.WriteAsync(buffer.AsMemory(0, r.Count), ct);
@@ -118,12 +127,15 @@ public sealed class HealthFeedClient(Func<PinStore> pins, TimeProvider time, ILo
                     onPin("pinned");
                 }
                 heard = true;
+                silent.CancelAfter(DropAfter);
                 onRecord(record);
             }
         }
         catch (Exception ex) when (ex is WebSocketException or OperationCanceledException or ObjectDisposedException)
         {
             _log.LogDebug(ex, "{Peer}'s health feed ended.", dial.Name);
+            if (silent.IsCancellationRequested && !ct.IsCancellationRequested)
+                return new FeedEnd(string.Create(CultureInfo.InvariantCulture, $"{dial.Name} sent no health record for {DropAfter.TotalSeconds:0.###} s: its feed is dropped"), heard, false);
             return new FeedEnd($"{dial.Name}'s health feed ended: {ex.Message}", heard, false);
         }
         return new FeedEnd($"{dial.Name}'s health feed ended", heard, false);
