@@ -137,7 +137,7 @@ internal sealed class StageRenderer : IDisposable
 
     /// <summary>A screen without content, a little over half as light in the picture: seen on the background, and not the show's black.</summary>
     private static readonly ColorRgb EmptyGrey = new(0.4f, 0.445f, 0.55f);
-    private static readonly ColorRgb ScreenBlue = new(0.24f, 0.76f, 0.95f);
+    private static readonly ColorRgb ScreenBlue = new(0.1f, 0.35f, 0.7f);
     private static readonly ColorRgb FloorGrey = new(0.15f, 0.155f, 0.17f);
 
     private readonly RenderServices _services;

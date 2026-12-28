@@ -358,6 +358,21 @@ public class StillLookTests(BackendFixture backends)
         Assert.True(Pixels.At(shown, W, x, y).G < Pixels.At(shown, W, W - x, y).G / 2, $"{Pixels.At(shown, W, x, y)}");
     }
 
+    /// <summary>A projector's lines in the desk's own first colour for one are seen on the screen they lie on.</summary>
+    [Fact]
+    public void ALineInTheDesksBlueIsSeenOnAScreen()
+    {
+        var project = Lit(new Vec3d(0, 4, 14), new Vec3d(0, 4, 0), Piece("sf_screen", "flat", new Vec3d(0, 4, 0), new Vec3d(10, 6, 1), null, "#C8C8C8", "screen"));
+        project = project with { Stage = project.Stage with { Projectors = [project.Stage.Projectors[0] with { Color = "#3EC1F3" }] } };
+        var crew = Straight with { ShowContent = false, EmptyInColour = false };
+        var picture = Draw(project, Lined(crew, project), smooth: false);
+        // The light's lower edge, 7 m wide and as far under its middle as 16:9 has it.
+        var (x, y) = At(crew, new Vec3d(1, 4 - 7 * 9 / 32.0, 0));
+        var line = Enumerable.Range(-1, 3).Select(dy => Pixels.At(picture, W, x, y + dy)).MaxBy(p => p.Item2);
+        var screen = Pixels.At(picture, W, x, y + 6);
+        Assert.True(Contrast(line, screen) >= 2, $"line {line}, screen {screen}");
+    }
+
     /// <summary>How much lighter one colour is than another, as WCAG counts it.</summary>
     private static double Contrast((int R, int G, int B) light, (int R, int G, int B) dark)
     {

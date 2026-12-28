@@ -154,7 +154,7 @@ float Nearer(float here, int2 p, int2 off)
 }
 
 // The mean of the uParams.x by uParams.x texels a pixel stands for, those of the stage darker beside what stands in front of them.
-// The three steps of 255 hold what rounding makes of an even slope.
+// Two steps of 255 hold what rounding makes of an even slope; from there to five the line comes in, so it breaks nowhere.
 float3 Lined(StageOut i)
 {
     int n = int(uParams.x + 0.5);
@@ -167,8 +167,7 @@ float3 Lined(StageOut i)
         {
             float across = max(Nearer(t.a, p, int2(n, 0)), Nearer(t.a, p, int2(-n, 0)));
             float down = max(Nearer(t.a, p, int2(0, n)), Nearer(t.a, p, int2(0, -n)));
-            if (max(across, down) > 0.0105)
-                t.rgb *= uParams.y;
+            t.rgb *= lerp(1.0, uParams.y, smoothstep(0.0079, 0.0196, max(across, down)));
         }
         sum += t.rgb;
     }

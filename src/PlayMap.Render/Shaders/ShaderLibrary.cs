@@ -340,7 +340,7 @@ public static partial class ShaderLibrary
         }
 
         // The mean of the uParams.x by uParams.x texels a pixel stands for, those of the stage darker beside what stands in front of them.
-        // The three steps of 255 hold what rounding makes of an even slope.
+        // Two steps of 255 hold what rounding makes of an even slope; from there to five the line comes in, so it breaks nowhere.
         vec3 lined() {
             int n = int(uParams.x + 0.5);
             vec3 sum = vec3(0.0);
@@ -350,7 +350,7 @@ public static partial class ShaderLibrary
                 if (t.a < 1.0) {
                     float across = max(nearer(t.a, p, ivec2(n, 0)), nearer(t.a, p, ivec2(-n, 0)));
                     float down = max(nearer(t.a, p, ivec2(0, n)), nearer(t.a, p, ivec2(0, -n)));
-                    if (max(across, down) > 0.0105) t.rgb *= uParams.y;
+                    t.rgb *= mix(1.0, uParams.y, smoothstep(0.0079, 0.0196, max(across, down)));
                 }
                 sum += t.rgb;
             }
