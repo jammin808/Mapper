@@ -295,7 +295,7 @@ public sealed partial class StageStillVerbTests
     public async Task AModelTooLargeToLoadNowIsNamedAndNoPartOfWhatIsFramed()
     {
         var (rig, renderer) = Node(Of(Screen(), Piece("sf_scan", "Hall scan", new Vec3d(0, 1, 2), new Vec3d(12, 2, 1)),
-            Piece("sf_truss", "Truss", new Vec3d(0, 6, 0), new Vec3d(8, 1, 1), visible: false)));
+            Piece("sf_truss", "Truss", new Vec3d(0, 3, 0), new Vec3d(3, 0.4, 0.4), visible: false)));
         await using var _ = rig;
 
         await Made(rig, "STAGE STILL FRONT");

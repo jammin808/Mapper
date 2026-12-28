@@ -258,6 +258,37 @@ public sealed class StageViewsTests
         SameBox(cameras.Frame, Cameras(screen, deck, Box(-6, 0, -4, 6, 3.4, -4), Box(-9, -0.2, -6, 9, 0, 12), Box(-12, 0, -4, 12, 0.3, 9)).Frame);
     }
 
+    /// <summary>A truss 12 m long over the deck's front edge, 8 m up, and a tower beside the deck.</summary>
+    private static readonly StageBox[] Rig = [Box(-6, 7.6, 3.6, 6, 8, 4), Box(-7.6, 0, -1, -7.2, 8, -0.6)];
+
+    [Fact]
+    public void TheStagesOwnTrussesAndTowersAreWholeInEveryPicture()
+    {
+        StageBox[] stage = [Screen(-4, 1.5, -3, 4, 6, -2.9), Deck14, Lectern];
+        var (bare, rigged) = (Cameras(stage), Cameras([.. stage, .. Rig]));
+        // What is framed is the same, and the cameras stand where the rigging is in the picture too, with nothing of it cut away.
+        SameBox(bare.Frame, rigged.Frame);
+        SameBox(Box(-7.6, 0, -3, 7, 8, 4), rigged.Rigged);
+        foreach (var view in Enum.GetValues<StageView>())
+        {
+            var (reach, nearest) = Corners(rigged.Of(view), rigged.Rigged);
+            Assert.InRange(reach, 0.9, 0.92 + 1e-9);
+            Assert.True(nearest > rigged.Of(view).NearM, $"{view} cuts the rigging");
+        }
+    }
+
+    [Fact]
+    public void AHallsWallsAndRoofDoNotCountAsRigging()
+    {
+        StageBox[] stage = [Screen(-4, 1.5, -3, 4, 6, -2.9), Deck14, Lectern];
+        var bare = Cameras(stage);
+        // A back wall and a roof wider than the stage, a bar by the doors, and a lamp high over the deck.
+        var hall = Cameras([.. stage, Wall24, Box(-12, 9, -4, 12, 9.2, 30), Box(-3, 0, 20, 3, 1.1, 21), Box(-1, 12.5, 0, 1, 13, 1)]);
+        SameBox(bare.Rigged, hall.Rigged);
+        foreach (var view in Enum.GetValues<StageView>())
+            Assert.Equal(bare.Of(view), hall.Of(view));
+    }
+
     [Fact]
     public void WhatStandsFarFromTheScreensIsNotFramed()
     {

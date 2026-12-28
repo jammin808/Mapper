@@ -75,7 +75,10 @@ public sealed record StageCamera(StageView View, Intrinsics Intrinsics, Pose Pos
 
 /// <summary>What the pictures of a stage frame, which side of it is its front, and the three cameras.</summary>
 /// <param name="Front">The side the audience is on, as the pictures' words say it: "+Z", "-Z", "+X" or "-X".</param>
-public sealed record StageCameras(StageBox Frame, string Front, StageCamera FromFront, StageCamera FromOblique, StageCamera FromAudience)
+/// <param name="Towards">The same as a direction.</param>
+/// <param name="Rigged">The frame and the stage's rigging over it: what the cameras that were worked out hold.</param>
+public sealed record StageCameras(StageBox Frame, string Front, Vec3d Towards, StageBox Rigged, StageCamera FromFront, StageCamera FromOblique,
+    StageCamera FromAudience)
 {
     public StageCamera Of(StageView view) => view switch
     {
@@ -95,6 +98,9 @@ public sealed record StageCameras(StageBox Frame, string Front, StageCamera From
 /// too where that is far over 0 (<see cref="RaisedM"/>), as it is in a model measured from the street. The frame decides where a camera stands and never
 /// what is drawn.</para>
 ///
+/// <para><b>The rigging.</b> The cameras hold also what stands or hangs over the frame and is not the building's (<see cref="IsRigging"/>):
+/// its towers and trusses, wholly within the frame's own ground and a little round it, and at the most twice as high.</para>
+///
 /// <para><b>The front</b> is +Z, or with a viewpoint the side of the frame it stands on.</para>
 ///
 /// <para><b>The cameras.</b> FRONT and OBLIQUE stand at the nearest point from which every corner of the frame is inside the picture by
@@ -113,6 +119,7 @@ public static class StageViews
     public const double FrameAcross = 2.5;
     public const double FrameTop = 1.25;
     public const double DeckAcross = 5;
+    public const double RiggingTop = 2;
 
     /// <summary>How far over 0 the lowest of what is framed stands, at the least, for the floor to be there: as much as one and a half times
     /// its height too, so screens flown over a floor nobody drew still have it at 0.</summary>
@@ -159,10 +166,14 @@ public static class StageViews
         var side = Vec3d.Cross(Vec3d.UnitY, front);
         var (round, up) = (Radians(ObliqueRound), Radians(ObliqueUp));
         var oblique = (front * Math.Cos(round) + side * Math.Sin(round)) * Math.Cos(up) + Vec3d.UnitY * Math.Sin(up);
-        return new StageCameras(frame, words,
-            Nearest(StageView.Front, frame, front, FrontDegrees, with ?? []),
-            Nearest(StageView.Oblique, frame, oblique, ObliqueDegrees, with ?? []),
-            eye is null ? Seat(frame, front) : new StageCamera(StageView.Audience, Fitted(eye.Intrinsics), eye.Pose, 0, eye.Id));
+        var rigged = frame;
+        foreach (var box in drawn)
+            if (box.IsSomewhere && IsRigging(box, frame))
+                rigged = Around(rigged, box);
+        return new StageCameras(frame, words, front, rigged,
+            Nearest(StageView.Front, rigged, front, FrontDegrees, with ?? []),
+            Nearest(StageView.Oblique, rigged, oblique, ObliqueDegrees, with ?? []),
+            eye is null ? Seat(rigged, front) : new StageCamera(StageView.Audience, Fitted(eye.Intrinsics), eye.Pose, 0, eye.Id));
     }
 
     /// <summary>What the pictures frame, down to the floor; null when there is nothing.</summary>
@@ -195,6 +206,16 @@ public static class StageViews
         var floor = Math.Min(0, shown.Min.Y);
         var deck = box.Max.Y > floor + OffTheFloorM && box.Max.Y <= shown.Min.Y + (shown.Max.Y - shown.Min.Y) / 4;
         return box.Across <= (deck ? DeckAcross : FrameAcross) * shown.Across && box.Max.Y - floor <= FrameTop * (shown.Max.Y - floor);
+    }
+
+    /// <summary>Whether a surface is the stage's own rigging: over the frame's ground and at most a quarter of its width beyond it, within 2
+    /// to 4 m, where a hall's wall and roof reach farther, and no higher than <see cref="RiggingTop"/> times as high.</summary>
+    private static bool IsRigging(StageBox box, StageBox frame)
+    {
+        var beyond = Math.Clamp(frame.Across / 4, 2, 4);
+        return box.Min.X >= frame.Min.X - beyond && box.Max.X <= frame.Max.X + beyond && box.Min.Z >= frame.Min.Z - beyond
+            && box.Max.Z <= frame.Max.Z + beyond && box.Min.Y >= frame.Min.Y - OffTheFloorM
+            && box.Max.Y - frame.Min.Y <= RiggingTop * (frame.Max.Y - frame.Min.Y);
     }
 
     /// <summary>How far from the screens, across the floor, a surface still stands with them: as far as they are wide, within 4 to 12 m.</summary>
