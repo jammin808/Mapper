@@ -187,6 +187,21 @@ public sealed class PackageUseTests(ITestOutputHelper log) : IAsyncLifetime, IAs
         List(shown);
     }
 
+    private const string TwoNumbers = "p0001, p0003 may be another person in Stills release 4: the name beside a number is another, or cannot be read."
+        + " Give people an id in the sheet, or say BY NUMBER if the list kept its order";
+
+    /// <summary>Two people of one name: the row that was put in before them gives each number the other's name.</summary>
+    [FfmpegFact]
+    public async Task ANameThatTwoPeopleHaveIsNobodys()
+    {
+        await Stills([("p0001", "Ada Quill", 2), ("p0002", "John Smith", 3), ("p0003", "John Smith", 4)],
+            [("p0001", "Ada Quills", 5), ("p0002", "Bea Finch", 6), ("p0003", "John Smith", 7), ("p0004", "John Smith", 8)], "p0001", "p0003");
+        await No(TwoNumbers, Four);
+        // It is theirs to say, as for any other number.
+        await Use(Four, " BY NUMBER");
+        Assert.Equal((Of(Four, "p0001"), Of(Four, "p0003")), (Shown("it_0"), Shown("it_1")));
+    }
+
     /// <summary>A copied row whose name was mended: the picture that both people had is one of them's now.</summary>
     [FfmpegFact]
     public async Task AStillThatTwoPeopleHadIsEachOnesOwnTitle()

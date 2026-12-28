@@ -41,6 +41,17 @@ public sealed class PackagePeopleTests : IDisposable
     }
 
     [Fact]
+    public void ANameThatIsThereTwiceIsNobodys()
+    {
+        var three = People(Head + "p0001,Ada Quill,,\r\np0002,John Smith,Chair,\r\n");
+        var four = People(Head + "p0001,Ada Quill,,\r\np0002,John Smith,Auditor,\r\nid-7,John Smith,Chair,\r\n");
+        Assert.False(three.Same(four, "p0002"));
+        Assert.False(four.Same(three, "p0002"));
+        Assert.False(four.Same(four, "p0002"));
+        Assert.True(three.Same(four, "p0001"));
+    }
+
+    [Fact]
     public void AListThatNamesNobodyMakesNobodyTheSame()
     {
         const string Row = "p0001,Ada Quill,,\r\n";

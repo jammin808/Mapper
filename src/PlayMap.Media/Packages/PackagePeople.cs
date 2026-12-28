@@ -38,7 +38,7 @@ public sealed class PackagePeople
     }
 
     /// <summary>An id is a person's own in every release; a number is a place in a list, and the same person only where both lists have the same
-    /// name there.</summary>
+    /// name there and nowhere else.</summary>
     public bool Same(PackagePeople other, string person)
     {
         ArgumentNullException.ThrowIfNull(other);
@@ -51,10 +51,12 @@ public sealed class PackagePeople
     {
         if (rows.Count == 0 || (rows[0].IndexOf("Number"), rows[0].IndexOf("Name")) is not ( >= 0 and var number, >= 0 and var name))
             return;
-        foreach (var row in rows.Skip(1).Where(r => r.Count > Math.Max(number, name)))
+        var people = rows.Skip(1).Where(r => r.Count > Math.Max(number, name)).ToList();
+        var once = people.CountBy(r => r[name]).Where(n => n.Value == 1).Select(n => n.Key).ToHashSet(StringComparer.Ordinal);
+        foreach (var row in people)
         {
-            // A number that is there twice is nobody's.
-            if (!_names.TryAdd(row[number], row[name]))
+            // A number or a name that is there twice is nobody's: another list may have the other of the two at this number.
+            if (!_names.TryAdd(row[number], once.Contains(row[name]) ? row[name] : null))
                 _names[row[number]] = null;
         }
     }
