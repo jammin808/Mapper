@@ -65,7 +65,7 @@ The lab checks still to do:
 - People: three operators at the desk in a dark room — whether they read the GO guard, the status shapes and the stale badge, reach
   PANIC under pressure, and find their place and a faulted output after a desk restart (L19, docs/round3/lab/L19.md).
 
-**Open fixes** (the detail of each but the last four is in docs/round2/CARRYOVER.md):
+**Open fixes** (the detail of each but the last seven is in docs/round2/CARRYOVER.md):
 - An optimise pause whose knobs reach the worker before its encode thread has woken for the governor's let-go stays pending, with
   no "paused at frame" row, while STATE says held: the thread's hold waits on an event that a reset before it ran leaves unset. A
   worker that says every let-go it takes closes it.
@@ -97,6 +97,27 @@ The lab checks still to do:
   - `PREFLIGHT` has no line for the full depth, so nothing reads a package whole again but its import. A depth on the line closes it.
   - The restart reads an approval by the package it names and not the files again, so it says `unproved`.
   - A second machine is told "copy the folder" of a sequence where the words come from `SequenceHere`, a package's title among them.
+- Pictures of the stage (`STAGE STILL`, docs/MAPPING.md) have a light of their own and show none of the projectors' light, and no shadows. Not run, for want of the
+  hardware: a set made on the show laptop's graphics card while one output plays; its pass mark is no missed present at 60 Hz. A clip
+  that is black inside a canvas an output drew in the same frame is not named among the missing.
+- What a first set of pictures of a drawn stage showed, still open: in a still a see-through piece with no content is drawn as a dark
+  solid, and the test card prints, under its screen's name, the size it was drawn at in the picture, which is not the screen's own
+  (`TestCardPattern.cs`). In MAP's 3D view the card still says "EDITOR" and is stretched on a screen of another shape, and flat pieces
+  whose faces share corners in the file shade as if they were round (a mesh without normals is given averaged ones, `GpuCaches.cs`). The
+  crew's pictures are not smoothed: their lines are one pixel wide, and the joins of an LED wall's tiles can show in them. The stills'
+  light on Direct3D 12 is seen by the online machines only. The picture from the side cuts away what stands before the stage at one
+  distance from the eye, so a piece there can be drawn cut through; the crew's grid ends at a straight edge on a wide stage; and a
+  scanned model, whose faces look every way, is grainy under the stills' light. Each test card on a screen is painted at the size of the
+  picture, up to 8 MB on the graphics card a screen while a set is made (`GeneratorHost.cs` lets it go after 120 frames).
+- A model reaches the graphics card in one piece, on the render thread: MAP's 3D view and the first frame of a projector's output hold
+  the frame for a large one (2 million triangles: 0.05 to 0.1 s in a release build on the development machine, drawing in software;
+  not measured on a graphics card). Pictures of the stage leave such a model out while a picture leaves the node. The mend is in
+  `GpuCaches.cs`: its vertices laid out on a compute thread, and the upload in parts.
+- A preview's ring (`PreviewRing.cs`) takes its room on the disk page by page as it is written, so on Linux a runtime folder that is
+  full ends the process at the first picture of a new view. The pictures of the stage take their ring's room first and end in words;
+  the desk's views do not yet.
+- A right-click on an imported model in MAP's 3D view opens the menu of empty space: the desk's own pick knows the shapes PlayMap makes
+  and no file's (`SceneCache.Pick`).
 - A scan's own folder is read back as this node wrote it (`ScanArchive.Load` in `ScanOutcome.cs`): its `mesh.ply` is held to the
   bytes of its file but to no import's rules, and a scan's `dataPath` in a project is followed wherever it leads. A show folder or
   a backup from elsewhere brings both.

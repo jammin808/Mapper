@@ -77,6 +77,9 @@ PlayMap engine headless     a rack render node driven by Patterns, with no desk 
 - **Takes titles in from Patterns.** A folder that Patterns packed, one set of titles for many people, is copied, checked to the last byte and in
   the library as one undo step, each title by the person's number and never the name. A new release takes the old one's place in the whole
   show with one line and goes back with one; a second machine that has the package plays the same show with nothing relinked.
+- **Takes pictures of the stage.** From the front, the side and the audience, with the show's content on its screens or for the crew without
+  it, as PNG files beside the show (`STAGE STILL`, or a right-click where MAP is empty). The pieces stand on a
+  floor under a plain light, the towers and trusses whole. They show where things are and what is on them, not how bright it is, the blend or shadows. Refused while armed; what a set had to leave out is named.
 - **Drives LEDs.** Fixtures laid on a canvas, an output, a surface or a source sample its picture in linear light every frame
   and leave as Art-Net 4, sACN or DDP, latched with the projection; patching with an overlap check and a bandwidth guard, test
   patterns and locate, all by verb. The rig follows the air: dark under blackout, black and terminated when the node stops,

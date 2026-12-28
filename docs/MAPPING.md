@@ -17,6 +17,57 @@ stage move touches it.
 
 A stage can be brought in from a designer's drawing (MVR) as a proposal a person takes in whole or in part: `docs/DRAWING.md`.
 
+`STAGE STILL` writes pictures of the stage, for a pitch or a crew's briefing, as PNG files of 1920 × 1080 in the show folder's
+`stills/`: from the front, from the side and above, and from the audience (a viewpoint named, else the project's first, else the
+front of the stage). The front is +Z, or the side the viewpoint looks from, and the set's words say which. The content is what MAP
+shows at that moment on the show's clock: under BLACKOUT the content still shows, under FREEZE the live moment shows, and during a
+test pattern the pattern shows. A clip or an image is drawn as the show maps it; a generated picture (a test card, a gradient), a
+playlist's too, is made at the shape of its screen, and a card names that screen; the size it prints is the drawing's, not the
+screen's. Two screens on one playlist share its picture while it changes from one item to the next, and a screen with an effect of
+its own shows the picture an output made of it, where one draws it. A screen with no content is one dark blue-grey however far back it hangs
+(lighter where it lies flat, as an LED floor does), and lighter than the background and than the show's black. `CREW` leaves all content out, draws every screen blue, the projectors' lines whole, over what
+stands in front of them, and a grid on the floor, a line a metre to two beyond the stage (a line every 10 m on a stage over 80 m).
+
+A projector's lines go from its lens to the four corners of its light on the screen it is aimed at, and round that light where it
+lies on the screen: straight on a flat one, turned or not, and bent on a curved one. The screen it is aimed at is the one the middle
+of its raster lights, so a shifted lens is right too, or the one lit nearest to that middle; a projector over two screens is lined
+on one. Light that goes past the screen's edge is lined as far as the screen would reach were it larger. Where a projector lights no
+screen, its lines end at the depth of the stage's middle. In the audience's picture they can run out of it.
+
+**A still shows where things are and what is on them. It does not show brightness, the projectors' light and blend, or shadows.**
+
+A piece with no content is drawn in its own colour under a light that belongs to the picture and not to the show: from the front,
+above and a little to one side, less with every metre behind the front, so the wall is darker than the stage before it. It never
+burns a white piece out: its sides stay apart. A flat face looks flat also where the drawing shares corners between faces. A thin
+dark line runs where one thing stands before another. The floor lies at the picture's floor, under the lowest piece framed, and goes
+out into the background 3 m and half the stage's width beyond it; it is no part of the drawing and hides nothing.
+
+What the pictures frame is worked out and never decides what is drawn. It is every piece with content or the tag `screen`, and of the
+others those that stand with them: no farther across the floor than the screens are wide (at least 4 m, at most 12), no more than 2.5
+times as wide and 1.25 times as high; a deck, low under the screens, may be five times as wide. The hall, its floor and the bar at the
+far end are not in it. What stands or hangs over the framed ground, no more than a quarter of its width beyond it (2 to 4 m) and up to
+twice as high, is the stage's own rigging: its towers and trusses are whole in the pictures too, and what is framed stays the same. A truss
+that reaches farther counts as the hall's and can be cut.
+
+A drawing with one layer brings the deck in as one surface with its hall, and by the rule above that surface is no part of the stage.
+Where the pictures would frame the screens and nothing else, the separate pieces of the other surfaces are taken one by one in its place:
+near the screens, those that stand within 1 m of each other from the screens out, so the deck, its lectern and its towers are framed
+whole and the chairs in front of it are not.
+
+The floor is at 0, or at the lowest framed point where that is under 0 or far over it (8 m, and one and a half times the framed
+height), as in a model measured from the street; the set's words say so. From the front and from the side a `CREW` picture stands
+far enough back to hold the projectors and their lines too, but for one that would put it more than three times as far; the
+audience's is a seat's view and does not. What stands in front of the framed stage is cut away, the lines and the grid are not. A
+low ceiling can still cover the picture from the side, and a gauze or any see-through piece with no content is drawn as a dark solid
+that covers what is behind it: hide it. On a building set at an angle the front can be up to 45° off: turn MAP's view, press
+*Viewpoint from this view*, then the viewpoint's *Picture from here*. That viewpoint sees all that MAP's view did, and on a tall
+view more at the sides.
+
+The models reach the graphics card a few at a frame before the first picture, and then the test cards are painted, one a frame.
+While a picture leaves the node (a window, an NDI or other sender, LEDs) a model of more than about 100,000 triangles that nothing
+shows yet is left out, and the set's words name it: taking it in would hold the frame. It is drawn when MAP's 3D view or an output
+shows it already, or once nothing is being sent.
+
 ## The site frame
 
 A surveyed site puts the stage in a coordinate system (`Stage.Site`): `EPSG:<code>` or `LOCAL`, a grid origin (E, N, H in metres,

@@ -12555,6 +12555,97 @@
     "press": "instant"
   },
   {
+    "name": "STAGE STILL",
+    "syntax": "STAGE STILL FRONT|OBLIQUE|AUDIENCE|ALL [FROM \u003Cviewpoint\u003E] [CREW] [HIDDEN]",
+    "words": "Pictures of the stage as files in the show\u0027s stills folder: from the front, the side, the audience, or all three; CREW shows the pieces in their colours and no content, HIDDEN the hidden pieces too; answers accepted, and STATE\u0027s stage.stills says how it ended",
+    "category": "site",
+    "risk": "review",
+    "mutates": true,
+    "aliases": [],
+    "show": "heavy",
+    "riskWhen": [],
+    "ephemeral": false,
+    "gesture": false,
+    "pairedOnly": false,
+    "forms": [
+      "STAGE STILL FRONT|OBLIQUE|AUDIENCE|ALL [FROM \u003Cviewpoint\u003E] [CREW] [HIDDEN]"
+    ],
+    "available": false,
+    "params": [
+      {
+        "name": "choice",
+        "kind": "enum",
+        "values": [
+          "FRONT",
+          "OBLIQUE",
+          "AUDIENCE",
+          "ALL"
+        ]
+      },
+      {
+        "name": "from",
+        "kind": "entity",
+        "optional": true,
+        "prefix": "vp",
+        "keyword": "FROM"
+      },
+      {
+        "name": "crew",
+        "kind": "flag",
+        "optional": true,
+        "values": [
+          "CREW"
+        ]
+      },
+      {
+        "name": "hidden",
+        "kind": "flag",
+        "optional": true,
+        "values": [
+          "HIDDEN"
+        ]
+      }
+    ],
+    "formParams": [
+      [
+        {
+          "name": "choice",
+          "kind": "enum",
+          "values": [
+            "FRONT",
+            "OBLIQUE",
+            "AUDIENCE",
+            "ALL"
+          ]
+        },
+        {
+          "name": "from",
+          "kind": "entity",
+          "optional": true,
+          "prefix": "vp",
+          "keyword": "FROM"
+        },
+        {
+          "name": "crew",
+          "kind": "flag",
+          "optional": true,
+          "values": [
+            "CREW"
+          ]
+        },
+        {
+          "name": "hidden",
+          "kind": "flag",
+          "optional": true,
+          "values": [
+            "HIDDEN"
+          ]
+        }
+      ]
+    ],
+    "press": "instant"
+  },
+  {
     "name": "PROJECTOR PRIOR",
     "syntax": "PROJECTOR PRIOR \u003Cprojector\u003E THROW \u003Cratio\u003E [\u00B1\u003Cpct\u003E] | PROJECTOR PRIOR \u003Cprojector\u003E AT \u003Ccontrol\u003E [\u00B1\u003Cm\u003E] | PROJECTOR PRIOR \u003Cprojector\u003E AT \u003Cx\u003E \u003Cy\u003E \u003Cz\u003E [\u00B1\u003Cm\u003E] | PROJECTOR PRIOR \u003Cprojector\u003E CLEAR",
     "words": "What a solve may assume about a projector\u0027s lens and position",

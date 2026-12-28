@@ -1,0 +1,14 @@
+{
+  "stage": {
+    "stills": {
+      "id": "st1",
+      "state": "done",
+      "words": "3 pictures in stills/: stage-20270114-153012-front.png, stage-20270114-153012-oblique.png, stage-20270114-153012-audience.png \u00B7 front is \u002BZ \u00B7 audience from \u0022Row F\u0022 \u00B7 no picture yet, drawn black: Side.mov \u00B7 5 hidden pieces left out",
+      "files": [
+        "stills/stage-20270114-153012-front.png",
+        "stills/stage-20270114-153012-oblique.png",
+        "stills/stage-20270114-153012-audience.png"
+      ]
+    }
+  }
+}

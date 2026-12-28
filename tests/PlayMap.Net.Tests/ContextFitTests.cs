@@ -134,7 +134,7 @@ public class ContextFitTests
         Assert.Equal(given["items"], sent["items"]);
         Assert.Equal(given["links"], sent["links"]);
         Assert.Equal(given["commands"], sent["commands"]);
-        Assert.Equal(205, sent["commands"].Count);
+        Assert.Equal(206, sent["commands"].Count);
         Assert.DoesNotContain(sent["items"], i => Field(i, "id") == ContextFit.TrimmedId);
     }
 
