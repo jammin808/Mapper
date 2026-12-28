@@ -89,6 +89,23 @@ public sealed class StageStillsDeskTests
         }
     }
 
+    [AvaloniaTheory]
+    // 50 degrees across the view. 896 x 716 of it is taller than 16:9: the lens is wider by 716 / 896 x 16 / 9 in its half tangent.
+    [InlineData(908, 725, 67.04)]
+    [InlineData(1600, 900, 50)]
+    [InlineData(1600, 500, 50)]
+    public async Task AViewpointFromThisViewSeesAllOfTheView(double width, double height, double degrees)
+    {
+        await using var desk = new DeskHarness();
+        desk.Main.Map.CameraMoved(width, height);
+        var line = Viewpoints(desk).AddActions.Single(a => a.Label == "Viewpoint from this view").Verb;
+
+        var made = System.Text.Json.Nodes.JsonNode.Parse(line["ADD viewpoint ".Length..])!["intrinsics"]!;
+        Assert.Equal((1920, 1080), ((int)made["width"]!, (int)made["height"]!));
+        Assert.Equal(degrees, 2 * Math.Atan(960 / (double)made["fx"]!) * 180 / Math.PI, 0.05);
+        Assert.Equal((double)made["fx"]!, (double)made["fy"]!, 9);
+    }
+
     [AvaloniaFact]
     public async Task TheHiddenPiecesEntryIsThereWhileTheStageHasOneInTheRoom()
     {

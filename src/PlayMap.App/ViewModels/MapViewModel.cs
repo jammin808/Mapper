@@ -372,6 +372,16 @@ public sealed class MapViewModel : ObservableObject, IDisposable
 
     private (double W, double H)? _editorPixels;
 
+    /// <summary>The lens of a viewpoint made from this view: a 16:9 one that sees all of it, so wider than the view's own where the view is
+    /// taller than that.</summary>
+    private Intrinsics ViewpointLens()
+    {
+        const int Width = 1920, Height = 1080;
+        var (w, h) = _editorPixels ?? (Width, Height);
+        var across = Math.Tan(Camera.FovDegrees * Math.PI / 360) * Math.Max(1, h / w * Width / Height);
+        return Intrinsics.FromFieldOfView(Width, Height, Math.Atan(across) * 360 / Math.PI);
+    }
+
     public void Select(string kind, string? id)
     {
         var viewed = ViewProjector?.Id;
@@ -1188,7 +1198,7 @@ public sealed class MapViewModel : ObservableObject, IDisposable
         Outliner[4].AddActions =
         [
             DeskAction.Send(s, "add.viewpoint", "Viewpoint from this view", () => "ADD viewpoint " + VerbText.Json(new Viewpoint("", "Viewpoint",
-                Intrinsics.FromFieldOfView(1920, 1080, Camera.FovDegrees), Camera.Pose))).Look("plus"),
+                ViewpointLens(), Camera.Pose))).Look("plus"),
             _stills,
         ];
         Outliner[6].AddActions =
