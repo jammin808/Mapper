@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using PlayMap.Core.Geometry;
 using PlayMap.Core.Media;
 using PlayMap.Core.Model;
@@ -44,6 +45,9 @@ public class StillLookTests(BackendFixture backends)
             EmptyInColour = true,
             Look = new StillLook(new Vec3d(-8, 0, -6), new Vec3d(8, 9, 2), Vec3d.UnitZ),
         };
+
+    private static ImmutableDictionary<string, double> Shapes(Project project) =>
+        project.Stage.Surfaces.ToImmutableDictionary(s => s.Id, s => StageViews.ShapeOf(s, project.Stage, Meshes.Meshes[s.MeshId]));
 
     private static readonly EditorCamera Straight = Eye(new Vec3d(0, 4.5, 20), new Vec3d(0, 4.5, 0));
 
@@ -168,7 +172,7 @@ public class StillLookTests(BackendFixture backends)
             stage: Stage.Empty with { Surfaces = [surface] });
         var camera = new EditorCamera(new Intrinsics(H, H, W / 2.0, H / 2.0, W, H), Pose.LookAt(new Vec3d(0, 0, 2), Vec3d.Zero, Vec3d.UnitY), true, null, false, false)
         {
-            Look = new StillLook(new Vec3d(-1, -1, 0), new Vec3d(1, 1, 0), Vec3d.UnitZ),
+            Look = new StillLook(new Vec3d(-1, -1, 0), new Vec3d(1, 1, 0), Vec3d.UnitZ) { Shapes = Shapes(project) },
         };
         double Off(EditorCamera from) => backends.Run(leg =>
         {
@@ -198,6 +202,37 @@ public class StillLookTests(BackendFixture backends)
         });
         Assert.InRange(Off(camera), 0, 1);
         Assert.True(Off(camera with { Look = null }) > 5, "the card is the same without the surface's shape");
+    }
+
+    /// <summary>A card is painted whole as it is made, so a stage of them is made one a call, at the pictures' own size, and then no draw of
+    /// the stage makes any: neither the small one its clips open in nor a picture.</summary>
+    [Fact]
+    public void TheCardsOfAStageAreMadeOneACallAndNoDrawMakesAny()
+    {
+        var project = Scene.Project([Scene.Gen("pattern.testcard")], [],
+            stage: Stage.Empty with { Surfaces = [.. Enumerable.Range(0, 5).Select(i => Piece($"sf_{i}", "flat", new Vec3d(i * 3 - 6, 4, 0), new Vec3d(2, 1 + i, 1), SourceRef.Generator("gn_test")))] });
+        var camera = Straight with { Look = Straight.Look! with { Shapes = Shapes(project) } };
+        backends.Run(leg =>
+        {
+            using var engine = new RenderEngine(leg.Device, new RenderEngineOptions(GpuTiming: false));
+            using var writer = new PreviewRingWriter(PreviewRing.PathFor("look", Guid.NewGuid().ToString("N")), W, H);
+            var made = new List<int>();
+            bool all;
+            do
+            {
+                engine.Render(Scene.Inputs(project, 1, null, Meshes));
+                var had = engine.Generators;
+                all = engine.BringInContent(camera, W, H);
+                made.Add(engine.Generators - had);
+            }
+            while (!all && made.Count < 20);
+            Assert.Equal([1, 1, 1, 1, 1, 0], made);
+            engine.Preview(new PreviewRequest("~still", writer, W / 4, H / 4, Editor: camera, Content: (W, H)));
+            engine.Preview(new PreviewRequest("~still", writer, W, H, Editor: camera, Smooth: true));
+            Assert.Equal(5, engine.Generators);
+            Assert.Empty(leg.TakeErrors());
+            return true;
+        });
     }
 
     [Fact]

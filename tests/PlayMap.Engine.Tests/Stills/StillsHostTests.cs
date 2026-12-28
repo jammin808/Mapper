@@ -154,6 +154,27 @@ public sealed class StillsHostTests
     }
 
     [Fact]
+    public async Task ASetNeverMakesTwoCardsInOneFrame()
+    {
+        const int Cards = 8;
+        var project = Of([.. Enumerable.Range(0, Cards).Select(i => Wall($"sf_{i}", i * 3, SourceRef.Generator("gn_card")))]);
+        await using var rig = HostRig.Start(project with { Generators = [new Generator("gn_card", "Test card", "pattern.testcard", ParamSet.Empty)] });
+        StillShot Still(string name, double x) =>
+            At(name, x) with { Camera = At(name, x).Camera with { Look = new StillLook(new Vec3d(-2, -1, -1), new Vec3d(24, 2, 1), new Vec3d(0, 0, 1)) } };
+        var making = Make(rig, Slow, Still("front", 0), Still("side", 6));
+        var seen = new List<(long Frame, int Cards)>();
+        while (!making.IsCompleted)
+        {
+            seen.Add(await rig.Host.InvokeAsync(r => (r.Frame, r.Generators)).WaitAsync(HostRig.Patience));
+            await rig.Host.FramesAsync(1).WaitAsync(HostRig.Patience);
+        }
+        Assert.Null((await making).Failed);
+        Assert.Equal(Cards, seen.Max(s => s.Cards));
+        foreach (var (a, b) in seen.Zip(seen.Skip(1)))
+            Assert.True(b.Cards - a.Cards <= b.Frame - a.Frame + 1, $"{b.Cards - a.Cards} cards in {b.Frame - a.Frame} frames");
+    }
+
+    [Fact]
     public async Task AModelStillLoadingIsWaitedFor()
     {
         // A million squares each, made one after another: many frames pass before the last, which is the one shown.

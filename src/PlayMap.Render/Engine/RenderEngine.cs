@@ -32,7 +32,7 @@ public sealed record RenderEngineOptions(
 /// <see cref="Smooth"/> is drawn at twice the size and averaged into its picture, its content still asked for at the picture's size;
 /// <see cref="Missing"/> takes the sources it shows that have no picture.</summary>
 public sealed record PreviewRequest(string ViewId, PreviewRingWriter Ring, int Width, int Height, string? OutputId = null, EditorCamera? Editor = null,
-    string? ProjectorId = null, bool Smooth = false, ISet<SourceRef>? Missing = null);
+    string? ProjectorId = null, bool Smooth = false, ISet<SourceRef>? Missing = null, (int Width, int Height)? Content = null);
 
 /// <summary>The renderer the engine drives: once a frame, <see cref="Render"/> draws every enabled output of
 /// the project snapshot — sources, canvases, the projector pass, the output stage — into the output's
@@ -184,6 +184,9 @@ public sealed class RenderEngine : IDisposable
 
     /// <summary>Meshes uploaded (a mesh instance the stage keeps handing back is uploaded once).</summary>
     public int MeshUploads => _caches.MeshUploads;
+
+    /// <summary>Generators made and in use, each size of one by itself.</summary>
+    public int Generators => _sources.Generators;
 
     /// <summary>Warp meshes uploaded (a warp instance the stage keeps handing back is uploaded once).</summary>
     public int WarpUploads => _caches.WarpUploads;
@@ -726,6 +729,17 @@ public sealed class RenderEngine : IDisposable
         return _stage.BringIn(project, _resources, hidden, BringInMost, leaveLarge, left);
     }
 
+    /// <summary>Makes the generators of an editor view of the last frame's stage ahead of it, one a call: true when all are there. The size
+    /// is that of the view's content. Call it between frames, once a frame, until it is: a card is painted whole as it is made.</summary>
+    public bool BringInContent(EditorCamera camera, int width, int height)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (_project is not { } project)
+            return true;
+        using var frame = _services.Frame();
+        return _stage.BringInContent(project, camera, _sources, width, height);
+    }
+
     /// <summary>The editor's free view into the preview's target: straight, smooth where the device has room for twice the size, or as a
     /// still, whose lines are drawn as its picture is brought to its size.</summary>
     private void PreviewEditor(ICommandList list, PreviewState pv, Project project, EditorCamera camera, PreviewRequest request, int w, int h)
@@ -733,6 +747,7 @@ public sealed class RenderEngine : IDisposable
         var smooth = request.Smooth && Math.Max(w, h) * 2 <= _device.Features.MaxTextureSize;
         var times = smooth ? 2 : 1;
         var apart = smooth || camera.Look is not null;
+        var (contentW, contentH) = request.Content ?? (w, h);
         if (apart && (pv.Picture is null || pv.Picture.Width != w * times || pv.Picture.Height != h * times))
         {
             pv.Picture?.Dispose();
@@ -741,7 +756,7 @@ public sealed class RenderEngine : IDisposable
         _sources.Missing = request.Missing;
         try
         {
-            _stage.RenderEditor(apart ? pv.Picture! : pv.Target, project, camera, _resources, _sources, in _generatorFrame, w, h);
+            _stage.RenderEditor(apart ? pv.Picture! : pv.Target, project, camera, _resources, _sources, in _generatorFrame, contentW, contentH);
         }
         finally
         {

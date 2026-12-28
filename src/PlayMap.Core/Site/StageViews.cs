@@ -230,6 +230,47 @@ public static class StageViews
     private static StageBox Around(StageBox? a, StageBox b) =>
         a is { } have ? new StageBox(Vec3d.Min(have.Min, b.Min), Vec3d.Max(have.Max, b.Max), have.Screen || b.Screen) : b;
 
+    /// <summary>How many times as wide as high the whole picture on a surface is where it is shown undistorted: read off the surface's
+    /// largest triangle, or the shape of the viewpoint it is projected from. 0 where the surface says nothing of a shape, or of one nobody
+    /// could look at. The work grows with its triangles.</summary>
+    public static double ShapeOf(Surface surface, Stage stage, MeshData mesh)
+    {
+        ArgumentNullException.ThrowIfNull(surface);
+        ArgumentNullException.ThrowIfNull(stage);
+        ArgumentNullException.ThrowIfNull(mesh);
+        var (content, region) = (surface.Content, surface.Content.Region);
+        var shape = content.Mode switch
+        {
+            SurfaceMapping.CanvasRegion => 0,
+            SurfaceMapping.Projection => content.ViewpointId is { } id && stage.Viewpoints.Find(id) is { Intrinsics: { Width: > 0, Height: > 0 } lens }
+                ? lens.Width / (double)lens.Height : 0,
+            _ => mesh.HasUvs ? ShapeOfAll(surface, mesh) * (region.IsEmpty ? 1 : region.H / region.W) : 0,
+        };
+        return shape is >= 1.0 / 64 and <= 64 ? shape : 0;
+    }
+
+    /// <summary>How many times as wide as high in the world a square of a surface's own coordinates is, on its largest triangle that has
+    /// any; 0 when none has.</summary>
+    private static double ShapeOfAll(Surface s, MeshData mesh)
+    {
+        var (largest, shape) = (0.0, 0.0);
+        foreach (var t in Faces(s, mesh))
+        {
+            var (a, b, c) = mesh.Triangle(t);
+            var (ab, ac) = (mesh.Uv(b) - mesh.Uv(a), mesh.Uv(c) - mesh.Uv(a));
+            if (Math.Abs(ab.X * ac.Y - ab.Y * ac.X) < 1e-12)
+                continue;
+            var at = s.Transform.Apply(mesh.Position(a));
+            var (p, q) = (s.Transform.Apply(mesh.Position(b)) - at, s.Transform.Apply(mesh.Position(c)) - at);
+            var area = Vec3d.Cross(p, q).Length;
+            if (area <= largest)
+                continue;
+            var (u, v) = ((p * ac.Y - q * ab.Y).Length, (q * ab.X - p * ac.X).Length);
+            (largest, shape) = (area, v > 0 ? u / v : 0);
+        }
+        return shape;
+    }
+
     /// <summary>The triangles a surface draws of its mesh: those it lists, or all of them.</summary>
     internal static IEnumerable<int> Faces(Surface surface, MeshData mesh) => surface.Faces.IsDefaultOrEmpty
         ? Enumerable.Range(0, mesh.TriangleCount)

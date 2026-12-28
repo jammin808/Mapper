@@ -28,7 +28,7 @@ public sealed record StillLimits
 public sealed record StillShot(string Name, EditorCamera Camera, bool Smooth)
 {
     /// <summary>A stage camera's picture as people are shown it: the content, a surface without any in its own colour, and nothing
-    /// drawn over the stage. <paramref name="crew"/>: every surface in its colour, the floor's grid and the projectors' cones, and no
+    /// drawn over the stage. <paramref name="crew"/>: every surface in its colour, the floor's grid and the projectors' lines, and no
     /// content; its lines are one pixel wide, so it is not averaged.</summary>
     public static StillShot Of(string name, StageCamera camera, StillLook look, bool crew = false, bool hidden = false)
     {
@@ -127,16 +127,21 @@ public sealed partial class RenderHost : IStageStills
             return new StageInUse([], StoppedWords);
         if (await StageLoadedAsync(stage, revision, limits, ct).ConfigureAwait(false) is { } unready)
             return new StageInUse([], unready);
-        const string Name = "the stage's models";
         var left = new HashSet<string>(StringComparer.Ordinal);
+        return await EachFrameAsync("the stage's models", engine, renderer => renderer.BringInStage(hidden, leaveLarge: IsSending(engine), left), limits, ct)
+            .ConfigureAwait(false) is { } why ? new StageInUse([], why) : new StageInUse([.. left], null);
+    }
+
+    /// <summary>Does a part of some work between frames, once a frame, until it says that all is done; null then, or why the set ends.</summary>
+    private async Task<string?> EachFrameAsync(string name, EngineCore engine, Func<RenderEngine, bool> part, StillLimits limits, CancellationToken ct)
+    {
         while (true)
         {
-            var (all, failed) = await OnRendererAsync(Name, renderer => engine.Services.ShowGate.Armed ? (bool?)null
-                : renderer.BringInStage(hidden, leaveLarge: IsSending(engine), left), limits, ct).ConfigureAwait(false);
+            var (all, failed) = await OnRendererAsync(name, renderer => engine.Services.ShowGate.Armed ? (bool?)null : part(renderer), limits, ct).ConfigureAwait(false);
             if (failed is null && all == true)
-                return new StageInUse([.. left], null);
-            if ((failed ?? (all is null ? ArmedWords : await FrameAfterAsync(Name, limits, ct).ConfigureAwait(false))) is { } why)
-                return new StageInUse([], why);
+                return null;
+            if ((failed ?? (all is null ? ArmedWords : await FrameAfterAsync(name, limits, ct).ConfigureAwait(false))) is { } why)
+                return why;
         }
     }
 
@@ -261,16 +266,19 @@ public sealed partial class RenderHost : IStageStills
         return new StillSet(pictures.ToImmutable(), missing.ToImmutable(), [], null);
     }
 
-    /// <summary>Draws the stage small until a draw finds every clip it shows with a frame, or the time for it has passed; null, or why the
-    /// set ends. Every surface is asked for its source whatever the eye sees, so one eye settles them all.</summary>
+    /// <summary>Makes the content the pictures show, then draws the stage small until a draw finds every clip it shows with a frame, or the
+    /// time for it has passed; null, or why the set ends. Every surface is asked for its source whatever the eye sees, so one eye settles them all.</summary>
     private async Task<string?> SettleAsync(StillRun run, StillShot shot, int width, int height, StillLimits limits, CancellationToken ct)
     {
+        if (await EachFrameAsync("the stage's content", run.Engine, renderer => run.Over || renderer.BringInContent(shot.Camera, width, height), limits, ct)
+                .ConfigureAwait(false) is { } unmade)
+            return unmade;
         var (w, h) = (width / SettleShrink, height / SettleShrink);
         var started = MonoClock.Instance.NowNs;
         while (true)
         {
             var missing = new HashSet<SourceRef>();
-            if (await DrawAsync(run, new PreviewRequest(run.View, run.Ring, w, h, Editor: shot.Camera, Missing: missing), shot.Name, limits, ct).ConfigureAwait(false) is { } failed)
+            if (await DrawAsync(run, new PreviewRequest(run.View, run.Ring, w, h, Editor: shot.Camera, Missing: missing, Content: (width, height)), shot.Name, limits, ct).ConfigureAwait(false) is { } failed)
                 return failed;
             if (missing.Count == 0 || MonoClock.Instance.NowNs - started >= (long)limits.SettleFor.TotalNanoseconds)
                 return null;
