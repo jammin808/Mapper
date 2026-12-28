@@ -39,7 +39,8 @@ internal sealed class SampleStage : IAsyncDisposable
     /// <param name="shared">Whether the six sides of a drawn box share its eight corners, or each has four of its own.</param>
     /// <param name="main">What the wide screen shows.</param>
     /// <param name="media">The library <paramref name="main"/> is in.</param>
-    public static async Task<SampleStage> Start(bool shared, SourceRef? main = null, MediaItem? media = null)
+    /// <param name="inOne">Whether everything but the screens is on one layer, and so comes in as one surface.</param>
+    public static async Task<SampleStage> Start(bool shared, SourceRef? main = null, MediaItem? media = null, bool inOne = false)
     {
         var folder = Directory.CreateTempSubdirectory("playmap-sample-stage-").FullName;
         var project = Project.CreateDefault("Sample") with
@@ -53,7 +54,7 @@ internal sealed class SampleStage : IAsyncDisposable
         try
         {
             await rig.Ok("PROJECT SAVE " + WireGrammar.Quote(Path.Combine(folder, "show.playmap")));
-            await rig.Ok("DRAWING READ " + WireGrammar.Quote(Drawn(shared).Write(Path.Combine(folder, "stage.mvr"))));
+            await rig.Ok("DRAWING READ " + WireGrammar.Quote(Drawn(shared, inOne).Write(Path.Combine(folder, "stage.mvr"))));
             await rig.Engine.WhenDrawn.WaitAsync(HostRig.Patience);
             await rig.Ok($"DRAWING ACCEPT {rig.Engine.Drawing!.Proposal!.Mark} ALL");
             await rig.Engine.WhenDrawn.WaitAsync(HostRig.Patience);
@@ -137,10 +138,10 @@ internal sealed class SampleStage : IAsyncDisposable
         [.. Pieces.GroupBy(p => p.Screen ? p.Name : p.Layer).Select(s => new StageBox(s.Select(p => p.Whole.Min).Aggregate(Vec3d.Min), s.Select(p => p.Whole.Max).Aggregate(Vec3d.Max), s.First().Screen))],
         null, crew ? LampLines() : null)!;
 
-    private static DrawingFile Drawn(bool shared)
+    private static DrawingFile Drawn(bool shared, bool inOne)
     {
         var (drawing, id) = (new DrawingFile(), 0);
-        foreach (var layer in Pieces.GroupBy(p => p.Layer))
+        foreach (var layer in Pieces.GroupBy(p => inOne && !p.Screen ? "Stage" : p.Layer))
         {
             drawing.Layer(layer.Key);
             foreach (var piece in layer)

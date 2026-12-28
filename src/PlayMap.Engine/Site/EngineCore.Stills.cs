@@ -341,7 +341,7 @@ public sealed partial class EngineCore
     {
         var stage = r.Project.Stage;
         var boxes = new List<StageBox>();
-        var screens = new List<(Surface, MeshData)>();
+        var (screens, others) = (new List<(Surface, MeshData)>(), new List<(Surface, MeshData)>());
         var shapes = ImmutableDictionary.CreateBuilder<string, double>(StringComparer.Ordinal);
         var unloaded = new List<string>();
         string? why = null;
@@ -358,13 +358,13 @@ public sealed partial class EngineCore
             }
             if (StageBox.Of(s, mesh) is { } box)
                 boxes.Add(box);
-            if (StageViews.IsScreen(s))
-                screens.Add((s, mesh));
+            (StageViews.IsScreen(s) ? screens : others).Add((s, mesh));
             shapes[s.Id] = StageViews.ShapeOf(s, stage, mesh);
         }
-        ImmutableArray<StageLight> lights = r.Ask.Crew && StageViews.Frame(boxes) is { } frame
+        var told = StageViews.Told(boxes, () => others.SelectMany(o => StageBox.PiecesOf(o.Item1, o.Item2)));
+        ImmutableArray<StageLight> lights = r.Ask.Crew && StageViews.Frame(told) is { } frame
             ? [.. stage.Projectors.Select(p => StageLight.Of(p, screens, (frame.Min + frame.Max) * 0.5))] : [];
-        var cameras = StageViews.Of(boxes, r.Viewpoint, [.. lights.SelectMany(l => l.Lines).SelectMany(line => new[] { line.From, line.To })]);
+        var cameras = StageViews.Of(told, r.Viewpoint, [.. lights.SelectMany(l => l.Lines).SelectMany(line => new[] { line.From, line.To })]);
         var look = cameras is null ? null : new StillLook(cameras.Rigged.Min, cameras.Rigged.Max, cameras.Towards) { Lights = lights, Shapes = shapes.ToImmutable() };
         return new StillsStage(cameras, look, cameras is not null ? "" : tooLarge.Length > 0 ? "what there is to draw is " + TooLargeWords + ": " + Listed(tooLarge)
             : unloaded.Count > 0 ? $"no model of the stage loads: {unloaded[0]}: {why}"

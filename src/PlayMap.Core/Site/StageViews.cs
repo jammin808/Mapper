@@ -51,6 +51,42 @@ public readonly record struct StageBox(Vec3d Min, Vec3d Max, bool Screen)
         return held is { } h ? Of(surface, h.Min, h.Max) : null;
     }
 
+    /// <summary>The box of each separate piece of what a surface draws: triangles with a corner at one place are of one piece.</summary>
+    public static IReadOnlyList<StageBox> PiecesOf(Surface surface, MeshData mesh)
+    {
+        ArgumentNullException.ThrowIfNull(surface);
+        ArgumentNullException.ThrowIfNull(mesh);
+        // The places corners are at, and for each another of its piece, or itself where it stands for the piece.
+        var (places, of) = (new Dictionary<Vec3d, int>(), new List<int>());
+        int Piece(int place)
+        {
+            while (of[place] != place)
+                place = of[place] = of[of[place]];
+            return place;
+        }
+        foreach (var face in StageViews.Faces(surface, mesh))
+        {
+            var first = -1;
+            for (var i = 0; i < 3; i++)
+            {
+                var p = mesh.Position((int)mesh.Indices[face * 3 + i]);
+                if (!places.TryGetValue(p, out var place))
+                {
+                    places[p] = place = of.Count;
+                    of.Add(place);
+                }
+                if (first < 0)
+                    first = Piece(place);
+                else
+                    of[Piece(place)] = first;
+            }
+        }
+        var boxes = new Dictionary<int, (Vec3d Min, Vec3d Max)>();
+        foreach (var (p, place) in places)
+            boxes[Piece(place)] = boxes.TryGetValue(Piece(place), out var had) ? (Vec3d.Min(had.Min, p), Vec3d.Max(had.Max, p)) : (p, p);
+        return [.. boxes.Values.Select(b => Of(surface, b.Min, b.Max))];
+    }
+
     /// <summary>The box of a surface whose mesh has the bounds given, where the surface stands.</summary>
     public static StageBox Of(Surface surface, Vec3d min, Vec3d max)
     {
@@ -123,6 +159,9 @@ public static class StageViews
     /// its height too, so screens flown over a floor nobody drew still have it at 0.</summary>
     public const double RaisedM = 8;
 
+    /// <summary>The widest gap across the floor between two pieces of a stage that came in as one with its hall.</summary>
+    public const double TogetherM = 1;
+
     /// <summary>What is left in front of the frame's nearest corner by a camera's near cut.</summary>
     public const double ClearM = 0.25;
 
@@ -172,6 +211,35 @@ public static class StageViews
             Nearest(StageView.Front, rigged, front, FrontDegrees, with ?? []),
             Nearest(StageView.Oblique, rigged, oblique, ObliqueDegrees, with ?? []),
             eye is null ? Seat(rigged, front) : new StageCamera(StageView.Audience, Fitted(eye.Intrinsics), eye.Pose, 0, eye.Id));
+    }
+
+    /// <summary>What is drawn, as the frame is to be told of it. Where it would hold the screens and nothing else, the stage may be in one
+    /// surface with its hall (a drawing with one layer brings in one): then the separate pieces of the surfaces that show nothing stand for
+    /// them, and of those near the screens the ones that stand together with them, each within <see cref="TogetherM"/> of the last: the
+    /// deck and what is on it, and not the chairs before it.</summary>
+    public static IReadOnlyList<StageBox> Told(IReadOnlyList<StageBox> drawn, Func<IEnumerable<StageBox>> pieces)
+    {
+        ArgumentNullException.ThrowIfNull(drawn);
+        ArgumentNullException.ThrowIfNull(pieces);
+        StageBox? shown = null;
+        foreach (var box in drawn)
+            if (box.Screen && box.IsSomewhere)
+                shown = Around(shown, box);
+        if (shown is not { } screens || drawn.Any(b => !b.Screen && b.IsSomewhere && Belongs(b, screens)))
+            return drawn;
+        var (told, together) = (drawn.Where(b => b.Screen).ToList(), screens);
+        foreach (var piece in pieces().Where(p => p.IsSomewhere).OrderBy(p => Apart(p, screens)))
+        {
+            // What hangs is told by how near the screens it is, and says nothing of the ground the stage stands on.
+            if (Belongs(piece, screens) && piece.Min.Y < (screens.Min.Y + screens.Max.Y) / 2)
+            {
+                if (Apart(piece, together) > TogetherM)
+                    continue;
+                together = Around(together, piece);
+            }
+            told.Add(piece);
+        }
+        return told;
     }
 
     /// <summary>What the pictures frame, down to the floor; null when there is nothing.</summary>

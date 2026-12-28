@@ -345,6 +345,55 @@ public sealed class StageViewsTests
         Assert.Null(StageBox.Of(surface, new MeshData(mesh.Positions, [], [], [])));
     }
 
+    /// <summary>Boxes in one model: each has six sides of its own, whose corners are at the same places.</summary>
+    private static MeshData InOne(params StageBox[] boxes)
+    {
+        var (points, corners) = (new List<float>(), new List<uint>());
+        foreach (var box in boxes)
+        {
+            var one = Primitives.Box();
+            corners.AddRange(one.Indices.Select(i => i + (uint)(points.Count / 3)));
+            for (var v = 0; v < one.VertexCount; v++)
+            {
+                var (p, size) = (one.Position(v), box.Max - box.Min);
+                points.AddRange([(float)(box.Min.X + (p.X + 0.5) * size.X), (float)(box.Min.Y + (p.Y + 0.5) * size.Y), (float)(box.Min.Z + (p.Z + 0.5) * size.Z)]);
+            }
+        }
+        return new MeshData([.. points], [], [], [.. corners]);
+    }
+
+    [Fact]
+    public void TheSeparatePiecesOfAModelHaveABoxEach()
+    {
+        var all = Shown(Vec3d.Zero, 0, new Vec3d(1, 1, 1)) with { Tags = [] };
+        StageBox[] pieces = [Box(-7, 0, -3, 7, 1, 3), Box(3, 1.5, 1, 4, 2.5, 2), Box(-20, 0, -9, 20, 12, -8.5)];
+        Assert.Equal(pieces.OrderBy(b => b.Min.X), StageBox.PiecesOf(all, InOne(pieces)).OrderBy(b => b.Min.X));
+        // One that touches another by a corner is a part of it, and only the triangles a surface draws count.
+        Assert.Equal([Box(0, 0, 0, 2, 2, 2)], StageBox.PiecesOf(all, InOne(Box(0, 0, 0, 1, 1, 1), Box(1, 1, 1, 2, 2, 2))));
+        Assert.Equal([pieces[1]], StageBox.PiecesOf(all with { Faces = [.. Enumerable.Range(12, 12)] }, InOne(pieces)));
+    }
+
+    /// <summary>A drawing with one layer brings the stage in with the hall round it, as one surface.</summary>
+    [Fact]
+    public void AStageThatCameInAsOneWithItsHallIsFramedByItsPieces()
+    {
+        var screen = Screen(-3, 1.6, -3.4, 3, 4.975, -3.3);
+        StageBox[] stage = [Deck14, Lectern, Box(-6, 5.8, 3.6, 6, 6.2, 4)];
+        StageBox[] hall = [Box(-15, 0, -20, 15, 0.05, 25), Box(-15, 0, -8, 15, 10, -7.8), Box(-15, 9.6, -20, 15, 10, 25)];
+        // Rows of chairs, the first 1.5 m from the deck.
+        var chairs = Enumerable.Range(0, 200).Select(i => Box(-9 + i % 20 * 0.9, 0, 4.5 + i / 20, -8.5 + i % 20 * 0.9, 0.9, 5 + i / 20));
+        var alone = Cameras([screen, .. stage]);
+        foreach (var rest in new[] { [.. stage, .. hall], (StageBox[])[.. stage, .. hall, .. chairs] })
+        {
+            var one = rest.Aggregate((a, b) => Box(Math.Min(a.Min.X, b.Min.X), Math.Min(a.Min.Y, b.Min.Y), Math.Min(a.Min.Z, b.Min.Z), Math.Max(a.Max.X, b.Max.X), Math.Max(a.Max.Y, b.Max.Y), Math.Max(a.Max.Z, b.Max.Z)));
+            SameBox(alone.Frame, Cameras([.. StageViews.Told([screen, one], () => rest)]).Frame);
+        }
+        // Where something else is framed already, or nothing is a screen, the boxes are as they were.
+        StageBox[] apart = [screen, Deck14, hall[1]];
+        Assert.Same(apart, StageViews.Told(apart, () => throw new InvalidOperationException("asked for the pieces")));
+        Assert.Same(stage, StageViews.Told(stage, () => throw new InvalidOperationException("asked for the pieces")));
+    }
+
     private static Projector Lamp(Vec3d at, Vec3d to, double throwRatio) => new("pj_1", "Lamp", Intrinsics.FromThrowRatio(1920, 1080, throwRatio), LensDistortion.None,
         Pose.LookAt(at, to, Vec3d.UnitY), 0, "#FF0000", false, [], SolveLocks.None, 0);
 

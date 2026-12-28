@@ -182,6 +182,30 @@ public sealed class StageLookTests(ITestOutputHelper log)
             }
     }
 
+    /// <summary>A drawing with one layer, its hall in it, makes the pictures of the same drawing with its pieces on layers of their own: the
+    /// wide screen is at the same place in each.</summary>
+    [Fact]
+    public async Task ADrawingWithOneLayerIsFramedAsOneWithSeveral()
+    {
+        await using var stage = await SampleStage.Start(shared: true, inOne: true);
+        Assert.Single(stage.Rig.Engine.Store.Project.Stage.Surfaces, s => !StageViews.IsScreen(s));
+        var pictures = await stage.Make();
+        var main = SampleStage.Pieces.Single(p => p.Name == "Main screen").Whole;
+        foreach (var view in new[] { StageView.Front, StageView.Oblique, StageView.Audience })
+        {
+            var (camera, picture) = (SampleStage.Cameras().Of(view), pictures[view.ToString().ToLowerInvariant()]);
+            bool Blue(int x, int y) => picture[(y * W + x) * 4] > 200 && picture[(y * W + x) * 4 + 2] < 60;
+            foreach (var x in new[] { main.Min.X, main.Max.X })
+            {
+                // The upper corners: nothing stands before them.
+                var side = Math.Sign(x);
+                var (within, beside) = (On(camera, new Vec3d(x - side * 0.08, main.Max.Y - 0.08, main.Max.Z)), On(camera, new Vec3d(x + side * 0.2, main.Max.Y + 0.08, main.Max.Z)));
+                Assert.True(Blue(within.X, within.Y), $"{view}: no screen at {within}");
+                Assert.False(Blue(beside.X, beside.Y), $"{view}: screen at {beside}");
+            }
+        }
+    }
+
     /// <summary>The test card's circle on the portrait screen, seen from straight ahead, is a circle: what is light in the card's upper
     /// half, between its corners and under its name, is as wide as high.</summary>
     [Fact]
