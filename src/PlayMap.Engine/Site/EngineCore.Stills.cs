@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Globalization;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using PlayMap.Core.Drawing;
 using PlayMap.Core.Model;
 using PlayMap.Core.Site;
@@ -29,6 +30,9 @@ public sealed partial class EngineCore
     internal const int StillsMost = 300;
 
     private const string StillsFolder = "stills";
+
+    /// <summary>How old half a picture is when nobody can still be writing it: every step of a set ends within seconds.</summary>
+    private static readonly TimeSpan StillLeftFor = TimeSpan.FromHours(1);
 
     /// <summary>The most names listed in a set's words.</summary>
     private const int StillsNamed = 5;
@@ -109,17 +113,37 @@ public sealed partial class EngineCore
     /// <summary>A surface the stage's pictures can hold: one in the room, not one that lives in a projector's own raster.</summary>
     private static bool Stands(Surface s) => s.Pixel is null && s.Opacity > 0;
 
-    private static int StillsHeld(string folder)
+    /// <summary>A picture half written: no other file's name.</summary>
+    [GeneratedRegex(@"^stage-\d{8}-\d{6}(-\d+)?-(front|oblique|audience)(-crew)?\.png\.part$", RegexOptions.CultureInvariant, 1000)]
+    private static partial Regex HalfWritten();
+
+    /// <summary>The files in the folder but for the halves of pictures: those older than <paramref name="old"/> are what a node that was
+    /// killed left, and go; a younger one may be another node's, writing into the same folder now.</summary>
+    private static int StillsHeld(string folder, DateTime old)
     {
+        var held = 0;
         try
         {
-            return Directory.Exists(folder) ? Directory.EnumerateFiles(folder).Take(StillsMost).Count() : 0;
+            if (!Directory.Exists(folder))
+                return 0;
+            foreach (var file in new DirectoryInfo(folder).EnumerateFiles())
+            {
+                if (!HalfWritten().IsMatch(file.Name))
+                {
+                    if (++held == StillsMost)
+                        return held;
+                }
+                else if (file.LastWriteTimeUtc < old)
+                    file.Delete();
+            }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            // A folder that cannot be read refuses the first file too, and the set ends with the system's reason.
-            return 0;
+            // A folder that cannot be read refuses the first file too, and the set ends with the system's reason; a half that cannot be
+            // deleted now is met again by the next set.
+            return held;
         }
+        return held;
     }
 
     private CommandReply StageStill(VerbCall call)
@@ -256,7 +280,8 @@ public sealed partial class EngineCore
     {
         if (StillsOver(r) is { } already)
             return (already, "");
-        if (await disk.DoAsync(() => StillStep("folder", () => StillsHeld(files.Folder))).ConfigureAwait(false) >= StillsMost)
+        var old = DateTimeOffset.FromUnixTimeMilliseconds(Services.Wall.UnixMs).UtcDateTime - StillLeftFor;
+        if (await disk.DoAsync(() => StillStep("folder", () => StillsHeld(files.Folder, old))).ConfigureAwait(false) >= StillsMost)
             return (string.Create(SiteInv, $"{StillsFolder}/ holds {StillsMost} files: move some away first"), "");
         if (await r.Renderer.StageInUseAsync(r.Revision, r.Limits, ct).ConfigureAwait(false) is { } unready)
             return (StillsOver(r) ?? unready, "");
@@ -270,6 +295,8 @@ public sealed partial class EngineCore
         ImmutableArray<string> names = [.. shots.Select(s => s.Name + (r.Ask.Crew ? "-crew" : ""))];
         for (var i = 0; i < set.Pictures.Length; i++)
         {
+            if (StillsOver(r) is { } stopped)
+                return (stopped, "");
             var (at, picture) = (i, set.Pictures[i]);
             var png = await Compute.RunAsync(() => Posters.Encode(picture.Bgra, picture.Width, picture.Height, jpeg: false), ct).ConfigureAwait(false);
             await disk.DoAsync(() => StillStep("write " + picture.Name, () =>
@@ -287,8 +314,8 @@ public sealed partial class EngineCore
             // The pictures were drawn a moment ago: the show may have armed since.
             var over = await disk.DoAsync(() => StillStep("land " + set.Pictures[at].Name, () =>
             {
-                if (StillsOver(r) is { } stopped)
-                    return stopped;
+                if (StillsOver(r) is { } late)
+                    return late;
                 files.Land(at);
                 return null;
             })).ConfigureAwait(false);

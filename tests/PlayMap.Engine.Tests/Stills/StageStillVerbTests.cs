@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Globalization;
 using System.Text;
@@ -385,6 +386,38 @@ public sealed partial class StageStillVerbTests
     }
 
     [Fact]
+    public async Task WhatAKilledNodeLeftHalfWrittenIsNoPictureAndGoesOnceItIsOld()
+    {
+        var (rig, _) = Node(Of(Screen()));
+        await using var __ = rig;
+        Directory.CreateDirectory(Stills(rig));
+        var now = DateTimeOffset.FromUnixTimeMilliseconds(rig.Engine.Services.Wall.UnixMs).UtcDateTime;
+        async Task Leave(string name, int minutes)
+        {
+            var path = Path.Combine(Stills(rig), name);
+            await File.WriteAllBytesAsync(path, [1]);
+            File.SetLastWriteTimeUtc(path, now.AddMinutes(-minutes));
+        }
+
+        // Another node may be writing the young one into the same folder now; the last three are nobody's this node knows.
+        string[] kept = ["stage-20250101-101010-front.png.part", "stage-20250101-101010-back.png.part", "my-stage-20250101-101010-front.png.part", "stage-20250101-101010-front.png.part.txt"];
+        await Leave(kept[0], 10);
+        foreach (var name in kept[1..])
+            await Leave(name, 90);
+        await Leave("stage-20250101-091010-front.png.part", 90);
+        await Leave("stage-20250101-091010-3-audience-crew.png.part", 90);
+        for (var i = 0; i < 296; i++)
+            await Leave($"a{i}.png", 90);
+
+        // 299 files that count, and one half written that does not.
+        var end = await Made(rig, "STAGE STILL FRONT");
+
+        Assert.Equal(("done", 1), (end.State, end.Files.Length));
+        Assert.Equal(kept.Order(StringComparer.Ordinal), FilesIn(Stills(rig)).Where(f => f.Contains(".part", StringComparison.Ordinal)));
+        Assert.Equal(300 + 1, FilesIn(Stills(rig)).Length);
+    }
+
+    [Fact]
     public async Task HiddenPiecesAloneAreDrawnWhenTheyAreAskedFor()
     {
         var (rig, renderer) = Node(Of(Piece("sf_h", "Truss", Vec3d.Zero, Unit, visible: false)));
@@ -447,6 +480,24 @@ public sealed partial class StageStillVerbTests
         Assert.Empty(FilesIn(Stills(rig)));
         var row = Assert.Single(rig.Engine.Journal.Recent(50), r => r.Text == words);
         Assert.Equal(("refused", false), (row.Kind, row.Ok));
+    }
+
+    [Fact]
+    public async Task ASetDoesNoMoreWorkOnceTheShowHasArmed()
+    {
+        var (rig, _) = Node(Of(Screen()));
+        await using var __ = rig;
+        using var disk = new SilentDisk(rig.Engine, "write front");
+        await rig.Ok("STAGE STILL ALL");
+        await disk.Reached;
+        await rig.Ok("SHOW ARM");
+        var after = new ConcurrentQueue<string>();
+        rig.Engine.StillStepForTests = after.Enqueue;
+        disk.Let();
+        await rig.Engine.WhenStilled.WaitAsync(Soon);
+        Assert.Equal("no pictures were made — stopped: the show armed", rig.Engine.Stills!.Words);
+        Assert.Empty(after);
+        Assert.Empty(FilesIn(Stills(rig)));
     }
 
     [Fact]
