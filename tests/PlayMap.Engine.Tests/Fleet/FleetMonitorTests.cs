@@ -87,8 +87,11 @@ public sealed class FleetMonitorTests(ITestOutputHelper output)
             }), $"the context's headline is not the monitor's: {Held()}");
 
             await b.StopAsync();
-            // The record may be a step old already (it came as the wait's last step was taken): that much of its silence has passed.
-            timeA.Advance(TimeSpan.FromMilliseconds(2900) - TimeSpan.FromSeconds(peer.SilentS));
+            var monitor = Assert.IsType<FleetMonitor>(a.Engine.Services.FleetPeers);
+            Assert.True(await Eventually.TrueAsync(() => !monitor.StandsOf(b.Id).StartsWith("connected", StringComparison.Ordinal)), monitor.StandsOf(b.Id));
+            // B's last record may be a step old already (it came as the wait's last step was taken, and B published none after): that much
+            // of its silence has passed. It is read once B has gone and its feed has ended, so no newer record follows.
+            timeA.Advance(TimeSpan.FromMilliseconds(2900) - TimeSpan.FromSeconds(monitor.Peers().Single(p => p.Id == b.Id).SilentS));
             Assert.Equal("live", Machine(a, b.Id)!.Value.GetProperty("heard").GetString());
             timeA.Advance(TimeSpan.FromMilliseconds(200));
             Assert.Equal("stale", Machine(a, b.Id)!.Value.GetProperty("heard").GetString());
