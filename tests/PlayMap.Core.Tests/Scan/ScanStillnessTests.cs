@@ -293,6 +293,32 @@ public sealed class ScanStillnessTests(ITestOutputHelper output)
         }
     }
 
+    /// <summary>Between the columns and the rows a room as bright as the projector's white, or brighter, goes dark or half dark, or comes up from
+    /// the dark, on a wide camera's picture and a close one's: all of the wall changes alike, and nothing has moved.</summary>
+    [Theory]
+    [InlineData("plain", 1, 50)]
+    [InlineData("plain", 1.5, 22)]
+    [InlineData("plain", 2, 50)]
+    [InlineData("plain", 2, 22)]
+    [InlineData("bricks", 1, 50)]
+    [InlineData("bricks", 1.5, 50)]
+    [InlineData("bricks", 1.5, 22)]
+    [InlineData("bricks", 2, 34)]
+    public void HouseLightsThatGoDownOrUpAreNoMove(string wall, double room, double fov)
+    {
+        var stage = Wall(wall, room) with { Fov = fov };
+        var dark = stage.Last with { Ambient = 0.005 };
+        foreach (var (what, changed) in new[]
+        {
+            ("the room dark", stage with { Last = dark }),
+            ("the room half as bright", stage with { Last = stage.Last with { Ambient = stage.Last.Ambient / 2 } }),
+            ("the room lit from the dark", stage with { First = stage.First with { Ambient = 0.005 } }),
+        })
+            Assert.Equal((ScanStillness.Still, ""), Say(what, changed.Shoot().Read()) is var r ? (r.Answer, r.Words) : default);
+        Assert.Equal(ScanStillness.Moved, Say("the room dark and the projector 10 mm",
+            (stage with { Last = dark, ProjectorBy = new Vec3d(-0.0086, 0.005, 0) }).Shoot().Read()).Answer);
+    }
+
     /// <summary>A wall that has marks of its own everywhere, seen by a camera close enough to see only the inside of the light: that few of its
     /// tiles have an edge of the light in them is how the light is, and says nothing against it.</summary>
     [Theory]

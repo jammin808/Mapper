@@ -80,8 +80,9 @@ public static class ScanStillness
     private const double LeastOverlap = 0.5;
 
     /// <summary>The way from black to white a pixel's share is taken of (levels): what marks that stand out by
-    /// <see cref="LeastSpread"/> need. The whole way is <see cref="Whole"/> levels, and a share is let go a little past either end.</summary>
-    private const float LeastWay = 2 * (float)LeastSpread, Whole = 200, Past = 0.3f;
+    /// <see cref="LeastSpread"/> need. The whole way is <see cref="Whole"/> levels. A share is not held to the way: a room whose light went
+    /// down or up moves every share of a tile alike, past either end, and the tile's own brightness and contrast are taken out after.</summary>
+    private const float LeastWay = 2 * (float)LeastSpread, Whole = 200;
 
     /// <summary>The smooth shift is read near the largest of its lengths over the tiles: a camera that turned about its own axis has a place
     /// that did not move.</summary>
@@ -208,11 +209,17 @@ public static class ScanStillness
         float[] Smooth(float[] levels) => new Picture(levels, map.Width, map.Height).Smoothed(null).Levels;
         var way = Smooth(map.Contrast);
         var black = Smooth([.. white.Select((w, k) => w - map.Contrast[k])]);
+        // The light's squares stand apart where the wall gives it back. A blank picture has none of them, and only its noise: the marks in its
+        // shares would be the wall's, which come of dividing by the way.
+        float[] lit = [.. before.Where((_, k) => way[k] >= LeastWay)];
+        var middle = lit.Length > 0 ? lit.Average(v => (double)v) : 0;
+        if (lit.Length == 0 || Math.Sqrt(lit.Average(v => Square(v - middle))) < LeastSpread / 2)
+            return default;
         float[] Shares(float[] picture)
         {
             var shares = Smooth(picture);
             for (var k = 0; k < shares.Length; k++)
-                shares[k] = way[k] < LeastWay ? 0 : Math.Clamp((shares[k] - black[k]) / way[k], -Past, 1 + Past) * Whole;
+                shares[k] = way[k] < LeastWay ? 0 : (shares[k] - black[k]) / way[k] * Whole;
             return shares;
         }
         var pair = new Pair(Shares(before), Shares(after), map, [.. way.Select(w => w >= LeastWay)], way);
