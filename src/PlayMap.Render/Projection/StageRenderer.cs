@@ -8,6 +8,7 @@ using PlayMap.Core.Gpu.Programs;
 using PlayMap.Core.Mapping;
 using PlayMap.Core.Model;
 using PlayMap.Core.Numerics;
+using PlayMap.Core.Site;
 using PlayMap.Render.Engine;
 using PlayMap.Render.Generators;
 
@@ -35,7 +36,18 @@ public sealed record EditorCamera(
 
     /// <summary>Surfaces, by id, this view neither draws nor holds, whatever else it shows.</summary>
     public IReadOnlySet<string>? LeftOut { get; init; }
+
+    /// <summary>Set, the view is a picture for people to look at (<see cref="StillLook"/>); null for the desk's own view.</summary>
+    public StillLook? Look { get; init; }
 }
+
+/// <summary>How a picture of the stage looks: a surface that shows nothing is lit from the front and above, darker with every metre
+/// behind the front and past the frame's back, and lined where it stands beside one in front of it; a screen without content is told from
+/// the rest; a floor lies under the stage and fades out, the grid on it where the view has one; and a projector's lines are whole, to the screen it is aimed at.</summary>
+/// <param name="Min">The least corner of what is framed, on the floor.</param>
+/// <param name="Max">Its greatest corner.</param>
+/// <param name="Front">The way its front looks: across the floor, one metre long.</param>
+public sealed record StillLook(Vec3d Min, Vec3d Max, Vec3d Front);
 
 /// <summary>Draws the stage — each visible surface's mesh, placed by its transform, lit by its content — from
 /// a camera: a projector (the projector pass, what that lamp must emit) or the editor's eye.
@@ -48,6 +60,9 @@ public sealed record EditorCamera(
 /// viewpoint; a surface-aware effect is drawn from the surface's own world position, normal and UVs at the generator's own time
 /// (the time it draws at anywhere else), and its draw is reported to the frame's content stats. The surface mask (UV space) and
 /// the opacity scale the light.
+///
+/// A still (<see cref="StillLook"/>) carries how far from the eye each lit piece is in the picture's alpha, which
+/// <see cref="Finish"/> reads for the lines between them; the alpha of all else is 1.
 ///
 /// A surface whose effect chain draws has its content made once a frame, at the frame's chain size (<see cref="BeginFrame"/>),
 /// and passed through the frame's passes; every projector pass that frame, and a preview after it, samples that one picture, so
@@ -93,10 +108,27 @@ internal sealed class StageRenderer : IDisposable
         keys.Add("pixelsurface", Flat, projector, TargetShape.Rgba8Depth);
         keys.Add("lines", Lines, TargetShape.Rgba8Depth);
         keys.Add("lines", LinesInFront, TargetShape.Rgba8Depth);
+        keys.Add("stage", Flat, TargetShape.Rgba8Depth);
     }
 
     private static readonly PassDesc ProjectorClear = PassDesc.ClearBlack;
-    private static readonly PassDesc EditorClear = FrameLists.Clear(0.07f, 0.075f, 0.09f, 1);
+    private static readonly Vector4 Background = new(0.07f, 0.075f, 0.09f, 1);
+    private static readonly PassDesc EditorClear = FrameLists.Clear(Background.X, Background.Y, Background.Z, 1);
+
+    /// <summary>A flat square two metres wide about 0, facing up: a still's floor, and the square that covers its picture.</summary>
+    private static readonly MeshData Square = new([-1, 0, -1, 1, 0, -1, 1, 0, 1, -1, 0, 1], [0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0],
+        [0, 0, 1, 0, 1, 1, 0, 1], [0, 1, 2, 0, 2, 3]);
+
+    /// <summary>Lays <see cref="Square"/> over the whole of a target.</summary>
+    private static readonly Matrix4x4 NoLamp = Matrix4x4.Identity;
+    private static readonly Matrix4x4 OverAll = new(1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1);
+
+    /// <summary>What is left of a piece's light on its line beside a piece in front of it.</summary>
+    private const float LineLeft = 0.45f;
+
+    private static readonly ColorRgb DarkGlass = new(0.085f, 0.095f, 0.12f);
+    private static readonly ColorRgb ScreenBlue = new(0.24f, 0.76f, 0.95f);
+    private static readonly ColorRgb FloorGrey = new(0.15f, 0.155f, 0.17f);
 
     private readonly RenderServices _services;
     private readonly GpuCaches _caches;
@@ -318,9 +350,16 @@ internal sealed class StageRenderer : IDisposable
             (near, far) = (camera.NearM, Math.Max(far, camera.NearM * 2));
         var viewProj = ViewProjection(k, camera.Pose, near, far);
         var context = new GeneratorContext("Editor", 0, "#3EC1F3", false);
-        var surfaces = contentWidth > 0 && contentHeight > 0
-            ? Resolve(contentWidth, contentHeight, project, sources, context, tint: !camera.ShowContent, null, camera.ShowHidden, camera.LeftOut)
-            : Resolve(target.Width, target.Height, project, sources, context, tint: !camera.ShowContent, null, camera.ShowHidden, camera.LeftOut);
+        var (contentW, contentH) = contentWidth > 0 && contentHeight > 0 ? (contentWidth, contentHeight) : (target.Width, target.Height);
+        var surfaces = Resolve(contentW, contentH, project, sources, context, tint: !camera.ShowContent, null, camera.ShowHidden, camera.LeftOut);
+        if (camera.Look is { } look)
+        {
+            RenderStill(target, project, camera, look, resources, sources, in frame, k, viewProj, far, haveBounds ? min : Vec3d.Zero,
+                haveBounds ? max : Vec3d.Zero);
+            Array.Clear(_textures, 0, surfaces);
+            target.Color.Version++;
+            return;
+        }
 
         _lineCount = 0;
         if (camera.ShowFloor)
@@ -359,6 +398,96 @@ internal sealed class StageRenderer : IDisposable
         target.Color.Version++;
     }
 
+    /// <summary>A still's stage into a target with depth, its content resolved: the floor and its grid first, under all there is, then
+    /// the surfaces, and the projectors' lines over everything. <see cref="Finish"/> makes the picture of it.</summary>
+    private void RenderStill(RenderTarget target, Project project, EditorCamera camera, StillLook look, IStageResources resources,
+        SourceResolver sources, in GeneratorFrame frame, Intrinsics k, Matrix4x4 viewProj, double far, Vec3d min, Vec3d max)
+    {
+        _lineCount = 0;
+        if (camera.ShowFloor)
+            AddGrid(look);
+        var grid = _lineCount;
+        if (camera.ShowFrusta)
+        {
+            foreach (var pj in project.Stage.Projectors)
+                AddCone(pj, project, camera, look, resources);
+        }
+        if (_lineCount > 0)
+            _services.Device.SetBufferData<float>(_lineBuffer, _lines.AsSpan(0, _lineCount * LineFloats));
+        var list = _services.List;
+        var eye = camera.Pose.Position;
+        var whole = ViewProjection(k, camera.Pose, LineNearM, far);
+        using (list.Pass(target, EditorClear))
+        {
+            if (eye.Y > look.Min.Y)
+            {
+                DrawGround(list, look, whole, eye);
+                DrawLines(list, whole, LinesInFront, 0, grid);
+            }
+            DrawSurfaces(list, project, resources, sources, in frame, viewProj, eye, min, max, tint: !camera.ShowContent, null,
+                camera.EmptyInColour, camera.ShowHidden, camera.LeftOut, look);
+            DrawLines(list, whole, LinesInFront, grid, _lineCount - grid);
+        }
+    }
+
+    /// <summary>A still brought to its own size, <paramref name="times"/> smaller each way than what <see cref="RenderEditor"/> drew, each
+    /// pixel the mean of those it stands for, with a line on what stands behind beside what stands in front of it.</summary>
+    public void Finish(RenderTarget target, GpuTexture drawn, int times)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        ArgumentNullException.ThrowIfNull(drawn);
+        var list = _services.List;
+        var square = _caches.Mesh(Square, default);
+        using (list.Pass(target, PassDesc.Keep))
+        {
+            Plain(Placed(list.Draw(_stage, Flat), OverAll, Vec3d.Zero, Vec3d.Zero, Vec3d.Zero, Transform3.Identity), 9)
+                .Set(ProgramIds.Stage.uParams, times, LineLeft, 0f, 0f)
+                .Texture(ProgramIds.Stage.uSource, drawn)
+                .Indexed(square.Mesh, square.IndexCount);
+        }
+        target.Color.Version++;
+    }
+
+    /// <summary>The floor under what is framed: gone 3 m and half its width beside it.</summary>
+    private void DrawGround(ICommandList list, StillLook look, Matrix4x4 viewProj, Vec3d eye)
+    {
+        var (centre, half) = ((look.Min + look.Max) * 0.5, (look.Max - look.Min) * 0.5);
+        var round = 3 + Math.Max(half.X, half.Z);
+        var square = _caches.Mesh(Square, default);
+        var at = new Transform3(centre with { Y = look.Min.Y }, Vec3d.Zero, new Vec3d(half.X + round, 1, half.Z + round));
+        Plain(Placed(list.Draw(_stage, Flat), viewProj, eye, look.Min, look.Max, at), 8)
+            .Set(ProgramIds.Stage.uColorA, FloorGrey.R, FloorGrey.G, FloorGrey.B, 1)
+            .Set(ProgramIds.Stage.uColorB, Background)
+            .Set(ProgramIds.Stage.uParams, (float)round, 0f, 0f, 0f)
+            .Texture(ProgramIds.Stage.uSource, _services.Black)
+            .Indexed(square.Mesh, square.IndexCount);
+    }
+
+    /// <summary>What a draw of the stage program in a mode without a mask or a projector still sets.</summary>
+    private DrawBuilder Plain(DrawBuilder draw, int mode) =>
+        draw.SetInt(ProgramIds.Stage.uMode, mode)
+            .Set(ProgramIds.Stage.uOpacity, 1f)
+            .SetInt(ProgramIds.Stage.uHasMask, 0)
+            .Set(ProgramIds.Stage.uProjector, NoLamp)
+            .Texture(ProgramIds.Stage.uMask, _services.White);
+
+    /// <summary>The grid on a still's floor, a line a metre (or ten, or a hundred, where that would be more than eighty lines) and two of
+    /// them more than what is framed all round.</summary>
+    private void AddGrid(StillLook look)
+    {
+        var size = look.Max - look.Min;
+        var step = 1.0;
+        while (Math.Max(size.X, size.Z) / step > 80)
+            step *= 10;
+        var (x0, x1) = (Math.Floor(look.Min.X / step) - 2, Math.Ceiling(look.Max.X / step) + 2);
+        var (z0, z1) = (Math.Floor(look.Min.Z / step) - 2, Math.Ceiling(look.Max.Z / step) + 2);
+        const float Grey = 0.27f;
+        for (var x = x0; x <= x1; x++)
+            AddLine(new Vec3d(x * step, look.Min.Y, z0 * step), new Vec3d(x * step, look.Min.Y, z1 * step), Grey, Grey, Grey, 1);
+        for (var z = z0; z <= z1; z++)
+            AddLine(new Vec3d(x0 * step, look.Min.Y, z * step), new Vec3d(x1 * step, look.Min.Y, z * step), Grey, Grey, Grey, 1);
+    }
+
     /// <summary>Every surface's source the pass samples, resolved before the pass begins: a source may draw (a generator, a canvas)
     /// and must not do so between this pass's draws. Answers how many surfaces there are (the textures to clear after the pass).</summary>
     private int Resolve(int width, int height, Project project, SourceResolver sources, GeneratorContext context, bool tint,
@@ -388,8 +517,9 @@ internal sealed class StageRenderer : IDisposable
     /// <summary>The 3D surfaces into the open pass, each in surface-list order, from the textures <see cref="Resolve"/> made.</summary>
     private void DrawSurfaces(ICommandList list, Project project, IStageResources resources, SourceResolver sources, in GeneratorFrame frame,
         Matrix4x4 viewProj, Vec3d eye, Vec3d boundsMin, Vec3d boundsMax, bool tint, IReadOnlySet<string>? selected,
-        bool emptyInColour = false, bool hidden = false, IReadOnlySet<string>? leftOut = null)
+        bool emptyInColour = false, bool hidden = false, IReadOnlySet<string>? leftOut = null, StillLook? look = null)
     {
+        var (frontAt, deep) = look is null ? (0, 0) : Depth(look);
         var surfaces = project.Stage.Surfaces;
         for (var i = 0; i < surfaces.Length; i++)
         {
@@ -410,6 +540,19 @@ internal sealed class StageRenderer : IDisposable
             if (tint || (emptyInColour && s.Content.Source.IsNone))
             {
                 var c = ColorRgb.Parse(s.Color, new ColorRgb(0.6f, 0.6f, 0.6f));
+                if (look is not null)
+                {
+                    if (StageViews.IsScreen(s))
+                        c = tint ? ColorRgb.Lerp(c, ScreenBlue, 0.8f) : DarkGlass;
+                    draw.SetInt(ProgramIds.Stage.uMode, 7)
+                        .Set(ProgramIds.Stage.uColorA, c.R, c.G, c.B, 1)
+                        .Set(ProgramIds.Stage.uParams, (float)look.Front.X, (float)look.Front.Z, (float)frontAt, (float)deep)
+                        .Set(ProgramIds.Stage.uBoundsMin, (float)look.Min.X, (float)look.Min.Y, (float)look.Min.Z)
+                        .Set(ProgramIds.Stage.uBoundsMax, (float)look.Max.X, (float)look.Max.Y, (float)look.Max.Z)
+                        .Texture(ProgramIds.Stage.uSource, _services.Black)
+                        .Indexed(gpu.Mesh, gpu.IndexCount);
+                    continue;
+                }
                 draw.SetInt(ProgramIds.Stage.uMode, 5)
                     .Set(ProgramIds.Stage.uColorA, c.R, c.G, c.B, 1)
                     .Set(ProgramIds.Stage.uColorB, 1f, 0.85f, 0.2f, isSelected ? 0.45f : 0)
@@ -455,6 +598,13 @@ internal sealed class StageRenderer : IDisposable
             .Set(ProgramIds.Stage.uBoundsMax, (float)boundsMax.X, (float)boundsMax.Y, (float)boundsMax.Z);
         SetTransform(draw, transform);
         return draw;
+    }
+
+    /// <summary>How far along its front's direction the front of what a still frames is, and how deep that is.</summary>
+    private static (double At, double Deep) Depth(StillLook look)
+    {
+        var (a, b) = (Vec3d.Dot(look.Min, look.Front), Vec3d.Dot(look.Max, look.Front));
+        return (Math.Max(a, b), Math.Abs(a - b));
     }
 
     private GpuTexture?[] _textures = new GpuTexture?[16];
@@ -653,7 +803,7 @@ internal sealed class StageRenderer : IDisposable
         p.Set(ProgramIds.Stage.uNormalMat, normal);
     }
 
-    private void AddFrustum(Projector pj, double distance, ColorRgb c)
+    private void AddFrustum(Projector pj, double distance, ColorRgb c, (Vec3d On, Vec3d Across)? screen = null)
     {
         var k = pj.Intrinsics;
         Span<Vec3d> far = stackalloc Vec3d[4];
@@ -663,6 +813,10 @@ internal sealed class StageRenderer : IDisposable
             var dir = CameraModel.PixelRayCamera(corners[i], k, pj.Lens);
             var cam = dir / Math.Max(1e-6, dir.Z) * distance;
             far[i] = pj.Pose.CameraToWorldPoint(cam);
+            if (screen is not { } s)
+                continue;
+            var ray = far[i] - pj.Pose.Position;
+            far[i] = pj.Pose.Position + ray * (Vec3d.Dot(s.On - pj.Pose.Position, s.Across) / Vec3d.Dot(ray, s.Across));
         }
         for (var i = 0; i < 4; i++)
         {
@@ -674,6 +828,64 @@ internal sealed class StageRenderer : IDisposable
         var lift = pj.Pose.CameraToWorld * new Vec3d(0, -distance * 0.08, 0);
         AddLine(far[0], top + lift, c.R, c.G, c.B, 1);
         AddLine(top + lift, far[1], c.R, c.G, c.B, 1);
+    }
+
+    /// <summary>A projector's lines in a still: from its lens to the corners of what it lights on the screen its middle falls on, and
+    /// round them, with the mark that says which way is up.</summary>
+    private void AddCone(Projector pj, Project project, EditorCamera camera, StillLook look, IStageResources resources)
+    {
+        var c = ColorRgb.Parse(pj.Color, ColorRgb.White);
+        var from = pj.Pose.Position;
+        var ray = pj.Pose.CameraToWorld * Vec3d.UnitZ;
+        (double Away, Vec3d Across)? hit = null;
+        foreach (var s in project.Stage.Surfaces)
+        {
+            if (!Shows(s, camera.ShowHidden, camera.LeftOut) || !StageViews.IsScreen(s) || resources.Mesh(s.MeshId) is not { VertexCount: > 0 } mesh)
+                continue;
+            var gpu = OnGpu(mesh, s.Faces);
+            if (Met(StageBox.Of(s, gpu.Min, gpu.Max), from, ray) is { } met && !(hit?.Away <= met.Away))
+                hit = met;
+        }
+        if (hit is { } at && Reaches(pj, at.Across))
+            AddFrustum(pj, at.Away, c, (from + ray * at.Away, at.Across));
+        else
+            AddFrustum(pj, hit?.Away ?? Math.Max(0.3, Vec3d.Distance((look.Min + look.Max) * 0.5, from)), c);
+    }
+
+    /// <summary>Where a ray from outside a box meets it: how far along, and the way the side it meets looks; null where it does not.</summary>
+    private static (double Away, Vec3d Across)? Met(StageBox box, Vec3d from, Vec3d ray)
+    {
+        var (near, far, across) = (0.0, double.MaxValue, Vec3d.Zero);
+        foreach (var axis in (ReadOnlySpan<Vec3d>)[Vec3d.UnitX, Vec3d.UnitY, Vec3d.UnitZ])
+        {
+            var (at, along, lo, hi) = (Vec3d.Dot(from, axis), Vec3d.Dot(ray, axis), Vec3d.Dot(box.Min, axis), Vec3d.Dot(box.Max, axis));
+            if (Math.Abs(along) < 1e-9)
+            {
+                if (at < lo || at > hi)
+                    return null;
+                continue;
+            }
+            var (a, b) = ((lo - at) / along, (hi - at) / along);
+            if (Math.Min(a, b) > near)
+                (near, across) = (Math.Min(a, b), axis);
+            far = Math.Min(far, Math.Max(a, b));
+        }
+        return near > 0 && near <= far ? (near, across) : null;
+    }
+
+    /// <summary>Whether all four corners of a projector's light meet the plane its middle meets within twice as far.</summary>
+    private static bool Reaches(Projector pj, Vec3d across)
+    {
+        var k = pj.Intrinsics;
+        var middle = Vec3d.Dot(pj.Pose.CameraToWorld * Vec3d.UnitZ, across);
+        foreach (var corner in (ReadOnlySpan<Vec2d>)[new(0, 0), new(k.Width, 0), new(k.Width, k.Height), new(0, k.Height)])
+        {
+            var dir = CameraModel.PixelRayCamera(corner, k, pj.Lens);
+            var along = Vec3d.Dot(pj.Pose.CameraToWorld * (dir / Math.Max(1e-6, dir.Z)), across);
+            if (!(along * Math.Sign(middle) > Math.Abs(middle) / 2))
+                return false;
+        }
+        return true;
     }
 
     private void AddLine(Vec3d a, Vec3d b, float r, float g, float bl, float alpha)
@@ -698,11 +910,13 @@ internal sealed class StageRenderer : IDisposable
     }
 
     /// <summary>The floor and frusta into the open pass (their vertices set before it began).</summary>
-    private void DrawLines(ICommandList list, Matrix4x4 viewProj, DrawState state)
+    private void DrawLines(ICommandList list, Matrix4x4 viewProj, DrawState state) => DrawLines(list, viewProj, state, 0, _lineCount);
+
+    private void DrawLines(ICommandList list, Matrix4x4 viewProj, DrawState state, int first, int count)
     {
-        if (_lineCount == 0)
+        if (count == 0)
             return;
-        list.Draw(_lineProgram, state).Set("uViewProj", viewProj).Vertices(_lineMesh, _lineCount);
+        list.Draw(_lineProgram, state).Set("uViewProj", viewProj).Vertices(_lineMesh, count, first);
     }
 
     public void Dispose()

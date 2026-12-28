@@ -726,23 +726,31 @@ public sealed class RenderEngine : IDisposable
         return _stage.BringIn(project, _resources, hidden, BringInMost, leaveLarge, left);
     }
 
-    /// <summary>The editor's free view into the preview's target: straight, or smooth where the device has room for twice the size.</summary>
+    /// <summary>The editor's free view into the preview's target: straight, smooth where the device has room for twice the size, or as a
+    /// still, whose lines are drawn as its picture is brought to its size.</summary>
     private void PreviewEditor(ICommandList list, PreviewState pv, Project project, EditorCamera camera, PreviewRequest request, int w, int h)
     {
         var smooth = request.Smooth && Math.Max(w, h) * 2 <= _device.Features.MaxTextureSize;
-        if (smooth && (pv.Picture is null || pv.Picture.Width != w * 2 || pv.Picture.Height != h * 2))
+        var times = smooth ? 2 : 1;
+        var apart = smooth || camera.Look is not null;
+        if (apart && (pv.Picture is null || pv.Picture.Width != w * times || pv.Picture.Height != h * times))
         {
             pv.Picture?.Dispose();
-            pv.Picture = _device.CreateTarget(new TargetDesc(w * 2, h * 2, TextureFormat.Rgba8, Depth: true));
+            pv.Picture = _device.CreateTarget(new TargetDesc(w * times, h * times, TextureFormat.Rgba8, Depth: true));
         }
         _sources.Missing = request.Missing;
         try
         {
-            _stage.RenderEditor(smooth ? pv.Picture! : pv.Target, project, camera, _resources, _sources, in _generatorFrame, w, h);
+            _stage.RenderEditor(apart ? pv.Picture! : pv.Target, project, camera, _resources, _sources, in _generatorFrame, w, h);
         }
         finally
         {
             _sources.Missing = null;
+        }
+        if (camera.Look is not null)
+        {
+            _stage.Finish(pv.Target, pv.Picture!.Color, times);
+            return;
         }
         if (!smooth)
             return;

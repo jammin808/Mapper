@@ -30,14 +30,16 @@ public sealed record StillShot(string Name, EditorCamera Camera, bool Smooth)
     /// <summary>A stage camera's picture as people are shown it: the content, a surface without any in its own colour, and nothing
     /// drawn over the stage. <paramref name="crew"/>: every surface in its colour, the floor's grid and the projectors' cones, and no
     /// content; its lines are one pixel wide, so it is not averaged.</summary>
-    public static StillShot Of(string name, StageCamera camera, bool crew = false, bool hidden = false)
+    public static StillShot Of(string name, StageCameras cameras, StageView view, bool crew = false, bool hidden = false)
     {
-        ArgumentNullException.ThrowIfNull(camera);
+        ArgumentNullException.ThrowIfNull(cameras);
+        var camera = cameras.Of(view);
         return new StillShot(name, new EditorCamera(camera.Intrinsics, camera.Pose, ShowContent: !crew, ShowFrusta: crew, ShowFloor: crew)
         {
             EmptyInColour = !crew,
             ShowHidden = hidden,
             NearM = camera.NearM,
+            Look = new StillLook(cameras.Rigged.Min, cameras.Rigged.Max, cameras.Towards),
         }, Smooth: !crew);
     }
 }

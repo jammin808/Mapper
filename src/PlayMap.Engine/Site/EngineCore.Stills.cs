@@ -290,7 +290,7 @@ public sealed partial class EngineCore
         var stage = await Compute.RunAsync(() => StageOf(r, inUse.LeftOut), ct).ConfigureAwait(false);
         if (stage.Cameras is not { } cameras)
             return (StillsOver(r) ?? stage.Why, "");
-        ImmutableArray<StillShot> shots = [.. r.Ask.Views.Select(v => StillShot.Of(NameOf(v), cameras.Of(v), r.Ask.Crew, r.Ask.Hidden))];
+        ImmutableArray<StillShot> shots = [.. r.Ask.Views.Select(v => StillShot.Of(NameOf(v), cameras, v, r.Ask.Crew, r.Ask.Hidden))];
         var set = await r.Renderer.MakeStillsAsync(r.Revision, shots, StageViews.Width, StageViews.Height, r.Limits, ct).ConfigureAwait(false);
         if (set.Failed is { } failed)
             return (StillsOver(r) ?? failed, "");

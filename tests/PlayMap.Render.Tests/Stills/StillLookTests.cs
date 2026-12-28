@@ -1,0 +1,230 @@
+using PlayMap.Core.Geometry;
+using PlayMap.Core.Media;
+using PlayMap.Core.Model;
+using PlayMap.Core.Numerics;
+using PlayMap.Render.Engine;
+using PlayMap.Render.Projection;
+
+namespace PlayMap.Render.Tests.Stills;
+
+/// <summary>What <see cref="StillLook"/> brings to a view of the stage: light by the way a face itself looks, by how far behind the front
+/// it is, a line where a piece stands beside one in front of it, a floor under everything, screens told from the rest, and a projector's lines whole. MAP's own view on the same engine is what it was.</summary>
+[Collection("gpu")]
+public class StillLookTests(BackendFixture backends)
+{
+    private const int W = 320;
+    private const int H = 180;
+
+    private static readonly TestStage Meshes = With();
+
+    private static TestStage With()
+    {
+        var stage = new TestStage();
+        stage.Meshes["flat"] = Primitives.Plane(1, 1);
+        stage.Meshes["box"] = Corners();
+        return stage;
+    }
+
+    /// <summary>A one-metre box whose six sides share its eight corners, each corner's normal the mean of its sides'.</summary>
+    private static MeshData Corners() => new([-.5f, -.5f, .5f, .5f, -.5f, .5f, .5f, .5f, .5f, -.5f, .5f, .5f, -.5f, -.5f, -.5f, .5f, -.5f, -.5f, .5f, .5f, -.5f, -.5f, .5f, -.5f], [], [],
+        [0, 1, 2, 0, 2, 3, 5, 4, 7, 5, 7, 6, 1, 5, 6, 1, 6, 2, 4, 0, 3, 4, 3, 7, 3, 2, 6, 3, 6, 7, 4, 5, 1, 4, 1, 0]);
+
+    private static Surface Piece(string id, string mesh, Vec3d at, Vec3d size, SourceRef? source = null, string colour = "#C8C8C8", params string[] tags) =>
+        new(id, id, mesh, new Transform3(at, Vec3d.Zero, size), [], source is null ? SurfaceContent.Empty : SurfaceContent.Empty with { Source = source },
+            1, [], true, false, colour, [.. tags]);
+
+    private static Project Of(params Surface[] surfaces) => Scene.Project([], [], stage: Stage.Empty with { Surfaces = [.. surfaces] });
+
+    /// <summary>A still of what stands between −8 and 8 m across, 0 and 9 m up, its front at z = 2 and its back at −6; as people are shown it.</summary>
+    private static EditorCamera Eye(Vec3d from, Vec3d to, double degrees = 50) =>
+        new(Intrinsics.FromFieldOfView(W, H, degrees), Pose.LookAt(from, to, Vec3d.UnitY), ShowContent: true, ShowFrusta: false, ShowFloor: false)
+        {
+            EmptyInColour = true,
+            Look = new StillLook(new Vec3d(-8, 0, -6), new Vec3d(8, 9, 2), Vec3d.UnitZ),
+        };
+
+    private static readonly EditorCamera Straight = Eye(new Vec3d(0, 4.5, 20), new Vec3d(0, 4.5, 0));
+
+    private byte[][] Draw(Project project, bool smooth, ISourceProvider? sources, params EditorCamera[] cameras) => backends.Run(leg =>
+    {
+        using var engine = new RenderEngine(leg.Device, new RenderEngineOptions(GpuTiming: false));
+        var path = PreviewRing.PathFor("look", Guid.NewGuid().ToString("N"));
+        using var writer = new PreviewRingWriter(path, W, H);
+        using var reader = new PreviewRingReader(path);
+        engine.Render(Scene.Inputs(project, 1, sources, Meshes));
+        var have = 0L;
+        var pictures = cameras.Select(camera => Take(engine, reader, ref have, project, sources,
+            new PreviewRequest("~still", writer, W, H, Editor: camera, Smooth: smooth && camera.Look is not null))).ToArray();
+        Assert.Empty(leg.TakeErrors());
+        Assert.Empty(engine.GeneratorFaults());
+        return pictures;
+    });
+
+    private static byte[] Take(RenderEngine engine, PreviewRingReader reader, ref long have, Project project, ISourceProvider? sources, PreviewRequest request)
+    {
+        engine.Preview(request);
+        var bytes = new byte[W * H * 4];
+        for (var f = 0; f < 30; f++)
+        {
+            if (reader.TryRead(bytes, have, out var info))
+            {
+                have = info.Sequence;
+                return bytes;
+            }
+            engine.Render(Scene.Inputs(project, 1, sources, Meshes));
+            engine.CollectPreviews();
+        }
+        throw new InvalidOperationException("the picture did not reach the ring");
+    }
+
+    private byte[] Draw(Project project, EditorCamera camera, bool smooth = true) => Draw(project, smooth, null, camera)[0];
+
+    private static (int X, int Y) At(EditorCamera camera, Vec3d world)
+    {
+        var p = CameraModel.Project(world, camera.Intrinsics, LensDistortion.None, camera.Pose)!.Value;
+        return ((int)Math.Floor(p.X), (int)Math.Floor(p.Y));
+    }
+
+    private static int Light(byte[] picture, EditorCamera camera, Vec3d world)
+    {
+        var (x, y) = At(camera, world);
+        return Pixels.At(picture, W, x, y).G;
+    }
+
+    [Fact]
+    public void ASideIsLitByTheWayItLooksAndNotByItsCorners()
+    {
+        var camera = Eye(new Vec3d(9, 8, 14), new Vec3d(0, 2, 0));
+        var picture = Draw(Of(Piece("sf_box", "box", new Vec3d(0, 2, 0), new Vec3d(6, 4, 4))), camera);
+        foreach (var smaller in new[] { -1.5, 0, 1.5 })
+            Assert.InRange(Light(picture, camera, new Vec3d(smaller, 2, 2)), Light(picture, camera, new Vec3d(-2.5, 2, 2)) - 2, Light(picture, camera, new Vec3d(-2.5, 2, 2)) + 2);
+        var (front, top, side) = (Light(picture, camera, new Vec3d(0, 3.6, 2)), Light(picture, camera, new Vec3d(0, 4, 1.6)), Light(picture, camera, new Vec3d(3, 3.6, 1.6)));
+        Assert.True(top > front + 10 && front > side + 30, $"top {top}, front {front}, side {side}");
+    }
+
+    [Fact]
+    public void WhatStandsFartherBackIsDarkerAndWhatStandsBehindTheStageMostOfAll()
+    {
+        var picture = Draw(Of(
+            Piece("sf_near", "flat", new Vec3d(-5, 6, 1), new Vec3d(3, 3, 1)),
+            Piece("sf_far", "flat", new Vec3d(0, 6, -5), new Vec3d(3, 3, 1)),
+            Piece("sf_behind", "flat", new Vec3d(5, 6, -7.5), new Vec3d(3, 3, 1))), Straight);
+        var (near, far, behind) = (Light(picture, Straight, new Vec3d(-5, 6, 1)), Light(picture, Straight, new Vec3d(0, 6, -5)), Light(picture, Straight, new Vec3d(5, 6, -7.5)));
+        Assert.True(near > far * 1.5, $"near {near}, far {far}");
+        Assert.True(far > behind * 1.4, $"far {far}, behind the stage {behind}");
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void APieceIsLinedBesideTheOneInFrontOfIt(bool smooth)
+    {
+        // The nearer one's lower half is before the farther one, its upper half before nothing.
+        var project = Of(
+            Piece("sf_far", "flat", new Vec3d(0, 2, 0), new Vec3d(12, 4, 1)),
+            Piece("sf_near", "flat", new Vec3d(0, 4, 0.5), new Vec3d(4, 5, 1)),
+            Piece("sf_screen", "flat", new Vec3d(4.5, 2, 0.5), new Vec3d(2, 2, 1), SourceRef.Solid("#FFFFFF")));
+        var picture = Draw(project, Straight, smooth);
+        var (x, y) = At(Straight, new Vec3d(-2, 2.2, 0.5));
+        int Beside(int dx) => Pixels.At(picture, W, x + dx, y).G;
+        var (far, near) = (Beside(-6), Beside(6));
+        var darkest = Enumerable.Range(-2, 5).Min(Beside);
+        Assert.True(darkest < Math.Min(far, near) * 0.75, $"far {far}, near {near}, the line {darkest}");
+        Assert.True(Enumerable.Range(-3, 7).Count(dx => Beside(dx) < Math.Min(far, near) * 0.9) <= 2, "the line is wide");
+        Assert.InRange(Beside(2), near - 2, near + 2);
+        // Beside what shows something there is no line: the picture on it is the show's alone, and so is what it stands before.
+        var (sx, sy) = At(Straight, new Vec3d(3.5, 2, 0.5));
+        Assert.True(Enumerable.Range(-3, 3).All(dx => Pixels.At(picture, W, sx + dx, sy).G >= far - 6), "a line beside the screen");
+        Assert.Equal((255, 255, 255), Pixels.At(picture, W, sx + 2, sy));
+    }
+
+    [Fact]
+    public void AFloorLiesUnderTheStageHidesNothingAndEndsInTheBackground()
+    {
+        var camera = Eye(new Vec3d(0, 6, 24), new Vec3d(0, 1, 0), 70);
+        // One piece stands on the floor and one hangs in a pit under it.
+        var picture = Draw(Of(Piece("sf_deck", "box", new Vec3d(0, 0.5, 0), new Vec3d(8, 1, 4)),
+            Piece("sf_pit", "flat", new Vec3d(6, -2, 2), new Vec3d(2, 2, 1), SourceRef.Solid("#FFFFFF"))), camera);
+        var background = Light(picture, camera, new Vec3d(0, 8, 0));
+        var before = Light(picture, camera, new Vec3d(-6, 0, 4));
+        Assert.True(before >= background + 8, $"floor {before}, background {background}");
+        Assert.Equal(255, Light(picture, camera, new Vec3d(6, -2, 2)));
+        for (var x = 0; x < W; x++)
+            Assert.InRange(Pixels.At(picture, W, x, H - 1).G, background - 2, background + 6);
+        // From under it there is none.
+        var under = Eye(new Vec3d(0, -3, 24), new Vec3d(0, 1, 0), 70);
+        Assert.Equal((18, 19, 23), Pixels.At(Draw(Of(Piece("sf_deck", "box", new Vec3d(0, 0.5, 0), new Vec3d(8, 1, 4))), under), W, W / 2, 170));
+    }
+
+    [Fact]
+    public void WhatTheShowMapsIsDrawnAsTheShowMapsIt()
+    {
+        var clip = Enumerable.Range(0, 64 * 36 * 4).Select(i => (byte)(i % 4 == 3 ? 255 : i * 7)).ToArray();
+        var sources = new FuncSources((_, _) => new ArrayLease(PixelLayout.Bgra8, 64, 36, 1, ColorMatrix.Bt709, ColorRange.Full, (clip, 256, 64, 36)));
+        var project = Of(Piece("sf_tall", "flat", new Vec3d(0, 4.5, 0), new Vec3d(4, 8, 1), SourceRef.Media("md_1")));
+        var pictures = Draw(project, smooth: false, sources, Straight, Straight with { Look = null });
+        var (a, b) = (At(Straight, new Vec3d(-1.9, 8.4, 0)), At(Straight, new Vec3d(1.9, 0.6, 0)));
+        for (var y = a.Y; y <= b.Y; y++)
+            Assert.True(pictures[0].AsSpan((y * W + a.X) * 4, (b.X - a.X) * 4).SequenceEqual(pictures[1].AsSpan((y * W + a.X) * 4, (b.X - a.X) * 4)), $"row {y}");
+    }
+
+    private static Project Lit(Vec3d at, Vec3d to, params Surface[] surfaces) => Scene.Project([], [], stage: Stage.Empty with
+    {
+        Surfaces = [.. surfaces],
+        Projectors = [new Projector("pj1", "Lamp", Intrinsics.FromThrowRatio(1920, 1080, 2), LensDistortion.None, Pose.LookAt(at, to, Vec3d.UnitY), 0, "#FF0000", false, [], SolveLocks.None, 0)],
+    });
+
+    private static bool IsRed(byte[] picture, int x, int y) => Pixels.At(picture, W, x, y) is { Item1: > 200, Item2: < 60 };
+
+    [Fact]
+    public void AProjectorsLinesAreWholeAndEndOnTheScreenItIsAimedAt()
+    {
+        var crew = Eye(new Vec3d(12, 9, 16), new Vec3d(0, 4, 0)) with { ShowContent = false, EmptyInColour = false, ShowFrusta = true };
+        // A block stands in the light's way, and the light falls down on the screen: its corners are on the screen's plane all the same.
+        var project = Lit(new Vec3d(0, 8, 8), new Vec3d(0, 4, -2),
+            Piece("sf_screen", "box", new Vec3d(0, 4, -2.05), new Vec3d(8, 6, 0.1), null, "#C8C8C8", "screen"), Piece("sf_block", "box", new Vec3d(1, 5, 3), new Vec3d(3, 8, 1)));
+        var picture = Draw(project, crew, smooth: false);
+        var lamp = project.Stage.Projectors[0];
+        foreach (var corner in new[] { new Vec2d(0, 0), new Vec2d(1920, 0), new Vec2d(1920, 1080), new Vec2d(0, 1080) })
+        {
+            var ray = lamp.Pose.CameraToWorld * CameraModel.PixelRayCamera(corner, lamp.Intrinsics, lamp.Lens);
+            var end = lamp.Pose.Position + ray * ((-2 - lamp.Pose.Position.Z) / ray.Z);
+            for (var part = 0.05; part <= 0.99; part += 0.05)
+            {
+                var (x, y) = At(crew, lamp.Pose.Position + (end - lamp.Pose.Position) * part);
+                Assert.True(Enumerable.Range(-1, 3).Any(dy => Enumerable.Range(-1, 3).Any(dx => IsRed(picture, x + dx, y + dy))), $"{corner}: broken at {part:0.00} of the way");
+            }
+        }
+    }
+
+    [Fact]
+    public void ForTheCrewAScreenIsToldFromAWallOfItsColour()
+    {
+        var crew = Straight with { ShowContent = false, EmptyInColour = false };
+        var project = Of(Piece("sf_wall", "flat", new Vec3d(-4, 4.5, 0), new Vec3d(5, 5, 1)), Piece("sf_screen", "flat", new Vec3d(4, 4.5, 0), new Vec3d(5, 5, 1), null, "#C8C8C8", "screen"));
+        var picture = Draw(project, crew, smooth: false);
+        var (x, y) = At(crew, new Vec3d(-4, 4.5, 0));
+        var wall = Pixels.At(picture, W, x, y);
+        (x, y) = At(crew, new Vec3d(4, 4.5, 0));
+        var screen = Pixels.At(picture, W, x, y);
+        Assert.InRange(Math.Abs(wall.B - wall.R), 0, 3);
+        Assert.True(screen.B > screen.R + 40, $"wall {wall}, screen {screen}");
+        // As people are shown it, an empty screen is dark glass.
+        var shown = Draw(project, Straight);
+        Assert.True(Pixels.At(shown, W, x, y).G < 30, $"{Pixels.At(shown, W, x, y)}");
+    }
+
+    [Fact]
+    public void MapsOwnViewIsTheSameBeforeAndAfterAStillOfTheStage()
+    {
+        var project = Lit(new Vec3d(0, 8, 8), new Vec3d(0, 4, -2),
+            Piece("sf_screen", "flat", new Vec3d(0, 4, -2), new Vec3d(8, 5, 1), SourceRef.Solid("#2060FF")), Piece("sf_block", "box", new Vec3d(1, 1, 3), new Vec3d(3, 2, 1)));
+        var map = new EditorCamera(Straight.Intrinsics, Straight.Pose, ShowContent: true, Selected: new HashSet<string> { "sf_block" });
+        foreach (var content in new[] { true, false })
+        {
+            var pictures = Draw(project, smooth: true, null, map with { ShowContent = content }, Straight with { ShowFloor = true, ShowFrusta = true }, map with { ShowContent = content });
+            Assert.Equal(pictures[0], pictures[2]);
+            Assert.NotEqual(pictures[0], pictures[1]);
+        }
+    }
+}
