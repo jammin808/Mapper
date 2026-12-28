@@ -148,6 +148,9 @@ even when a line behind it takes it back.
 - **What follows the outputs holds from the turn its own hold began**: the LED fixtures bound to no output from the first output that is
   frozen until none is; a canvas or source send that follows the air from the turn no output shows the live show any more. An output
   frozen, or switched on, after that changes neither.
+  Two narrow cases keep another picture: while one output shows a scan's raw frame, a look and a `PANIC FREEZE` of another output that
+  land together leave a send that follows the air on the look before it, not the new one; and a send switched on under a freeze keeps the
+  live show of the first frame it packs. An output that is off, and the fixtures bound to it, keep no promised picture.
 - **When it goes.** Once the line's turn is over and what it did is on the air, so the room does not flash as it takes over: a fade's
   end, a safe look's start, a projector's answer and 1 s more for its blades (30 s at most; `DEVICE SHUTTER … CLOSE` the same 1 s, taken or
   refused). If the line was refused, or a way back behind it has run, the light comes back over half a second.
