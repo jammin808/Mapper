@@ -7022,6 +7022,78 @@
     "press": "instant"
   },
   {
+    "name": "PACKAGE IMPORT",
+    "syntax": "PACKAGE IMPORT \u003Cpath\u003E | PACKAGE IMPORT CANCEL",
+    "words": "Takes a delivery package of titles in: copies its folder into this node\u0027s, checks the copy whole and adds its titles to the library in one edit, off the control lane; shows nothing and changes no title that is there. CANCEL stops one that runs",
+    "category": "media",
+    "risk": "review",
+    "mutates": true,
+    "aliases": [],
+    "show": "heavy",
+    "riskWhen": [
+      {
+        "arg": 0,
+        "word": "CANCEL",
+        "risk": "low"
+      }
+    ],
+    "ephemeral": false,
+    "gesture": false,
+    "pairedOnly": false,
+    "forms": [
+      "PACKAGE IMPORT \u003Cpath\u003E",
+      "PACKAGE IMPORT CANCEL"
+    ],
+    "available": false,
+    "params": [
+      {
+        "name": "path",
+        "kind": "text"
+      }
+    ],
+    "formParams": [
+      [
+        {
+          "name": "path",
+          "kind": "text"
+        }
+      ],
+      [
+        {
+          "name": "cancel",
+          "kind": "enum",
+          "values": [
+            "CANCEL"
+          ]
+        }
+      ]
+    ],
+    "press": "instant"
+  },
+  {
+    "name": "PACKAGE LIST",
+    "syntax": "PACKAGE LIST",
+    "words": "The delivery packages of the show and of this node\u0027s folder: release, approval, titles in use, and the folder each is in",
+    "category": "media",
+    "risk": "low",
+    "mutates": false,
+    "aliases": [],
+    "show": "query",
+    "riskWhen": [],
+    "ephemeral": false,
+    "gesture": false,
+    "pairedOnly": false,
+    "forms": [
+      "PACKAGE LIST"
+    ],
+    "available": false,
+    "params": [],
+    "formParams": [
+      []
+    ],
+    "press": "instant"
+  },
+  {
     "name": "INPUT LIST",
     "syntax": "INPUT LIST",
     "words": "Every live input with its health, its users and whether it is on air",

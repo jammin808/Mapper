@@ -26,6 +26,18 @@ public sealed class PackageStoreTests : IDisposable
     }
 
     [Fact]
+    public void APackageTakenBackLeavesNothingAndIsNotFound()
+    {
+        var store = new PackageStore(_bench.Home, PackageDisk.Real);
+        var package = store.Import(_bench.Source).Package!;
+        store.TakeBack(package);
+        Assert.Empty(_bench.Here());
+        Assert.Empty(store.Packages);
+        Assert.All(package.Manifest.Identities(), i => Assert.False(store.TryFind(i, out _)));
+        Assert.NotNull(store.Import(_bench.Source).Package);
+    }
+
+    [Fact]
     public async Task APackageComesInWholeAndIsFoundByItsIdentity()
     {
         PackageBench.Approve(_bench.Source, _bench.Manifest.Hash);

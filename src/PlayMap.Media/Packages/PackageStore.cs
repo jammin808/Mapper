@@ -216,6 +216,27 @@ public sealed partial class PackageStore
         return Copy(source, target, seen, bytes, stop);
     }
 
+    /// <summary>Takes back a package that was just copied here and that nothing names yet. It loses its name first, so that what a crash or a
+    /// held file leaves of it is no package. One whose folder is held stays whole.</summary>
+    public void TakeBack(StoredPackage package)
+    {
+        ArgumentNullException.ThrowIfNull(package);
+        lock (_job)
+        {
+            var part = Unfinished();
+            try
+            {
+                _disk.Land(package.Folder, part);
+            }
+            catch (Exception ex) when (PackageDisk.Refuses(ex) || ex is NotFlushedException)
+            {
+                // What is known follows the disk, whichever of the two names it has now.
+            }
+            ForgetGone();
+            Remove(part);
+        }
+    }
+
     /// <summary>The name of a package's folder: what the package calls itself is words, and only the letters of it that every disk takes are
     /// used.</summary>
     internal static string NameOf(PackageManifest manifest)

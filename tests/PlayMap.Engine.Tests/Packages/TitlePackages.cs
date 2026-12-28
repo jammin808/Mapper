@@ -14,18 +14,27 @@ internal static class TitlePackages
     /// <summary>What Patterns' package is called, and the people in it: two of 28 pictures of 64 × 36 at 24 a second.</summary>
     public const string Name = "Titles", First = "p0001", Second = "id-1042";
 
-    private static string Fixture([CallerFilePath] string here = "") =>
-        Path.GetFullPath(Path.Combine(Path.GetDirectoryName(here)!, "..", "..", "PlayMap.Media.Tests", "Fixtures", "patterns-package"));
+    private static string Fixture(string name, [CallerFilePath] string here = "") =>
+        Path.GetFullPath(Path.Combine(Path.GetDirectoryName(here)!, "..", "..", "PlayMap.Media.Tests", "Fixtures", name));
+
+    private static string Copy(string from, string folder)
+    {
+        foreach (var file in Directory.EnumerateFiles(from, "*", SearchOption.AllDirectories))
+        {
+            var path = Path.Combine(folder, Path.GetRelativePath(from, file));
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.Copy(file, path);
+        }
+        return folder;
+    }
+
+    /// <summary>Patterns' own package of stills: one picture a person.</summary>
+    public static string MakeStills(string folder) => Copy(Fixture("patterns-package-still"), folder);
 
     /// <summary>Patterns' own package, as <paramref name="release"/>.</summary>
     public static string Make(string folder, int release = 3)
     {
-        foreach (var file in Directory.EnumerateFiles(Fixture(), "*", SearchOption.AllDirectories))
-        {
-            var path = Path.Combine(folder, Path.GetRelativePath(Fixture(), file));
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            File.Copy(file, path);
-        }
+        Copy(Fixture("patterns-package"), folder);
         Change(folder, list => list["release"] = release);
         return folder;
     }
@@ -49,7 +58,7 @@ internal static class TitlePackages
         Change(folder, list =>
         {
             list["media"]!["frames"] = 2;
-            list["media"]!["hold"] = null;
+            list["media"]!.AsObject().Remove("hold");
             list["sheet"]!["shown"] = people;
             list["media"]!["outputs"] = new JsonArray([.. names.Select(n => new JsonObject
             {
@@ -68,6 +77,17 @@ internal static class TitlePackages
     {
         var own = Path.Combine(folder, "media", person, "64x36", person + "_64x36_000");
         File.Copy(own + "09.png", own + "00.png", overwrite: true);
+        Change(folder);
+    }
+
+    /// <summary>One of the people's first picture with no picture in it: its header and its parts are as they should be.</summary>
+    public static void Damage(string folder, string person)
+    {
+        var path = Path.Combine(folder, "media", person, "64x36", person + "_64x36_00000.png");
+        var bytes = File.ReadAllBytes(path);
+        var data = bytes.AsSpan(bytes.AsSpan().IndexOf("IDAT"u8) + 4);
+        data[..^16].Clear();
+        File.WriteAllBytes(path, bytes);
         Change(folder);
     }
 

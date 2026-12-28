@@ -358,6 +358,10 @@ public static class VerbCatalog
         V2("MEDIA RULE", "MEDIA RULE MODE AUTO|NEVER", "Changes the optimise mode: AUTO optimises clips imported from now on as the rules say, NEVER optimises nothing unless a person asks", VerbCategory.Media, VerbRisk.Review, true),
         V2("MEDIA RATE", "MEDIA RATE <media> <rate>", "Says how many pictures a second an image sequence has: 50, 29.97 or 30000/1001, from 1 to 240 (it plays at 25 until it is said)", VerbCategory.Media, VerbRisk.Review, true),
 
+        // Delivery packages of titles (docs/wire/package.md).
+        V2("PACKAGE IMPORT", "PACKAGE IMPORT <path> | PACKAGE IMPORT CANCEL", "Takes a delivery package of titles in: copies its folder into this node's, checks the copy whole and adds its titles to the library in one edit, off the control lane; shows nothing and changes no title that is there. CANCEL stops one that runs", VerbCategory.Media, VerbRisk.Review, true) with { Show = ShowClass.Heavy, RiskWhen = [new(0, "CANCEL", VerbRisk.Low)] },
+        V2("PACKAGE LIST", "PACKAGE LIST", "The delivery packages of the show and of this node's folder: release, approval, titles in use, and the folder each is in", VerbCategory.Media, VerbRisk.Low, false),
+
         // Network video and texture sharing: NDI, OMT, Spout (wp2-videoio). INPUT DISCOVER CAPTURE and INPUT ADD's capture:, MODE and
         // FORMAT: capture cards (wp3-capture).
         V2("INPUT LIST", "INPUT LIST", "Every live input with its health, its users and whether it is on air", VerbCategory.Video, VerbRisk.Low, false),

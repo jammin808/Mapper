@@ -1,0 +1,66 @@
+{
+  "takenIn": {
+    "packages": {
+      "state": "done",
+      "progress": 1,
+      "words": "Titles release 4 (6d3a 59a1 4e1e) is in: 1 new, 1 as they were; not approved; to play them from the GPU, MEDIA OPTIMISE md_fixture3",
+      "rows": [
+        {
+          "id": "pk_fixture1",
+          "name": "Titles",
+          "release": 3,
+          "digits": "6c863bbd92bb",
+          "approval": "none",
+          "outputs": 2,
+          "used": 1,
+          "light": "amber",
+          "words": "2 titles, 1 in use; not approved"
+        },
+        {
+          "id": "pk_fixture2",
+          "name": "Titles",
+          "release": 4,
+          "digits": "6d3a59a14e1e",
+          "approval": "none",
+          "outputs": 2,
+          "used": 0,
+          "light": "grey",
+          "words": "2 titles, 0 in use; not approved"
+        }
+      ],
+      "more": 0
+    }
+  },
+  "refused": {
+    "packages": {
+      "state": "refused",
+      "progress": 1,
+      "words": "Titles release 4 (6d3a 59a1 4e1e) is here already, and its titles are in the library. Nothing was taken in",
+      "rows": [
+        {
+          "id": "pk_fixture1",
+          "name": "Titles",
+          "release": 3,
+          "digits": "6c863bbd92bb",
+          "approval": "none",
+          "outputs": 2,
+          "used": 1,
+          "light": "amber",
+          "words": "2 titles, 1 in use; not approved"
+        },
+        {
+          "id": "pk_fixture2",
+          "name": "Titles",
+          "release": 4,
+          "digits": "6d3a59a14e1e",
+          "approval": "none",
+          "outputs": 2,
+          "used": 0,
+          "light": "grey",
+          "words": "2 titles, 0 in use; not approved"
+        }
+      ],
+      "more": 0
+    }
+  }
+}

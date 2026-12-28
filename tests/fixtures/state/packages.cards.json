@@ -1,0 +1,72 @@
+[
+  {
+    "title": "Packages",
+    "path": "packages",
+    "light": [
+      {
+        "from": "state",
+        "green": "done",
+        "amber": [
+          "importing",
+          "refused"
+        ]
+      }
+    ],
+    "words": "{state?{state} \u00B7 {words}:none taken in since this start}",
+    "fields": [
+      {
+        "label": "Progress",
+        "path": "progress"
+      },
+      {
+        "label": "Not shown here",
+        "path": "more"
+      }
+    ],
+    "actions": [
+      {
+        "label": "All packages",
+        "line": "PACKAGE LIST"
+      },
+      {
+        "label": "Stop the import",
+        "line": "PACKAGE IMPORT CANCEL"
+      }
+    ]
+  },
+  {
+    "title": "Package",
+    "path": "packages.rows[]",
+    "label": "name",
+    "light": "light",
+    "words": "release {release} ({digits}): {words}",
+    "fields": [
+      {
+        "label": "Release",
+        "path": "release"
+      },
+      {
+        "label": "Digits",
+        "path": "digits"
+      },
+      {
+        "label": "Approval",
+        "path": "approval"
+      },
+      {
+        "label": "Titles",
+        "path": "outputs"
+      },
+      {
+        "label": "In use",
+        "path": "used"
+      }
+    ],
+    "actions": [
+      {
+        "label": "All packages",
+        "line": "PACKAGE LIST"
+      }
+    ]
+  }
+]
