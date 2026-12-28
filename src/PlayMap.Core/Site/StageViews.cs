@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using PlayMap.Core.Geometry;
 using PlayMap.Core.Model;
 using PlayMap.Core.Numerics;
 
@@ -24,6 +25,33 @@ public readonly record struct StageBox(Vec3d Min, Vec3d Max, bool Screen)
     private static bool IsNear(Vec3d p) => Math.Abs(p.X) <= FarthestM && Math.Abs(p.Y) <= FarthestM && Math.Abs(p.Z) <= FarthestM;
 
     private const double FarthestM = 1e7;
+
+    /// <summary>The box of what a surface draws of its mesh, where it stands: all of it, or the triangles the surface lists. Null when that is
+    /// nothing.</summary>
+    public static StageBox? Of(Surface surface, MeshData mesh)
+    {
+        ArgumentNullException.ThrowIfNull(surface);
+        ArgumentNullException.ThrowIfNull(mesh);
+        if (mesh.TriangleCount == 0)
+            return null;
+        if (surface.Faces.IsDefaultOrEmpty)
+        {
+            var (least, most) = mesh.Bounds();
+            return Of(surface, least, most);
+        }
+        (Vec3d Min, Vec3d Max)? held = null;
+        foreach (var face in surface.Faces)
+        {
+            if (face < 0 || face >= mesh.TriangleCount)
+                continue;
+            for (var i = 0; i < 3; i++)
+            {
+                var p = mesh.Position((int)mesh.Indices[face * 3 + i]);
+                held = held is var (min, max) ? (Vec3d.Min(min, p), Vec3d.Max(max, p)) : (p, p);
+            }
+        }
+        return held is { } h ? Of(surface, h.Min, h.Max) : null;
+    }
 
     /// <summary>The box of a surface whose mesh has the bounds given, where the surface stands.</summary>
     public static StageBox Of(Surface surface, Vec3d min, Vec3d max)
@@ -59,10 +87,13 @@ public sealed record StageCameras(StageBox Frame, string Front, StageCamera From
 
 /// <summary>The cameras of the pictures of the stage, from the boxes of what is drawn and, where there is one, a viewpoint.
 ///
-/// <para><b>The frame.</b> The surfaces that show something, and every other whose longest horizontal side is at most
-/// <see cref="FrameAcross"/> times theirs and whose top is no higher above the floor than <see cref="FrameTop"/> times theirs, down to
-/// the floor: the deck and the lectern are in it, the hall and the roof are not. With nothing shown, all of it. The frame decides where a camera
-/// stands and never what is drawn.</para>
+/// <para><b>The frame.</b> The surfaces that show something, and of the others those that stand near them (<see cref="NearOf"/>): one
+/// whose longest horizontal side is at most <see cref="FrameAcross"/> times theirs and whose top is no higher above the floor than
+/// <see cref="FrameTop"/> times theirs, and a deck, which may be <see cref="DeckAcross"/> times as wide while its top is no higher than
+/// their lowest quarter and off the floor. The deck and the lectern are in it; the hall, its floor, the roof and the bar at the far end are not. With
+/// nothing shown, all of it. It goes down to the floor, which is at 0 or at its own lowest point under that, and at its own lowest point
+/// too where that is far over 0 (<see cref="RaisedM"/>), as it is in a model measured from the street. The frame decides where a camera stands and never
+/// what is drawn.</para>
 ///
 /// <para><b>The front</b> is +Z, or with a viewpoint the side of the frame it stands on.</para>
 ///
@@ -81,6 +112,11 @@ public static class StageViews
 
     public const double FrameAcross = 2.5;
     public const double FrameTop = 1.25;
+    public const double DeckAcross = 5;
+
+    /// <summary>How far over 0 the lowest of what is framed stands, at the least, for the floor to be there: as much as one and a half times
+    /// its height too, so screens flown over a floor nobody drew still have it at 0.</summary>
+    public const double RaisedM = 8;
 
     /// <summary>What is left in front of the frame's nearest corner by a camera's near cut.</summary>
     public const double ClearM = 0.25;
@@ -88,11 +124,14 @@ public static class StageViews
     /// <summary>The nearest a computed eye comes to the frame, so the cut in front of the frame is in front of the eye.</summary>
     private const double NearestM = 0.3;
 
+    /// <summary>The top of a surface that is more than the floor itself.</summary>
+    private const double OffTheFloorM = 0.1;
+
     private const double FrontDegrees = 12;
     private const double ObliqueDegrees = 40;
     private const double ObliqueRound = 35;
     private const double ObliqueUp = 20;
-    private const double AudienceLeast = 30;
+    private const double AudienceLeast = 1;
     private const double AudienceMost = 75;
     private const double EyeM = 1.7;
 
@@ -121,7 +160,7 @@ public static class StageViews
             eye is null ? Seat(frame, front) : new StageCamera(StageView.Audience, Fitted(eye.Intrinsics), eye.Pose, 0, eye.Id));
     }
 
-    /// <summary>What the pictures frame, down to the floor (the lower of 0 and its own lowest point); null when there is nothing.</summary>
+    /// <summary>What the pictures frame, down to the floor; null when there is nothing.</summary>
     public static StageBox? Frame(IReadOnlyList<StageBox> drawn)
     {
         ArgumentNullException.ThrowIfNull(drawn);
@@ -136,15 +175,32 @@ public static class StageViews
                 continue;
             frame = Around(frame, box);
         }
-        return frame is { } f ? f with { Min = f.Min with { Y = Math.Min(0, f.Min.Y) } } : null;
+        if (frame is not { } f)
+            return null;
+        var raised = f.Min.Y > Math.Max(RaisedM, 1.5 * (f.Max.Y - f.Min.Y));
+        return raised ? f : f with { Min = f.Min with { Y = Math.Min(0, f.Min.Y) } };
     }
 
     /// <summary>Whether a surface that shows nothing is part of what the screens stand in, or the building round them. Heights are from the
     /// floor under the screens.</summary>
     private static bool Belongs(StageBox box, StageBox shown)
     {
+        if (Apart(box, shown) > NearOf(shown))
+            return false;
         var floor = Math.Min(0, shown.Min.Y);
-        return box.Across <= FrameAcross * shown.Across && box.Max.Y - floor <= FrameTop * (shown.Max.Y - floor);
+        var deck = box.Max.Y > floor + OffTheFloorM && box.Max.Y <= shown.Min.Y + (shown.Max.Y - shown.Min.Y) / 4;
+        return box.Across <= (deck ? DeckAcross : FrameAcross) * shown.Across && box.Max.Y - floor <= FrameTop * (shown.Max.Y - floor);
+    }
+
+    /// <summary>How far from the screens, across the floor, a surface still stands with them: as far as they are wide, within 4 to 12 m.</summary>
+    private static double NearOf(StageBox shown) => Math.Clamp(shown.Across, 4, 12);
+
+    /// <summary>The gap between two boxes across the floor; 0 where they overlap.</summary>
+    private static double Apart(StageBox a, StageBox b)
+    {
+        var x = Math.Max(0, Math.Max(a.Min.X - b.Max.X, b.Min.X - a.Max.X));
+        var z = Math.Max(0, Math.Max(a.Min.Z - b.Max.Z, b.Min.Z - a.Max.Z));
+        return Math.Sqrt(x * x + z * z);
     }
 
     private static StageBox Around(StageBox? a, StageBox b) =>

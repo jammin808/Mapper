@@ -233,12 +233,67 @@ public sealed class StageViewsTests
     }
 
     [Fact]
-    public void TheAudienceLooksThroughNoNarrowerLensThanThirtyDegrees()
+    public void ASmallStageFillsTheAudiencesPictureAsALargeOneDoes()
     {
+        // 0.4 m of it, 4 m away: through a lens of 13 degrees.
         var cameras = Cameras(Screen(-0.2, 0.2, 0, 0.2, 0.5, 0.1));
 
-        Assert.Equal(30, cameras.FromAudience.Intrinsics.HorizontalFovDegrees, 6);
+        Assert.Equal(13.0399, cameras.FromAudience.Intrinsics.HorizontalFovDegrees, 4);
         Assert.Equal(4.1, cameras.FromAudience.Pose.Position.Z, 6);
+        Assert.Equal(0.92, Corners(cameras.FromAudience, cameras.Frame).Reach, 6);
+    }
+
+    [Fact]
+    public void ADeckMuchWiderThanItsScreenIsFramedWhole()
+    {
+        // 12 m of deck is over 2.5 times 4.5 m of screen.
+        var screen = Screen(-2.25, 1, -2, 2.25, 3.53, -2);
+        var deck = Box(-6, 0, -3, 6, 0.8, 3);
+        var cameras = Cameras(screen, deck);
+
+        SameBox(Box(-6, 0, -3, 6, 3.53, 3), cameras.Frame);
+        // Half its width, 6 m, over 0.0966959 from its nearer side at z = 3.
+        Near(new Vec3d(0, 1.765, 65.0502), cameras.FromFront.Pose.Position);
+        // As wide, and a wall; the hall's floor; and a deck of more than five times the screen, which is a hall's.
+        SameBox(cameras.Frame, Cameras(screen, deck, Box(-6, 0, -4, 6, 3.4, -4), Box(-9, -0.2, -6, 9, 0, 12), Box(-12, 0, -4, 12, 0.3, 9)).Frame);
+    }
+
+    [Fact]
+    public void WhatStandsFarFromTheScreensIsNotFramed()
+    {
+        var screen = Screen(-3, 1.5, -2, 3, 4.9, -2);
+
+        // A bar at the far end and a desk at the back, each smaller than the screen; the lectern stands 4 m aside.
+        SameBox(Box(-3, 0, -2, 7.5, 4.9, 1), Cameras(screen, Box(7, 0, 0.5, 7.5, 1.2, 1), Box(-2, 0, 28, 2, 1.1, 29), Box(20, 0, 0, 22, 1, 2)).Frame);
+        // As far as the screens are wide, and 12 m at the most.
+        SameBox(Box(-3, 0, -2, 3, 4.9, 4.4), Cameras(screen, Box(0, 0, 3.9, 1, 1, 4.4), Box(0, 0, 4.1, 1, 1, 5)).Frame);
+        SameBox(Box(-15, 0, -2, 15, 6, 11), Cameras(Screen(-15, 1, -2, 15, 6, -2), Box(0, 0, 9.9, 1, 1, 11), Box(0, 0, 10.1, 1, 1, 12)).Frame);
+    }
+
+    [Fact]
+    public void AStageMeasuredFromFarBelowStandsOnItsOwnFloor()
+    {
+        // The deck and the screen of a hall on the third floor, in a model measured from the street.
+        var cameras = Cameras(Screen(-3, 13.5, -2, 3, 16.9, -2), Box(-7, 12, -3, 7, 12.8, 3));
+
+        SameBox(Box(-7, 12, -3, 7, 16.9, 3), cameras.Frame);
+        Assert.Equal(13.7, cameras.FromAudience.Pose.Position.Y, 9);
+        // Screens flown over a floor nobody drew: it is at 0 as long as they do not hang far higher than they are high.
+        SameBox(Box(-3, 0, -2, 3, 9, -2), Cameras(Screen(-3, 7, -2, 3, 9, -2)).Frame);
+        SameBox(Box(-3, 0, -2, 3, 19, -2), Cameras(Screen(-3, 10, -2, 3, 19, -2)).Frame);
+    }
+
+    [Fact]
+    public void ASurfaceOfAPartOfItsModelIsBoxedByThatPart()
+    {
+        // Two squares of a metre, the second 9 m aside.
+        var mesh = new MeshData([0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0, 10, 0, 0, 11, 0, 0, 11, 1, 0, 10, 1, 0], [], [], [0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7]);
+        var surface = new Surface("sf_1", "Part", "ms_1", new Transform3(new Vec3d(0, 0, 5), Vec3d.Zero, new Vec3d(2, 2, 2)), [], SurfaceContent.Empty, 1, [], true, false, "#808080", []);
+
+        SameBox(Box(0, 0, 5, 22, 2, 5), StageBox.Of(surface, mesh)!.Value);
+        SameBox(Box(20, 0, 5, 22, 2, 5), StageBox.Of(surface with { Faces = [3, 2, 99, -1] }, mesh)!.Value);
+        Assert.Null(StageBox.Of(surface with { Faces = [99] }, mesh));
+        Assert.Null(StageBox.Of(surface, new MeshData(mesh.Positions, [], [], [])));
     }
 
     [Fact]

@@ -314,6 +314,18 @@ public sealed partial class StageStillVerbTests
     }
 
     [Fact]
+    public async Task AFloorFarOverZeroIsSaid()
+    {
+        var (rig, _) = Node(Of(Piece("sf_screen", "Main screen", new Vec3d(0, 14.5, 0), new Vec3d(6, 3, 1), SourceRef.Solid("#00FF00")),
+            Piece("sf_deck", "Deck", new Vec3d(0, 12.4, 1), new Vec3d(8, 0.8, 1))));
+        await using var __ = rig;
+
+        var end = await Made(rig, "STAGE STILL FRONT");
+
+        Assert.EndsWith("-front.png · front is +Z · the floor is taken at 12 m, the lowest of what is framed", end.Words, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task ASecondSetInTheSameSecondIsNumberedAndReplacesNothing()
     {
         var (rig, _) = Node(Of(Screen()));

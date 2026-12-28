@@ -352,10 +352,8 @@ public sealed partial class EngineCore
                 why ??= asset is null ? "its model is not in the project" : Meshes.Problem(asset);
                 continue;
             }
-            if (mesh.TriangleCount == 0)
-                continue;
-            var (min, max) = mesh.Bounds();
-            boxes.Add(StageBox.Of(s, min, max));
+            if (StageBox.Of(s, mesh) is { } box)
+                boxes.Add(box);
         }
         var cameras = StageViews.Of(boxes, r.Viewpoint);
         return new StillsStage(cameras, cameras is not null ? "" : tooLarge.Length > 0 ? "what there is to draw is " + TooLargeWords + ": " + Listed(tooLarge)
@@ -380,6 +378,8 @@ public sealed partial class EngineCore
             string.Create(SiteInv, $"{files.Count} {(files.Count == 1 ? "picture" : "pictures")} in {StillsFolder}/: {string.Join(", ", files)}"),
             "front is " + cameras.Front,
         };
+        if (cameras.Frame.Min.Y > 0)
+            words.Add(string.Create(SiteInv, $"the floor is taken at {cameras.Frame.Min.Y:0.#} m, the lowest of what is framed"));
         if (r.Ask.Views.Contains(StageView.Audience))
         {
             var name = r.Viewpoint is { } v ? DrawingProposal.Shown(v.Name) : "";
