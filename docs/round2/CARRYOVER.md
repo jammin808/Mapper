@@ -1116,15 +1116,20 @@ Round 2 W1 notes:
     whose subscription runs, so a peer that answered and said nothing was unheard until a restart. A subscription that reads no
     record for 12 s of the fleet's clock (`PeerLink.DropMs`, as every other link; counted from its connect, then from each record) is
     dropped and dialled again after the backoff. Two tests in `HealthFeedsTests` failed on the code before (125 s of that clock moved
-    and no second dial) and pass.
-  - The wait (`FleetWait.UntilAsync`) moves the clock at a show's pace while a dial is under way, and counts its patience in looks
-    (500, of 20 ms), which a stalled pool does not spend. `BackupRigTests.NodesMeetThoughOnesFirstDialIsNeverAnswered` fails
-    without the first. A subscription that stands still fails it, and the message says where (`FleetMonitor.StandsOf`: dialling
-    which address, connected with no record, hearing, waiting) and how many watchers the peer feeds.
+    and no second dial) and pass. The count takes at most a second between two looks and none while a record is handed on: counted as
+    a plain 12 s, a node stopped for 14 s dropped a peer whose records lay unread in 4 of 6 stops, and in none of 6 as it counts now.
+  - The wait (`FleetWait.UntilAsync`) counts its patience in looks (500, of 20 ms), which a stalled pool does not spend, and moves the
+    clock at a show's pace while the monitor dials a machine that is none of the test's (a stray hello's), so that dial meets its
+    deadline: `BackupRigTests.NodesMeetThoughOnesFirstDialWentToAMachineThatNeverAnswers` fails without it. While one of the test's
+    nodes dials another at the port it serves no clock moves, so a dial a live node never answers, which is what run 544 most likely
+    met, still fails the wait (`ADialTheHealthyPeerNeverAnswersFailsTheWaitWhichNamesIt`). The message says where the subscription
+    stands (`FleetMonitor.StandsOf`: dialling which address, connected with no record, hearing, waiting), which dials are under way
+    between the nodes, and how many watchers the peer feeds.
   - What held run 544's subscription is not proven. Its scheduling probe shows the pool dispatching nothing for about 1.8 s and
-    0.8 s inside the wait and some 4 s of collections, but some 5 s between them in which it dispatched at once. The test took
-    14.2 s, its wait 10 s of them, and a B with a feed open takes 5 s to stop, so the subscription most likely stood in its dial,
-    never upgraded; what kept that dial is not known, and the wait now names the stage.
+    0.8 s inside the wait and some 4 s of collections; between those it dispatched at once for some 3 s in all, in pieces of 1.3 s
+    and less, and still no record came. The test took 14.2 s, its wait 10 s of them, and a B with a feed open takes 5 s to stop, so
+    the subscription most likely stood in its dial, never upgraded. What kept that dial is not known: a dial lost the same way fails
+    the test again, its stage named.
   - Open: `HealthHub` counts its watchers under its lock and raises the count outside it, so one that joins as the last one leaves
     can have the publisher read 0 last and stop its clock (13 of 20 000 raced pairs). The fleet now dials again after 12 s of
     that; a `SUBSCRIBE HEALTH` line has no such deadline.
