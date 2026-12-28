@@ -586,7 +586,7 @@ internal sealed class StageRenderer : IDisposable
                         c = ColorRgb.Lerp(c, ScreenBlue, 0.8f);
                     draw.SetInt(ProgramIds.Stage.uMode, 7)
                         .Set(ProgramIds.Stage.uColorA, c.R, c.G, c.B, 1)
-                        // With no front there is no key light and no depth: an empty screen is one grey wherever it hangs.
+                        // With no front the light is from straight above alone and no depth takes of it: an empty screen that hangs is one grey wherever it does.
                         .Set(ProgramIds.Stage.uParams, empty ? 0 : (float)look.Front.X, empty ? 0 : (float)look.Front.Z, empty ? 0 : (float)frontAt, empty ? 0 : (float)deep)
                         .Set(ProgramIds.Stage.uBoundsMin, (float)look.Min.X, (float)look.Min.Y, (float)look.Min.Z)
                         .Set(ProgramIds.Stage.uBoundsMax, (float)look.Max.X, (float)look.Max.Y, (float)look.Max.Z)

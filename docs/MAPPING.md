@@ -24,8 +24,8 @@ shows at that moment on the show's clock: under BLACKOUT the content still shows
 test pattern the pattern shows. A clip or an image is drawn as the show maps it; a generated picture (a test card, a gradient), a
 playlist's too, is made at the shape of its screen, and a card names that screen; the size it prints is the drawing's, not the
 screen's. Two screens on one playlist share its picture while it changes from one item to the next, and a screen with an effect of
-its own shows the picture an output made of it, where one draws it. A screen with no content is one dark blue-grey, lighter than the
-background and than the show's black. `CREW` leaves all content out, draws every screen blue, the projectors' lines whole, over what
+its own shows the picture an output made of it, where one draws it. A screen with no content is one dark blue-grey however far back it hangs
+(lighter where it lies flat, as an LED floor does), and lighter than the background and than the show's black. `CREW` leaves all content out, draws every screen blue, the projectors' lines whole, over what
 stands in front of them, and a grid on the floor, a line a metre to two beyond the stage (a line every 10 m on a stage over 80 m).
 
 A projector's lines go from its lens to the four corners of its light on the screen it is aimed at, and round that light where it
