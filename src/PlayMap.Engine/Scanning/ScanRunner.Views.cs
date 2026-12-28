@@ -16,9 +16,23 @@ public sealed partial record ScanRunnerOptions
     /// is. Null: the scene's camera.</summary>
     public Func<string, string, Core.Scan.SimDevice, Core.Scan.SimDevice>? SimulatedNudge { get; init; }
 
+    /// <summary>A knock in the middle of one view's run of one projector (view id, projector id): from one of its patterns on the simulated
+    /// camera, or that projector, stands somewhere else, and stays there until the scan is over. Null, or answering null: nothing is
+    /// knocked.</summary>
+    public Func<string, string, SimulatedKnock?>? SimulatedKnock { get; init; }
+
     /// <summary>Makes the model SCAN SUGGEST … ASSISTANT asks, from the node's assistant settings and key (null:
     /// <see cref="AssistantProviders.Create"/>, the node's own assistant). Tests hand in a recording one.</summary>
     public Func<AssistantSettings, string?, IAssistantProvider?>? SuggestModel { get; init; }
+}
+
+/// <summary>A knock of the simulator's: the pattern it comes before (the count of them: after the last), and where it leaves the camera and
+/// the projector that stood where they are handed in.</summary>
+public sealed record SimulatedKnock(int FromPattern)
+{
+    public Func<SimDevice, SimDevice> Camera { get; init; } = c => c;
+
+    public Func<SimDevice, SimDevice> Projector { get; init; } = p => p;
 }
 
 /// <summary>STATE.scan.coverage's row: the share of a projector's scanned raster its views decoded once and twice.</summary>
@@ -66,6 +80,7 @@ public sealed partial class ScanRunner
         {
             Maps = captures.ToImmutableDictionary(x => x.Projector.Id, x => x.Map, StringComparer.Ordinal),
             Latencies = [.. latencies.Select(l => new ViewLatency(l.ProjectorId, l.Latency))],
+            Stillness = [.. captures.Where(x => x.Stillness is not null).Select(x => ViewStillness.Of(x.Projector.Id, x.Stillness!))],
         };
     }
 
@@ -149,7 +164,7 @@ public sealed partial class ScanRunner
             var (multi, placed) = MultiViewScan.Solve(views, project, [], into.Solution.Metric, null, ct);
             return Combined(into, multi, placed, project, into.Solution.Metric || multi.Result.Metric);
         }, ct).ConfigureAwait(false);
-        var said = MultiViewScan.Words(outcome.Multi!);
+        var said = MultiViewScan.Words(outcome.Multi!, outcome.Captured);
         track.Regions(outcome.Regions);
         if (outcome.Simulated)
             notes.Add(TruthWords(outcome));
@@ -370,7 +385,7 @@ public sealed partial class ScanRunner
             if (outcome.Simulated)
                 notes.Add(TruthWords(outcome));
             await CommitAsync(engine, outcome, notes, cts.Token).ConfigureAwait(false);
-            Show(outcome, MultiViewScan.Words(outcome.Multi!));
+            Show(outcome, MultiViewScan.Words(outcome.Multi!, outcome.Captured));
             return outcome;
         }
         finally
@@ -609,7 +624,7 @@ public sealed partial class ScanRunner
             w.WriteEndObject();
         }
         w.WriteEndArray();
-        w.WriteString("words", x.Words);
+        w.WriteString("words", x.Words.Length > 0 ? x.Words : x.StillnessWords);
         w.WriteEndObject();
     }
 

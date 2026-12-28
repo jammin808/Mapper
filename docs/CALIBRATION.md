@@ -78,10 +78,12 @@ Every calibration result carries one explainable `QualityScore`, in one vocabula
   plausibility (square pixels, a principal point within reach, a throw a lens has, mild distortion) add penalties. A pin behind
   the projector, too few inliers or no optics is a hard failure: 99.9 and F.
 - **Scans**: the dense fit is the base; a poorly decoded picture and a single view add. A scan in doubt (docs/MAPPING.md, "What a scan
-  from one place can and cannot know") gains a conditioning term whose words are the doubt's, one point, or one and a half where several
-  views left the camera's zoom a guess and earned no single view's point, so a doubted scan is C at best however well it fits, and preflight
-  reads amber. The term offers no line: the pins' fix, a pin solve with the zoom locked,
-  has no pins to work on after a scan. `ScanDoubt` works the doubt out: the projector's picture as the camera sees it is cut into tiles a
+  from one place can and cannot know") gains a conditioning term whose words are the doubt's, one point, or one and a half where there are
+  several views and so no single view's point, and as much more as takes a fit of nothing at all to C, so a doubted scan is C at best
+  however well it fits, and preflight reads amber. Of what a scan of several views says it doubts there are two: the camera's guessed
+  zoom, and that the camera or a projector moved during one of them, when the fit's term offers `SCAN DROP` of that view where every
+  projector it saw keeps a view in which nothing moved. The doubt's own term offers no line: the pins' fix, a pin solve with the zoom
+  locked, has no pins to work on after a scan. `ScanDoubt` works the doubt out: the projector's picture as the camera sees it is cut into tiles a
   sixth of its size, larger where the points are few, the root mean square of the tiles' middle residuals, each tile counted by its points,
   less what the points' own noise leaves in them, is the error the pairs share, and the solve's Jacobian says how far an error of that size
   carries the picture on the surface and half a metre nearer. Into the model, what one more step of the solve would still take out is
@@ -91,7 +93,9 @@ Every calibration result carries one explainable `QualityScore`, in one vocabula
   surface found is flat to 0.3 % of its distance, or one plane explains the pairs. For the second one homography is fitted from the camera's
   picture to the projector's, both without their lenses, and the wall is one plane where the tiles' middles are left no more than about
   twice what the pairs' own noise leaves in them. It asks nothing of the surface or the zoom found, for a wrong zoom bends a flat wall. Too
-  few points for the sums is a doubt too, and so is a distance not tied to the first projector's.
+  few points for the sums is a doubt too, and so is a distance not tied to the first projector's. What nobody could judge of whether
+  anything moved ("standing still: …", docs/MAPPING.md) is no doubt: it costs nothing, and the score's words end with it, in
+  `CALIBRATION STATUS`, the context and preflight too.
 - **Alignments** (points, higher is better): 100 less coverage, seam, stack, uniformity and colour deductions.
 
 Grades: px A ≤ 1.0, B ≤ 1.5, C ≤ 4, else F; points A ≥ 85, B ≥ 70, C ≥ 50, else F. The words give the grade, the value and the two

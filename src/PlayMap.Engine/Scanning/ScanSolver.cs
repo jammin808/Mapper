@@ -44,6 +44,9 @@ public sealed record ScanCameraView(string Id, string Name, Intrinsics Intrinsic
 /// were shown at (the output's), the decode and its quality.</summary>
 public sealed record ProjectorCapture(Projector Projector, int Width, int Height, CorrespondenceMap Map, ScanQualityReport Quality)
 {
+    /// <summary>Whether anything moved while its patterns ran; null when nobody looked.</summary>
+    public StillnessReading? Stillness { get; init; }
+
     /// <summary>The prior optics at the raster the patterns were shown at.</summary>
     public Intrinsics Prior => Projector.Intrinsics.Width == Width && Projector.Intrinsics.Height == Height
         ? Projector.Intrinsics
@@ -155,6 +158,7 @@ public static class ScanSolver
                 planes.AddRange(Planes(withNormals, grid, solvedCamera.Pose.Position, metric || bridged, valid));
         }
 
+        var still = captures.Where(c => c.Stillness is not null).Select(c => ViewStillness.Of(c.Projector.Id, c.Stillness!)).ToList();
         var projectors = new List<ScannedProjector>(captures.Count);
         for (var j = 0; j < captures.Count; j++)
         {
@@ -166,7 +170,11 @@ public static class ScanSolver
                 d = d with { Intrinsics = c.Prior, Lens = c.Projector.Lens, Pose = c.Projector.Pose };
             var intrinsics = d.Intrinsics.Width == model.Width && d.Intrinsics.Height == model.Height ? d.Intrinsics : d.Intrinsics.Scaled(model.Width, model.Height);
             var doubt = d.Judgement?.Doubt;
-            var said = ScanDoubt.Words(doubt);
+            var knocked = ViewStillness.DoubtOf(c.Projector.Id, still);
+            if (knocked is not null && doubt is not null)
+                doubt = [knocked, .. doubt];
+            // What did not solve has no answer to doubt; why it may not have solved is worth its words all the same.
+            var said = ScanDoubt.Words(doubt ?? (knocked is null ? null : [knocked]));
             projectors.Add(new ScannedProjector(c.Projector.Id, c.Projector.Name, d.Solved, intrinsics, d.Lens, d.Pose, double.IsFinite(d.RmsPx) ? d.RmsPx : 0, pairs[j].Camera.Count, d.Inliers,
                 c.Quality.Score, said.Length > 0 ? d.Words + "; " + said : d.Words)
             {
@@ -177,6 +185,8 @@ public static class ScanSolver
         var solvedCount = projectors.Count(p => p.Solved);
         var held = captures.Where((_, j) => devices[j] is { Solved: true, ShiftHeld: true }).ToList();
         string[] noShift = [.. held.Where(c => c.Prior.Cx == c.Prior.Width / 2.0 && c.Prior.Cy == c.Prior.Height / 2.0).Select(c => c.Projector.Name)];
+        if (ViewStillness.Unjudged(still) is { Length: > 0 } unjudged)
+            words += "; " + ScanStillness.Told(unjudged);
         if (solvedCount > 0)
             words += "; " + ScanDoubt.Given(bridged, Guessed(camera), held.Count > 0, noShift);
         var summary = string.Create(CultureInfo.InvariantCulture,

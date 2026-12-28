@@ -366,10 +366,13 @@ These are the keys every node writes; the packages' keys follow at the end of th
   `SCAN APPLY <scan>`'s reply ends each projector's row with `doubt`, a list of `{"reason","words"}`: empty when the scan was judged and
   nothing was found, absent when nothing judged it (a scan of many views, one kept from before scans were judged), but for `camera`,
   which is said of any scan whose camera's zoom nobody had measured and whose views did not measure it either: one view, or several from
-  one place, of a flat wall or of one projector (docs/MAPPING.md).
-  The reasons are `camera`, `distance`, `disagrees`, `little` and `zoom`; a reader shows the words of one it does not know (docs/MAPPING.md
-  says what each means, and what no scan can see). The scan's words name what it took as given. A camera carries `opticsGuessed` while its
-  zoom is a guess a scan left there; `SET <camera> opticsGuessed false` clears it, and with no guess to clear the camera has no such field.
+  one place, of a flat wall or of one projector (docs/MAPPING.md), and for `moved` and `changed`, said of any scan solved from a view during
+  which the camera or a projector moved or the picture changed. Those come first; with several views their words begin "in view v2".
+  The reasons are `moved`, `changed`, `camera`, `distance`, `disagrees`, `little` and `zoom`; a reader shows the words of one it does not
+  know (docs/MAPPING.md says what each means, and what no scan can see). The scan's words name what it took as given, and after "standing
+  still:" what nobody could judge of whether anything moved; each projector's `score.words` in the reply end with the same. A camera
+  carries `opticsGuessed` while its zoom is a guess a scan left there; `SET <camera> opticsGuessed false` clears it, and with no guess to
+  clear the camera has no such field.
   `SCAN SUGGEST <scan>` queues a scan's measured regions as such lines on the node's own list, each run only by a person's `APPROVE`
   (docs/wire/multiscan.md).
 

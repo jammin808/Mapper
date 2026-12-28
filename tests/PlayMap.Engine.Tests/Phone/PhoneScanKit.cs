@@ -213,6 +213,10 @@ internal sealed class FakePhone : IAsyncDisposable
 
     public int ShiftPx { get; set; } = 3;
 
+    /// <summary>The camera as it stands after <see cref="ShiftAfter"/> cues, when it was truly moved (null: its picture is slid by whole
+    /// pixels).</summary>
+    public ScanSimulator? MovedTo { get; set; }
+
     public int Cues => Volatile.Read(ref _cues);
 
     /// <summary>Cues answered (seen or stuck).</summary>
@@ -408,8 +412,9 @@ internal sealed class FakePhone : IAsyncDisposable
             _gainNow *= 1 + GainWalk * _gain.NextGaussian();
         if (raster.Length == 0)
             return new byte[_width * _height];
-        var picture = _camera!.RenderRaster(raster, _frameSeed++, _gainNow);
-        if (Cues <= ShiftAfter)
+        var moved = Cues > ShiftAfter;
+        var picture = (moved && MovedTo is { } to ? to : _camera!).RenderRaster(raster, _frameSeed++, _gainNow);
+        if (!moved || MovedTo is not null)
             return picture;
         // Nudged: the scene stands ShiftPx further right in the picture.
         var shifted = new byte[picture.Length];
@@ -614,6 +619,14 @@ internal sealed class PhoneScanRig : IAsyncDisposable
 
     /// <summary>What the phone's camera sees: the scene lit by any projector picture.</summary>
     public ScanSimulator Camera { get; }
+
+    /// <summary>What it sees once it is turned about its own vertical axis by what moves its picture <paramref name="pixels"/> across.</summary>
+    public ScanSimulator CameraMoved(double pixels, double noise = 1)
+    {
+        var scene = Camera.Scene;
+        var moved = ScanSimulator.Bump(scene.Camera, new Vec3d(0, Math.Atan(pixels / scene.Camera.Intrinsics.Fx), 0), Vec3d.Zero);
+        return new ScanSimulator(new SimGeometry(scene with { Camera = moved }), ScanPlan.Create(256, 160), new SimOptions { NoiseSigma = noise });
+    }
 
     /// <summary>The rig; with <paramref name="projectors"/> 2 a second projector and output stand where the first do (the phone sees
     /// either's picture the same way), for a scan of two projectors through one phone.</summary>
