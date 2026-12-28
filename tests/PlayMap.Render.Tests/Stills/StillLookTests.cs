@@ -204,6 +204,24 @@ public class StillLookTests(BackendFixture backends)
         Assert.True(Off(camera with { Look = null }) > 5, "the card is the same without the surface's shape");
     }
 
+    /// <summary>A playlist that plays the one item.</summary>
+    private sealed class Plays(SourceRef item) : ISourceProvider
+    {
+        public VideoFrameLease? Acquire(SourceRef source, long leaderNs) => null;
+
+        public SourceRef? Route(SourceRef source, long leaderNs) => source.Kind == SourceKind.Playlist ? item : null;
+    }
+
+    [Fact]
+    public void ACardAPlaylistPlaysIsMadeAtTheShapeOfItsSurfaceToo()
+    {
+        Project On(SourceRef source) => Scene.Project([Scene.Gen("pattern.testcard")], [],
+            stage: Stage.Empty with { Surfaces = [Piece("sf_tall", "flat", new Vec3d(0, 4.5, 0), new Vec3d(4, 8, 1), source)] });
+        var card = SourceRef.Generator("gn_test");
+        var camera = Straight with { Look = Straight.Look! with { Shapes = Shapes(On(card)) } };
+        Assert.Equal(Draw(On(card), smooth: false, null, camera)[0], Draw(On(SourceRef.Playlist("pl_1")), smooth: false, new Plays(card), camera)[0]);
+    }
+
     /// <summary>A card is painted whole as it is made, so a stage of them is made one a call, at the pictures' own size, and then no draw of
     /// the stage makes any: neither the small one its clips open in nor a picture.</summary>
     [Fact]

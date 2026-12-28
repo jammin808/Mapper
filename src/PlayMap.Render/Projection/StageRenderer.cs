@@ -515,8 +515,8 @@ internal sealed class StageRenderer : IDisposable
     }
 
     /// <summary>Every surface's source the pass samples, resolved before the pass begins: a source may draw (a generator, a canvas)
-    /// and must not do so between this pass's draws. With <paramref name="look"/>, a still's, a generator draws at the shape of its
-    /// surface and under the surface's name. Answers how many surfaces it took (the textures to clear after the pass): all, or with
+    /// and must not do so between this pass's draws. With <paramref name="look"/>, a still's, a generator, a playlist's too, draws at the shape
+    /// of its surface and under the surface's name. Answers how many surfaces it took (the textures to clear after the pass): all, or with
     /// <paramref name="toTheFirstMade"/> as far as the first that had a generator made.</summary>
     private int Resolve(int width, int height, Project project, SourceResolver sources, GeneratorContext context, bool tint,
         string? pixelProjector, bool hidden = false, IReadOnlySet<string>? leftOut = null, StillLook? look = null, bool toTheFirstMade = false)
@@ -538,7 +538,7 @@ internal sealed class StageRenderer : IDisposable
             if (look is not null && drawn)
             {
                 context = new GeneratorContext(s.Name, 0, context.Color, true);
-                (width, height) = s.Content.Source.Kind == SourceKind.Generator ? Shaped(look.Shapes.TryGetValue(s.Id, out var shape) ? shape : 0, w, h) : (w, h);
+                (width, height) = Shaped(look.Shapes.TryGetValue(s.Id, out var shape) ? shape : 0, w, h);
             }
             _textures[i] = !drawn ? null
                 : s.Pixel is not null && s.Content.Source.IsNone ? UvChecker()
