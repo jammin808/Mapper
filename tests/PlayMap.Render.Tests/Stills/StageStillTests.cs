@@ -139,6 +139,28 @@ public class StageStillTests(BackendFixture backends)
     }
 
     [Fact]
+    public void TheCutTakesSurfacesAwayAndNoLine()
+    {
+        // The lamp hangs 2 m from the eye and 1 m aside, so it is seen at x = 48; the cut is behind it, at 4.5 m.
+        Projector Lamp(Vec3d at, Vec3d to) => new("pj1", "Lamp", Intrinsics.FromThrowRatio(1920, 1080, 1.5), LensDistortion.None,
+            Pose.LookAt(at, to, new Vec3d(0, 1, 0)), 0, "#FF0000", false, [], SolveLocks.None, 0);
+        Project Lit(Projector lamp) => Scene.Project([], [], stage: Stage.Empty with
+        {
+            Surfaces = [Wall("sf_screen", Vec3d.Zero, new Vec3d(16, 9, 1), "#FFFFFF", SourceRef.Solid("#00FF00")), Wall("sf_wall", new Vec3d(0, 0, 7), new Vec3d(16, 9, 1), "#FFFFFF", SourceRef.Solid("#0000FF"))],
+            Projectors = [lamp],
+        });
+        var cut = Eye() with { NearM = 4.5, ShowFrusta = true };
+        int Red(byte[] picture, int x0, int x1) =>
+            Enumerable.Range(0, H).Sum(y => Enumerable.Range(x0, x1 - x0).Count(x => Pixels.At(picture, W, x, y) is { Item1: > 200, Item2: < 60 }));
+
+        var still = Draw(Lit(Lamp(new Vec3d(1, 0, 6), new Vec3d(1, 0, 0))), cut);
+        Assert.True(Red(still, 46, 51) > 0, "the lamp is not in the picture");
+        Assert.Equal((0, 255, 0), Pixels.At(still, W, 4, 2));
+        // One behind the screen stays behind it.
+        Assert.Equal(0, Red(Draw(Lit(Lamp(new Vec3d(1, 0, -1), new Vec3d(1, 0, -9))), cut), 0, W));
+    }
+
+    [Fact]
     public void ASmoothPicturesSlopingEdgeIsTheAverageOfFour()
     {
         var project = Of(Wall("sf_sloping", Vec3d.Zero, new Vec3d(6, 6, 1), "#FFFFFF", SourceRef.Solid("#FFFFFF"), roll: 0.35));

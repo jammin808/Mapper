@@ -29,7 +29,8 @@ public sealed record EditorCamera(
     /// <summary>Hidden 3D surfaces are drawn too, in this view alone.</summary>
     public bool ShowHidden { get; init; }
 
-    /// <summary>Nothing nearer to the eye than this is drawn, in metres; 0 lets the stage decide its near plane.</summary>
+    /// <summary>No surface nearer to the eye than this is drawn, in metres; the floor's grid and the frusta are. 0 lets the stage decide its
+    /// near plane.</summary>
     public double NearM { get; init; }
 
     /// <summary>Surfaces, by id, this view neither draws nor holds, whatever else it shows.</summary>
@@ -75,6 +76,12 @@ internal sealed class StageRenderer : IDisposable
     /// <summary>The editor's floor and frusta: depth tested, not written.</summary>
     private static readonly DrawState Lines = new(BlendMode.Opaque, DepthMode.TestOnly, CullMode.None, Topology.Lines);
 
+    /// <summary>The same lines where every surface is behind them.</summary>
+    private static readonly DrawState LinesInFront = Lines with { Depth = DepthMode.Off };
+
+    /// <summary>The nearest a line in front of a view's cut is drawn, in metres.</summary>
+    private const double LineNearM = 0.05;
+
     /// <summary>The stage's surfaces and a selection's edges, and the pixel quads, into a projector's picture and an editor's view; the
     /// editor's lines into its view.</summary>
     internal static void Pipelines(PipelineList keys)
@@ -85,6 +92,7 @@ internal sealed class StageRenderer : IDisposable
         keys.Add("stage", Edges, projector, TargetShape.Rgba8Depth);
         keys.Add("pixelsurface", Flat, projector, TargetShape.Rgba8Depth);
         keys.Add("lines", Lines, TargetShape.Rgba8Depth);
+        keys.Add("lines", LinesInFront, TargetShape.Rgba8Depth);
     }
 
     private static readonly PassDesc ProjectorClear = PassDesc.ClearBlack;
@@ -342,7 +350,10 @@ internal sealed class StageRenderer : IDisposable
         {
             DrawSurfaces(list, project, resources, sources, in frame, viewProj, camera.Pose.Position, haveBounds ? min : Vec3d.Zero,
                 haveBounds ? max : Vec3d.Zero, tint: !camera.ShowContent, camera.Selected, camera.EmptyInColour, camera.ShowHidden, camera.LeftOut);
-            DrawLines(list, viewProj);
+            DrawLines(list, viewProj, Lines);
+            // The cut takes surfaces away, not the floor and the frusta: between the eye and the cut there is nothing they could be behind.
+            if (camera.NearM > LineNearM)
+                DrawLines(list, ViewProjection(k, camera.Pose, LineNearM, camera.NearM), LinesInFront);
         }
         Array.Clear(_textures, 0, surfaces);
         target.Color.Version++;
@@ -687,11 +698,11 @@ internal sealed class StageRenderer : IDisposable
     }
 
     /// <summary>The floor and frusta into the open pass (their vertices set before it began).</summary>
-    private void DrawLines(ICommandList list, Matrix4x4 viewProj)
+    private void DrawLines(ICommandList list, Matrix4x4 viewProj, DrawState state)
     {
         if (_lineCount == 0)
             return;
-        list.Draw(_lineProgram, Lines).Set("uViewProj", viewProj).Vertices(_lineMesh, _lineCount);
+        list.Draw(_lineProgram, state).Set("uViewProj", viewProj).Vertices(_lineMesh, _lineCount);
     }
 
     public void Dispose()

@@ -284,6 +284,24 @@ public sealed class StageViewsTests
     }
 
     [Fact]
+    public void TheEyesStandWhereTheProjectorsAreInThePictureAndCutAwayTheSame()
+    {
+        StageBox[] stage = [Screen(-3, 0, -2, 3, 4, 2)];
+        var (without, with) = (StageViews.Of(stage)!, StageViews.Of(stage, null, [new Vec3d(0, 5, 12), new Vec3d(0, double.NaN, 0), new Vec3d(0, 30, 100)])!);
+
+        Near(new Vec3d(0, 2, 38.7705), without.FromFront.Pose.Position);
+        Near(new Vec3d(9.9981, 8.3444, 14.2787), without.FromOblique.Pose.Position);
+        // The one at 12 m; the one in the roof 100 m back would put the eye at more than three times the distance.
+        Near(new Vec3d(0, 2, 67.1557), with.FromFront.Pose.Position);
+        Near(new Vec3d(16.6105, 12.5404, 23.7223), with.FromOblique.Pose.Position);
+        // Still a quarter of a metre in front of the stage: a wall between the lamp and it is cut away as before.
+        Assert.Equal(64.9057, with.FromFront.NearM, 1e-3);
+        Assert.Equal(26.7276, with.FromOblique.NearM, 1e-3);
+        Assert.Equal(without.FromAudience, with.FromAudience);
+        Assert.Equal(without.Frame, with.Frame);
+    }
+
+    [Fact]
     public void ASurfaceOfAPartOfItsModelIsBoxedByThatPart()
     {
         // Two squares of a metre, the second 9 m aside.

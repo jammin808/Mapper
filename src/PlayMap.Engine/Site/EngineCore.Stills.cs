@@ -355,7 +355,7 @@ public sealed partial class EngineCore
             if (StageBox.Of(s, mesh) is { } box)
                 boxes.Add(box);
         }
-        var cameras = StageViews.Of(boxes, r.Viewpoint);
+        var cameras = StageViews.Of(boxes, r.Viewpoint, r.Ask.Crew ? [.. stage.Projectors.Select(p => p.Pose.Position)] : null);
         return new StillsStage(cameras, cameras is not null ? "" : tooLarge.Length > 0 ? "what there is to draw is " + TooLargeWords + ": " + Listed(tooLarge)
             : unloaded.Count > 0 ? $"no model of the stage loads: {unloaded[0]}: {why}"
             : "no model of the stage has a shape a picture can hold", [.. unloaded], tooLarge);

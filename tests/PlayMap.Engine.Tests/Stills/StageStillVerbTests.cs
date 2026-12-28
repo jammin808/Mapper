@@ -6,12 +6,14 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using PlayMap.Core.Control;
+using PlayMap.Core.Geometry;
 using PlayMap.Core.Model;
 using PlayMap.Core.Numerics;
 using PlayMap.Core.Wire;
 using PlayMap.Engine.Rendering;
 using PlayMap.Engine.Tests.Facade;
 using PlayMap.Engine.Tests.Host;
+using PlayMap.Render.Projection;
 
 namespace PlayMap.Engine.Tests.Stills;
 
@@ -311,6 +313,25 @@ public sealed partial class StageStillVerbTests
         renderer.LeftOut = ["sf_scan", "sf_screen", "sf_truss"];
         end = await Made(rig, "STAGE STILL ALL");
         Assert.Equal(("failed", "no pictures were made — what there is to draw is too large to load while a picture leaves this node: Main screen, Hall scan"), (end.State, end.Words));
+    }
+
+    [Fact]
+    public async Task ACrewPictureHoldsTheProjectorsAndNoOtherDoes()
+    {
+        var lamp = new Projector("pj_1", "Lamp", Intrinsics.FromThrowRatio(1920, 1080, 1.5), LensDistortion.None,
+            Pose.LookAt(new Vec3d(0, 5, 14), new Vec3d(0, 2, 0), Vec3d.UnitY), 0, "#FF2020", false, [], SolveLocks.None, 0);
+        var project = Of(Screen());
+        var (rig, renderer) = Node(project with { Stage = project.Stage with { Projectors = [lamp] } });
+        await using var _ = rig;
+
+        foreach (var view in new[] { "FRONT", "OBLIQUE" })
+        {
+            bool Holds(EditorCamera camera) => CameraModel.Project(lamp.Pose.Position, camera.Intrinsics, LensDistortion.None, camera.Pose) is { X: > 0 and < 1920, Y: > 0 and < 1080 };
+            await Made(rig, $"STAGE STILL {view}");
+            Assert.False(Holds(Assert.Single(renderer.Asked.Last()).Camera), view);
+            await Made(rig, $"STAGE STILL {view} CREW");
+            Assert.True(Holds(Assert.Single(renderer.Asked.Last()).Camera), view);
+        }
     }
 
     [Fact]

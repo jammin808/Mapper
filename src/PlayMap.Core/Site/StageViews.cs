@@ -127,6 +127,9 @@ public static class StageViews
     /// <summary>The top of a surface that is more than the floor itself.</summary>
     private const double OffTheFloorM = 0.1;
 
+    /// <summary>How many times as far a projector may put the eye.</summary>
+    private const double FurtherFor = 3;
+
     private const double FrontDegrees = 12;
     private const double ObliqueDegrees = 40;
     private const double ObliqueRound = 35;
@@ -142,8 +145,10 @@ public static class StageViews
         return !surface.Content.Source.IsNone || surface.Tags.Contains("screen", StringComparer.OrdinalIgnoreCase);
     }
 
-    /// <summary>The three cameras for the surfaces drawn; null when no box of them is one.</summary>
-    public static StageCameras? Of(IReadOnlyList<StageBox> drawn, Viewpoint? viewpoint = null)
+    /// <summary>The three cameras for the surfaces drawn; null when no box of them is one. FRONT and OBLIQUE hold the points of
+    /// <paramref name="with"/> too (the projectors), but for those that would put the eye farther than <see cref="FurtherFor"/> times as
+    /// far; what they cut away is the same with them and without.</summary>
+    public static StageCameras? Of(IReadOnlyList<StageBox> drawn, Viewpoint? viewpoint = null, IReadOnlyList<Vec3d>? with = null)
     {
         ArgumentNullException.ThrowIfNull(drawn);
         if (Frame(drawn) is not { } frame)
@@ -155,8 +160,8 @@ public static class StageViews
         var (round, up) = (Radians(ObliqueRound), Radians(ObliqueUp));
         var oblique = (front * Math.Cos(round) + side * Math.Sin(round)) * Math.Cos(up) + Vec3d.UnitY * Math.Sin(up);
         return new StageCameras(frame, words,
-            Nearest(StageView.Front, frame, front, FrontDegrees),
-            Nearest(StageView.Oblique, frame, oblique, ObliqueDegrees),
+            Nearest(StageView.Front, frame, front, FrontDegrees, with ?? []),
+            Nearest(StageView.Oblique, frame, oblique, ObliqueDegrees, with ?? []),
             eye is null ? Seat(frame, front) : new StageCamera(StageView.Audience, Fitted(eye.Intrinsics), eye.Pose, 0, eye.Id));
     }
 
@@ -222,21 +227,31 @@ public static class StageViews
 
     /// <summary>The nearest eye on the line from the frame's centre along <paramref name="back"/> that keeps every corner inside the margin.
     /// A corner (x, y, z) in the camera's axes about the centre is inside from the distance |x| / tan(half) − z on, and |y| likewise, so
-    /// the largest of them over the corners is the answer.</summary>
-    private static StageCamera Nearest(StageView view, StageBox frame, Vec3d back, double degrees)
+    /// the largest of them over the corners is the answer, and over the points of <paramref name="with"/> that are not too far out.</summary>
+    private static StageCamera Nearest(StageView view, StageBox frame, Vec3d back, double degrees, IReadOnlyList<Vec3d> with)
     {
         var centre = (frame.Min + frame.Max) * 0.5;
         var turned = Pose.LookAt(centre + back, centre, Vec3d.UnitY).CameraToWorld.Transposed();
         var across = Math.Tan(Radians(degrees) / 2) * (1 - Margin);
         var down = across * Height / Width;
         var (distance, nearest) = (double.MinValue, double.MaxValue);
+        double Holding(Vec3d p) => Math.Max(Math.Abs(p.X) / across, Math.Abs(p.Y) / down) - p.Z;
         foreach (var corner in Corners(frame.Min, frame.Max))
         {
             var p = turned * (corner - centre);
-            distance = Math.Max(distance, Math.Max(Math.Abs(p.X) / across, Math.Abs(p.Y) / down) - p.Z);
+            distance = Math.Max(distance, Holding(p));
             nearest = Math.Min(nearest, p.Z);
         }
         distance = Math.Max(distance, NearestM - nearest);
+        var most = distance * FurtherFor;
+        foreach (var point in with)
+        {
+            var p = turned * (point - centre);
+            var from = Math.Max(Holding(p), NearestM - p.Z);
+            // One that is no number is past the most too.
+            if (from <= most)
+                distance = Math.Max(distance, from);
+        }
         return new StageCamera(view, Intrinsics.FromFieldOfView(Width, Height, degrees), Pose.LookAt(centre + back * distance, centre, Vec3d.UnitY),
             distance + nearest - ClearM, null);
     }
