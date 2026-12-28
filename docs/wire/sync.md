@@ -85,6 +85,8 @@ report for `PREFLIGHT … WAIT`, else what the line did there. The leader's own 
 already fanned out by the sync part when they run (from the journal's verb rows, and each line of a binding's sweep, which the
 journal keeps as one row; `HERE` and a panic line naming outputs stay local; a panic's `AT <unix ms>` goes as `AT +<ms>`, with the
 leader's `PANIC-LEAD` added, and a member adds no lead of its own): a package must not send them through `SendAsync` again.
+While such a line waits for its turn behind a slow one, the hold it lays (`docs/WIRE.md`) darkens the leader's own outputs only: the
+members go dark as the line runs. A PANIC from another connection to the leader has its turn at once, and takes the whole group.
 
 ## PMVB (member → leader, UDP, the clock-sync port)
 

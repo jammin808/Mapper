@@ -12,7 +12,7 @@ and `SCAN SUGGEST` work on the views a scan keeps.
 
 ## Why anchor on the projectors
 
-A projector does not move between views, and every decoded camera pixel names the projector pixel that lit it, exactly.
+A projector is taken not to move between views (nothing checks it: "Whether anything moved", below), and every decoded camera pixel names the projector pixel that lit it, exactly.
 So **a projector pixel is a surface point's name across views**: projector pixel u seen from view A and from view B is
 the same 3D point. No feature matching and no texture are needed; a white wall and curved plaster work as well as a
 painted set.
@@ -210,14 +210,27 @@ registered to the world on its track points (as registering a scan to a surveyed
   tool. While a scan's suggestions are made no solve or view lands on it, and none is made while it takes a view or is solved;
   a solve withdraws the ones still waiting, since they name the regions of the solve they came from.
 - **While a view is taken.** STATE.scan is the scan with the views, coverage and regions it has and the view being taken; a view
-  that fails or is cancelled leaves the scan as it was.
+  that fails or is cancelled leaves the scan as it was. The outputs of the scan that wait their turn are black, for the camera sees them.
+- **Whether anything moved.** Each view keeps, for each projector, whether it and the camera stood still from the first picture of its
+  patterns to the last (docs/MAPPING.md): `stillness` in the view's `view.json`, the words in `SCAN VIEWS`. A streaming camera looks at every
+  projector again once the last has had its turn, and a phone looks at each but the last again, so a camera moved between two projectors is
+  seen too; a folder's is said to be unchecked. All the projectors of a view were
+  solved together, so a move in it leaves each of them in doubt and the scan's words name the view. `SCAN DROP` of it is offered, and takes
+  the doubt away, where every projector it saw is seen by another view in which nothing moved; else the words are "scan that view again".
+  A view kept before this was asked has no `stillness` and says nothing.
+- **A projector knocked between two views is not seen.** Each view is right in itself, and the joint solve takes the knock up in the places of
+  the cameras: the residual stayed at 0.04 to 0.09 px. With two views, a projector knocked 3 mm between them was 1.1 to 1.3 px wrong at the
+  middle of its pixels and 1.4 to 1.5 for 95 in 100 of them, 10 mm 3.6 to 4.1 and 4.6 to 4.9; with three views and a projector turned, 6.2 and
+  6.8. The score can still be A. So a solve in which a projector was seen from more than one view always says "standing still: whether a
+  projector moved between the views was not checked". Seeing it would take the first view's camera left in place, or a picture of the
+  projector's marks beside something that did not move. If a projector may have been touched, start a new scan.
 - **The cameras.** A view comes through any scan camera: a capture device or stream (its latency measured by white flashes), a
   phone (paired by the tags its pictures show), or a folder a tethered camera or a person shoots into (docs/PHONESCAN.md).
 
 Measured through the engine (simulator, `tests/PlayMap.Engine.Tests/Phone/MultiViewScanTests.cs`): the same scene, priors and three
 views as Core's, each view a `SCAN START … INTO` — every projector within 5 mm, 0.05° and 0.2 % of throw after registering the track
 points to the scene (as Core's bar is measured), the phone's focal length within 0.5 %, residual under 0.5 px, each projector seen
-over 90 %. A fourth view taken with the phone knocked 2 px between its projectors' runs raises the residual tenfold and is named;
+over 90 %. A fourth view taken with the phone knocked 2 px between its projectors' runs says so, raises the residual tenfold and is named;
 dropping it brings it back under half a pixel.
 
 ## Next

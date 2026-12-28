@@ -515,6 +515,11 @@ public sealed partial class EngineCore : IShowDecisions
             show = new ContextItem("show", "show", "Show", Light.Red,
                 $"PANIC {PanicMath.Json(panic.Outcome)}{(panic.Hard ? " (hard)" : "")} since {Seconds(panic.SinceUnixMs)} — PANIC CLEAR");
         }
+        else if (HeldNow() is { } held)
+        {
+            show = new ContextItem("show", "show", "Show", Light.Amber,
+                $"{(mode.Armed ? "ARMED · " : "")}{held.Words}: {ShownLine(held.Line)} by {held.Line.Ticket.Session.ClientName}");
+        }
         else if (_blind is { } blind)
         {
             var landing = blind.Commit is { } commit ? $", landing {When(commit)}" : " — BLIND COMMIT or BLIND DISCARD";
@@ -563,7 +568,8 @@ public sealed partial class EngineCore : IShowDecisions
     {
         if (_snapshot.Air.Panic is { } panic)
             return $"PANIC {PanicMath.Json(panic.Outcome)} · {headline}";
-        return _showMode.Armed ? "ARMED · " + headline : headline;
+        var held = HeldNow() is { Stage: not "due" } h ? HoldWords(h.Parts).ToUpperInvariant() + " · " : "";
+        return held + (_showMode.Armed ? "ARMED · " + headline : headline);
     }
 
     private static string Seconds(long unixMs) =>

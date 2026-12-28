@@ -35,7 +35,8 @@
       "cursors": 0,
       "cursorP95Ms": -1,
       "armed": false
-    }
+    },
+    "held": null
   },
   "video": null,
   "playlists": [],

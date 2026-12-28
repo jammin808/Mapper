@@ -276,7 +276,7 @@ public sealed partial class EngineCore : IVerbAvailability, IPushTopics
     }
 
     /// <summary>Keys added at the end of existing STATE objects, in package order (round 2's, then round 3's).</summary>
-    internal void WriteAirExtras(Utf8JsonWriter w) { AirShow(w); AirWall(w); }
+    internal void WriteAirExtras(Utf8JsonWriter w) { AirShow(w); AirWall(w); WriteHeld(w); }
 
     /// <summary>Keys at the end of air.overlay, after wp2-wall's own (handleP95Ms).</summary>
     internal void WriteOverlayExtras(Utf8JsonWriter w) { OverlayHandles(w); }

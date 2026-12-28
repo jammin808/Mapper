@@ -1,6 +1,8 @@
 using Avalonia.Controls;
 using Avalonia.Headless.XUnit;
+using PlayMap.App.State;
 using PlayMap.App.ViewModels;
+using PlayMap.Core.Model;
 
 namespace PlayMap.App.Tests;
 
@@ -85,6 +87,51 @@ public class ScanWizardTests
         // Back walks back; a step not yet reachable cannot be jumped to.
         DeskHarness.Click(window, MainWindowTests.Find<Button>(window, "BackButton"));
         Assert.Equal(4, scan.Current);
+        window.Close();
+    }
+
+    /// <summary>A person is told to stand the camera where nobody touches it before the scan, and that something moved before Apply, which they
+    /// may still press.</summary>
+    [AvaloniaFact]
+    public async Task AScanSomethingMovedInSaysSoAboveApplyAndMayBeApplied()
+    {
+        const string Moved = "the camera or the projector moved about 3.2 px while the patterns ran";
+        await using var desk = new DeskHarness();
+        var window = MainWindowTests.Open(desk);
+        desk.Main.Workspace = Workspace.Scan;
+        DeskHarness.Pump();
+        var scan = desk.Main.Scan;
+        var next = MainWindowTests.Find<Button>(window, "NextButton");
+        foreach (var kind in new[] { CameraSourceKind.Phone, CameraSourceKind.Device })
+        {
+            scan.NewCameraKind = kind;
+            Assert.EndsWith("on a stand nobody will touch.", scan.NewCameraHint, StringComparison.Ordinal);
+        }
+        DeskHarness.Click(window, next);
+        DeskHarness.Click(window, next);
+        scan.OnState(StateSnapshot.Empty with
+        {
+            Scan = new ScanState("sc_1", "done", "done", 30, 30, 1, 0.9, "good — 90 % of the lit picture decoded",
+                "sc_1 ready — SCAN APPLY sc_1 puts it on the stage. 1 of 1 projector solved; in doubt: Left — " + Moved, [], []),
+        });
+        DeskHarness.Pump();
+        Assert.Equal("Done, in doubt.", scan.ProgressText);
+        DeskHarness.Click(window, next);
+        DeskHarness.Click(window, next);
+        Assert.Equal(5, scan.Current);
+        Assert.Contains("It is in doubt: Left — " + Moved + ".", MainWindowTests.Find<TextBlock>(window, "Sentence").Text, StringComparison.Ordinal);
+        Assert.True(MainWindowTests.Find<Button>(window, "ApplyButton").IsEffectivelyEnabled);
+
+        // What nobody could judge is no doubt, and no silence either.
+        const string Unseen = "whether anything moved was not checked: the camera sent no picture for 3 s (it is gone)";
+        scan.OnState(StateSnapshot.Empty with
+        {
+            Scan = new ScanState("sc_1", "done", "done", 30, 30, 1, 0.9, "good — 90 % of the lit picture decoded",
+                "sc_1 ready — SCAN APPLY sc_1 puts it on the stage. 1 of 1 projector solved; standing still: " + Unseen + "; taken as given: the camera's zoom and lens — a mistake there may not show", [], []),
+        });
+        DeskHarness.Pump();
+        Assert.Equal("Done.", scan.ProgressText);
+        Assert.Contains(" Standing still: " + Unseen + ". It has taken as given: ", MainWindowTests.Find<TextBlock>(window, "Sentence").Text, StringComparison.Ordinal);
         window.Close();
     }
 }

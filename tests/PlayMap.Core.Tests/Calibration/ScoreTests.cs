@@ -5,6 +5,7 @@ using PlayMap.Core.Geometry;
 using PlayMap.Core.Mapping;
 using PlayMap.Core.Model;
 using PlayMap.Core.Numerics;
+using PlayMap.Core.Scan;
 using PlayMap.Core.Wire;
 
 namespace PlayMap.Core.Tests.Calibration;
@@ -207,6 +208,54 @@ public class ScoreTests
         Assert.DoesNotContain(doubted.Terms, t => t.Fix.StartsWith("PROJECTOR SOLVE", StringComparison.Ordinal));
         // The next line that would help is still offered: a view from another side.
         Assert.StartsWith("SCAN START cm_s", TermOf(doubted, ScoreTermCodes.Views).Fix, StringComparison.Ordinal);
+    }
+
+    /// <summary>A scan during which the camera or a projector moved is C at best whatever its fit, a fit of nothing at all too, however many
+    /// places it was seen from; its next line leaves the view out where there is another, and otherwise it says to scan again.</summary>
+    [Theory]
+    [InlineData(1, 0.2)]
+    [InlineData(1, 0.0)]
+    [InlineData(2, 0.2)]
+    [InlineData(3, 0.0)]
+    public void AScanSomethingMovedInIsNeverBetterThanC(int views, double rms)
+    {
+        var knocked = ScanDoubt.Knocked(ScanDoubt.Moved, 3.2, "", own: true);
+        Assert.Equal((ScanDoubt.Moved, "the camera or the projector moved about 3.2 px while the patterns ran"), (knocked.Reason, knocked.Words));
+        var still = new ScanScoreInputs("pj_s", rms, 48_000, 0.99, views) { CameraId = "cm_s", ScanId = "sc_s" };
+        Assert.Equal("A", CalibrationScoring.ForScan(still).Grade);
+
+        var moved = CalibrationScoring.ForScan(still with { Doubt = [knocked], DropView = views > 1 ? "v2" : "", DropMoved = views > 1 });
+        Assert.Equal("C", moved.Grade);
+        var term = TermOf(moved, ScoreTermCodes.Conditioning);
+        Assert.Equal((knocked.Words, ""), (term.Words, term.Fix));
+        Assert.Contains("scan again", term.Hint, StringComparison.Ordinal);
+        var fit = TermOf(moved, ScoreTermCodes.DenseRms);
+        if (views > 1)
+            Assert.Equal(("v2", "SCAN DROP sc_s v2", "the camera or a projector moved during that view"), (fit.Where, fit.Fix, fit.Hint));
+        else
+            Assert.DoesNotContain("SCAN DROP", fit.Fix, StringComparison.Ordinal);
+    }
+
+    /// <summary>What nobody could judge of a scan is told with its score, whichever words the score has, and costs it nothing.</summary>
+    [Theory]
+    [InlineData(0.2)]
+    [InlineData(1.2)]
+    public void WhatNobodyCouldJudgeIsToldWithTheScoreAndCostsNothing(double rms)
+    {
+        var told = ScanStillness.Told("whether anything moved was not checked: the camera sent no picture for 5 s (unplugged)");
+        var asked = new ScanScoreInputs("pj_s", rms, 48_000, 0.99, 1) { CameraId = "cm_s", ScanId = "sc_s" };
+        var (judged, unjudged) = (CalibrationScoring.ForScan(asked), CalibrationScoring.ForScan(asked with { Unjudged = told }));
+        Assert.Equal((judged.Grade, judged.Value, judged.Words + "; " + told), (unjudged.Grade, unjudged.Value, unjudged.Words));
+        Assert.Equal(judged.Terms.AsEnumerable(), unjudged.Terms);
+    }
+
+    /// <summary>What a move seen on another projector's picture, in one of several views, and a picture that changed are called.</summary>
+    [Fact]
+    public void AKnockSaysWhereItWasSeen()
+    {
+        Assert.Equal("in view v2 the camera or another projector moved about 12.4 px while the patterns ran", ScanDoubt.Knocked(ScanDoubt.Moved, 12.4, "in view v2 ", own: false).Words);
+        var changed = ScanDoubt.Knocked(ScanDoubt.Changed, 0, "", own: true);
+        Assert.Equal((ScanDoubt.Changed, "the picture changed while the patterns ran: something moved a long way, or stood in the light"), (changed.Reason, changed.Words));
     }
 
     [Fact]

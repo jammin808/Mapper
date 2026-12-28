@@ -615,13 +615,17 @@ public sealed partial class EngineCore : IWireEndpoint, IAsyncDisposable
     {
         // Runs on whichever thread applied the edit — always the lane, the store's only caller.
         _dirty = true;
+        var from = _snapshot.Project.Project;
         Playback.Reconcile(snap.Project);
         Playback.Follow(snap.Project, LeaderNowNs);
         Republish();
+        FreezeMoved(_air, from);
         ProjectChanged?.Invoke(snap.Revision);
     }
 
-    private void SetAir(Func<AirState, AirState> edit)
+    /// <summary>One change of the air, published. <paramref name="stepped"/>: only its instants moved, with the show clock, so what it froze
+    /// stays as it was.</summary>
+    private void SetAir(Func<AirState, AirState> edit, bool stepped = false)
     {
         var next = edit(_air);
         if (next == _air)
@@ -629,6 +633,8 @@ public sealed partial class EngineCore : IWireEndpoint, IAsyncDisposable
         var before = _air;
         _air = next with { Revision = _air.Revision + 1 };
         Republish();
+        if (!stepped)
+            FreezeMoved(before, Store.Project);
         RaiseAirEvents(before, _air);
     }
 
