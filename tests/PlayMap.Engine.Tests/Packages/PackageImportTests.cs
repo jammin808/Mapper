@@ -329,6 +329,16 @@ public sealed class PackageImportTests(ITestOutputHelper log) : IAsyncLifetime, 
         Assert.Equal("24/1", Show.Media[1].Info.FrameRate);
     }
 
+    /// <summary>What the cache holds saves time alone. Something holds the place it is written in, as a virus scanner does.</summary>
+    [FfmpegFact]
+    public async Task ACacheThatCannotBeSavedKeepsNoPackageOut()
+    {
+        Directory.CreateDirectory(Path.Combine(_dir.FullName, "home", "hash-cache.json.tmp"));
+        await Imported(_source);
+        Assert.Equal((2, 1, 0), (Show.Media.Length, Folders().Length, _media.HashCacheSaves));
+        Assert.True(await Eventually.TrueAsync(() => Show.Media.All(m => _media.Readiness(m).Words == "ready")), _media.Readiness(Show.Media[0]).Words);
+    }
+
     [FfmpegFact]
     public async Task MediaImportNamesTheVerbThatTakesAPackage()
     {

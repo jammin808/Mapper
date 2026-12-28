@@ -143,7 +143,15 @@ public sealed class MediaBackend : IMediaBackend, IMediaStore, IAsyncDisposable
                 _log.LogWarning(ex, "{Output} of a package is read again when it is checked.", output.Folder);
             }
         }
-        await _cache.SaveAsync(ct);
+        try
+        {
+            await _cache.SaveAsync(ct);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // It saves time alone: after a restart the pictures are read again to learn what they are.
+            _log.LogWarning(ex, "What a package holds could not be saved.");
+        }
     }
 
     /// <summary>Items that were missing are looked at again by their next reader: what came may be what they name.</summary>
