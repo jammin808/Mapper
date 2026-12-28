@@ -2,17 +2,14 @@
 import { execSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
 
 /** @param {string} name */
 export async function load(name) {
   try {
     return await import(name);
   } catch {
+    // Required, not imported: Node guesses a CommonJS package's names when it is imported, and Playwright's come out wrong.
     const root = execSync('npm root -g', { encoding: 'utf8' }).trim();
-    const require = createRequire(join(root, 'noop.js'));
-    const mod = await import(pathToFileURL(require.resolve(name)).href);
-    // A CommonJS package imported by its file path offers its exports only as the default.
-    return Object.keys(mod).length === 1 && mod.default ? mod.default : mod;
+    return createRequire(join(root, 'noop.js'))(name);
   }
 }
