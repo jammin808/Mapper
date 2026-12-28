@@ -83,6 +83,9 @@ public sealed partial class RenderHost : IStageStills
     private int _stillSets;
     private Task _stillsLeaving = Task.CompletedTask;
 
+    /// <summary>In place of the room left on the disk of a folder (a test).</summary>
+    internal Func<string, long>? StillRoomForTests { get; set; }
+
     /// <summary>Completes once the last set's ring has gone.</summary>
     internal Task StillsLeft => Volatile.Read(ref _stillsLeaving);
 
@@ -146,11 +149,17 @@ public sealed partial class RenderHost : IStageStills
         PreviewRingWriter ring;
         try
         {
-            ring = engine.Previews.NewRing(StillView, width, height);
+            if (RingWith(engine.Previews, width, height) is not { } made)
+                return NoStills("the pictures' ring could not be made: the disk of the runtime folder has no room for it");
+            ring = made;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            return NoStills($"the pictures' ring could not be made: {ex.Message}");
+            return NoStills("the pictures' ring could not be made: its disk is full, or its folder cannot be written");
+        }
+        catch (Exception ex)
+        {
+            return NoStills("the set failed" + Told(ex));
         }
         var run = new StillRun(engine, StillView + Interlocked.Increment(ref _stillSets).ToString(CultureInfo.InvariantCulture), ring);
         try
@@ -161,7 +170,7 @@ public sealed partial class RenderHost : IStageStills
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             // Whatever a draw throws is this set's: the frame's own faults are counted where the frame is drawn.
-            return NoStills($"{ex.GetType().Name}: {ex.Message}");
+            return NoStills("the set failed" + Told(ex));
         }
         finally
         {
@@ -251,7 +260,7 @@ public sealed partial class RenderHost : IStageStills
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
-                return $"{name}: {ex.GetType().Name}: {ex.Message}";
+                return $"{name}: the draw failed{Told(ex)}";
             }
             switch (drawn)
             {
@@ -311,6 +320,45 @@ public sealed partial class RenderHost : IStageStills
             await _exited.Task.ConfigureAwait(false);
         ring.Dispose();
     }
+
+    /// <summary>A ring with all its room on the disk; null when the disk has not that much twice. The other half is left to the desk's
+    /// views, whose rings take theirs only as they are drawn into.</summary>
+    private PreviewRingWriter? RingWith(PreviewViews views, int width, int height)
+    {
+        var bytes = PreviewRing.FileBytes(width, height);
+        var folder = PreviewRing.DefaultFolder();
+        if ((StillRoomForTests?.Invoke(folder) ?? new DriveInfo(folder).AvailableFreeSpace) < 2 * bytes)
+            return null;
+        var ring = views.NewRing(StillView, width, height);
+        try
+        {
+            Reserve(ring.Path, bytes);
+            return ring;
+        }
+        catch
+        {
+            ring.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>Takes a new ring's room on its disk, beyond its header; an <see cref="IOException"/> when the disk cannot give it. On
+    /// Windows a file made longer has its room at once. Elsewhere it has it only page by page as they are first written, and a write
+    /// into the map that the disk cannot give ends the process, the outputs with it.</summary>
+    internal static void Reserve(string path, long bytes)
+    {
+        if (OperatingSystem.IsWindows())
+            return;
+        using var file = File.OpenHandle(path, FileMode.Open, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
+        var zeros = new byte[1 << 20];
+        for (long at = PreviewRing.HeaderBytes; at < bytes; at += zeros.Length)
+            RandomAccess.Write(file, zeros.AsSpan(0, (int)Math.Min(zeros.Length, bytes - at)), at);
+    }
+
+    /// <summary>What went wrong, as STATE and the journal may carry it: the system's words name files by their whole place on this
+    /// machine, a person's name in it, so words that may hold a place are left out and only what kind of fault it was is said.</summary>
+    private static string Told(Exception ex) =>
+        ex is IOException or UnauthorizedAccessException || ex.Message.AsSpan().ContainsAny('/', '\\') ? $" ({ex.GetType().Name})" : $" ({ex.GetType().Name}: {ex.Message})";
 
     private static StillSet NoStills(string why) => new([], [], why);
 

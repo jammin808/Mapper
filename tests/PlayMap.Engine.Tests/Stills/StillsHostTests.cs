@@ -74,13 +74,13 @@ public sealed class StillsHostTests
     }
 
     /// <summary>A set's rule for its members that throws every time after the first, when the set was filled.</summary>
-    private sealed class Breaks : IEqualityComparer<string>
+    private sealed class Breaks(Exception? with = null) : IEqualityComparer<string>
     {
         private int _asked;
 
         public bool Equals(string? x, string? y) => string.Equals(x, y, StringComparison.Ordinal);
 
-        public int GetHashCode(string obj) => Interlocked.Increment(ref _asked) > 1 ? throw new InvalidOperationException("the draw broke") : 0;
+        public int GetHashCode(string obj) => Interlocked.Increment(ref _asked) > 1 ? throw with ?? new InvalidOperationException("the draw broke") : 0;
     }
 
     [Fact]
@@ -180,12 +180,78 @@ public sealed class StillsHostTests
         var failed = await Make(rig, Slow, good, broken);
         var next = await Make(rig, Slow, good);
 
-        Assert.Equal("broken: InvalidOperationException: the draw broke", failed.Failed);
+        Assert.Equal("broken: the draw failed (InvalidOperationException: the draw broke)", failed.Failed);
         Assert.Empty(failed.Pictures);
         Assert.Null(next.Failed);
         Assert.True(Middle(Assert.Single(next.Pictures)) is { R: > 200, G: < 20, B: < 20 });
         Assert.DoesNotContain(rig.Engine.Journal.Recent(100), row => row.Kind == "fault");
         Assert.True(rig.Host.Stats.Frames > before);
+    }
+
+    [Fact]
+    public async Task NoWordsOfAFailedSetSayWhereThisMachineKeepsItsFiles()
+    {
+        await using var rig = HostRig.Start(Of(Wall("sf_1", 0, SourceRef.Solid("#FF0000"))));
+        var good = At("front", 0);
+        // The system's words for a file name it whole, the user's name in it.
+        foreach (var why in new Exception[]
+        {
+            new IOException("Read-only file system : '/run/user/ann/playmap/x.preview'"),
+            new UnauthorizedAccessException(@"Access to the path 'C:\Users\Ann Lee\AppData\Local\PlayMap\run' is denied."),
+            new DllNotFoundException(@"Unable to load '\\server\ann\d3dcompiler_47.dll'"),
+        })
+        {
+            var drawn = await Make(rig, Slow, good with { Camera = good.Camera with { Selected = new HashSet<string>(["sf_1"], new Breaks(why)) } });
+            Assert.Equal($"front: the draw failed ({why.GetType().Name})", drawn.Failed);
+
+            rig.Host.StillRoomForTests = _ => throw why;
+            var ring = await Make(rig, Slow, good);
+            rig.Host.StillRoomForTests = null;
+            Assert.Equal(why is DllNotFoundException ? "the set failed (DllNotFoundException)"
+                : "the pictures' ring could not be made: its disk is full, or its folder cannot be written", ring.Failed);
+        }
+        Assert.Null((await Make(rig, Slow, good)).Failed);
+    }
+
+    [Fact]
+    public async Task ADiskWithNoRoomForTheRingEndsTheSetInWordsBeforeAnyDraw()
+    {
+        await using var rig = HostRig.Start(Of(Wall("sf_1", 0, SourceRef.Solid("#FF0000"))));
+        var bytes = PreviewRing.FileBytes(W, H);
+        rig.Host.StillRoomForTests = _ => 2 * bytes - 1;
+        var set = await Make(rig, Slow, At("front", 0));
+        Assert.Equal("the pictures' ring could not be made: the disk of the runtime folder has no room for it", set.Failed);
+        Assert.Empty(Directory.GetFiles(PreviewRing.DefaultFolder(), $"playmap-{rig.Engine.Services.Settings.NodeId}-~still~*"));
+        rig.Host.StillRoomForTests = _ => 2 * bytes;
+        Assert.Null((await Make(rig, Slow, At("front", 0))).Failed);
+    }
+
+    [LinuxFact]
+    public void ARingsRoomIsTakenOnTheDiskAsItIsMadeAndADiskThatCannotGiveItSaysSo()
+    {
+        const long bytes = 3_000_000;
+        var path = Path.Combine(Path.GetTempPath(), "playmap-reserve-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            using (var made = new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.ReadWrite))
+            {
+                made.Write([1, 2, 3]);
+                made.SetLength(bytes);
+                RenderHost.Reserve(path, bytes);
+                Assert.Equal(bytes, made.Length);
+            }
+            var file = File.ReadAllBytes(path);
+            Assert.Equal([1, 2, 3, 0], file[..4]);
+            Assert.True(file.AsSpan(4).IndexOfAnyExcept((byte)0) < 0);
+            using var du = Process.Start(new ProcessStartInfo("du", ["-k", path]) { RedirectStandardOutput = true })!;
+            var kilobytes = int.Parse(du.StandardOutput.ReadToEnd().Split('\t')[0], System.Globalization.CultureInfo.InvariantCulture);
+            Assert.True(kilobytes * 1024L >= bytes - PreviewRing.HeaderBytes, $"{kilobytes} KB of {bytes} bytes are on the disk");
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+        Assert.Throws<IOException>(() => RenderHost.Reserve("/dev/full", bytes));
     }
 
     [Fact]
