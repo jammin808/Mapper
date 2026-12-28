@@ -10,9 +10,13 @@ namespace PlayMap.Render.Led;
 public interface ILedPictures
 {
     GpuTexture? Picture(LedGroup group);
+
+    /// <summary>True on a frame a group's output drew its picture on, the one it holds or its first: a frozen frame samples it once.</summary>
+    bool Took(LedGroup group) => false;
 }
 
-/// <summary>The renderer's pictures as LED groups see them.</summary>
+/// <summary>The renderer's pictures as LED groups see them: an output that holds one gives it at full level, for the fixtures take the
+/// air's gain of their own.</summary>
 public sealed class RendererPictures(RenderEngine renderer) : ILedPictures
 {
     public GpuTexture? Picture(LedGroup group)
@@ -21,10 +25,16 @@ public sealed class RendererPictures(RenderEngine renderer) : ILedPictures
         return group.Binding switch
         {
             LedBinding.Canvas => renderer.CanvasPicture(group.Key),
-            LedBinding.Output => renderer.OutputPicture(group.Key),
+            LedBinding.Output => renderer.HeldPicture(group.Key) ?? renderer.OutputPicture(group.Key),
             LedBinding.Source => renderer.SourcePicture(group.Source, group.Width, group.Height),
             _ => null,
         };
+    }
+
+    public bool Took(LedGroup group)
+    {
+        ArgumentNullException.ThrowIfNull(group);
+        return group.Binding == LedBinding.Output && renderer.DrewPicture(group.Key);
     }
 }
 
@@ -78,7 +88,12 @@ public sealed class LedPass : IFramePass
     private GpuTexture? _air;
     private RenderTarget? _slots;
     private float[] _airData = [];
-    private bool _hasColors;
+    /// <summary>Per group of the plan: the colour target holds its pixels' colours, so a hold can keep them.</summary>
+    private bool[] _colored = [];
+    /// <summary>The colours held on the frame before.</summary>
+    private bool _still;
+    /// <summary>The air itself held them, not only a line that waits.</summary>
+    private bool _kept;
     private bool _allFollowBlackout;
     private IAirLevels? _levels;
     private long _leaderNs;
@@ -148,18 +163,29 @@ public sealed class LedPass : IFramePass
             Build(list, plan);
         _levels = frame.Levels;
         _leaderNs = frame.LeaderNs;
-        var (rigGain, rigHeld) = RigAir(frame);
+        var (rigGain, rigHeld, rigKept) = RigAir(frame);
+        var still = frame.Freeze || rigHeld;
+        var kept = frame.Freeze || rigKept;
+        // The air took over from a line that waited, at an instant of its own: the colours are that instant's, whichever outputs it froze.
+        var takes = frame.Takes || (kept && !_kept && _still);
+        // A hold that met a blackout keeps its black, as the outputs do.
+        if (plan.Pixels > 0 && still && frame.Blackout && _allFollowBlackout && (!_still || frame.Take is { Rig: true }))
+        {
+            list.BeginPass(_colors!, PassDesc.ClearBlack);
+            list.EndPass();
+            Array.Fill(_colored, true);
+        }
+        (_still, _kept) = (still, kept);
         // Blackout wins before any pass: when it reaches every fixture nothing can light, so no picture is resolved or sampled
         // (pass 2 still sends the black frame, constants kept).
         if (plan.Pixels > 0 && !(frame.Blackout && _allFollowBlackout))
         {
-            Sample(list, plan, frame.Freeze, rigHeld);
-            _hasColors = true;
+            Sample(list, plan, frame.Freeze, rigHeld, takes);
         }
         Frames++;
         if (plan.Rows.IsEmpty)
             return;
-        LedAir.Fill(plan, Live, frame.LeaderNs, frame.Blackout, _outputGain, rigGain, _airData);
+        LedAir.Fill(plan, Live, frame.LeaderNs, frame.Blackout || frame.Take is { Dark: true }, _outputGain, rigGain, _airData);
         list.Upload(_air!, MemoryMarshal.AsBytes(_airData.AsSpan()), UploadFormat.Rgba32F);
         Patch(list, plan, frame.LeaderNs);
         Request(plan, frame);
@@ -170,39 +196,45 @@ public sealed class LedPass : IFramePass
     /// panic × degrade; the master alone when there are no outputs), 0 while a panic shows any output a safe look (the LEDs have no
     /// safe look of their own), and held while any output holds its picture. An output fixture samples its output's own final
     /// picture, which the renderer holds or replaces itself.</summary>
-    private static (float Gain, bool Held) RigAir(in PassFrame frame)
+    private static (float Gain, bool Held, bool Kept) RigAir(in PassFrame frame)
     {
         if (frame.Levels is not { } levels)
-            return (1f, false);
+            return (1f, false, false);
         var gain = 1f;
         var any = false;
-        var held = false;
+        var (held, kept) = (false, false);
         foreach (var o in frame.Project.Outputs)
         {
             if (!o.Enabled)
                 continue;
             any = true;
             gain = MathF.Min(gain, levels.Gain(o.Id, frame.LeaderNs));
-            if (levels.Override(o.Id, frame.LeaderNs) is { IsNone: false })
+            if (frame.Look(o.Id) is { IsNone: false })
                 gain = 0f;
-            held |= levels.Hold(o.Id, frame.LeaderNs);
+            held |= frame.Held(o.Id);
+            kept |= frame.Kept(o.Id);
         }
-        return (any ? gain : levels.Gain("", frame.LeaderNs), held);
+        return (any ? gain : levels.Gain("", frame.LeaderNs), held, kept);
     }
 
     /// <summary>Why the pass sends nothing on this node (null when it can).</summary>
     public string? Problem { get; private set; }
 
     /// <summary>Pass 1. A frozen frame keeps every pixel's colour; a held air keeps the colours of every group but an output's
-    /// (whose final picture the renderer holds).</summary>
-    private void Sample(ICommandList list, LedPlan plan, bool freeze, bool rigHeld)
+    /// (whose final picture the renderer holds). What is kept is sampled on the frame the hold began on
+    /// (<paramref name="takes"/>), an output's group on the one its output drew.</summary>
+    private void Sample(ICommandList list, LedPlan plan, bool freeze, bool rigHeld, bool takes)
     {
-        foreach (var g in plan.Groups)
+        for (var i = 0; i < plan.Groups.Length; i++)
         {
-            if (g.Count == 0 || (_hasColors && (freeze || (rigHeld && g.Binding != LedBinding.Output))))
+            var g = plan.Groups[i];
+            if (g.Count == 0)
+                continue;
+            var keeps = g.Binding == LedBinding.Output ? freeze && !_pictures.Took(g) : (freeze || rigHeld) && !takes;
+            if (_colored[i] && keeps)
                 continue;
             // An output on a raw frame shows a pattern: its fixtures are dark (their air is 0), so its picture is not sampled.
-            if (_hasColors && g.Binding == LedBinding.Output && Raw?.For(g.Key) is { IsNone: false })
+            if (_colored[i] && g.Binding == LedBinding.Output && Raw?.For(g.Key) is { IsNone: false })
                 continue;
             // The picture first: making it (a canvas composed on demand) binds targets and textures of its own.
             // A group with no picture this frame samples one black texel: its pixels are black.
@@ -221,6 +253,7 @@ public sealed class LedPass : IFramePass
                     .Texture("uAttr", _attr!)
                     .Texture("uTex", tex)
                     .Fullscreen();
+            _colored[i] = true;
         }
     }
 
@@ -294,11 +327,28 @@ public sealed class LedPass : IFramePass
     private GpuTexture Table(int width, int height, TextureFormat format) =>
         _device.CreateTexture(new TextureDesc(width, height, format, FrameLists.Uploaded, TextureFilter.Nearest));
 
+    /// <summary>Which groups of a new plan keep the colours held from the old one: those whose every pixel stands where it did and samples
+    /// what it did, so a show edited while the air is held moves no light but that of the pixels the edit places anew.</summary>
+    private static bool[] Kept(LedPlan? was, LedPlan plan, bool[] colored)
+    {
+        var kept = new bool[plan.Groups.Length];
+        if (was is null || was.ColorRows != plan.ColorRows)
+            return kept;
+        for (var i = 0; i < kept.Length; i++)
+        {
+            var g = plan.Groups[i];
+            var j = was.Groups.IndexOf(g);
+            kept[i] = j >= 0 && colored[j] && was.Attributes.AsSpan(g.First * 4, g.Count * 4).SequenceEqual(plan.Attributes.AsSpan(g.First * 4, g.Count * 4));
+        }
+        return kept;
+    }
+
     /// <summary>Makes the plan's GPU objects (render thread, when a different plan arrives): the attribute, patch and fixture
     /// textures filled once through the frame's list, the colour and slot targets sized to it.</summary>
     private void Build(ICommandList list, LedPlan plan)
     {
         var d = _device;
+        _colored = Kept(_built, plan, _colored);
         _built = plan;
         if (_black is null)
         {
@@ -306,8 +356,6 @@ public sealed class LedPass : IFramePass
             list.Upload(_black, [0, 0, 0, 255], UploadFormat.Rgba8);
         }
         var colorRows = plan.ColorRows;
-        // A new plan places pixels anew: colours held from the old one would land on the wrong pixels.
-        _hasColors = false;
         _allFollowBlackout = plan.Fixtures.All(f => f.FollowBlackout);
         if (_colors is null || _colors.Height != colorRows)
         {

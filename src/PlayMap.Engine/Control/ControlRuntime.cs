@@ -52,6 +52,9 @@ public sealed class ControlRuntime
     private volatile LastInput? _last;
     private volatile string? _learnt;
 
+    /// <summary>Learns asked for that wait their turn behind the events already heard.</summary>
+    private int _learnsAsked;
+
     internal ControlRuntime(EngineCore engine, ControlSettings settings)
     {
         _engine = engine;
@@ -135,12 +138,14 @@ public sealed class ControlRuntime
     public Task ArmAsync(LearnSession session, Task? afterRow = null)
     {
         ArgumentNullException.ThrowIfNull(session);
+        Interlocked.Increment(ref _learnsAsked);
         return SerialAsync(() =>
         {
             _learner.Arm(session);
             _learnt = null;
             _learnRow = afterRow ?? Task.CompletedTask;
             _learning = new LearnView(session.Target.Text, session.Words, session.UntilUnixMs, session.From);
+            Interlocked.Decrement(ref _learnsAsked);
             _engine.FactsChanged();
             return Task.FromResult(0);
         });
@@ -170,6 +175,23 @@ public sealed class ControlRuntime
     });
 
     // ---- events ----
+
+    /// <summary>The lines an event would fire if its turn were now, and as whom (any thread; nothing changes): what the thread that hears an
+    /// input tells the node of, so the air can be held for a make-safe one that waits. None while a learn is asked for or armed, which takes
+    /// the event instead.</summary>
+    internal IEnumerable<(WireLine Line, SessionInfo Session)> Hears(InputEvent e)
+    {
+        if (e.Kind is InputKind.Release or InputKind.Relative || !_settings.InputEnabled || _learning is not null || Volatile.Read(ref _learnsAsked) > 0)
+            yield break;
+        foreach (var r in TableOf(_engine.Store.Project).Match(e.Address))
+        {
+            if (r.WouldSay(e, () => FactOf(r.Target)) is { } text && WireGrammar.TryParse(text, out var line, out _))
+                yield return (line, SessionOf(r));
+        }
+    }
+
+    private static SessionInfo SessionOf(BindingRuntime r) =>
+        new("bind:" + r.Binding.Id, "binding", "", false, $"binding:{r.Binding.Id} ({r.Input.Format()})", true);
 
     /// <summary>One input event: monitored, offered to learn, then to every binding of its input. Answers the lines it fired.</summary>
     public Task<IReadOnlyList<FiredLine>> ProcessAsync(InputEvent e, CancellationToken ct = default) => SerialAsync(() => ProcessLockedAsync(e, ct));
@@ -261,9 +283,7 @@ public sealed class ControlRuntime
 
     private async Task<FiredLine> FireAsync(BindingRuntime r, BindingFire fire, CancellationToken ct)
     {
-        var words = r.Input.Format();
-        var session = new SessionInfo("bind:" + r.Binding.Id, "binding", "", false, $"binding:{r.Binding.Id} ({words})", true);
-        var reply = await _engine.RunBindingLineAsync(fire.Line, session, journalLine: !fire.Gesture, ct).ConfigureAwait(false);
+        var reply = await _engine.RunBindingLineAsync(fire.Line, SessionOf(r), journalLine: !fire.Gesture, ct).ConfigureAwait(false);
         if (fire.Gesture)
             Gestured(r, fire, _engine.Services.Mono.NowNs, reply.Ok ? null : reply.Payload ?? "refused");
         return new FiredLine(r.Binding.Id, fire.Line, reply.Ok, reply.Ok ? (reply.Effect.Length > 0 ? reply.Effect : reply.Payload ?? "") : reply.Payload ?? "refused");

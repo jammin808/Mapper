@@ -94,6 +94,18 @@ run time; without `/dev/snd/seq` it says so and lists no ports), WinMM on Window
 and an in-memory backend for tests. MIDI output, controller profiles and Windows MIDI Services are not built yet. No CoreMIDI
 backend is planned: the direction is Windows 11 show nodes (docs/round3/PLAN.md D4).
 
+## A press that waits holds the air
+
+What OSC, MIDI, Art-Net and sACN send runs one item at a time, in the order it was heard, whichever surface sent it. While a slow line of
+one runs, a line that makes the room safe behind it holds the air by the rule of `docs/WIRE.md` ("The air is held while a line that makes the room safe
+waits"), and runs once, in its turn: a `/playmap` line from a paired OSC sender (each line of a bundle by itself), a message to a
+bound address, or a MIDI press bound to such a line. What the press would say is read as it is heard, and read again at its turn, when a
+toggle chooses on or off from the room as it is then: a pad pressed twice ends where it began.
+
+**What holds nothing**: a DMX channel (Art-Net and sACN are read in their turn), a press that fires only once held (`holdMs`: whether it
+will is not known yet), a release, a fader's move, an unpaired sender, and anything while a learn is asked for or armed. At most 16 such lines hold at
+once for all control input together; 8192 items wait, and past that the newest are dropped, let go, and said once a second in the journal.
+
 ## Art-Net
 
 The node has **one** Art-Net socket (UDP 6454, `EngineServices.ArtNet`), bound to `ControlSettings.ArtNetInterface`, opened the

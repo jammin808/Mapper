@@ -1,4 +1,5 @@
 using PlayMap.Core.Bus;
+using PlayMap.Core.Show;
 
 namespace PlayMap.Core.Wire;
 
@@ -42,6 +43,15 @@ public interface IWireEndpoint
 {
     /// <summary>Runs one line. Never throws for a bad line: a refusal is a <see cref="CommandReply"/>.</summary>
     ValueTask<CommandReply> HandleAsync(WireLine line, SessionInfo session, CancellationToken ct);
+
+    /// <summary>A make-safe line heard that waits for its turn behind another of its sender's: told as it is heard (any thread, never
+    /// waits), so the air can be held for it meanwhile. The line itself still comes through <see cref="HandleAsync"/>, once, in its turn;
+    /// the caller begins the ticket then and lets it go when the turn is over. An endpoint that hands lines on to another hands this on
+    /// too, or nothing is held.</summary>
+    void Hear(HeldLine line)
+    {
+        // An endpoint with no air holds nothing.
+    }
 
     /// <summary>The node's STATE JSON (one line, compact), with its revision.</summary>
     (string Json, long Revision) State();
