@@ -21,15 +21,27 @@ A stage can be brought in from a designer's drawing (MVR) as a proposal a person
 `stills/`: from the front, from the side and above, and from the audience (a viewpoint named, else the project's first, else the front
 of the stage). The front is +Z, or the side the viewpoint looks from, and the set's words say which. The content is what MAP shows at
 that moment on the show's clock: under BLACKOUT the content still shows, under FREEZE the live moment shows, and during a test pattern
-the pattern shows. A surface with no content is shaded in its own colour; `CREW` leaves all content out and draws the projectors'
-cones and the floor's grid, 5 m each way round the stage's zero. **A still shows where things are and what is on them. It does not
-show brightness, the projectors' light and blend, or shadows.**
+the pattern shows. A clip or an image is drawn as the show maps it; a generated picture (a test card, text) is made at the shape of its
+screen and named after it. A screen with no content is dark glass. `CREW` leaves all content out, draws every screen blue, the projectors'
+lines whole, over what stands in front of them, and a grid on the floor, a line a metre to two beyond the stage (a line every 10 m on a
+stage over 80 m).
+**A still shows where things are and what is on them. It does not show brightness, the projectors' light and blend, or shadows.**
+
+A piece with no content is drawn in its own colour under a light that belongs to the picture and not to the show: from the front, above and
+a little to one side, less with every metre behind the front, so the wall is darker than the stage before it. A flat face looks flat also
+where the drawing shares corners between faces. A thin dark line runs where one thing stands before another. The floor lies at the
+picture's floor, under the lowest piece framed, and goes out into the background 3 m and half the stage's width beyond it; it is no part of
+the drawing and hides nothing.
 
 What the pictures frame is worked out and never decides what is drawn. It is every piece with content or the tag `screen`, and of the
 others those that stand with them: no farther across the floor than the screens are wide (at least 4 m, at most 12), no more than 2.5
 times as wide and 1.25 times as high; a deck, low under the screens, may be five times as wide. The hall, its floor and the bar at the
-far end are not in it. The floor is at 0, or at the lowest framed point where that is under 0 or far over it (8 m, and one and a half
-times the framed height), as in a model measured from the street; the set's words say so. From the front and from the side a `CREW`
+far end are not in it. What stands or hangs over the framed ground, no more than a quarter of its width beyond it (2 to 4 m) and up to
+twice as high, is the stage's own rigging: its towers and trusses are whole in the pictures too, and what is framed stays the same. A truss
+that reaches farther counts as the hall's and can be cut.
+
+The floor is at 0, or at the lowest framed point where that is under 0 or far over it (8 m, and one and a half times the framed
+height), as in a model measured from the street; the set's words say so. From the front and from the side a `CREW`
 picture stands far enough back to hold the projectors too, but for one that would put it more than three times as far; the audience's is
 a seat's view and does not. What stands in front of the framed stage is cut away, the cones and the grid are not. A low ceiling can
 still cover the picture from the side, and a gauze or any see-through piece with no content is drawn as a dark solid that covers what is

@@ -88,14 +88,14 @@ The lab checks still to do:
   as objects (MVR says no direction, lens or raster), an MVR's fixtures (LED's), materials, a drop on MAP, replacing a piece whose
   shape has changed, MVR out and the live MVR exchange. No drawing with a video screen or a projector in it has been read, and on
   the show laptop none at all.
-- Pictures of the stage (`STAGE STILL`, docs/MAPPING.md) are a flat look with no light and no shadows. Not run, for want of the
+- Pictures of the stage (`STAGE STILL`, docs/MAPPING.md) have a light of their own and show none of the projectors' light, and no shadows. Not run, for want of the
   hardware: a set made on the show laptop's graphics card while one output plays; its pass mark is no missed present at 60 Hz. A clip
   that is black inside a canvas an output drew in the same frame is not named among the missing.
-- What a first set of pictures of a drawn stage showed, still open: flat pieces whose faces share corners in the file shade as if they
-  were round (a mesh without normals is given averaged ones, `GpuCaches.cs`); every surface a drawing brings in is the same grey, so from
-  the front the pieces run into each other, and the crew's pictures tell a screen from the wall behind it only by its edge; a truss above
-  the screens is cut off at the top; and the show's pictures have no floor. The test card says "EDITOR 1920 x 1080" in them and is stretched
-  on a screen of another shape, as in MAP; a see-through piece with no content is drawn as a dark solid.
+- What a first set of pictures of a drawn stage showed, still open: in a still a see-through piece with no content is drawn as a dark solid,
+  and the test card prints, under its screen's name, the size it was drawn at in the picture, which is not the screen's own
+  (`TestCardPattern.cs`). In MAP's 3D view the card still says "EDITOR" and is stretched on a screen of another shape, and flat pieces whose
+  faces share corners in the file shade as if they were round (a mesh without normals is given averaged ones, `GpuCaches.cs`). The crew's
+  pictures are not smoothed: their lines are one pixel wide. The stills' light on Direct3D 12 is seen by the online machines only.
 - A model reaches the graphics card in one piece, on the render thread: MAP's 3D view and the first frame of a projector's output hold
   the frame for a large one (2 million triangles: 0.05 to 0.1 s in a release build on the development machine, drawing in software;
   not measured on a graphics card). Pictures of the stage leave such a model out while a picture leaves the node. The mend is in
