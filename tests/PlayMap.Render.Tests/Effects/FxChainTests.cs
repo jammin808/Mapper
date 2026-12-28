@@ -377,6 +377,64 @@ public sealed class FxChainTests(BackendFixture backends)
     }
 
     [Fact]
+    public void ARestartEmptiesWhatAChainFedBackAndKeepsItsPrograms()
+    {
+        backends.Run(leg =>
+        {
+            var d = leg.Device;
+            using var lane = new FxLane(d);
+            using var runner = new FxChainRunner(d, lane);
+            var show = Project.CreateDefault("Restart");
+            var chain = FxRig.Chain(FxRig.Slot("fx.feedback", ParamSet.Empty.With("decay", 0.9)));
+            using var white = FxRig.Picture(d, W, H, (_, _) => (255, 255, 255));
+            using var black = FxRig.Picture(d, W, H, (_, _) => (0, 0, 0));
+            long frame = 0;
+            FxRig.Run(d, lane, runner, show, chain, white, ref frame);
+            var trail = Scene.ReadTexture(d, FxRig.Step(d, lane, runner, show, chain, black, ref frame, 1_040_000_000));
+            Assert.True(Pixels.At(trail, W, 4, 4).R > 0, "the trail is not there to lose");
+
+            runner.Restart();
+            var first = Scene.ReadTexture(d, FxRig.Step(d, lane, runner, show, chain, black, ref frame, 1_080_000_000));
+            Assert.Equal((0, 0, 0), Pixels.At(first, W, 4, 4));
+            Assert.Equal((FxSlotState.Ok, 0), (FxRig.Live(runner, "fx00000001").State, lane.Pending));
+        });
+    }
+
+    [Fact]
+    public void ARunnerThatHoldsAllAsksForAnEffectNothingHasDrawn()
+    {
+        backends.Run(leg =>
+        {
+            var d = leg.Device;
+            var made = new System.Collections.Concurrent.ConcurrentQueue<string>();
+            using var lane = new FxLane(d) { BeforeCompile = made.Enqueue };
+            using var runner = new FxChainRunner(d, lane);
+            var show = Project.CreateDefault("Later") with
+            {
+                Playlists = [new Playlist("pl_a", "A", [PlaylistItem.For("it_a", SourceRef.Solid("#FF0000"), "a") with
+                {
+                    Fx = FxRig.Chain(FxRig.Slot("fx.invert", id: "fx00000002"), FxRig.Slot("fx.blur", id: "fx00000003", bypass: true)),
+                }], false, null)],
+            };
+            using var input = FxRig.Picture(d, W, H, (_, _) => (0, 0, 0));
+            long frame = 0;
+            FxRig.Step(d, lane, runner, show, FxChain.Empty, input, ref frame, 1_000_000_000);
+            Assert.Equal(0, lane.Pending);
+
+            runner.HoldsAll = true;
+            var waited = Stopwatch.StartNew();
+            do
+            {
+                FxRig.Step(d, lane, runner, show, FxChain.Empty, input, ref frame, 1_000_000_000);
+                Assert.True(waited.Elapsed < FxRig.Patience, "the effect was never made");
+                Thread.Sleep(2);
+            }
+            while (lane.Pending > 0);
+            Assert.Single(made);
+        });
+    }
+
+    [Fact]
     public void AShowsCatalogueIsMadeOnceWhileAnotherShowIsRead()
     {
         static FxAsset Asset(string id, string colour)

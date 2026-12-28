@@ -82,6 +82,24 @@ public class OverrideTests(BackendFixture backends)
     }
 
     [Fact]
+    public void AnOutputBlackBecauseItsSourceThrewIsNamedUntilAFrameWithoutOne()
+    {
+        var project = Scene.Project([], [Scene.SourceOutput("op1", SourceRef.Solid("#FF0000"), 16, 8), Scene.SourceOutput("op2", SourceRef.Live("lv_bad"), 16, 8)]);
+        var throws = true;
+        var sources = new FuncSources((_, _) => throws ? throw new InvalidOperationException("the lease is gone") : null);
+        backends.Run(leg =>
+        {
+            throws = true;
+            using var engine = new RenderEngine(leg.Device, new RenderEngineOptions(GpuTiming: false));
+            engine.Render(Scene.Inputs(project, sources: sources));
+            Assert.Equal($"{project.Outputs[1].Name}: the lease is gone", engine.SourceFault);
+            throws = false;
+            engine.Render(Scene.Inputs(project, sources: sources));
+            Assert.Null(engine.SourceFault);
+        });
+    }
+
+    [Fact]
     public void APlaylistRoutedToAGeneratorDrawsTheGeneratorAndNoneIsBlack()
     {
         var project = Scene.Project([Scene.Gen("pattern.flat", ParamSet.Empty.With("level", 100.0))],

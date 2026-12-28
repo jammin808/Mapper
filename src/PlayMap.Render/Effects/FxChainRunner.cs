@@ -116,12 +116,39 @@ public sealed class FxChainRunner : IDisposable
     /// <summary>The node's quarantine: a slot whose kind it holds draws bypassed, its input unchanged (null: none).</summary>
     public ShaderQuarantine? Quarantine { get; set; }
 
+    /// <summary>Off in a node, where a program is asked for by the first draw that needs it. On, every frame asks for the program of every
+    /// slot that is not bypassed, drawn or not, and none is let go: an effect of a later cue is made before that cue.</summary>
+    public bool HoldsAll { get; set; }
+
     public void BeginFrame(long frame, Project project)
     {
         ArgumentNullException.ThrowIfNull(project);
         _frame = frame;
         _catalog = FxCatalog.For(project.FxAssets);
         Stats.SetFrame(frame);
+        if (HoldsAll)
+            AskAll(project);
+    }
+
+    private void AskAll(Project project)
+    {
+        foreach (var chain in project.FxChains())
+            foreach (var slot in chain.Slots)
+                if (!slot.Bypass && _catalog.Find(slot.Kind) is { Document.Valid: true } kind && _catalog.Translation(kind.Id, _dialect) is { } source
+                    && _catalog.Source(kind.Id) is { } files && _lane.Get(files.Hash, _frame) is null)
+                    _lane.Request(files.Hash, kind.Id, source.Vertex, source.Fragment, files.Images);
+    }
+
+    /// <summary>Every slot starts again as if never drawn: its pass buffers, what it fed back among them, are gone, and its program is
+    /// kept. An export calls it between its warm-up and its first frame; nothing in a node does. Render thread, between frames.</summary>
+    public void Restart()
+    {
+        foreach (var s in _slots.Values)
+            s.Dispose();
+        _slots.Clear();
+        foreach (var o in _owners.Values)
+            o.Dispose();
+        _owners.Clear();
     }
 
     /// <summary>A chain over a picture, drawn into the frame's <paramref name="list"/>: the last slot's result, or the input itself
@@ -325,12 +352,7 @@ public sealed class FxChainRunner : IDisposable
 
     public void Dispose()
     {
-        foreach (var s in _slots.Values)
-            s.Dispose();
-        _slots.Clear();
-        foreach (var o in _owners.Values)
-            o.Dispose();
-        _owners.Clear();
+        Restart();
         _black.Dispose();
         _grey.Dispose();
     }

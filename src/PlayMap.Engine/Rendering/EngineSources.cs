@@ -47,6 +47,9 @@ internal sealed class EngineSources : ISourceProvider, IDisposable
     /// <summary>How long <see cref="Dispose"/> waits for the opens and closes on workers to end, by default.</summary>
     public static readonly TimeSpan DefaultCloseWait = TimeSpan.FromSeconds(5);
 
+    /// <summary>How long an export waits for a frame a decoder has not brought.</summary>
+    public static readonly TimeSpan FrameWait = TimeSpan.FromSeconds(10);
+
     private static long s_epochs;
 
     /// <summary>What a decoder is for: a playlist item's picture (one for each picture while an item goes from one to another), a
@@ -100,12 +103,18 @@ internal sealed class EngineSources : ISourceProvider, IDisposable
     private readonly ManualResetEventSlim _settled = new(true);
     private readonly Action<string>? _said;
 
+    /// <summary>Null in a node: a frame is what a decoder has now. Set for an export: the frame asked for, waited for this long.</summary>
+    private readonly TimeSpan? _exact;
+
     /// <param name="closeWait">How long <see cref="Dispose"/> waits for the sources to close (<see cref="DefaultCloseWait"/>).</param>
     /// <param name="said">Hears the words when a close outlives that wait.</param>
+    /// <param name="exact">Set for an export alone: opens and closes run at once, and a clip, sequence or picture gives the frame of the
+    /// instant asked for, waited for this long, or none and the words in <see cref="Missed"/>.</param>
     public EngineSources(IMediaBackend? media, ScanFrames? scan = null, TimerView? timer = null, Action<Action>? work = null,
-        TimeSpan? closeWait = null, Action<string>? said = null)
+        TimeSpan? closeWait = null, Action<string>? said = null, TimeSpan? exact = null)
     {
-        _work = work ?? (static a => ThreadPool.UnsafeQueueUserWorkItem(static w => w(), a, preferLocal: false));
+        _exact = exact;
+        _work = work ?? (exact is not null ? static a => a() : static a => ThreadPool.UnsafeQueueUserWorkItem(static w => w(), a, preferLocal: false));
         CloseWait = closeWait ?? DefaultCloseWait;
         _said = said;
         _media = media;
@@ -150,6 +159,9 @@ internal sealed class EngineSources : ISourceProvider, IDisposable
         (_itemSlots.FirstOrDefault(s => s.Key.Id == mediaOrItemId).Value ?? _mediaSlots.GetValueOrDefault(new(mediaOrItemId, mediaOrItemId))
             ?? _liveSlots.GetValueOrDefault(new(mediaOrItemId, mediaOrItemId)))?.Problem;
 
+    /// <summary>The first picture an exact frame asked for and did not get, in words; null when it got every one. Render thread.</summary>
+    public string? Missed { get; private set; }
+
     /// <summary>Once a frame on the render thread, before the renderer asks for anything.</summary>
     public void BeginFrame(EngineSnapshot snapshot, long frame)
     {
@@ -158,6 +170,7 @@ internal sealed class EngineSources : ISourceProvider, IDisposable
         _playback = snapshot.Playback;
         _frame = frame;
         _air = true;
+        Missed = null;
         if (frame % SweepEvery == 0)
         {
             Sweep(_itemSlots, _itemGone);
@@ -321,7 +334,7 @@ internal sealed class EngineSources : ISourceProvider, IDisposable
         var slot = SlotFor(_itemSlots, new(itemId, item.Id), item);
         var src = slot is null ? null : Volatile.Read(ref slot.Source);
         if (slot is null || src is null)
-            return null;
+            return Miss(item, slot?.Problem, leaderNs);
         if (slot.PreparedSeq != clip.Seq)
         {
             // A discontinuity (load, seek, pause, play, rate, loop): the decoder's play head and loop move once.
@@ -333,7 +346,7 @@ internal sealed class EngineSources : ISourceProvider, IDisposable
         // At the out point a decoder that goes round is at the next pass's first frame, not at the last one of this.
         if (slot.Loop.On && !clip.Loop && !repeats && clip.HasLength)
             at = Math.Min(at, clip.OutNs - 1);
-        return _leases.Wrap(src.Acquire(at), slot.Epoch);
+        return _leases.Wrap(_exact is null ? src.Acquire(at) : Exactly(slot, src, at, leaderNs), slot.Epoch);
     }
 
     /// <summary>Opens and prerolls the item a playlist switches to next, once the instant it first shows (its
@@ -375,10 +388,13 @@ internal sealed class EngineSources : ISourceProvider, IDisposable
         var slot = SlotFor(_mediaSlots, new(item.Id, item.Id), item);
         var src = slot is null ? null : Volatile.Read(ref slot.Source);
         if (slot is null || src is null)
-            return null;
+            return Miss(item, slot?.Problem, leaderNs);
+        // Its length, which says where in it the instant is, is the file's own once that is open.
+        if (_exact is not null && slot.PreparedSeq == long.MinValue)
+            Await(slot, src, 0);
         var duration = src.Info.DurationNs > 0 ? src.Info.DurationNs : item.Info.DurationNs;
         if (duration <= 0)
-            return _leases.Wrap(src.Acquire(0), slot.Epoch);
+            return _leases.Wrap(_exact is null ? src.Acquire(0) : Exactly(slot, src, 0, leaderNs), slot.Epoch);
         if (!slot.LoopSet && src is FfmpegVideoSource video)
         {
             video.SetLoop(true, 0, 0);
@@ -390,7 +406,51 @@ internal sealed class EngineSources : ISourceProvider, IDisposable
             src.Prepare(t, true, 1);
             slot.PreparedSeq = 0;
         }
-        return _leases.Wrap(src.Acquire(t), slot.Epoch);
+        return _leases.Wrap(_exact is null ? src.Acquire(t) : Exactly(slot, src, t, leaderNs), slot.Epoch);
+    }
+
+    // ---- an export's frames -----------------------------------------------------------------------------
+
+    /// <summary>The frame whose own time holds <paramref name="at"/>, or none and why in <see cref="Missed"/>: never the one before it.
+    /// Past a clip's end its last frame stands.</summary>
+    private VideoFrameLease? Exactly(Slot slot, IVideoSource src, long at, long leaderNs)
+    {
+        Await(slot, src, at);
+        var lease = src.Acquire(at);
+        if (lease is not null && (src is ImageSource || Holds(lease, slot, src, at)))
+            return lease;
+        lease?.Dispose();
+        return Miss(slot.Item, src.Health is { Ready: false } health ? health.Status : null, leaderNs);
+    }
+
+    private void Await(Slot slot, IVideoSource src, long at)
+    {
+        src.Prepare(at, true, 1);
+        SpinWait.SpinUntil(() => src.IsReadyAt(at) || Failed(slot), _exact!.Value);
+    }
+
+    private static bool Holds(VideoFrameLease lease, Slot slot, IVideoSource src, long at)
+    {
+        var duration = src.Info.DurationNs;
+        var loops = slot.LoopSet || slot.Loop.On;
+        if (!loops && duration > 0 && at >= duration)
+            return true;
+        var since = at - lease.PtsNs;
+        // A decoder that goes round counts its frames' times on through every pass.
+        var pass = loops ? (slot.Loop.Out > 0 ? slot.Loop.Out : duration) - slot.Loop.In : 0;
+        if (pass > 0)
+            since = ((since % pass) + pass) % pass;
+        // A sequence's picture that lasts longer stands in for one before it that could not be read.
+        return since >= 0 && since < lease.DurationNs
+            && !(src is ImageSequenceSource pictures && lease.DurationNs > 3 * pictures.Rate.FrameDurationNs / 2);
+    }
+
+    private VideoFrameLease? Miss(MediaItem item, string? why, long leaderNs)
+    {
+        if (_exact is not null && item.Kind is (MediaKind.Video or MediaKind.Image or MediaKind.ImageSequence))
+            Missed ??= string.Create(System.Globalization.CultureInfo.InvariantCulture,
+                $"{item.Name} had no frame at {leaderNs / 1e9:0.000} s{(why is null ? "" : $" ({why})")}");
+        return null;
     }
 
     /// <summary>A live input's item: a stream in the library, or a camera rig whose source is a device or a

@@ -1,0 +1,53 @@
+using System.Collections.Immutable;
+using PlayMap.Core.Content;
+using PlayMap.Core.Effects;
+using PlayMap.Core.Media;
+using PlayMap.Core.Model;
+using PlayMap.Core.Time;
+using PlayMap.Engine.Content;
+using PlayMap.Render.Effects;
+
+namespace PlayMap.Engine.Export;
+
+/// <summary>A playlist of the run and the place in it of the item its GO is for.</summary>
+public readonly record struct ExportStart(string ListId, int First);
+
+/// <summary>All an export is drawn from: nothing of the node is read once this is made.</summary>
+/// <param name="Project">The frozen show (<see cref="Freeze"/>) as its own JSON.</param>
+/// <param name="ProjectFolder">Where its meshes and measured maps are.</param>
+/// <param name="NodeId">The node's own, which the frame codes in a picture say.</param>
+/// <param name="Files">Each library item as the node plays it: the version it picked, <see cref="MediaItem.Location"/> its file here.</param>
+/// <param name="Starts">The playlists the run's one GO starts; every other stays idle, and black.</param>
+/// <param name="Outputs">The outputs asked for, by id.</param>
+public sealed record ExportRequest(string Project, string? ProjectFolder, string NodeId, ImmutableArray<MediaItem> Files,
+    ImmutableArray<ExportStart> Starts, ImmutableArray<string> Outputs, FrameRate Rate)
+{
+    /// <summary>The show as a file draws it: nothing is sent and no picture is held back for a slower display; what is timed from the
+    /// moment it was made begins at the first frame, a bounded field with its run-in behind it; an effect a file leaves out is
+    /// bypassed.</summary>
+    /// <param name="quarantined">The effects this node will not draw, by content hash.</param>
+    public static Project Freeze(Project project, IReadOnlySet<string> quarantined)
+    {
+        ArgumentNullException.ThrowIfNull(project);
+        ArgumentNullException.ThrowIfNull(quarantined);
+        var catalog = FxCatalog.For(project.FxAssets);
+        bool Draws(FxSlot slot) => catalog.Find(slot.Kind) is { Traits: { ReadsWallClock: false, NativeCode: false } } kind
+            && !(catalog.Source(kind.Id) is { } files && quarantined.Contains(files.Hash));
+        FxChain Fx(FxChain chain) => chain.IsEmpty ? chain
+            : new([.. chain.Slots.Select(s => s with { OriginNs = 0, Bypass = s.Bypass || !Draws(s) })]);
+        return project with
+        {
+            Sends = [],
+            Leds = LedRig.Empty,
+            Generators = [.. project.Generators.Select(g => g with
+            {
+                OriginNs = GeneratorTraits.Of(g.Kind).Time == TimeClass.Bounded ? -(long)(ContentBoard.HorizonSeconds(g) * 1e9) : 0,
+                Morph = null,
+            })],
+            Playlists = [.. project.Playlists.Select(l => l with { Items = [.. l.Items.Select(i => i with { Fx = Fx(i.Fx) })] })],
+            Canvases = [.. project.Canvases.Select(c => c with { Fx = Fx(c.Fx), Layers = [.. c.Layers.Select(y => y with { Fx = Fx(y.Fx) })] })],
+            Stage = project.Stage with { Surfaces = [.. project.Stage.Surfaces.Select(s => s with { Fx = Fx(s.Fx) })] },
+            Outputs = [.. project.Outputs.Select(o => o with { Fx = Fx(o.Fx), LatencyMs = 0 })],
+        };
+    }
+}

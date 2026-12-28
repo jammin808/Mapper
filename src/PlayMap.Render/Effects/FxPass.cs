@@ -87,6 +87,16 @@ public sealed class FxPass : IFramePass
         set => _runner.Quarantine = value;
     }
 
+    /// <summary>Off in a node, on for an export (<see cref="FxChainRunner.HoldsAll"/>).</summary>
+    public bool HoldsAll
+    {
+        get => _runner.HoldsAll;
+        set => _runner.HoldsAll = value;
+    }
+
+    /// <summary>For an export alone (<see cref="FxChainRunner.Restart"/>).</summary>
+    public void Restart() => _runner.Restart();
+
     /// <summary>The frame's leader instant as wall time, for DATE; the host sets it each frame.</summary>
     public long UnixMs { get; set; }
 

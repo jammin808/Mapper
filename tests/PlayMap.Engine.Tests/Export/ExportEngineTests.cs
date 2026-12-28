@@ -1,0 +1,318 @@
+using System.Diagnostics;
+using PlayMap.Core.Media;
+using PlayMap.Core.Model;
+using PlayMap.Core.Time;
+using PlayMap.Engine.Export;
+using PlayMap.Engine.Rendering;
+using PlayMap.Engine.Tests.Rendering;
+using PlayMap.Media;
+using PlayMap.Media.Sources;
+using PlayMap.Render.Effects;
+using Xunit.Abstractions;
+
+namespace PlayMap.Engine.Tests.Export;
+
+/// <summary>An export's frames are the air's: the engine stepped by hand and a node's own render host draw the same show at the same
+/// instants to the same bytes, on every output. What a frame lacks stops the export by name.</summary>
+[Collection("render host")]
+public sealed class ExportEngineTests(ITestOutputHelper log)
+{
+    private static readonly string[] Outputs = ["op_left", "op_right", "op_plain", "op_turned", "op_measured"];
+
+    private static async Task<byte[][]> Frame(ExportEngine engine, long k) => [.. (await engine.FrameAsync(k, CancellationToken.None)).Select(b => (byte[])b.Clone())];
+
+    private static async Task<string> Fails(ExportRequest request)
+    {
+        var failed = await Assert.ThrowsAsync<ExportException>(async () =>
+        {
+            await using var engine = await ExportEngine.StartAsync(request, CancellationToken.None);
+        });
+        return failed.Message;
+    }
+
+    /// <summary>The media a node opens, its sources kept so a test can ask each whether it has the frame of an instant.</summary>
+    private sealed class Watched : IMediaBackend
+    {
+        private readonly Dictionary<string, IVideoSource> _open = [];
+
+        public Task<MediaImport> ImportAsync(string location, IProgress<double>? progress, CancellationToken ct) => throw new NotSupportedException();
+
+        public IVideoSource? Open(MediaItem item)
+        {
+            var source = MediaSources.Open(item);
+            lock (_open)
+                _open[item.Id] = source;
+            return source;
+        }
+
+        public bool Has(string id, long at)
+        {
+            lock (_open)
+                return _open.TryGetValue(id, out var s) && s.IsReadyAt(at);
+        }
+
+        public MediaReadiness Readiness(MediaItem item) => new(true, true, true, true, "ready");
+
+        public string? PathForHash(string contentHash) => null;
+    }
+
+    /// <summary>Every output as the node's air shows it at its clock's instant: read once its sources have the frame of that instant and
+    /// until two readings in a row are equal.</summary>
+    private static async Task<byte[][]> Air(HostRig rig, Func<bool> has)
+    {
+        byte[][]? last = null;
+        var waited = Stopwatch.StartNew();
+        while (true)
+        {
+            var ready = has();
+            await rig.Host.FramesAsync(2).WaitAsync(HostRig.Patience);
+            var now = new byte[Outputs.Length][];
+            for (var i = 0; i < now.Length; i++)
+                now[i] = await rig.Host.ReadOutputAsync(Outputs[i]).WaitAsync(HostRig.Patience) ?? throw new InvalidOperationException($"{Outputs[i]} has drawn nothing");
+            if (ready && last is not null && now.Zip(last).All(p => p.First.AsSpan().SequenceEqual(p.Second)))
+                return now;
+            last = ready ? now : null;
+            Assert.True(waited.Elapsed < HostRig.Patience, "the air never settled");
+        }
+    }
+
+    [Host.FfmpegFact]
+    public async Task EveryFrameOfEveryOutputIsTheAirsToTheByte()
+    {
+        using var show = new ExportShow();
+        var project = show.Everything();
+        var request = ExportShow.Request(project, show.Folder.FullName);
+        const int frames = (int)ExportShow.Cut + 5;
+
+        var drawn = new byte[frames][][];
+        await using (var engine = await ExportEngine.StartAsync(request, CancellationToken.None))
+        {
+            for (var k = 0; k < frames; k++)
+                drawn[k] = await Frame(engine, k);
+        }
+        // Each opening frame carries its number: the export's frame k is the clip's.
+        Assert.Equal(Enumerable.Range(0, (int)ExportShow.FadeFrom), drawn.Take((int)ExportShow.FadeFrom).Select(f => Clips.IndexIn(f[2], 64)));
+
+        var media = new Watched();
+        var clock = new ManualClock();
+        await using var node = HostRig.Start(ProjectJson.Deserialize(request.Project), media, clock: clock,
+            services: s => s with { Settings = s.Settings with { NodeId = ExportShow.NodeId }, ProjectFolder = show.Folder.FullName });
+        await node.Engine.AlignFiles.Settled.WaitAsync(HostRig.Patience);
+        await node.Host.Stage!.WhenSettledAsync(node.Engine.Store.Current.Revision).WaitAsync(HostRig.Patience);
+        await node.Ok("PLAYLIST GO pl_main");
+        var ramps = Stopwatch.StartNew();
+        while (!BlendInputs.Of(node.Engine.Store.Project).Equals(node.Host.Stage.BlendInUseFor) || node.Engine.Fx.Pass!.Lane.Pending > 0)
+        {
+            Assert.True(ramps.Elapsed < HostRig.Patience, "the node never settled");
+            await node.Host.FramesAsync(1).WaitAsync(HostRig.Patience);
+        }
+
+        var different = new List<string>();
+        for (var k = 0; k < frames; k++)
+        {
+            var at = ExportShow.Rate.TimeOf(k);
+            await node.Engine.Lane.RunAsync(() =>
+            {
+                clock.NowNs = at;
+                node.Engine.Playback.Tick(node.Engine.Store.Project, at);
+            });
+            var air = await Air(node, () => (k >= ExportShow.Alone || media.Has("md_open", at))
+                && (k is < (int)ExportShow.FadeFrom or >= (int)ExportShow.Cut || media.Has("md_second", at - ExportShow.Rate.TimeOf(ExportShow.FadeFrom)))
+                && media.Has("md_titles", at % (12 * ExportShow.Rate.FrameDurationNs)));
+            for (var i = 0; i < Outputs.Length; i++)
+            {
+                var off = Different(drawn[k][i], air[i]);
+                if (off > 0)
+                    different.Add($"frame {k} of {Outputs[i]}: {off} of {air[i].Length} bytes, by {Most(drawn[k][i], air[i])} at most");
+                // The comparison sees a frame's step: the picture after, or before, is another.
+                Assert.NotEqual(0, Different(drawn[k == 0 ? 1 : k - 1][i], air[i]));
+            }
+        }
+        foreach (var line in different)
+            log.WriteLine(line);
+        Assert.Empty(different);
+
+        // And a pixel's move of one corner.
+        var moved = project with { Outputs = [.. project.Outputs.Select(o => o.Id == "op_turned" ? o with { Warp = ExportShow.Pinned(1) } : o)] };
+        await using var other = await ExportEngine.StartAsync(ExportShow.Request(moved, show.Folder.FullName), CancellationToken.None);
+        var pinned = await Frame(other, 0);
+        Assert.NotEqual(0, Different(pinned[3], drawn[0][3]));
+        Assert.Equal(0, Different(pinned[4], drawn[0][4]));
+    }
+
+    private static int Different(byte[] a, byte[] b) => a.Zip(b).Count(p => p.First != p.Second) + Math.Abs(a.Length - b.Length);
+
+    private static int Most(byte[] a, byte[] b) => a.Zip(b).Max(p => Math.Abs(p.First - p.Second));
+
+    [Host.FfmpegFact]
+    public async Task FramesDrawnOutOfOrderAreThoseDrawnInOrder()
+    {
+        using var show = new ExportShow();
+        await using var engine = await ExportEngine.StartAsync(ExportShow.Request(show.Everything(), show.Folder.FullName), CancellationToken.None);
+        long[] some = [0, 1, 14, 15, 20, 24, 25, 49, 50, 52];
+        var inOrder = new List<byte[][]>();
+        foreach (var k in some)
+            inOrder.Add(await Frame(engine, k));
+        foreach (var n in new[] { 7, 2, 9, 4, 0, 5 })
+        {
+            var again = await Frame(engine, some[n]);
+            for (var i = 0; i < Outputs.Length; i++)
+                Assert.True(inOrder[n][i].AsSpan().SequenceEqual(again[i]), $"frame {some[n]} of {Outputs[i]} is another when it is drawn out of order");
+        }
+    }
+
+    private const string Broken = """
+        /*{ "ISFVSN": "2", "INPUTS": [ { "NAME": "inputImage", "TYPE": "image" } ] }*/
+        void main() { gl_FragColor = IMG_THIS_PIXEL(inputImage) * nowhere; }
+        """;
+
+    /// <summary>One output of a flat grey, with a chain.</summary>
+    private static Project Grey(params FxSlot[] slots) =>
+        HostRig.WithOutputs(HostRig.Screen("op_t", SourceRef.Solid("#284664"), 64, 36) with { Fx = new([.. slots]) });
+
+    /// <summary>A second of one colour and then of another, each with its own effect.</summary>
+    [Fact]
+    public async Task AnEffectIsCompiledBeforeTheFirstFrameOfItsCueWhicheverCueThatIs()
+    {
+        static PlaylistItem Item(string id, string colour, FxSlot slot) =>
+            PlaylistItem.For(id, SourceRef.Solid(colour), id) with { DurationNs = 1_000_000_000, Fx = new([slot]) };
+        var show = HostRig.WithOutputs(HostRig.Screen("op_t", SourceRef.Playlist("pl_main"), 64, 36)) with
+        {
+            Playlists =
+            [
+                new Playlist("pl_main", "Main",
+                [
+                    Item("it_a", "#284664", ExportShow.Slot("fx00000001", "fx.invert")),
+                    Item("it_b", "#FF0000", ExportShow.Slot("fx00000002", "fx.hsl") with { Params = ParamSet.Empty.With("saturation", 0.0) }),
+                ], false, null),
+            ],
+        };
+        await using var engine = await ExportEngine.StartAsync(ExportShow.Request(show, null), CancellationToken.None);
+        Assert.Equal((215, 185, 155), HostRig.At((await Frame(engine, 0))[0], 64, 10, 10));
+        var (r, g, b) = HostRig.At((await Frame(engine, 25))[0], 64, 10, 10);
+        Assert.Equal((r, r), (g, b));
+    }
+
+    [Fact]
+    public async Task AnEffectThatDoesNotCompileStopsTheExportByName()
+    {
+        var asset = ExportShow.Isf("fa000000b1", Broken);
+        var slot = ExportShow.Slot("fx00000001", FxCatalog.AssetKindId(asset.Id)) with { Name = "Glow" };
+        var why = await Fails(ExportShow.Request(Grey(slot) with { FxAssets = [asset] }, null));
+        Assert.StartsWith("the effect Glow could not be drawn at 0.000 s: ", why, StringComparison.Ordinal);
+        Assert.Contains("nowhere", why, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AGeneratorThatShowsItsErrorCardStopsTheExportByName()
+    {
+        var show = HostRig.WithOutputs(HostRig.Screen("op_t", SourceRef.Generator("gn_lost"), 64, 36)) with
+        {
+            Generators = [new("gn_lost", "Lost", "pattern.nosuch", ParamSet.Empty)],
+        };
+        Assert.StartsWith("Lost could not be drawn at 0.000 s: ", await Fails(ExportShow.Request(show, null)), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task TwoRunsWithFeedbackAreEqualToTheByteAndItFeedsBackFromTheFirstFrame()
+    {
+        var show = HostRig.WithOutputs(HostRig.Screen("op_t", SourceRef.Generator("gn_motion"), 64, 36) with
+        {
+            Fx = new([ExportShow.Slot("fx00000001", "fx.feedback")]),
+        }) with { Generators = [new("gn_motion", "Motion", "pattern.motion", ParamSet.Empty)] };
+        var runs = new List<List<byte[]>>();
+        for (var run = 0; run < 2; run++)
+        {
+            await using var engine = await ExportEngine.StartAsync(ExportShow.Request(show, null), CancellationToken.None);
+            var frames = new List<byte[]>();
+            for (var k = 0; k < 20; k++)
+                frames.Add((await Frame(engine, k))[0]);
+            runs.Add(frames);
+        }
+        Assert.Equal(runs[0], runs[1]);
+
+        // What the warm-up drew is not in the first frame: it is the picture with nothing before it.
+        await using var plain = await ExportEngine.StartAsync(ExportShow.Request(show with { Outputs = [show.Outputs[0] with { Fx = FxChain.Empty }] }, null), CancellationToken.None);
+        Assert.Equal((await Frame(plain, 0))[0], runs[0][0]);
+        Assert.NotEqual((await Frame(plain, 19))[0], runs[0][19]);
+    }
+
+    /// <summary>A field first met in a later cue has its past to run in, over several draws: its first frame is still the whole field, and
+    /// an effect that feeds back, which each of those draws would move, is refused with it.</summary>
+    [Fact]
+    public async Task AFieldMetInALaterCueIsWholeInItsFirstFrame()
+    {
+        static Project Show(params PlaylistItem[] items) => HostRig.WithOutputs(HostRig.Screen("op_t", SourceRef.Playlist("pl_main"), 64, 36)) with
+        {
+            Generators = [new("gn_sparks", "Sparks", "particles.flow", ParamSet.Empty.With("count", 65536))],
+            Playlists = [new Playlist("pl_main", "Main", [.. items], false, null)],
+        };
+        var grey = PlaylistItem.For("it_a", SourceRef.Solid("#284664"), "a") with { DurationNs = 1_000_000_000 };
+        var sparks = PlaylistItem.For("it_b", SourceRef.Generator("gn_sparks"), "b") with { DurationNs = 4_000_000_000 };
+        var later = Show(grey, sparks);
+
+        await using var onFromTheStart = await ExportEngine.StartAsync(ExportShow.Request(Show(sparks), null), CancellationToken.None);
+        await using var engine = await ExportEngine.StartAsync(ExportShow.Request(later, null), CancellationToken.None);
+        await Frame(engine, 0);
+        // A cue's field counts from its cue: at the cut it is the one a show that opens with it has at 0, but for the frame's own dither.
+        var whole = (await Frame(onFromTheStart, 0))[0];
+        Assert.True(whole.Where((_, i) => i % 4 != 3).Any(v => v > 40), "the field is dark");
+        Assert.InRange(Most(whole, (await Frame(engine, 25))[0]), 0, 1);
+        Assert.True(Most(whole, (await Frame(onFromTheStart, 25))[0]) > 40, "the field stands still");
+
+        var fed = later with { Outputs = [later.Outputs[0] with { Fx = new([ExportShow.Slot("fx00000001", "fx.feedback")]) }] };
+        await using var refused = await ExportEngine.StartAsync(ExportShow.Request(fed, null), CancellationToken.None);
+        var why = await Assert.ThrowsAsync<ExportException>(() => refused.FrameAsync(25, CancellationToken.None));
+        Assert.StartsWith("Sparks was still settling at 1.000 s, and an effect that feeds back", why.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>A HAP clip goes to the GPU in its own blocks, and gives the frame of each instant as a decoded one does.</summary>
+    [Host.FfmpegFact]
+    public async Task AHapClipGivesTheFrameOfEachInstant()
+    {
+        using var files = new ExportShow();
+        var clip = ExportShow.Clip("Opening", files.Hap("opening.mov", 2), 2);
+        var show = HostRig.WithOutputs(HostRig.Screen("op_t", SourceRef.Playlist("pl_main"), 64, 48)) with
+        {
+            Media = [clip with { Info = clip.Info with { VideoCodec = "hap" } }],
+            Playlists = [new Playlist("pl_main", "Main", [PlaylistItem.For("it_a", SourceRef.Media("Opening"), "a")], false, null)],
+        };
+        await using var engine = await ExportEngine.StartAsync(ExportShow.Request(show, null), CancellationToken.None);
+        foreach (var k in new[] { 0, 1, 2, 30, 49, 7 })
+            Assert.Equal(k, Clips.IndexIn((await Frame(engine, k))[0], 64));
+    }
+
+    [Host.FfmpegFact]
+    public async Task AFileThatIsNotThereStopsTheExportByNameAndInstant()
+    {
+        var show = HostRig.WithOutputs(HostRig.Screen("op_t", SourceRef.Playlist("pl_main"), 64, 48)) with
+        {
+            Media = [ExportShow.Clip("Opening", "/nowhere/gone.mp4", 3)],
+            Playlists = [new Playlist("pl_main", "Main", [PlaylistItem.For("it_a", SourceRef.Media("Opening"), "a")], false, null)],
+        };
+        Assert.StartsWith("Opening had no frame at 0.000 s (", await Fails(ExportShow.Request(show, null)), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task OneStepIsOneDrawAndAHostThatEndsAnswersTheStepsItOwes()
+    {
+        var host = RenderHost.TryCreate(RenderHostOptions.Default with { Windows = false, Steps = true }, out var why) ?? throw new InvalidOperationException(why);
+        await using var engine = new EngineCore(EngineServices.ForTests(new ManualClock()) with { Outputs = host }, Grey());
+        host.Start(engine);
+        var first = await host.StepAsync(r => r.Frame).WaitAsync(HostRig.Patience);
+        await Task.Delay(200);
+        Assert.Equal(first + 1, await host.StepAsync(r => r.Frame).WaitAsync(HostRig.Patience));
+        await host.DisposeAsync();
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => host.StepAsync(r => r.Frame).WaitAsync(HostRig.Patience));
+    }
+
+    [Fact]
+    public async Task ANodesOptionsLeaveBothSeamsOff()
+    {
+        Assert.False(RenderHostOptions.Default.Steps);
+        await using var node = HostRig.Start(Grey());
+        await node.Host.FramesAsync(2).WaitAsync(HostRig.Patience);
+        Assert.False(node.Engine.Fx.Pass!.HoldsAll);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => node.Host.StepAsync(r => r.Frame));
+    }
+}

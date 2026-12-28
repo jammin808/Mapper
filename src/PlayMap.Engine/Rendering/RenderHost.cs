@@ -61,6 +61,10 @@ public sealed record RenderHostOptions
     /// <summary>The loop's rate while no window paces it (0 = the project's frame rate).</summary>
     public double HeadlessRateHz { get; init; }
 
+    /// <summary>False in a node, whose loop is paced by time. True for an export alone: a frame is drawn when it is asked for
+    /// (<see cref="RenderHost.StepAsync"/>) and at no other time, and its sources give the frame of its own instant or none.</summary>
+    public bool Steps { get; init; }
+
     /// <summary>The sting channel the generators read (null: no stings).</summary>
     public EffectImpulseChannel? Impulses { get; init; }
 
@@ -134,6 +138,10 @@ public sealed partial class RenderHost : IRenderHost
     private readonly AutoResetEvent _wake = new(false);
     private readonly TaskCompletionSource _exited = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly ConcurrentQueue<Action> _work = new();
+
+    /// <summary>The frames asked of a stepped host, each told the fault of its frame, or null. One stays here until its frame is drawn, so
+    /// one the loop's end overtakes is still answered.</summary>
+    private readonly ConcurrentQueue<Action<Exception?>> _steps = new();
 #pragma warning disable CA2213 // Everything GL (and what the frame path holds) is disposed by TearDown on the render thread that made it, never from DisposeAsync's thread.
     private readonly ScanFrames _scan;
 #pragma warning restore CA2213
@@ -298,7 +306,8 @@ public sealed partial class RenderHost : IRenderHost
         ObjectDisposedException.ThrowIf(_stopping, this);
         _stage = new StageResources(engine.Meshes, _options.Stage);
         _timer = new TimerView(engine.Services.Network.StagewatchTimerJson);
-        _sources = new EngineSources(engine.Services.Media, _scan, _timer, said: words => engine.Journal.Add("fault", words, ok: false));
+        _sources = new EngineSources(engine.Services.Media, _scan, _options.Steps ? null : _timer,
+            said: words => engine.Journal.Add("fault", words, ok: false), exact: _options.Steps ? EngineSources.FrameWait : null);
         engine.BlendSolved += OnBlendSolved;
         if (engine.LastBlendSolve is { } solved)
             _stage.Offer(solved);
@@ -419,6 +428,63 @@ public sealed partial class RenderHost : IRenderHost
             }
         });
         return done.Task;
+    }
+
+    /// <summary>Draws one frame of a stepped host and runs a body on it, on the render thread, before any other frame is drawn; faults with
+    /// what stopped the frame, or with the host's end.</summary>
+    internal Task<T> StepAsync<T>(Func<RenderEngine, T> body)
+    {
+        if (!_options.Steps)
+            throw new InvalidOperationException("this render host is paced by time, not by steps");
+        var done = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _steps.Enqueue(fault =>
+        {
+            try
+            {
+                if (fault is null)
+                    done.TrySetResult(body(_renderer!));
+                else
+                    done.TrySetException(fault);
+            }
+            catch (Exception ex)
+            {
+                done.TrySetException(ex);
+            }
+        });
+        if (_exited.Task.IsCompleted)
+            FailSteps(new ObjectDisposedException(nameof(RenderHost)));
+        else
+            _wake.Set();
+        return done.Task;
+    }
+
+    /// <summary>What the last frame of a stepped host asked a source for and did not get (<see cref="EngineSources.Missed"/>). Render thread.</summary>
+    internal string? Missed => _sources?.Missed;
+
+    /// <summary>Waits until a frame is asked for, running the work between frames meanwhile; false once the host stops.</summary>
+    private bool StepAsked()
+    {
+        while (!_stopping)
+        {
+            if (!_steps.IsEmpty)
+                return true;
+            while (_work.TryDequeue(out var work))
+                work();
+            _wake.WaitOne(TimeSpan.FromMilliseconds(250));
+        }
+        return false;
+    }
+
+    private void StepDrawn(Exception? fault)
+    {
+        if (_steps.TryDequeue(out var step))
+            step(fault);
+    }
+
+    private void FailSteps(Exception why)
+    {
+        while (_steps.TryDequeue(out var step))
+            step(why);
     }
 
     private void OnBlendSolved(BlendSolveResult result) => _stage?.Offer(result);
@@ -578,12 +644,15 @@ public sealed partial class RenderHost : IRenderHost
         // A fault in the loop stops the drawing, not the node: the engine plays on, STATE shows the outputs closed.
         catch (Exception ex)
         {
+            FailSteps(ex);
             Volatile.Read(ref _engine)?.Journal.Add("fault", $"render: {ex.GetType().Name}: {ex.Message}", ok: false);
         }
         finally
         {
             TearDown();
             _exited.TrySetResult();
+            // After the end is told: a step asked for later sees it and answers itself.
+            FailSteps(new ObjectDisposedException(nameof(RenderHost)));
         }
     }
 
@@ -596,7 +665,7 @@ public sealed partial class RenderHost : IRenderHost
         // A device other threads share (the DXGI path's, decoders on it): held around each frame and the work between frames, taken
         // within its bound (past it the frame draws on the device's own per-call ordering, counted), let go of before the pacing wait.
         var deviceLock = _platform?.DeviceLock;
-        while (!_stopping)
+        while (!_stopping && (!_options.Steps || StepAsked()))
         {
             var bytesBefore = GC.GetAllocatedBytesForCurrentThread();
             var start = MonoClock.Instance.NowNs;
@@ -607,6 +676,7 @@ public sealed partial class RenderHost : IRenderHost
                 {
                     Frame(engine);
                     faults = 0;
+                    StepDrawn(null);
                 }
                 catch (Exception ex) when (ex is GpuException or InvalidOperationException or ArgumentException or IOException or ObjectDisposedException)
                 {
@@ -614,6 +684,7 @@ public sealed partial class RenderHost : IRenderHost
                     // fault every frame for a while (a lost context) stops the loop, and the engine plays on with its outputs closed.
                     if (faults++ == 0)
                         engine.Journal.Add("fault", $"render frame: {ex.GetType().Name}: {ex.Message}", ok: false);
+                    StepDrawn(ex);
                     if (faults >= FaultLimit)
                         throw;
                 }
@@ -633,7 +704,8 @@ public sealed partial class RenderHost : IRenderHost
             {
                 deviceLock?.ExitAll();
             }
-            Pace(engine, start);
+            if (!_options.Steps)
+                Pace(engine, start);
         }
     }
 
