@@ -76,7 +76,7 @@ PlayMap engine headless     a rack render node driven by Patterns, with no desk 
   projector.
 - **Takes pictures of the stage.** From the front, the side and the audience, with the show's content on its screens or for the crew without
   it, as PNG files beside the show (`STAGE STILL`, or a right-click where MAP is empty). They show where things are and what is on them, not
-  how bright it is, the blend or shadows. Refused while armed.
+  how bright it is, the blend or shadows. Refused while armed; what a set had to leave out is named.
 - **Drives LEDs.** Fixtures laid on a canvas, an output, a surface or a source sample its picture in linear light every frame
   and leave as Art-Net 4, sACN or DDP, latched with the projection; patching with an overlap check and a bandwidth guard, test
   patterns and locate, all by verb. The rig follows the air: dark under blackout, black and terminated when the node stops,

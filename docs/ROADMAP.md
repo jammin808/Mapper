@@ -65,7 +65,7 @@ The lab checks still to do:
 - People: three operators at the desk in a dark room — whether they read the GO guard, the status shapes and the stale badge, reach
   PANIC under pressure, and find their place and a faulted output after a desk restart (L19, docs/round3/lab/L19.md).
 
-**Open fixes** (the detail of each but the last four is in docs/round2/CARRYOVER.md):
+**Open fixes** (the detail of each but the last seven is in docs/round2/CARRYOVER.md):
 - An optimise pause whose knobs reach the worker before its encode thread has woken for the governor's let-go stays pending, with
   no "paused at frame" row, while STATE says held: the thread's hold waits on an event that a reset before it ran leaves unset. A
   worker that says every let-go it takes closes it.
@@ -94,7 +94,17 @@ The lab checks still to do:
 - What a first set of pictures of a drawn stage showed, still open: flat pieces whose faces share corners in the file shade as if they
   were round (a mesh without normals is given averaged ones, `GpuCaches.cs`); every surface a drawing brings in is the same grey, so from
   the front the pieces run into each other, and the crew's pictures tell a screen from the wall behind it only by its edge; a truss above
-  the screens is cut off at the top; and the show's pictures have no floor.
+  the screens is cut off at the top; and the show's pictures have no floor. The test card says "EDITOR 1920 x 1080" in them and is stretched
+  on a screen of another shape, as in MAP; a see-through piece with no content is drawn as a dark solid.
+- A model reaches the graphics card in one piece, on the render thread: MAP's 3D view and the first frame of a projector's output hold
+  the frame for a large one (2 million triangles: 0.05 to 0.1 s in a release build on the development machine, drawing in software;
+  not measured on a graphics card). Pictures of the stage leave such a model out while a picture leaves the node. The mend is in
+  `GpuCaches.cs`: its vertices laid out on a compute thread, and the upload in parts.
+- A preview's ring (`PreviewRing.cs`) takes its room on the disk page by page as it is written, so on Linux a runtime folder that is
+  full ends the process at the first picture of a new view. The pictures of the stage take their ring's room first and end in words;
+  the desk's views do not yet.
+- A right-click on an imported model in MAP's 3D view opens the menu of empty space: the desk's own pick knows the shapes PlayMap makes
+  and no file's (`SceneCache.Pick`).
 - A scan's own folder is read back as this node wrote it (`ScanArchive.Load` in `ScanOutcome.cs`): its `mesh.ply` is held to the
   bytes of its file but to no import's rules, and a scan's `dataPath` in a project is followed wherever it leads. A show folder or
   a backup from elsewhere brings both.

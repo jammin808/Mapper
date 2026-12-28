@@ -17,14 +17,28 @@ stage move touches it.
 
 A stage can be brought in from a designer's drawing (MVR) as a proposal a person takes in whole or in part: `docs/DRAWING.md`.
 
-`STAGE STILL` writes pictures of the stage, for a pitch or a crew's briefing, as PNG files of 1920 × 1080 in the show folder's `stills/`:
-from the front, from the side and above, and from the audience (a viewpoint named, else the project's first, else the front of the
-stage). The front is +Z, or the side the viewpoint looks from, and the set's words say which. The content is what MAP shows at that
-moment on the show's clock: under BLACKOUT the content still shows, under FREEZE the live moment shows, and during a test pattern the pattern shows. A surface with
-no content is shaded in its own colour; `CREW` leaves all content out and draws the projectors' cones and the floor's grid. **A still
-shows where things are and what is on them. It does not show brightness, the projectors' light and blend, or shadows.** What stands in
-front of the framed stage is cut away, but a low ceiling can still cover the picture from the side: hide it. On a building set at an
-angle the front can be up to 45° off: turn MAP's view, press *Viewpoint from this view*, then the viewpoint's *Picture from here*.
+`STAGE STILL` writes pictures of the stage, for a pitch or a crew's briefing, as PNG files of 1920 × 1080 in the show folder's
+`stills/`: from the front, from the side and above, and from the audience (a viewpoint named, else the project's first, else the front
+of the stage). The front is +Z, or the side the viewpoint looks from, and the set's words say which. The content is what MAP shows at
+that moment on the show's clock: under BLACKOUT the content still shows, under FREEZE the live moment shows, and during a test pattern
+the pattern shows. A surface with no content is shaded in its own colour; `CREW` leaves all content out and draws the projectors'
+cones and the floor's grid, 5 m each way round the stage's zero. **A still shows where things are and what is on them. It does not
+show brightness, the projectors' light and blend, or shadows.**
+
+What the pictures frame is worked out and never decides what is drawn. It is every piece with content or the tag `screen`, and of the
+others those that stand with them: no farther across the floor than the screens are wide (at least 4 m, at most 12), no more than 2.5
+times as wide and 1.25 times as high; a deck, low under the screens, may be five times as wide. The hall, its floor and the bar at the
+far end are not in it. The floor is at 0, or at the lowest framed point where that is under 0 or far over it (8 m, and one and a half
+times the framed height), as in a model measured from the street; the set's words say so. From the front and from the side a `CREW`
+picture stands far enough back to hold the projectors too, but for one that would put it more than three times as far; the audience's is
+a seat's view and does not. What stands in front of the framed stage is cut away, the cones and the grid are not. A low ceiling can
+still cover the picture from the side, and a gauze or any see-through piece with no content is drawn as a dark solid that covers what is
+behind it: hide it. On a building set at an angle the front can be up to 45° off: turn MAP's view, press *Viewpoint from this view*, then
+the viewpoint's *Picture from here*. That viewpoint sees all that MAP's view did, and on a tall view more at the sides.
+
+The models reach the graphics card a few at a frame before the first picture. While a picture leaves the node (a window, an NDI or
+other sender, LEDs) a model of more than about 100,000 triangles that nothing shows yet is left out, and the set's words name it: taking it
+in would hold the frame. It is drawn when MAP's 3D view or an output shows it already, or once nothing is being sent.
 
 ## The site frame
 
