@@ -24,6 +24,9 @@ public sealed record ScanScoreInputs(string TargetId, double DenseRmsPx, int Poi
 
     /// <summary>Why the scan's answer is in doubt (empty when it was judged and is not, or was not judged).</summary>
     public IReadOnlyList<ScanDoubtReason> Doubt { get; init; } = [];
+
+    /// <summary>What nobody could judge of whether anything moved, in words ("" when all of it was judged): no doubt, and never kept quiet.</summary>
+    public string Unjudged { get; init; } = "";
 }
 
 /// <summary>What a camera alignment measured, for its score: the share of the canvas its outputs cover, the seam
@@ -206,7 +209,8 @@ public static class CalibrationScoring
         if (s.DropView.Length > 0 && s.ScanId.Length > 0)
             terms[0] = terms[0] with { Where = s.DropView, Fix = $"SCAN DROP {s.ScanId} {s.DropView}", Hint = s.DropMoved
                 ? "the camera or a projector moved during that view" : "that view disagrees with the others: the camera moved during it" };
-        return Compose(terms, "px", failed, failed ? double.PositiveInfinity : s.DenseRmsPx, 0, share, "scan");
+        var score = Compose(terms, "px", failed, failed ? double.PositiveInfinity : s.DenseRmsPx, 0, share, "scan");
+        return s.Unjudged.Length > 0 ? score with { Words = score.Words + "; " + s.Unjudged } : score;
     }
 
     /// <summary>An alignment's score (points, 100 less each deduction): coverage, seams, a stack's spread, uniformity, colour.</summary>

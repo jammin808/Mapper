@@ -130,6 +130,7 @@ public sealed record ScanOutcome(
                 CameraId = CameraId,
                 ScanId = Id,
                 Doubt = DoubtOf(x) ?? [],
+                Unjudged = ScanStillness.In(Solution.Words),
                 DropView = DropOf(projectorId).View,
                 DropMoved = DropOf(projectorId).Moved,
             }

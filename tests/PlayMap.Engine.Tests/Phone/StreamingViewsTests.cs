@@ -1,4 +1,5 @@
 using System.Text.Json;
+using PlayMap.Core.Calibration;
 using PlayMap.Core.Geometry;
 using PlayMap.Core.Model;
 using PlayMap.Core.Numerics;
@@ -392,7 +393,15 @@ public sealed class StreamingViewsTests(ITestOutputHelper output)
             var row = Assert.Single(Assert.Single(rig.Scanner.Find(id)!.Captured).Stillness);
             Assert.Equal(ScanStillness.Unchecked, row.Answer);
             Assert.StartsWith("whether anything moved was not checked: the camera sent no picture for ", row.Words, StringComparison.Ordinal);
-            Assert.Contains("standing still: " + row.Words, rig.Scanner.View!.Message, StringComparison.Ordinal);
+            var told = "standing still: " + row.Words;
+            Assert.Contains(told, rig.Scanner.View!.Message, StringComparison.Ordinal);
+            // Whoever reads the result and not the scan hears it too: the reply, the ledger, the context and the preflight.
+            using var applied = JsonDocument.Parse(await rig.Ok("SCAN APPLY " + id));
+            var projector = Assert.Single(applied.RootElement.GetProperty("projectors").EnumerateArray());
+            Assert.EndsWith("; " + told, projector.GetProperty("score").GetProperty("words").GetString(), StringComparison.Ordinal);
+            Assert.False(projector.TryGetProperty("doubt", out var doubt) && doubt.EnumerateArray().Any(d => d.GetProperty("reason").GetString() == ScanDoubt.Moved));
+            foreach (var line in (string[])["CALIBRATION STATUS ALL", "CONTEXT", "PREFLIGHT QUICK WAIT"])
+                Assert.Contains(told, await rig.Ok(line), StringComparison.Ordinal);
         }
         finally
         {

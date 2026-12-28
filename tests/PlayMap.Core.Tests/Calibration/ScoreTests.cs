@@ -5,6 +5,7 @@ using PlayMap.Core.Geometry;
 using PlayMap.Core.Mapping;
 using PlayMap.Core.Model;
 using PlayMap.Core.Numerics;
+using PlayMap.Core.Scan;
 using PlayMap.Core.Wire;
 
 namespace PlayMap.Core.Tests.Calibration;
@@ -233,6 +234,19 @@ public class ScoreTests
             Assert.Equal(("v2", "SCAN DROP sc_s v2", "the camera or a projector moved during that view"), (fit.Where, fit.Fix, fit.Hint));
         else
             Assert.DoesNotContain("SCAN DROP", fit.Fix, StringComparison.Ordinal);
+    }
+
+    /// <summary>What nobody could judge of a scan is told with its score, whichever words the score has, and costs it nothing.</summary>
+    [Theory]
+    [InlineData(0.2)]
+    [InlineData(1.2)]
+    public void WhatNobodyCouldJudgeIsToldWithTheScoreAndCostsNothing(double rms)
+    {
+        var told = ScanStillness.Told("whether anything moved was not checked: the camera sent no picture for 5 s (unplugged)");
+        var asked = new ScanScoreInputs("pj_s", rms, 48_000, 0.99, 1) { CameraId = "cm_s", ScanId = "sc_s" };
+        var (judged, unjudged) = (CalibrationScoring.ForScan(asked), CalibrationScoring.ForScan(asked with { Unjudged = told }));
+        Assert.Equal((judged.Grade, judged.Value, judged.Words + "; " + told), (unjudged.Grade, unjudged.Value, unjudged.Words));
+        Assert.Equal(judged.Terms.AsEnumerable(), unjudged.Terms);
     }
 
     /// <summary>What a move seen on another projector's picture, in one of several views, and a picture that changed are called.</summary>
