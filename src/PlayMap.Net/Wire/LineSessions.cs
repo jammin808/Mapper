@@ -142,6 +142,24 @@ internal sealed class LineSessions : IAsyncDisposable
         return false;
     }
 
+    /// <summary>Runs a session's start of a push — its first line read, what it wants set, its answer and the first line said — with no
+    /// push of the door's under way: nothing of the kind is pushed before the answer, and no change between the first line and the pushes
+    /// is lost.</summary>
+    public void Open(Action start)
+    {
+        lock (_pushGate)
+            start();
+    }
+
+    /// <summary>A session is a listener of STATE and has none, since it faulted as it was read: the next push says it, though it be what the
+    /// last one said to the others (a connection never writes the same push twice).</summary>
+    public void OweState()
+    {
+        lock (_pushGate)
+            _lastState = "";
+        _stateThrottle.Arm();
+    }
+
     private void PushState()
     {
         lock (_pushGate)

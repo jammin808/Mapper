@@ -7251,8 +7251,10 @@ Round 2 W1 notes:
   meanwhile; with none written for a beat's time the screen hears `live:false`, since what it shows may no longer be so; the fault is
   logged at once and then once a minute with its count. A line that faults (a bare STATE or CONTEXT, a topic as it opens) is answered with
   the fault's receipt.
-- Open (`WireSession.cs`): any other fault in a STATE write still leaves a wire client greeted or subscribed in word and not in fact. STATE
-  belongs before the OK, and the push asked for before either.
+- Done (`WireSession.cs`): STATE, the context and the project are read before `OK subscribed`, and the push is wanted before anything is
+  said, with the door's pushes held for that moment: a fault is one `ERR` and changes nothing, no push comes before the OK, and no change
+  between the first line and the pushes is lost (it was, when it came just there). HELLO's own answer stays where it is, before the
+  handshake that may follow it, so a greeting that faults is no second answer: the client is greeted and its STATE comes as a push.
 - Open (`LineSessions.cs`): the push to all marks a STATE as sent before it reads the context, so a context that faults loses that STATE
   until a different one comes; read, not run.
 - Open (`EngineCore.Timecode.cs`): between a chase being set and the lane's next tick, STATE looks its engagement up in the lane's own
