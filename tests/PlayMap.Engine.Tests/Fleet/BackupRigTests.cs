@@ -104,7 +104,8 @@ public sealed class BackupRigTests
 
         // The primary's first subscription to its backup ends with no record, as a refused or cut dial ends: its monitor waits on the
         // fleet's clock to dial again.
-        await BackupRig.MeetAsync(primary, backup);
+        var ended = await BackupRig.MeetAsync(primary, backup);
+        Assert.Equal($"{BackupRig.PrimaryId} to {BackupRig.BackupId}: FOH-B's health at 127.0.0.1:{backup.Network.HttpPort} did not answer: refused by the test", ended);
         Assert.Equal(1, refusing!.Refused);
         Assert.True(refusing.Dialled >= 1, "the monitor never dialled the backup again");
         AssertHeard(monitor, BackupRig.BackupId);

@@ -91,9 +91,11 @@ internal static class BackupRig
     /// deadline on it, and these tests move that clock by hand: while a node lacks a peer's health and its monitor dials a machine that is
     /// none of these or waits to dial any again, the looks move every node's fleet clock on (<see cref="FleetWait.UntilAsync"/>), and age
     /// every record a node holds. No look moves the clock once the node holds the peer's health, or while one of these nodes dials another
-    /// where it serves: such a dial that is never answered fails the meeting, named.</summary>
-    public static async Task MeetAsync(params HostRig[] rigs)
+    /// where it serves: such a dial that is never answered fails the meeting, named. Returns what ended the subscriptions that had to be
+    /// dialled again on the way, each beside the two nodes it stood between: empty when every first one carried a record.</summary>
+    public static async Task<string> MeetAsync(params HostRig[] rigs)
     {
+        var ended = new List<string>();
         foreach (var a in rigs)
         {
             a.Network.Hello!.Targets = [.. rigs.Where(b => b != a).Select(b => new System.Net.IPEndPoint(System.Net.IPAddress.Loopback, b.Network.HelloPort))];
@@ -107,9 +109,13 @@ internal static class BackupRig
                     $"{a.Id} does not hear {b.Id} at its web port: {FleetWait.Knows(a, b)}");
                 var met = await FleetWait.UntilAsync(() => a.Engine.Services.FleetPeers!.Peers().Any(p => p.Id == b.Id && p.Health is not null),
                     a, b, rigs, clocks);
-                Assert.True(met.Held, $"{a.Id} has no health of {b.Id}: {FleetWait.Knows(a, b, [.. rigs.Where(r => r != a && r != b)])}");
+                if (met.Met.Length > 0)
+                    ended.Add($"{a.Id} to {b.Id}: {met.Met}");
+                Assert.True(met.Held,
+                    $"{a.Id} has no health of {b.Id}: {FleetWait.Knows(a, b, [.. rigs.Where(r => r != a && r != b)])}; ended on the way: {string.Join("; ", ended)}");
             }
         }
+        return string.Join("; ", ended);
     }
 
     /// <summary>The backup proves the primary's token, joins its mirror, and is identical.</summary>
