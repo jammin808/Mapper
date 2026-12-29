@@ -94,7 +94,7 @@ public sealed partial class EngineCore
             return CommandReply.Fail($"{output.Name}: it is off");
         var rate = ExportReport.RateOf(p);
         Playlist? list = null;
-        ImmutableArray<ExportRun> together = [];
+        ExportRun? run = null;
         if (playlist is not null)
         {
             (list, var refused) = ExportReport.ListOf(p, playlist);
@@ -106,14 +106,13 @@ public sealed partial class EngineCore
             if (first < 0)
                 return CommandReply.Fail($"{list.Name} has no item '{from}'");
             long Length(string mediaId) => p.FindMedia(mediaId)?.Info.DurationNs ?? 0;
-            together = ExportPlan.Together(p, ExportPlan.Run(list, first, Length), Length);
+            run = ExportPlan.Run(list, first, Length);
         }
         var held = Services.Quarantine.Hashes;
-        var judged = ExportReport.Judge(p, output, ExportReport.Playing(together.Select(r => (r.List, r.Items))), held);
+        var judged = ExportReport.Judge(p, output, ExportReport.Playing(run is null ? [] : [run]), held);
         if (ExportReport.NoFile(judged, list) is { Length: > 0 } none)
             return CommandReply.Fail($"{output.Name}: {none}");
 
-        var run = together.FirstOrDefault();
         if (run is null)
             seconds = told is null ? ExportReport.AsItStandsSeconds : seconds;
         else if (run.End != RunEnd.UntilTold)
@@ -123,7 +122,7 @@ public sealed partial class EngineCore
         }
         else if (told is null)
         {
-            if (!ExportReport.Still(p, [output], together, held))
+            if (!ExportReport.Still(p, [output], run, held))
                 return CommandReply.Fail(ExportReport.RunWords(run, false));
             seconds = ExportReport.StillSeconds;
         }
@@ -134,7 +133,7 @@ public sealed partial class EngineCore
             + (told is null ? "" : string.Create(CultureInfo.InvariantCulture, $" SECONDS {seconds}"));
         var id = service.Add(new ExportAsk(
             new ExportRequest(Core.Model.ProjectJson.Serialize(ExportRequest.Freeze(p, [output.Id], held)), folder, Services.Settings.NodeId,
-                ExportFiles(p, folder), [.. together.Select(r => new ExportStart(r.List.Id, r.First))], [output.Id], rate),
+                ExportFiles(p, folder), run is null ? [] : [new ExportStart(run.List.Id, run.First)], [output.Id], rate),
             frames, output.Name + (run is null ? "" : $", {run.List.Name} from {item!.Label}"), line, folder,
             string.Join('-', new[] { output.Name, run?.List.Name, item?.Label }.OfType<string>().Select(FileWord))));
         c.AfterRow(() => service.Release(id));

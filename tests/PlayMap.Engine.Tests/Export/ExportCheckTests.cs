@@ -122,14 +122,14 @@ public sealed class ExportCheckTests
         Assert.Equal(0, (await Check(rig, "EXPORT CHECK")).GetProperty("runs")[0].GetProperty("lead").GetDouble());
     }
 
+    /// <summary>A GO starts its own playlist: another of its sync group is not in the run.</summary>
     [Fact]
-    public async Task APlaylistOfTheSameSyncGroupIsInTheRun()
+    public async Task APlaylistOfTheSameSyncGroupIsNotInTheRun()
     {
         var p = Show();
         await using var rig = new ShowRig(p with { Playlists = [.. p.Playlists.Select(l => l with { SyncGroup = "wall" })] });
-        var check = await Check(rig, "EXPORT CHECK pl_main");
-        Assert.Equal(["pl_side"], check.GetProperty("runs")[0].GetProperty("with").EnumerateArray().Select(l => l.GetString()));
-        Assert.Equal("", check.GetProperty("outputs")[2].GetProperty("refused").GetString());
+        Assert.Equal("all it shows is left out: Side is not in this run: nobody can know where it would be",
+            (await Check(rig, "EXPORT CHECK pl_main")).GetProperty("outputs")[2].GetProperty("refused").GetString());
     }
 
     [Fact]

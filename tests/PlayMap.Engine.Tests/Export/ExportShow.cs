@@ -96,6 +96,14 @@ internal sealed class ExportShow : IDisposable
         return At(name);
     }
 
+    /// <summary>A file's first picture as FFmpeg reads it, BGRA from the top row.</summary>
+    public byte[] First(string file)
+    {
+        var raw = At("first.raw");
+        Ffmpeg($"-i \"{file}\" -frames:v 1 -pix_fmt bgra -f rawvideo", raw);
+        return File.ReadAllBytes(raw);
+    }
+
     private static void Ffmpeg(string args, string path)
     {
         using var p = Process.Start(new ProcessStartInfo(Clips.Ffmpeg(), $"-hide_banner -loglevel error -y {args} \"{path}\"") { RedirectStandardError = true, UseShellExecute = false })!;

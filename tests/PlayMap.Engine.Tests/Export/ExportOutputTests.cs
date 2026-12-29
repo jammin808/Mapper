@@ -166,6 +166,36 @@ public sealed class ExportOutputTests : IAsyncDisposable
         await Fixture();
     }
 
+    /// <summary>A GO starts its own playlist, on a node and in a file: another of its sync group stays idle.</summary>
+    [Host.FfmpegFact]
+    public async Task APlaylistOfTheSameSyncGroupIsAsIdleInTheFileAsOnTheAir()
+    {
+        static Playlist List(string id, string colour) => new(id, id, [PlaylistItem.For("it_" + id, SourceRef.Solid(colour), id) with { DurationNs = Second, End = EndAction.Hold }], false, "wall");
+        static Layer Half(string list, int x) => new("ly_" + list, list, SourceRef.Playlist(list), new RectD(x, 0, 32, 48), 1, LayerBlend.Normal, true);
+        var show = Show() with
+        {
+            Playlists = [List("left", "#E02020"), List("right", "#20E020")],
+            Canvases = [new Canvas("cv_both", "Both", 64, 48, "#2020E0", [Half("left", 0), Half("right", 32)])],
+            Outputs = [HostRig.Screen("op_both", SourceRef.Canvas("cv_both"), 64, 48), HostRig.Screen("op_right", SourceRef.Playlist("right"), 64, 48)],
+        };
+        await using var node = HostRig.Start(show);
+        await node.Ok("PLAYLIST GO left");
+        var air = await node.ReadUntil("op_both", p => HostRig.At(p, 64, 10, 24).R > 200);
+        Assert.Equal((0, 0, 0), HostRig.At(air, 64, 50, 24));
+
+        await Start(show);
+        var id = await Asked("EXPORT OUTPUT op_both PLAYLIST left");
+        await Until(() => Job(id).State == ExportStates.Done, "the file");
+        var file = _folder.First(Path.Combine(Exports, Assert.Single(Files)));
+        foreach (var x in new[] { 10, 50 })
+        {
+            var (r, g, b) = HostRig.At(file, 64, x, 24);
+            var (ar, ag, ab) = HostRig.At(air, 64, x, 24);
+            Assert.True(Math.Max(Math.Abs(r - ar), Math.Max(Math.Abs(g - ag), Math.Abs(b - ab))) <= 8, $"at {x} the file is {(r, g, b)}, the air {(ar, ag, ab)}");
+        }
+        Assert.Equal("op_right: all it shows is left out: right is not in this run: nobody can know where it would be", await Rig.Refused("EXPORT OUTPUT op_right PLAYLIST left"));
+    }
+
     [Host.FfmpegFact]
     public async Task HeldAtAFrameWhileAPlaylistPlaysAndGoesOnAfterIt()
     {

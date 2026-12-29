@@ -25,11 +25,10 @@ public static class ExportReport
         var rate = RateOf(p);
         long Length(string mediaId) => p.FindMedia(mediaId)?.Info.DurationNs ?? 0;
         ImmutableArray<ExportRun> runs = list is null ? [] : ExportPlan.Runs(list, Length);
-        var together = runs.Select(r => ExportPlan.Together(p, r, Length)).ToList();
         // What each run's file has of each output, both in their own order.
-        var each = together.Select(t => Playing(t.Select(r => (r.List, r.Items)))).Select(items => p.Outputs.Select(o => Judge(p, o, items, held)).ToList()).ToList();
-        // Every item that plays in any of the runs, by its playlist.
-        var playing = Playing(together.SelectMany(t => t).Select(r => (r.List, r.Items)));
+        var each = runs.Select(r => Playing([r])).Select(items => p.Outputs.Select(o => Judge(p, o, items, held)).ToList()).ToList();
+        // Every item that plays in any of the runs.
+        var playing = Playing(runs);
         var outputs = p.Outputs.Select(o => (Judged: Judge(p, o, playing, held), Off: !o.Enabled)).ToList();
         string Refused((ExportOutput Judged, bool Off) o) => o.Off ? "it is off" : NoFile(o.Judged, list);
         var files = outputs.Where(o => Refused(o).Length == 0).Select(o => o.Judged.Output).ToList();
@@ -65,7 +64,7 @@ public static class ExportReport
             for (var i = 0; i < runs.Length; i++)
             {
                 var run = runs[i];
-                var still = run.End == RunEnd.UntilTold && Still(p, files, together[i], held);
+                var still = run.End == RunEnd.UntilTold && Still(p, files, run, held);
                 var ends = run.End != RunEnd.UntilTold || still;
                 var seconds = (run.EndNs + (still ? StillSeconds * Second : 0)) / (double)Second;
                 known += ends ? seconds : 0;
@@ -75,10 +74,6 @@ public static class ExportReport
                 w.WriteStartArray("items");
                 foreach (var item in run.Items)
                     w.WriteStringValue(item.Item.Id);
-                w.WriteEndArray();
-                w.WriteStartArray("with");
-                foreach (var other in together[i].Skip(1))
-                    w.WriteStringValue(other.List.Id);
                 w.WriteEndArray();
                 if (ends)
                 {
@@ -132,7 +127,7 @@ public static class ExportReport
             }
             w.WriteEndArray();
             w.WriteStartArray("notInFiles");
-            foreach (var line in ExportJudge.NotInFiles(p, together.SelectMany(t => t).Select(r => r.List).DistinctBy(l => l.Id)).Concat(onTheAir))
+            foreach (var line in ExportJudge.NotInFiles(p, list is null ? [] : [list]).Concat(onTheAir))
                 w.WriteStringValue(line);
             w.WriteEndArray();
             w.WriteEndObject();
@@ -155,7 +150,8 @@ public static class ExportReport
     public static string NoFile(ExportOutput judged, Playlist? list) =>
         judged.Refused.Length > 0 ? judged.Refused : list is not null && !judged.Plays ? $"it does not show {list.Name}" : "";
 
-    public static Dictionary<string, ImmutableArray<PlaylistItem>> Playing(IEnumerable<(Playlist List, ImmutableArray<RunItem> Items)> runs) =>
+    /// <summary>What plays in one playlist's runs: a GO starts its own playlist and no other, one of its sync group neither.</summary>
+    public static Dictionary<string, ImmutableArray<PlaylistItem>> Playing(ImmutableArray<ExportRun> runs) =>
         runs.GroupBy(r => r.List.Id, StringComparer.Ordinal)
             .ToDictionary(g => g.Key, g => g.SelectMany(r => r.Items).Select(i => i.Item).DistinctBy(i => i.Id).ToImmutableArray(), StringComparer.Ordinal);
 
@@ -165,11 +161,10 @@ public static class ExportReport
         return ExportJudge.Judge(p, output, playing, catalog.Find, kind => catalog.Source(kind) is { } source && held.Contains(source.Hash));
     }
 
-    /// <summary>True when outputs show the run and nothing moves on any of them once the run's last item is alone on the air; a list beside it that goes round
-    /// keeps all its items.</summary>
-    public static bool Still(Project p, IEnumerable<Output> outputs, ImmutableArray<ExportRun> together, IReadOnlySet<string> held)
+    /// <summary>True when outputs show the run and nothing moves on any of them once the run's last item is alone on the air.</summary>
+    public static bool Still(Project p, IEnumerable<Output> outputs, ExportRun run, IReadOnlySet<string> held)
     {
-        var last = Playing(together.Select(r => (r.List, r.End == RunEnd.Loops ? r.Items : [r.Items[^1]])));
+        var last = Playing([run with { Items = [run.Items[^1]] }]);
         var shown = outputs.Select(o => Judge(p, o, last, held)).Where(o => o.Plays).ToList();
         return shown.Count > 0 && !shown.Any(o => o.Moves);
     }

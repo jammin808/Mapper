@@ -87,19 +87,6 @@ public static class ExportPlan
         }
     }
 
-    /// <summary>The runs that start on the same GO: the list's own, and every other's in its sync group that has an item in that place.</summary>
-    public static ImmutableArray<ExportRun> Together(Project project, ExportRun run, Func<string, long> mediaDurationNs)
-    {
-        ArgumentNullException.ThrowIfNull(project);
-        ArgumentNullException.ThrowIfNull(run);
-        return
-        [
-            run,
-            .. project.Playlists.Where(l => l.Id != run.List.Id && l.SyncGroup is { } group && group == run.List.SyncGroup && run.First < l.Items.Length)
-                .Select(l => Run(l, run.First, mediaDurationNs)),
-        ];
-    }
-
     /// <summary>How many frames begin before an instant: frame k is at <see cref="FrameRate.TimeOf"/>, the first nanosecond of its interval
     /// at the exact rate, so a clip of the same rate shows its frame k there.</summary>
     public static long Frames(FrameRate rate, long lengthNs) => lengthNs <= 0 ? 0 : rate.FrameAt(lengthNs - 1) + 1;

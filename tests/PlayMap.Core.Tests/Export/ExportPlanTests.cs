@@ -89,21 +89,6 @@ public sealed class ExportPlanTests
     }
 
     [Fact]
-    public void PlaylistsInOneSyncGroupRunTogetherFromTheSamePlace()
-    {
-        var main = List(Clip("a", EndAction.Hold), Clip("b")) with { SyncGroup = "wall" };
-        var side = new Playlist("pl_2", "Side", [Clip("x", EndAction.Hold), Clip("y", EndAction.Loop)], false, "wall");
-        var brief = new Playlist("pl_3", "Brief", [Clip("z")], false, "wall");
-        var alone = new Playlist("pl_4", "Alone", [Clip("q")], false, null);
-        var project = Project.CreateDefault() with { Playlists = [main, side, brief, alone] };
-        var runs = ExportPlan.Runs(main, Length);
-
-        Assert.Equal(["a: Holds 10", "x: Holds 10", "z: Holds 10"], ExportPlan.Together(project, runs[0], Length).Select(Shape));
-        Assert.Equal(["b: Holds 10", "y: Loops 10"], ExportPlan.Together(project, runs[1], Length).Select(Shape));
-        Assert.Equal(["q: Holds 10"], ExportPlan.Together(project, ExportPlan.Run(alone, 0, Length), Length).Select(Shape));
-    }
-
-    [Fact]
     public void FiftyNineNinetyFoursInstantsAreExactAndNoTwoAreEqual()
     {
         var rate = FrameRate.Fps5994;

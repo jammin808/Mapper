@@ -22,7 +22,7 @@ the hot backup (`docs/FLEET.md`) is better in every way: it follows the show liv
 - **Sound.** The file is silent.
 - **What is live:** cameras, network streams, web pages, Stagewatch's timer. The file is black there. An output that shows nothing else has
   no file, and the reason is said.
-- **A playlist that the run does not play:** nobody can know where it would be.
+- **A playlist that the run does not play**, another of its sync group too: one GO starts one playlist, on the air as in a file.
 - **What a person does over the show:** a panic, a blackout, a freeze, the grand master, a test pattern, a sting, a hand on a control.
 - **Timecode.** A playlist that follows it runs on its own in a file.
 - **The output's own delay.**

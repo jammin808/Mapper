@@ -28,16 +28,16 @@ made on this node: TO hap-q").
 
 ```json
 {"playlist": "pl_main"|null, "rate": "25",
- "runs": [{"from": "it_open", "items": ["it_open", "it_logo"], "with": ["pl_side"], "seconds": 15|null, "frames": 375|null,
+ "runs": [{"from": "it_open", "items": ["it_open", "it_logo"], "seconds": 15|null, "frames": 375|null,
            "ends": "holds|black|loops|told", "lead": 5, "words": "holds Logo's last picture", "without": [{"id": "op_right", "words": "…"}]}],
  "outputs": [{"id": "op_left", "name": "Stage left", "refused": "",
               "notes": [{"id": "clip", "name": "Opening.mov", "out": false, "words": "Opening.mov starts its clock with the run…", "runs": ["it_open"]}]}],
  "notInFiles": ["sound: a file has none"]}
 ```
 
-A run's name is its first item, `from`, which `EXPORT OUTPUT … FROM` takes. `with` are the other playlists that begin with it. `seconds` and
-`frames` are null where the run needs `SECONDS`. `lead` is there with `"ends": "told"`: the seconds before the last item is alone on the
-picture, to which `SECONDS` are added. With no playlist there is one run without `from`, `items`, `with` and `without`: every output as it stands.
+A run's name is its first item, `from`, which `EXPORT OUTPUT … FROM` takes. A GO starts its own playlist alone, so another of its sync group
+is not in the run. `seconds` and `frames` are null where the run needs `SECONDS`. `lead` is there with `"ends": "told"`: the seconds before the last item is alone on the
+picture, to which `SECONDS` are added. With no playlist there is one run without `from`, `items` and `without`: every output as it stands.
 
 `refused` is why an output has no file at all, `""` when it has one; a run's `without` names an output that has none in that run
 alone. A note is something its file leaves out (`out`) or holds with a difference; `runs` are the runs it is of, by their `from`,
