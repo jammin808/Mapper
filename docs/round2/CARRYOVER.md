@@ -7247,8 +7247,12 @@ Round 2 W1 notes:
   the asker's thread. The loop publishes the list whole, replaced only when a source comes, goes or says another name, address or priority
   of itself. When a source was last heard is no longer in the list: it moves with every packet and nobody read it. Art-Net's list, which
   nothing reads yet, is kept the same way.
-- Open (`WireSession.cs`, `WebSocketSession.cs`): any other fault in a STATE write still ends a `/ws` screen, and still leaves a wire client
-  greeted or subscribed in word and not in fact. STATE belongs before the OK, and the push asked for before either.
+- Done (`WebSocketSession.cs`): a STATE that faults no longer ends a `/ws` screen. The next asking comes 200 ms later, whatever changes
+  meanwhile; with none written for a beat's time the screen hears `live:false`, since what it shows may no longer be so; the fault is
+  logged at once and then once a minute with its count. A line that faults (a bare STATE or CONTEXT, a topic as it opens) is answered with
+  the fault's receipt.
+- Open (`WireSession.cs`): any other fault in a STATE write still leaves a wire client greeted or subscribed in word and not in fact. STATE
+  belongs before the OK, and the push asked for before either.
 - Open (`LineSessions.cs`): the push to all marks a STATE as sent before it reads the context, so a context that faults loses that STATE
   until a different one comes; read, not run.
 - Open (`EngineCore.Timecode.cs`): between a chase being set and the lane's next tick, STATE looks its engagement up in the lane's own

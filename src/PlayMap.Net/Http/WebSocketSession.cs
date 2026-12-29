@@ -16,7 +16,10 @@ namespace PlayMap.Net.Http;
 /// is stuck; <c>{"cmd":"…","id":"a1"}</c> runs a line and answers its receipt; <c>{"cmd":"ping","t":…}</c> answers a
 /// pong with t2 at read and t3 at send. Messages are answered in the order they came, one at a time; while one runs the session reads
 /// on (<see cref="LineTurns{T}"/>), so the node hears a make-safe line that waits. When the socket is lost the line that runs is
-/// cancelled with it, and what was heard behind it still runs, in its order. One sender at a time on the socket.</summary>
+/// cancelled with it, and what was heard behind it still runs, in its order. One sender at a time on the socket. A fault in the node is
+/// that frame's or that line's, never the screen's: a STATE that cannot be written is logged and asked for again
+/// <see cref="FaultRest"/> later, the screen hears <c>live:false</c> once a beat is due with none written (what it shows is no longer
+/// known to be so), and a line that faults answers a receipt that says so.</summary>
 internal sealed class WebSocketSession(
     WebSocket socket,
     CommandRunner runner,
@@ -28,11 +31,15 @@ internal sealed class WebSocketSession(
     ILogger log) : IDisposable
 {
     private const int MaxMessageBytes = 64 * 1024;
+
+    /// <summary>How long a screen whose STATE faulted waits before it asks again, whatever changes meanwhile.</summary>
+    private static readonly TimeSpan FaultRest = TimeSpan.FromMilliseconds(200);
     private static readonly byte[] Beat = "{\"type\":\"beat\"}"u8.ToArray();
     private static readonly byte[] StuckBeat = "{\"type\":\"beat\",\"live\":false}"u8.ToArray();
     private readonly SemaphoreSlim _send = new(1, 1);
     private readonly TopicSubscriptions _topics = new();
     private readonly PushQueue _pushes = new();
+    private readonly FaultLog _faults = new(log);
     private long _lastSentAt = Stopwatch.GetTimestamp();
     private readonly byte[] _buffer = new byte[MaxMessageBytes];
 
@@ -106,7 +113,17 @@ internal sealed class WebSocketSession(
         while (!ct.IsCancellationRequested && CanSend)
         {
             var next = changes.Next;
-            if (!isLive())
+            if (ReadNode() is not var (json, animating))
+            {
+                if (IsBeatDue)
+                {
+                    await SendAsync(StuckBeat, ct);
+                    last = null;
+                }
+                await Task.Delay(FaultRest, ct);
+                continue;
+            }
+            if (json is null)
             {
                 // The show thread is stuck: its STATE is a frozen time, so no frame — a beat that says so.
                 await SendAsync(StuckBeat, ct);
@@ -114,17 +131,32 @@ internal sealed class WebSocketSession(
                 await changes.WaitAsync(next, beatEvery, ct);
                 continue;
             }
-            var json = runner.Endpoint.State().Json;
             if (!string.Equals(json, last, StringComparison.Ordinal))
             {
                 await SendAsync(Encoding.UTF8.GetBytes(Frame(json)), ct);
                 last = json;
             }
-            var animating = isAnimating();
             var wait = animating ? TimeSpan.FromMilliseconds(Math.Min(1000, beatEvery.TotalMilliseconds)) : beatEvery;
             var changed = await changes.WaitAsync(next, wait, ct);
-            if (!changed && Stopwatch.GetElapsedTime(Volatile.Read(ref _lastSentAt)) >= beatEvery - TimeSpan.FromMilliseconds(50))
+            if (!changed && IsBeatDue)
                 await SendAsync(Beat, ct);
+        }
+    }
+
+    private bool IsBeatDue => Stopwatch.GetElapsedTime(Volatile.Read(ref _lastSentAt)) >= beatEvery - TimeSpan.FromMilliseconds(50);
+
+    /// <summary>What the node says of itself now: STATE (null while its show thread is stuck) and whether anything moves on its own; null
+    /// when it faulted, which is logged.</summary>
+    private (string? Json, bool Animating)? ReadNode()
+    {
+        try
+        {
+            return isLive() ? (runner.Endpoint.State().Json, isAnimating()) : (null, false);
+        }
+        catch (Exception ex)
+        {
+            _faults.Say(ex, "The STATE of a screen's frame");
+            return null;
         }
     }
 
@@ -135,7 +167,7 @@ internal sealed class WebSocketSession(
     private async Task ReceiveLoopAsync(CancellationToken ct)
     {
         using var turns = new LineTurns<Message>(ReadAsync, _ => false,
-            (message, stop) => runner.RunAsync(message.Line!, session, stop, message.ReadAtUnixMs).AsTask(),
+            RunLineAsync,
             runner.Endpoint.Hear, () => session, WireLimits.Default);
         while (!turns.IsEmpty || (!ct.IsCancellationRequested && CanSend))
         {
@@ -145,6 +177,19 @@ internal sealed class WebSocketSession(
                 return;
             if (await HandleAsync(message, turns, ct) is { } reply)
                 await AnswerAsync(reply, turns, ct);
+        }
+    }
+
+    /// <summary>A line through the node's one gate; a fault behind it is its answer, and the screen's connection stands.</summary>
+    private async Task<CommandReply> RunLineAsync(Message message, CancellationToken ct)
+    {
+        try
+        {
+            return await runner.RunAsync(message.Line!, session, ct, message.ReadAtUnixMs);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            return runner.Fault(ex, session);
         }
     }
 
@@ -259,10 +304,17 @@ internal sealed class WebSocketSession(
         }
         if (TopicSubscriptions.IsOwn(topic))
             return null;
-        // The topic's owner decides who may open it (a paired-only topic refuses an unpaired screen with words).
-        return _topics.TryOpen(runner.Endpoint, topic, line.Words.Skip(2).ToList(), session, _pushes.SinkFor, out var words)
-            ? CommandReply.Success(effect: "subscribed " + words.ToLowerInvariant())
-            : CommandReply.Fail(words);
+        try
+        {
+            // The topic's owner decides who may open it (a paired-only topic refuses an unpaired screen with words).
+            return _topics.TryOpen(runner.Endpoint, topic, line.Words.Skip(2).ToList(), session, _pushes.SinkFor, out var words)
+                ? CommandReply.Success(effect: "subscribed " + words.ToLowerInvariant())
+                : CommandReply.Fail(words);
+        }
+        catch (Exception ex)
+        {
+            return runner.Fault(ex, session);
+        }
     }
 
     private static byte[] Error(string words) => JsonText.WriteBytes(w =>
@@ -287,6 +339,28 @@ internal sealed class WebSocketSession(
         {
             _send.Release();
         }
+    }
+}
+
+/// <summary>The log of a fault that can come back many times a second: the first is said at once, and while it goes on one line every
+/// <see cref="Every"/> says how many there were. One thread at a time.</summary>
+internal sealed class FaultLog(ILogger log, TimeProvider? time = null)
+{
+    public static readonly TimeSpan Every = TimeSpan.FromMinutes(1);
+
+    private readonly TimeProvider _time = time ?? TimeProvider.System;
+    private long? _saidAt;
+    private long _unsaid;
+
+    /// <param name="what">What faulted, never what it held.</param>
+    public void Say(Exception ex, string what)
+    {
+        _unsaid++;
+        if (_saidAt is { } at && _time.GetElapsedTime(at) < Every)
+            return;
+        log.LogWarning(ex, "{What} could not be written (faults since this was last said: {Count}); it is asked for again.", what, _unsaid);
+        _saidAt = _time.GetTimestamp();
+        _unsaid = 0;
     }
 }
 

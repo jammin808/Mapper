@@ -382,9 +382,10 @@ These are the keys every node writes; the packages' keys follow at the end of th
 empty 200), `GET /api/context`, `GET /api/project`, `GET /api/verbs`,
 `POST /api/cmd` (body = one line; `X-Request-Id` → receipt JSON), `GET /api/media/<sha256>` (range requests,
 between nodes), `GET /api/media` (manifest), `GET /api/thumb?ref=<media:…|generator:…|playlist:…|color:#RRGGBB>&w=&h=&fmt=jpeg|png`
-(a key's picture, with an ETag), `GET /ws` (state frames `{"type":"state",…}`, beats every 2 s, `{"cmd":"…","id":"…"}`
-commands with receipts, `{"cmd":"ping","t":…}` → pong, and `{"type":"push","topic":…,"line":…}` frames for a package's
-topic; with the subprotocol `playmap.lines.v1` it is the line wire instead, docs/wire/companion.md), `GET /tls`,
+(a key's picture, with an ETag), `GET /ws` (state frames `{"type":"state",…}`, beats every 2 s — with `"live":false`,
+and no frame, while the show thread is stuck or no STATE can be written — `{"cmd":"…","id":"…"}` commands with
+receipts (a fault behind one is said in its receipt), `{"cmd":"ping","t":…}` → pong, and `{"type":"push","topic":…,"line":…}` frames for
+a package's topic; with the subprotocol `playmap.lines.v1` it is the line wire instead, docs/wire/companion.md), `GET /tls`,
 `GET /tls.cer`, `/mcp` (Model Context Protocol), `/mirror` (a hot backup's pulls of its primary's show and files, let in by the
 pairing proof in place of the token, docs/wire/backup.md). The token rides in `X-PlayMap-Token` or `Authorization: Bearer`, never in
 a URL. Outside `/api`, two reads need no token: `GET /health` (this machine's health record; as a WebSocket, every record as
