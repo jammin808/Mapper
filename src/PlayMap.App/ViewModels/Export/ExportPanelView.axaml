@@ -1,0 +1,81 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:export="using:PlayMap.App.ViewModels.Export"
+             xmlns:ui="using:PlayMap.App.Controls"
+             x:Class="PlayMap.App.ViewModels.Export.ExportPanelView"
+             x:DataType="export:ExportPanelViewModel">
+  <!-- Outputs ▸ Export to a file: what is asked for, what will be in the file and what will not, the press, then the files asked for. -->
+  <UserControl.DataTemplates>
+    <DataTemplate x:DataType="export:ExportLine">
+      <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8" Margin="0,1">
+        <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Top" Margin="0,5,0,0"><Ellipse Classes="light" Fill="{Binding Light, Converter={StaticResource LightBrush}}" /><ui:StatusMark Light="{Binding Light}" Compact="True" /></StackPanel>
+        <TextBlock Grid.Column="1" Text="{Binding Words}" TextWrapping="Wrap" />
+      </Grid>
+    </DataTemplate>
+  </UserControl.DataTemplates>
+  <ScrollViewer Padding="12,6,12,12">
+    <StackPanel Spacing="10" ui:DeskMenu.Actions="{Binding Actions}" Background="Transparent">
+      <TextBlock TextWrapping="Wrap" x:Name="ExportIntro"
+                 Text="Makes a video file of exactly what one output is sent, so that any player can show it when this machine cannot. The show goes on meanwhile and never waits for it: the making pauses while anything moves in front of people, and stops when the show is armed and starts over once it is not." />
+
+      <Grid ColumnDefinitions="110,*" RowDefinitions="Auto,Auto,Auto,Auto" ColumnSpacing="8" RowSpacing="6">
+        <TextBlock Text="The output" VerticalAlignment="Center" />
+        <ComboBox Grid.Column="1" ItemsSource="{Binding Outputs}" SelectedItem="{Binding Output}" HorizontalAlignment="Stretch" x:Name="ExportOutput" AutomationProperties.Name="The output" />
+        <TextBlock Grid.Row="1" Text="What plays" VerticalAlignment="Center" />
+        <ComboBox Grid.Row="1" Grid.Column="1" ItemsSource="{Binding Shows}" SelectedItem="{Binding Show}" HorizontalAlignment="Stretch" x:Name="ExportShow" AutomationProperties.Name="What plays" />
+        <TextBlock Grid.Row="2" Text="From one GO" VerticalAlignment="Center" IsVisible="{Binding HasRuns}" ToolTip.Tip="A playlist is one file for each time it waits for a person: what one GO plays" />
+        <ComboBox Grid.Row="2" Grid.Column="1" ItemsSource="{Binding Runs}" SelectedItem="{Binding Run}" HorizontalAlignment="Stretch" IsVisible="{Binding HasRuns}" x:Name="ExportRun" AutomationProperties.Name="From one GO" />
+        <TextBlock Grid.Row="3" Text="Seconds of it" VerticalAlignment="Center" IsVisible="{Binding AsksSeconds}" />
+        <TextBox Grid.Row="3" Grid.Column="1" Text="{Binding Seconds}" PlaceholderText="{Binding SecondsHint}" IsVisible="{Binding AsksSeconds}" x:Name="ExportSeconds" AutomationProperties.Name="Seconds" />
+      </Grid>
+
+      <Border Classes="card" Padding="10,8" IsVisible="{Binding HasWhy}" x:Name="ExportWhy">
+        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+          <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Top" Margin="0,5,0,0"><Ellipse Classes="light" Fill="{StaticResource LightAmberBrush}" /><ui:StatusMark Light="amber" Compact="True" /></StackPanel>
+          <TextBlock Grid.Column="1" Text="{Binding Why, StringFormat='No file yet: {0}'}" TextWrapping="Wrap" />
+        </Grid>
+      </Border>
+
+      <Border Classes="card" Padding="10,8" IsVisible="{Binding HasReport}" x:Name="ExportReport">
+        <StackPanel Spacing="8">
+          <StackPanel>
+            <TextBlock Classes="h2" Text="In the file" />
+            <ItemsControl ItemsSource="{Binding Holds}" x:Name="ExportHolds" />
+          </StackPanel>
+          <StackPanel>
+            <TextBlock Classes="h2" Text="Not in the file" />
+            <ItemsControl ItemsSource="{Binding Leaves}" x:Name="ExportLeaves" />
+          </StackPanel>
+          <TextBlock Classes="faint" Text="{Binding Goes}" TextWrapping="Wrap" x:Name="ExportGoes" />
+        </StackPanel>
+      </Border>
+
+      <ContentControl Content="{Binding Make}" ContentTemplate="{StaticResource ActionText}" HorizontalAlignment="Left" x:Name="ExportMake" />
+
+      <StackPanel Spacing="6" IsVisible="{Binding HasJobs}" x:Name="ExportJobs">
+        <TextBlock Classes="h2" Text="The files asked for" />
+        <TextBlock Classes="dim" Text="{Binding Waits}" TextWrapping="Wrap" IsVisible="{Binding Waits, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" x:Name="ExportWaits" />
+        <ItemsControl ItemsSource="{Binding Jobs}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="export:ExportJobRow">
+              <Border Classes="card" Padding="10,6" Margin="0,0,0,4" ui:DeskMenu.Actions="{Binding Actions}">
+                <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8">
+                  <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Top" Margin="0,5,0,0"><Ellipse Classes="light" Fill="{Binding Light, Converter={StaticResource LightBrush}}" /><ui:StatusMark Light="{Binding Light}" Compact="True" /></StackPanel>
+                  <StackPanel Grid.Column="1">
+                    <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                    <TextBlock Classes="faint" Text="{Binding Words}" TextWrapping="Wrap" />
+                  </StackPanel>
+                  <TextBlock Grid.Column="2" Classes="dim" Text="{Binding Value}" VerticalAlignment="Top" FontFeatures="+tnum" />
+                  <StackPanel Grid.Column="3" Spacing="4" VerticalAlignment="Top">
+                    <ContentControl Content="{Binding Again}" ContentTemplate="{StaticResource ActionText}" IsVisible="{Binding CanRepeat}" />
+                    <ContentControl Content="{Binding Stop}" ContentTemplate="{StaticResource ActionText}" IsVisible="{Binding CanStop}" />
+                  </StackPanel>
+                </Grid>
+              </Border>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </StackPanel>
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>

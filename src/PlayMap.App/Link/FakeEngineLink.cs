@@ -7,6 +7,7 @@ using PlayMap.Core.Playback;
 using PlayMap.Core.Show;
 using PlayMap.Core.Time;
 using PlayMap.Core.Wire;
+using PlayMap.Engine.Export;
 
 namespace PlayMap.App.Link;
 
@@ -115,6 +116,9 @@ public sealed partial class FakeEngineLink : IEngineLink
         _store.Guard = (before, after) => LockGuard.Check(WithLocks(before), WithLocks(after), Armed && !_promoting);
         _savedRevision = _store.Current.Revision;
         _focused = _store.Project.Playlists.IsDefaultOrEmpty ? null : _store.Project.Playlists[0].Id;
+        // The demo has the part that makes files, so that its desk offers it; what a file would hold is read, and none is made.
+        if (autoTick)
+            _sections["export"] = System.Text.Json.Nodes.JsonNode.Parse("""{"state":"idle","jobs":[]}""");
         lock (_gate)
             Publish(projectMoved: true);
         if (autoTick)
@@ -178,6 +182,14 @@ public sealed partial class FakeEngineLink : IEngineLink
 
     /// <summary>Verbs this demo node marks unavailable in its VERBS answer (a node without a package), for tests.</summary>
     public HashSet<string> WithoutVerbs { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>The engine's own answer, of a machine that keeps no effect off the air.</summary>
+    private WireReply ExportCheck(WireLine line)
+    {
+        var p = _store.Project;
+        var (list, refused) = line.Count > 2 ? ExportReport.ListOf(p, line.Word(2)) : (null, null);
+        return refused is not null ? Err(refused) : Ok(ExportReport.Check(p, list, ImmutableHashSet<string>.Empty, _blackout ? ["blackout: on the air now"] : []).Json);
+    }
 
     /// <summary>Every line the desk sent, in order.</summary>
     public IReadOnlyList<string> SentLines
@@ -550,6 +562,7 @@ public sealed partial class FakeEngineLink : IEngineLink
                 "SURFACE SOURCE" => SurfaceSource(line),
                 "SURFACE SHOW" => SurfaceShow(line),
                 "DRAWING READ" or "DRAWING LIST" or "DRAWING ACCEPT" or "DRAWING DISCARD" => Drawing(spec.Name, line),
+                "EXPORT CHECK" => ExportCheck(line),
                 "PROJECTOR SOLVE" => ProjectorSolve(line),
                 "BLEND SOLVE" => Ok("blend maps computed"),
                 "WARP RESET" => WarpReset(line),

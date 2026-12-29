@@ -113,6 +113,8 @@ The lab checks still to do:
   needs the file, by its name (`ExportJudge.cs`, `EngineCore.Export.cs`).
 - An export's frames are held to the air's on one show and on OpenGL 3.30 only (`ExportEngineTests.cs`). A second small show, with a still, a
   dip, a playlist inside a playlist and a tempo of 90, is not in that proof, and neither is the ES 3.00 leg.
+- An export's file carries no colour tags, so a player chooses its own matrix for it by its size; and the queue of exports is in memory, so
+  a node that restarts has forgotten it (`ExportService.cs`).
 - A scan's own folder is read back as this node wrote it (`ScanArchive.Load` in `ScanOutcome.cs`): its `mesh.ply` is held to the
   bytes of its file but to no import's rules, and a scan's `dataPath` in a project is followed wherever it leads. A show folder or
   a backup from elsewhere brings both.
@@ -850,7 +852,7 @@ Decisions where the lenses disagreed are in docs/COMPETITIVE.md §8. In short: f
 | M6 | Audio analysis (FFT, onset, BPM) as a modulation source broadcast with show time; Ableton Link; launch quantisation. **Built:** analysis, onsets, tempo detection, the beat clock and the modulation bus on one node (docs/AUDIO.md); not the broadcast, Link or quantisation | Parity (VJ) | ★★ | M | R4.4 |
 | M7 | ISF 2.0 loader as generator and filter; per-surface effect stack; a curated shader library. **Built:** ISF filters in chains on outputs, layers, surfaces and playlist items, ten built in (docs/EFFECTS.md); not ISF generators | Parity (VJ) | ★★ | L | R3.1 |
 | M8 | Geometry-aware effects as live instruments (outline chase, relight, sweep driven by beat and MIDI) | Differentiator | ★★ | M | M6, M7 |
-| M9 | Export: mesh, UVs and projector cameras to glTF/FBX/USD; UV-stable re-import; finished MPCDI; deterministic `EXPORT OUTPUT` | Parity (3D artists) | ★★★ | M | R4.7 |
+| M9 | Export: mesh, UVs and projector cameras to glTF/FBX/USD; UV-stable re-import; finished MPCDI; deterministic `EXPORT OUTPUT`. **Built in part:** `EXPORT CHECK` and `EXPORT OUTPUT` (docs/EXPORT.md): one output as a silent HAP Q file, each frame the air's to the byte before it is compressed; not AV1, sound, a whole show's files at once or their staleness, nor the rest of this row. **Lab only:** a real card's picture and speed, and the files in real players | Parity (3D artists) | ★★★ | M | R4.7 |
 | M10 | Quest 3/3S client (Passthrough Camera API), posed headset scan for scale; then Galaxy XR with gaze hover and pinch-the-dots | Differentiator | ★★★ | L | R3.9 |
 | M11 | Spatial show-health overlay anchored to surfaces (observer mode, safe while armed) | Differentiator | ★★ | M | M10 |
 | M12 | Voice input with deixis bound to the highlighted surface | Differentiator | ★★ | M | R3.9 |

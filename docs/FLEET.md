@@ -114,6 +114,10 @@ count cap there, since its 512 KB bound already bounds what it holds (docs/round
 
 ## The hot backup
 
+**Which backup, when.** With a second PlayMap machine, this one: it follows the show live, takes over in place and stays in time. Files made
+with `EXPORT OUTPUT` (docs/EXPORT.md) are for the day PlayMap cannot run and there is no second machine: silent, without what is live, and
+with no common time between their players.
+
 A frame is a pure function of the show, its playlists' anchors, the air and the leader instant. A backup takes each of those from its
 primary, each with the leader instant it takes effect, and follows the primary's clock, so it draws the same frame for the same
 instant — to the byte (`BackupRenderTests`: two render hosts on llvmpipe, playing a clip's HAP Q version, under a blackout and through a

@@ -30,7 +30,7 @@ advanced panes and the typed console, every command reachable from the menu bar,
 acts on one, its panes docking, floating and collapsing (docs/round3/design/desk-workflows.md). Until then the node is the
 exe on OpenGL this paper describes, run from a folder or installed per machine under the supervising service (§1, docs/INSTALL.md).
 
-## 1. Processes — one exe, four roles
+## 1. Processes — one exe, five roles
 
 ```
 PlayMap.exe                 the desk (Avalonia). Starts and watches its engine (on a supervised machine it starts
@@ -47,6 +47,10 @@ PlayMap.exe shader-worker   the compilers' process: a user's ISF effect to valid
                             with the first source and watches it; it runs below normal priority, loads the pinned
                             compilers the engine never loads, speaks one JSON object a line and ends when its input
                             closes.
+PlayMap.exe export-worker   one output's file: draws a frozen copy of the show frame by frame through the engine's own
+                            render host on a clock set by hand, and writes, reads back and checks one HAP Q file
+                            (docs/EXPORT.md). The engine starts one a job, holds it while anything moves in front of
+                            people and ends it when the show is armed; it runs below normal priority and opens no port.
 ```
 
 Round 3 adds a service above the engine and the fourth role beside it (docs/round3/design/installer.md,

@@ -6,22 +6,16 @@ using PlayMap.Core.Export;
 using PlayMap.Core.Media;
 using PlayMap.Core.Media.Optimise;
 using PlayMap.Core.Model;
-using PlayMap.Core.Playback;
-using PlayMap.Core.Time;
 using PlayMap.Core.Wire;
 using PlayMap.Engine.Export;
 using PlayMap.Engine.Host;
 using PlayMap.Media;
-using PlayMap.Render.Effects;
 
 namespace PlayMap.Engine;
 
 public sealed partial class EngineCore
 {
     private const long ExportSecond = 1_000_000_000;
-
-    /// <summary>How long an output is exported as it stands, and a picture on which nothing moves.</summary>
-    private const int AsItStandsSeconds = 60, StillSeconds = 10;
 
     /// <summary>The longest a person may ask for.</summary>
     private const double MostSeconds = 86_400;
@@ -44,114 +38,12 @@ public sealed partial class EngineCore
         Playlist? list = null;
         if (c.Args.Count == 1)
         {
-            (list, var refused) = ExportList(p, c.Args[0]);
+            (list, var refused) = ExportReport.ListOf(p, c.Args[0]);
             if (refused is not null)
                 return CommandReply.Fail(refused);
         }
-        var rate = ExportRate(p);
-        long Length(string mediaId) => p.FindMedia(mediaId)?.Info.DurationNs ?? 0;
-        ImmutableArray<ExportRun> runs = list is null ? [] : ExportPlan.Runs(list, Length);
-        var together = runs.Select(r => ExportPlan.Together(p, r, Length)).ToList();
-        // Every item that plays in any of the runs, by its playlist.
-        var playing = Playing(together.SelectMany(t => t).Select(r => (r.List, r.Items)));
-        var outputs = p.Outputs.Select(o => (Judged: JudgeExport(p, o, playing), Off: !o.Enabled)).ToList();
-        string Refused((ExportOutput Judged, bool Off) o) => o.Off ? "it is off" : NoFile(o.Judged, list);
-        var files = outputs.Where(o => Refused(o).Length == 0).Select(o => o.Judged.Output).ToList();
-        var notes = outputs.Sum(o => o.Judged.Leaves.Count(l => l.Verdict != ExportVerdict.In));
-        var known = 0.0;
-        var untold = 0;
-
-        var payload = JsonOut(w =>
-        {
-            w.WriteStartObject();
-            if (list is null)
-                w.WriteNull("playlist");
-            else
-                w.WriteString("playlist", list.Id);
-            w.WriteString("rate", rate.ToString());
-            w.WriteStartArray("runs");
-            if (list is null)
-            {
-                w.WriteStartObject();
-                w.WriteNumber("seconds", AsItStandsSeconds);
-                w.WriteNumber("frames", ExportPlan.Frames(rate, AsItStandsSeconds * ExportSecond));
-                w.WriteString("ends", "told");
-                w.WriteString("words", $"each output as it stands, {AsItStandsSeconds} s unless SECONDS says other");
-                w.WriteEndObject();
-                known = AsItStandsSeconds;
-            }
-            for (var i = 0; i < runs.Length; i++)
-            {
-                var run = runs[i];
-                var still = run.End == RunEnd.UntilTold && Still(p, files, together[i]);
-                var ends = run.End != RunEnd.UntilTold || still;
-                var seconds = (run.EndNs + (still ? StillSeconds * ExportSecond : 0)) / (double)ExportSecond;
-                known += ends ? seconds : 0;
-                untold += ends ? 0 : 1;
-                w.WriteStartObject();
-                w.WriteString("from", run.Items[0].Item.Id);
-                w.WriteStartArray("items");
-                foreach (var item in run.Items)
-                    w.WriteStringValue(item.Item.Id);
-                w.WriteEndArray();
-                w.WriteStartArray("with");
-                foreach (var other in together[i].Skip(1))
-                    w.WriteStringValue(other.List.Id);
-                w.WriteEndArray();
-                if (ends)
-                {
-                    w.WriteNumber("seconds", Math.Round(seconds, 3));
-                    w.WriteNumber("frames", ExportPlan.Frames(run, rate, StillSeconds * ExportSecond));
-                }
-                else
-                {
-                    w.WriteNull("seconds");
-                    w.WriteNull("frames");
-                }
-                w.WriteString("ends", run.End switch { RunEnd.Holds => "holds", RunEnd.Black => "black", RunEnd.Loops => "loops", _ => "told" });
-                w.WriteString("words", RunWords(run, still));
-                w.WriteStartArray("without");
-                foreach (var o in files.Select(o => JudgeExport(p, o, Playing(together[i].Select(r => (r.List, r.Items))))).Where(o => o.Refused.Length > 0))
-                {
-                    w.WriteStartObject();
-                    w.WriteString("id", o.Output.Id);
-                    w.WriteString("words", o.Refused);
-                    w.WriteEndObject();
-                }
-                w.WriteEndArray();
-                w.WriteEndObject();
-            }
-            w.WriteEndArray();
-            w.WriteStartArray("outputs");
-            foreach (var o in outputs)
-            {
-                w.WriteStartObject();
-                w.WriteString("id", o.Judged.Output.Id);
-                w.WriteString("name", o.Judged.Output.Name);
-                w.WriteString("refused", Refused(o));
-                w.WriteStartArray("notes");
-                foreach (var leaf in o.Judged.Leaves.Where(l => l.Verdict != ExportVerdict.In))
-                {
-                    w.WriteStartObject();
-                    w.WriteString("id", leaf.Id);
-                    w.WriteString("name", leaf.Name);
-                    w.WriteBoolean("out", leaf.Verdict == ExportVerdict.Out);
-                    w.WriteString("words", $"{leaf.Name} {leaf.Words}");
-                    w.WriteEndObject();
-                }
-                w.WriteEndArray();
-                w.WriteEndObject();
-            }
-            w.WriteEndArray();
-            w.WriteStartArray("notInFiles");
-            foreach (var line in ExportJudge.NotInFiles(p, together.SelectMany(t => t).Select(r => r.List).DistinctBy(l => l.Id)).Concat(AirNotInFiles()))
-                w.WriteStringValue(line);
-            w.WriteEndArray();
-            w.WriteEndObject();
-        });
-        var length = known.ToString("0.###", CultureInfo.InvariantCulture) + " s" + (untold == 0 ? "" : $" and {untold} until told, which needs SECONDS");
-        return CommandReply.Success(payload,
-            $"{(list is null ? "as it stands" : $"{list.Name}: {runs.Length} run{(runs.Length == 1 ? "" : "s")}")}, {length}; {files.Count} of {outputs.Count} outputs can be exported, {notes} note{(notes == 1 ? "" : "s")}");
+        var (json, words) = ExportReport.Check(p, list, Services.Quarantine.Hashes, AirNotInFiles());
+        return CommandReply.Success(json, words);
     }
 
     /// <summary>The output's file is a frozen copy of the show as it is now, drawn by a worker process: this line reads the published project off
@@ -200,12 +92,12 @@ public sealed partial class EngineCore
             return CommandReply.Fail($"no output '{c.Args[0]}'");
         if (!output.Enabled)
             return CommandReply.Fail($"{output.Name}: it is off");
-        var rate = ExportRate(p);
+        var rate = ExportReport.RateOf(p);
         Playlist? list = null;
         ImmutableArray<ExportRun> together = [];
         if (playlist is not null)
         {
-            (list, var refused) = ExportList(p, playlist);
+            (list, var refused) = ExportReport.ListOf(p, playlist);
             if (list is null)
                 return CommandReply.Fail(refused!);
             var first = from is null ? 0 : Array.FindIndex([.. list.Items], i => i.Id == from);
@@ -216,23 +108,24 @@ public sealed partial class EngineCore
             long Length(string mediaId) => p.FindMedia(mediaId)?.Info.DurationNs ?? 0;
             together = ExportPlan.Together(p, ExportPlan.Run(list, first, Length), Length);
         }
-        var judged = JudgeExport(p, output, Playing(together.Select(r => (r.List, r.Items))));
-        if (NoFile(judged, list) is { Length: > 0 } none)
+        var held = Services.Quarantine.Hashes;
+        var judged = ExportReport.Judge(p, output, ExportReport.Playing(together.Select(r => (r.List, r.Items))), held);
+        if (ExportReport.NoFile(judged, list) is { Length: > 0 } none)
             return CommandReply.Fail($"{output.Name}: {none}");
 
         var run = together.FirstOrDefault();
         if (run is null)
-            seconds = told is null ? AsItStandsSeconds : seconds;
+            seconds = told is null ? ExportReport.AsItStandsSeconds : seconds;
         else if (run.End != RunEnd.UntilTold)
         {
             if (told is not null)
-                return CommandReply.Fail($"the run {RunWords(run, false)}: SECONDS is for one that plays until told");
+                return CommandReply.Fail($"the run {ExportReport.RunWords(run, false)}: SECONDS is for one that plays until told");
         }
         else if (told is null)
         {
-            if (!Still(p, [output], together))
-                return CommandReply.Fail(RunWords(run, false));
-            seconds = StillSeconds;
+            if (!ExportReport.Still(p, [output], together, held))
+                return CommandReply.Fail(ExportReport.RunWords(run, false));
+            seconds = ExportReport.StillSeconds;
         }
         var toldNs = (long)(seconds * ExportSecond);
         var frames = run is null ? ExportPlan.Frames(rate, toldNs) : ExportPlan.Frames(run, rate, toldNs);
@@ -240,7 +133,7 @@ public sealed partial class EngineCore
         var line = "EXPORT OUTPUT " + WireGrammar.Quote(output.Id) + (run is null ? "" : $" PLAYLIST {WireGrammar.Quote(run.List.Id)} FROM {WireGrammar.Quote(item!.Id)}")
             + (told is null ? "" : string.Create(CultureInfo.InvariantCulture, $" SECONDS {seconds}"));
         var id = service.Add(new ExportAsk(
-            new ExportRequest(Core.Model.ProjectJson.Serialize(ExportRequest.Freeze(p, [output.Id], Services.Quarantine.Hashes)), folder, Services.Settings.NodeId,
+            new ExportRequest(Core.Model.ProjectJson.Serialize(ExportRequest.Freeze(p, [output.Id], held)), folder, Services.Settings.NodeId,
                 ExportFiles(p, folder), [.. together.Select(r => new ExportStart(r.List.Id, r.First))], [output.Id], rate),
             frames, output.Name + (run is null ? "" : $", {run.List.Name} from {item!.Label}"), line, folder,
             string.Join('-', new[] { output.Name, run?.List.Name, item?.Label }.OfType<string>().Select(FileWord))));
@@ -361,54 +254,6 @@ public sealed partial class EngineCore
             items.Add(new ContextItem("export", "export", "Export", Light.Red, $"{failed.Name}: {failed.Words}"));
         else if (view.Job is { } job)
             items.Add(new ContextItem("export", "export", "Export", Light.Green, $"{job.Name}: {view.Words}"));
-    }
-
-    private static (Playlist? List, string? Refused) ExportList(Project p, string name)
-    {
-        var list = p.FindPlaylist(name) ?? p.Playlists.FirstOrDefault(l => l.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
-        return list is null ? (null, $"no playlist '{name}'") : list.Items.IsEmpty ? (null, $"{list.Name} has no items") : (list, null);
-    }
-
-    /// <summary>The rate the outputs are drawn at, and the renderer's own fallback.</summary>
-    private static FrameRate ExportRate(Project p) => FrameRate.TryParse(p.Settings.FrameRate, out var set) && set.IsValid ? set : FrameRate.Fps60;
-
-    /// <summary>Why an output that is on has no file; "" when it has one.</summary>
-    private static string NoFile(ExportOutput judged, Playlist? list) =>
-        judged.Refused.Length > 0 ? judged.Refused : list is not null && !judged.Plays ? $"it does not show {list.Name}" : "";
-
-    private static Dictionary<string, ImmutableArray<PlaylistItem>> Playing(IEnumerable<(Playlist List, ImmutableArray<RunItem> Items)> runs) =>
-        runs.GroupBy(r => r.List.Id, StringComparer.Ordinal)
-            .ToDictionary(g => g.Key, g => g.SelectMany(r => r.Items).Select(i => i.Item).DistinctBy(i => i.Id).ToImmutableArray(), StringComparer.Ordinal);
-
-    private ExportOutput JudgeExport(Project p, Output output, Dictionary<string, ImmutableArray<PlaylistItem>> playing)
-    {
-        var catalog = FxCatalog.For(p.FxAssets);
-        var held = Services.Quarantine.Hashes;
-        return ExportJudge.Judge(p, output, playing, catalog.Find, kind => catalog.Source(kind) is { } source && held.Contains(source.Hash));
-    }
-
-    /// <summary>True when outputs show the run and nothing moves on any of them once the run's last item is alone on the air; a list beside it that goes round
-    /// keeps all its items.</summary>
-    private bool Still(Project p, IEnumerable<Output> outputs, ImmutableArray<ExportRun> together)
-    {
-        var last = Playing(together.Select(r => (r.List, r.End == RunEnd.Loops ? r.Items : [r.Items[^1]])));
-        var shown = outputs.Select(o => JudgeExport(p, o, last)).Where(o => o.Plays).ToList();
-        return shown.Count > 0 && !shown.Any(o => o.Moves);
-    }
-
-    private static string RunWords(ExportRun run, bool still)
-    {
-        var last = run.Items[^1].Item.Label;
-        var ends = run.End switch
-        {
-            RunEnd.Holds => $"holds {last}'s last picture",
-            RunEnd.Black => $"stops after {last}, in one black picture",
-            RunEnd.Loops => $"goes back to {run.LoopsTo!.Label}: loop this file",
-            _ => still ? $"{last} plays until told and nothing on it moves: {StillSeconds} s of it" : $"{last} plays until told: say SECONDS",
-        };
-        return run.Items[0].Item is { Transition: not TransitionKind.Cut, TransitionNs: > 0 } first
-            ? $"{ends}; it cuts to {first.Label}, for the GO's own fade is in no file"
-            : ends;
     }
 
     /// <summary>What a person has on the air now over the show, one line each: a file is of the show without it.</summary>

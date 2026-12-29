@@ -1,0 +1,98 @@
+# An output as a file
+
+`EXPORT OUTPUT` makes a video file of exactly what one output is sent: its warp, blend, masks, colour, rotation and effects are in the
+picture. Any player that plays the file shows on that projector what PlayMap would have shown. On the desk it is *Export to a file…* on an
+output's or a playlist's right-click. The verbs and STATE are in `docs/wire/export.md`.
+
+It serves three things: a file for one projector on a simple player, a check of a blend away from the venue, and something to send to a
+client. It is also what stands in when PlayMap itself cannot run and there is no second PlayMap machine. Where there is a second machine,
+the hot backup (`docs/FLEET.md`) is better in every way: it follows the show live, takes over in place and stays in time.
+
+## What is in the file
+
+- Every frame at the show's frame rate, each once, at the output's own size. Frame *k* is the picture at *k* frames of that rate, to the
+  byte the picture the air draws at that instant (before the file's own compression).
+- Clips, image sequences and stills, canvases with their layers, playlists inside them, generators, particles, ISF effects, projector
+  outputs with their surfaces, pins, lattices, masks, blends and measured maps.
+- With a word, because it differs from the air: a clip, a generator or an effect whose clock does not start with the item starts with the run;
+  a trail starts empty; what reacts to sound hears none; an item played at twice its speed or more shows every frame, where the air drops some.
+
+## What is not
+
+- **Sound.** The file is silent.
+- **What is live:** cameras, network streams, web pages, Stagewatch's timer. The file is black there. An output that shows nothing else has
+  no file, and the reason is said.
+- **A playlist that the run does not play:** nobody can know where it would be.
+- **What a person does over the show:** a panic, a blackout, a freeze, the grand master, a test pattern, a sting, a hand on a control.
+- **Timecode.** A playlist that follows it runs on its own in a file.
+- **The output's own delay.**
+- An effect that this node does not have, keeps in quarantine, that reads the time of day or that runs a plug-in's own code: it is passed over.
+
+What PlayMap does not know is left out by name and never guessed (`Core/Export/ExportJudge.cs`). A frame that is not there, a file that
+is missing, an effect that is broken: the export stops and names it. Nothing is written black or held in its place.
+
+## One GO, one file
+
+A show waits for people and a file cannot. So the unit is a **run**: from one GO to where the playlist next waits. Which it is depends on
+its last item's end:
+
+| The run | Its file |
+|---|---|
+| holds its last picture | ends there |
+| stops | ends on one black picture |
+| comes back to an item it has played | ends there: let the player repeat it. What came before that item is repeated too |
+| ends on an item that plays until a person's next GO | needs its length said (`SECONDS`), counted from when that item is alone on the picture; ten seconds are made unasked of one on which nothing moves |
+
+The items come in where the playlist puts them, with their fades and rates. The first one cuts in: a GO's own fade starts from what was on
+the picture before, which is in no file. With no playlist the output is made as it stands, for 60 seconds unless `SECONDS` says other.
+
+## The file
+
+HAP Q in a `.mov`, checked before it takes its name: every frame is counted, and sampled pictures are read back and compared with what was
+drawn. Under 20 dB the file fails; under 30 dB it is kept, and the job says where it is soft. HAP Q is large: up to one byte a pixel, for
+1920 × 1080 at 50 frames a second about 104 MB a second at most and a twentieth of that for a flat picture. The size cannot be promised, so the desk says
+a range. A blend that goes dark slowly can show steps in it.
+
+It lands in the folder `exports` beside the show, named by the output, the playlist, the item and the time, never over another file. A show
+that was never saved has no such place and is refused. The content of the show is in the file in clear: it goes nowhere by itself.
+
+## The show comes first
+
+- The file is drawn by a process of its own (`PlayMap export-worker`) at below-normal priority, from a frozen copy of the show. It opens no
+  port. If it crashes, the show does not notice; it is started again, three times in all.
+- It pauses between two frames while a playlist plays; while an open window, an NDI output, a send or the LEDs show something that moves
+  and the air is not blacked out; while a version of a clip is made; and for a minute after the node drops a frame.
+- It ends when the show is armed. Its job stays first in the queue and starts over once the show is not. No new one is taken while armed.
+- One job at a time. The queue is in memory: a node that restarts has forgotten it, and removes what was unfinished.
+- It leaves the disk 10 GB. At that the job fails with those words, and nothing of it is left.
+
+## On the desk
+
+*Export to a file…* opens Outputs ▸ Export to a file on what was clicked. Before anything is pressed the panel says what will be in the file and what
+will not, how long it is, how large it can be and where it goes, each line with its light: ✓ as on the air, △ with a difference, ○ not in it.
+It is the node's own `EXPORT CHECK`, read while the panel is open and again when the show or the air changes. Where there can be no file, the panel says why and
+the button is grey. While the show is armed the panel asks the node nothing.
+
+Under it is a card for each file asked for: how far it is, what it waits for, **Stop this one**, and **Make it again** for a failed one. A file
+that ends is said once in a toast. The right-click of the panel has the same lines.
+
+## Playing it
+
+- VLC 3's Windows package carries decoders for HAP and HAP Q, and Patterns plays through the same library. Neither was run with a file of
+  PlayMap's. Windows' own player does not play HAP.
+- The file is warped already. Any warp in the player or in the projector would warp it twice: set both to none, and the player's output to the size
+  of the file, full screen.
+- Files on several players keep no common time. Two projectors that share a blend drift apart, by as much as their players do.
+- On an installed node the supervisor starts a stopped PlayMap again, over the player: `PlayMap.Supervisor.exe stop` first
+  (`docs/INSTALL.md`).
+
+## Limits, and what was not run
+
+- The picture is drawn with OpenGL, whatever the show's outputs present with. The comparison with the air is byte for byte on one show and
+  on a software renderer.
+- HAP Q only. `TO av1` is refused by name.
+- The file carries no colour tags; a player takes it as it takes any untagged one.
+- `EXPORT CHECK` reads the show alone: a media file that is not on the disk is found when the export comes to it.
+- Up to a second passes between arming and the export's end.
+- Not run, for want of the hardware: a real graphics card's picture against the air's, the speed there, dropped frames of a show that plays
+  beside a paused export, the files in Patterns and VLC on Windows, and how far two projectors' players drift.

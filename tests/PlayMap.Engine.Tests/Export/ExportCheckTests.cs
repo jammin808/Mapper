@@ -105,6 +105,21 @@ public sealed class ExportCheckTests
         Assert.Equal("", check.GetProperty("outputs")[0].GetProperty("refused").GetString());
         Assert.Empty(check.GetProperty("runs")[0].GetProperty("without").EnumerateArray());
         Assert.Equal(["all it shows is left out: camera 1 is live"], Words(check.GetProperty("runs")[1].GetProperty("without")));
+        // A note names the runs it is of.
+        var note = Assert.Single(check.GetProperty("outputs")[0].GetProperty("notes").EnumerateArray());
+        Assert.Equal(["it_slide"], note.GetProperty("runs").EnumerateArray().Select(r => r.GetString()));
+    }
+
+    /// <summary>What plays until told has the length before it is alone on the air, to which its SECONDS are added.</summary>
+    [Fact]
+    public async Task ARunUntilToldSaysWhatPlaysBeforeIt()
+    {
+        var p = Show();
+        var main = p.Playlists[0];
+        await using var rig = new ShowRig(p with { Playlists = [main with { Items = main.Items.SetItem(1, main.Items[1] with { End = EndAction.Next }) }] });
+        var run = Assert.Single((await Check(rig, "EXPORT CHECK pl_main")).GetProperty("runs").EnumerateArray());
+        Assert.Equal(("told", 15.0, 25.0), (run.GetProperty("ends").GetString(), run.GetProperty("lead").GetDouble(), run.GetProperty("seconds").GetDouble()));
+        Assert.Equal(0, (await Check(rig, "EXPORT CHECK")).GetProperty("runs")[0].GetProperty("lead").GetDouble());
     }
 
     [Fact]

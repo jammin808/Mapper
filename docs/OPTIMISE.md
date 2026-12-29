@@ -229,6 +229,8 @@ runs at a time, oldest first, through the worker:
 
 ## The governor
 
+(An export's file uses this encoder, muxer and governor too, in a worker of its own; it waits while a version is made: docs/EXPORT.md.)
+
 Stepped once a second from what the engine already publishes (outputs' dropped frames, open decoders' late frames, the LED
 sender's dropped and skipped frames and its late nodes); its thresholds are `NodeSettings.Optimise`.
 

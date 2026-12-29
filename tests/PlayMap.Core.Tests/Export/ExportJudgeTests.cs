@@ -12,7 +12,7 @@ namespace PlayMap.Core.Tests.Export;
 /// reason, and one the judge does not know is out.</summary>
 public sealed class ExportJudgeTests
 {
-    private const string Clock = "its clock starts with the run; in the show it runs on";
+    private const string Clock = "starts its clock with the run; in the show it runs on";
     private const string Sound = "reacts to sound: a file hears none";
     private const string Trail = "its trail starts empty";
     private const string Beat = "its beat starts with the run";

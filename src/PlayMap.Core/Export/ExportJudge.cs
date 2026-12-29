@@ -25,7 +25,10 @@ public sealed record ExportOutput(Output Output, string Refused, ImmutableArray<
 /// not know is out, by name.</summary>
 public static class ExportJudge
 {
-    private const string ClockWords = "its clock starts with the run; in the show it runs on";
+    /// <summary>Said of a run whose items have sound.</summary>
+    public const string NoSound = "sound: a file has none";
+
+    private const string ClockWords = "starts its clock with the run; in the show it runs on";
     private const string SoundWords = "reacts to sound: a file hears none";
     private const string TrailWords = "its trail starts empty";
 
@@ -64,7 +67,7 @@ public static class ExportJudge
         var lists = playing.ToList();
         lines.AddRange(lists.Where(l => l.Chase is not null).Select(l => $"timecode: {l.Name} follows it on the air, and runs on its own in a file"));
         if (lists.SelectMany(l => l.Items).Any(i => i.Source.Kind == SourceKind.Media && project.FindMedia(i.Source.Id) is { } m && (m.Kind == MediaKind.Audio || m.Info.AudioCodec.Length > 0)))
-            lines.Add("sound: a file has none");
+            lines.Add(NoSound);
         if (project.Control.Bindings.Any(b => b.Enabled))
             lines.Add("a hand on a control: what it moves in the show stands still in a file");
         return lines.ToImmutable();
