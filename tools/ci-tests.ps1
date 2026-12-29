@@ -3,6 +3,8 @@
 #   -Suites       every test project (tests/*/*.csproj) but its Backend=D3D12 tests, one after another, each under its deadline;
 #                 a project that ends inside it is judged as before (its exit code, its results file), the failed tests listed from
 #                 the results at the end; one that runs out is listed '<name>(deadline)' after its process tree is printed and stopped.
+#                 With -Of <job>, the projects that job runs and no other's: the Engine suite is the windows-engine job's, every
+#                 other project the windows job's ($SuiteJobs below, the one place it is said).
 #   -HangProof    the hang guard's proof, run only when the workflow is dispatched with the hangproof input: tools/hang-probe's one test,
 #                 which never ends, under the blame collector (a one-minute hang timeout, a mini dump) twice, once with
 #                 VSTEST_DUMP_FORCENETDUMP=1 as the windows job sets it and once without, each under a deadline of its own; for each leg,
@@ -53,10 +55,11 @@
 # A process tree is printed by process id, parent id, name and start time, never by command line: the suites start node with a phone
 # page's join ticket among its arguments (tests/PlayMap.Net.Tests/Phone/PageTests.cs, tests/PlayMap.Engine.Tests/Phone/PhoneScanE2ETests.cs).
 # The suites run the Release build the job made. Dot-sourced, this script sets no variable its caller names but $Suites,
-# $HangProof, $NodeHostAB, $PriorityCost, $Sample, $Parent, $Counters and $EveryProcess (its own parameters), $TestConfiguration,
-# $MachineCounters and the two deadline variables.
+# $Of, $HangProof, $NodeHostAB, $PriorityCost, $Sample, $Parent, $Counters and $EveryProcess (its own parameters), $TestConfiguration,
+# $MachineCounters, $SuiteJobs, $SuitesElsewhere and the two deadline variables.
 param(
     [switch] $Suites,
+    [string] $Of,
     [switch] $HangProof,
     [switch] $NodeHostAB,
     [switch] $PriorityCost,
@@ -72,13 +75,33 @@ $TestConfiguration = 'Release'
 $ProgressPreference = 'SilentlyContinue'
 Set-StrictMode -Version Latest
 
-# Each project's deadline: three times its longest normal run on windows-2025 (runs 478 and 479's second attempt: Engine 10 min 10 s
-# and 8 min 30 s; App 1 min 46 s at most; Core, Render and Net under 1 min 35 s; the rest under 30 s), rounded up to five minutes,
-# and never under the floor: the blame collector's 5-minute hang timeout, then 5 minutes for its dump and the host's end, so blame
-# always has its turn first. A project named nowhere here has the floor.
+# Each project's deadline: three times its longest normal run on windows-2025 (runs 478 and 479's second attempt: App 1 min 46 s at
+# most; Core, Render and Net under 1 min 35 s; the rest under 30 s), rounded up to five minutes, and never under the floor: the blame
+# collector's 5-minute hang timeout, then 5 minutes for its dump and the host's end, so blame always has its turn first. A project
+# named nowhere here has the floor. Engine has twice its longest and a little over (runs 551 to 556: 20 min 15 s to 25 min 22 s; run
+# 555, on a slower runner, was still at work at 30 min): blame ends a test that hangs long before, so this is for what blame cannot end.
 $TestDeadlineFloor = [TimeSpan]::FromMinutes(10)
 $TestDeadlines = @{
-    'PlayMap.Engine.Tests' = [TimeSpan]::FromMinutes(30)
+    'PlayMap.Engine.Tests' = [TimeSpan]::FromMinutes(60)
+}
+
+# The job that runs a project's suite where it is not $SuitesElsewhere, by name: a project nobody names here is $SuitesElsewhere's, so a
+# new one is run without a word added. Each job of the workflow that runs suites asks for its own (-Suites -Of <job>).
+$SuitesElsewhere = 'windows'
+$SuiteJobs = @{
+    'PlayMap.Engine.Tests' = 'windows-engine'
+}
+
+# The names of $Names that $Job runs; every one of them where $Job is empty. A job no suite is given to, a project named in $SuiteJobs
+# that is not in the tree, and a job left with nothing to run are refused: each would leave a suite unrun and the job green.
+function Select-SuiteNames([string[]] $Names, [string] $Job) {
+    foreach ($named in $SuiteJobs.Keys) { if ($Names -cnotcontains $named) { throw "$named, which $($SuiteJobs[$named]) runs, is no test project of tests/*/*.csproj" } }
+    if (-not $Job) { return $Names }
+    $jobs = @($SuitesElsewhere) + @($SuiteJobs.Values)
+    if ($jobs -cnotcontains $Job) { throw "no suite is given to '$Job': say one of $(($jobs | Sort-Object -Unique) -join ', ')" }
+    $mine = @($Names | Where-Object { $(if ($SuiteJobs.ContainsKey($_)) { $SuiteJobs[$_] } else { $SuitesElsewhere }) -ceq $Job })
+    if ($mine.Count -eq 0) { throw "$Job has no suite to run" }
+    return $mine
 }
 
 function Get-TestDeadline([string] $Name) {
@@ -198,6 +221,7 @@ function Invoke-WithDeadline {
 if (@(@($Suites.IsPresent, $HangProof.IsPresent, $NodeHostAB.IsPresent, $PriorityCost.IsPresent, [bool]$Sample) | Where-Object { $_ }).Count -gt 1) {
     throw 'say one of -Suites, -HangProof, -NodeHostAB, -PriorityCost or -Sample'
 }
+if ($Of -and -not $Suites) { throw '-Of says whose suites -Suites runs, and goes with it alone' }
 
 # The machine sampler's loop, in a process of its own: one row a second, each the counters one Get-Counter call read (it waits a
 # second between its two collections, so the rates are over that second), the varying instances as name=value lists: every
@@ -495,6 +519,9 @@ if ($Suites) {
     $failed = @()
     $projects = @(Get-ChildItem tests/*/*.csproj)
     if ($projects.Count -eq 0) { Write-Host "::error::no test project matches tests/*/*.csproj"; exit 1 }
+    $mine = @(Select-SuiteNames @($projects | ForEach-Object { $_.BaseName }) $Of)
+    $projects = @($projects | Where-Object { $mine -ccontains $_.BaseName })
+    Write-Host "The suites of $(if ($Of) { "the $Of job" } else { 'every job' }): $($mine -join ', ')"
     # The machine beside the tests, measured, never a gate: the step's priority and Defender's reading once, and the sampler from
     # before the first project to after the last, its rows uploaded with the probe's (tests/TestResults/*.sampler.csv).
     Write-StepPriority

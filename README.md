@@ -309,9 +309,12 @@ build without it has no validator: the worker's `validate` stage fails on every 
 worker"), so every `FX CHECK` and `FX IMPORT` report is `ok` false, `fx.compile.worker`'s `missing` reads 1 once the worker runs,
 and the road's tests (`ShaderRoadTests`, `IsfVulkanTargetTests`) fail. On Linux SPIRV-Tools is inside shaderc's library.
 
-CI does all of this on every push (`.github/workflows/build.yml`), on Linux and on Windows Server 2025 (`windows-2025`), and a
-third job builds and proves the installer (below). The Linux and Windows jobs each build the whole solution in Release with the
-analyzers on and run every test project to its end; on Windows that is on Mesa llvmpipe and WARP, since the runner has no GPU. Both jobs compile every program of the HLSL library through the shader worker's
+CI does all of this on every push (`.github/workflows/build.yml`), on Linux and on Windows Server 2025 (`windows-2025`), where
+two jobs share the test projects, and a fourth job builds and proves the installer (below). The Linux job and the two Windows jobs each
+build the whole solution in Release with the analyzers on. Linux runs every test project to its end; on Windows the `windows-engine` job
+runs the Engine suite, which takes longer than all the others together, and the `windows` job every other one, on Mesa llvmpipe and
+WARP, since the runner has no GPU. `tools/ci-tests.ps1` says which job runs which (`-Suites -Of <job>`; a project it does not name is
+the `windows` job's), and `WindowsSuiteJobTests` hold the workflow to it. The Linux and `windows` jobs compile every program of the HLSL library through the shader worker's
 pinned DXC, hold its reflection to the program table (`HlslBuildTests`, `ShaderLayoutTests`) and each container's digest to its
 retail hash. Then:
 
@@ -348,10 +351,10 @@ retail hash. Then:
   publishes the portable exe, which `DxcNativesTests` read again before it is named with its version and `-unsigned` (Versions,
   below); the folder carries its notices (`installer/notices.ps1`) and its `SHA256SUMS` and no file of the Agility SDK,
   `LicenceTests` hold it to DXC's compiler alone and to notices naming every package and native library it carries (their results
-  uploaded on their own, pass or fail), and it is uploaded. The job ends at 60 minutes (its whole run was under 25 before the lab kit's steps), and each test
+  uploaded on their own, pass or fail), and it is uploaded. The job ends at 60 minutes and the `windows-engine` job at 75, and each test
   project's `dotnet test`, in the suites and in the Direct3D 12 leg, runs under a deadline of its own (`tools/ci-tests.ps1`: three
   times its longest normal run, never under 10 minutes, so the blame collector's 5-minute hang timeout and its dump come first;
-  30 minutes for Engine): one still running then has its process tree printed (process and parent ids, names, start times; never a
+  60 minutes for Engine, twice its longest and a little over): one still running then has its process tree printed (process and parent ids, names, start times; never a
   command line, which can carry a phone's join ticket), stopped and failed as `<name>(deadline)`, and the next project runs. Each
   project's start and end are in the log.
 - **The lab kit** (`tools/lab-kit`, `docs/round3/lab/KIT.md`) is held in both jobs by `tools/lab-kit/selfcheck.ps1`, in Windows PowerShell 5.1
@@ -361,7 +364,7 @@ retail hash. Then:
   `PlayMap-lab-kit-<MAJOR.MINOR.PATCH>.<build>-win-x64-unsigned`, kept for 30 days.
 - **The installer job** (`windows-2025`, elevated) publishes the exe with ReadyToRun and the supervisor, fetches the same pinned LGPL
   FFmpeg, the Agility SDK's runtime and SPIRV-Tools, builds libvmx from its vendored source with its upstream Windows command and
-  Visual Studio's own clang++ (`tools/ci-clang.ps1`, which both Windows jobs use: the clang of the newest Visual Studio with the
+  Visual Studio's own clang++ (`tools/ci-clang.ps1`, which every Windows job of a push uses: the clang of the newest Visual Studio with the
   C++ Clang component, `Microsoft.VisualStudio.Component.VC.Llvm.Clang`, the one that Visual Studio's standard library accepts, never
   an LLVM on the PATH; a runner without it fails with words naming the component and the image; the clang's version, Visual
   Studio's and the MSVC toolset it compiles against are written as one line to the job's summary), and
@@ -592,7 +595,7 @@ never by position: the lists' orders can differ within a row (a sample that does
 a reading paired by position once put the Engine test host at base 8 when it was at 13. A name holds within one row only (the
 index is the counter's at that sample and moves when a process of the same name exits): across rows a process is followed by its
 pid.
-All of it is uploaded as `scheduling-probe-linux` and `scheduling-probe-windows` (a suites step that ran and left no probe file
+All of it is uploaded as `scheduling-probe-linux`, `scheduling-probe-windows` and `scheduling-probe-windows-engine` (a suites step that ran and left no probe file
 fails the upload; a sampler that did not start or wrote nothing is a warning, never a failure). Without the variable, as on every
 desk and in every local run, the probe starts nothing; any value but `1` is refused and the host does not load. `tools/probe-read.py`
 (Python's standard library alone) reads a probe file with the project's `.trx`: the episodes where queued work waited, with the

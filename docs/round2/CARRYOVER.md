@@ -7252,3 +7252,19 @@ Round 2 W1 notes:
 - Open (`EngineCore.Timecode.cs`): between a chase being set and the lane's next tick, STATE looks its engagement up in the lane's own
   dictionary; read, not run. `MediaBackend.cs`'s sweep takes its index with `ToList`, the count and then the rows, beside the workers that
   add to it: a hit is logged and the sweep runs again; read, not run.
+
+## Integrator notes from a CI mend (the engine's suite on Windows ran out of time)
+
+- Seen: run 555, on `main`, failed on Windows with no test failed: `PlayMap.Engine.Tests(deadline)`, stopped at 30 minutes. The same
+  sources took 23 min 13 s in run 554.
+- Cause, in part: four test classes were `IAsyncDisposable` alone, which xunit 2 never asks for, so the exports' tests left their
+  services running to the suite's end. In the runs before the mend (554, 555) the scheduling probe counts about 3,400 pool items a second
+  from those tests on; in the run after it (556) the pool stays at about a quarter of that or less. Which test was at work when 555 was
+  stopped, the log does not say.
+- Cause, the rest: the suite had grown to between 20 and 25 minutes, and run 555's runner was slower through its middle.
+- Done: the four classes let go of what they make, and `TestClassTests` holds every class of the suite to it. The suite names a test that
+  has run for a minute, and again each minute after (`xunit.runner.json`). On Windows it runs on a runner of its own, `windows-engine`,
+  beside the rest, given what the `windows` job gives its suites by the same steps; its deadline is 60 minutes. `tools/ci-tests.ps1`
+  says which job runs which project, refuses a job or a project it does not know, and gives a project nobody named to `windows`;
+  `WindowsSuiteJobTests` hold the workflow to it.
+- Not changed: every test runs on every push, as before; the Engine project's Direct3D 12 tests stay in the `windows` job's leg.
