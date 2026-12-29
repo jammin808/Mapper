@@ -342,7 +342,7 @@ internal sealed class EngineSources : ISourceProvider, IDisposable
         {
             // A discontinuity (load, seek, pause, play, rate, loop): the decoder's play head and loop move once.
             SetLoop(slot, src, clip.Loop || repeats, clip.InNs, clip.OutNs);
-            src.Prepare(clip.PositionAt(leaderNs), clip.State == Core.Playback.TransportState.Playing, clip.Anchor.Rate);
+            src.Prepare(clip.PositionAt(leaderNs), clip.State == Core.Playback.TransportState.Playing, Pace(clip));
             slot.PreparedSeq = clip.Seq;
         }
         var at = clip.PositionAt(leaderNs);
@@ -351,6 +351,9 @@ internal sealed class EngineSources : ISourceProvider, IDisposable
             at = Math.Min(at, clip.OutNs - 1);
         return _leases.Wrap(_exact is null ? src.Acquire(at) : Exactly(slot, src, at, leaderNs), slot.Epoch);
     }
+
+    /// <summary>A decoder told of a fast clip leaves out frames to keep up; an export's leaves out none.</summary>
+    private double Pace(Core.Playback.ClipTransport clip) => _exact is null ? clip.Anchor.Rate : 1;
 
     /// <summary>Opens and prerolls the item a playlist switches to next, once the instant it first shows (its
     /// transition window's opening, or the switch) is near; it prerolls at its first frame. An item that follows itself with the same
@@ -366,7 +369,7 @@ internal sealed class EngineSources : ISourceProvider, IDisposable
             return;
         var clip = lane.NextClip;
         SetLoop(slot, src, clip.Loop, clip.InNs, clip.OutNs);
-        src.Prepare(clip.PositionAt(Math.Max(lane.NextShowsAtNs, leaderNs)), true, clip.Anchor.Rate);
+        src.Prepare(clip.PositionAt(Math.Max(lane.NextShowsAtNs, leaderNs)), true, Pace(clip));
         slot.PreparedSeq = clip.Seq;
     }
 

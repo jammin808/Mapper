@@ -247,6 +247,33 @@ public sealed class ExportEngineTests(ITestOutputHelper log)
         return different;
     }
 
+    /// <summary>A clip played faster shows the frame of each instant too, those another frame is made from no more than the others.</summary>
+    [Host.FfmpegFact]
+    public async Task AClipPlayedFasterGivesEveryFrameItPasses()
+    {
+        foreach (var transition in new[] { TransitionKind.Cut, TransitionKind.Fade })
+            foreach (var rate in new[] { 2, 3 })
+                await Faster(rate, transition);
+    }
+
+    private static async Task Faster(int rate, TransitionKind transition)
+    {
+        using var files = new ExportShow();
+        var path = files.Encoded("between.mp4", $"-i \"{Clips.Counted(8.4)}\" -an -c:v mpeg4 -q:v 2 -bf 2");
+        var show = Plays([ExportShow.Clip("Opening", path, 8.4)], Colour("it_a", "#000000") with { DurationNs = 400_000_000 },
+            PlaylistItem.For("it_b", SourceRef.Media("Opening"), "b") with { Rate = rate, Transition = transition, TransitionNs = 160_000_000 });
+        await using var engine = await ExportEngine.StartAsync(ExportShow.Request(show, null), CancellationToken.None);
+        await Frame(engine, 0);
+        // The clip's first frame is at the switch, or where the fade into it opens.
+        var from = transition == TransitionKind.Cut ? 10 : 6;
+        for (var k = 1; k < from + 65; k++)
+        {
+            var picture = (await Frame(engine, k))[0];
+            if (k >= 11)
+                Assert.Equal((k, (k - from) * rate), (k, Clips.IndexIn(picture, 64)));
+        }
+    }
+
     [Host.FfmpegFact]
     public async Task FramesDrawnOutOfOrderAreThoseDrawnInOrder()
     {
