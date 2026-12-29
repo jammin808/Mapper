@@ -20,11 +20,15 @@ namespace PlayMap.Engine.Tests.Facade;
 /// projector) → the score; the guide's next step follows along, and once through, STATE says so. INDEX's NEXT key is grey before the
 /// work begins, amber while a step is left, green through.
 /// </summary>
-public sealed class FacadeEndToEndTests(ITestOutputHelper log) : IAsyncDisposable
+public sealed class FacadeEndToEndTests(ITestOutputHelper log) : IAsyncLifetime, IAsyncDisposable
 {
     private const double E0 = 512_340, N0 = 5_401_230, H0 = 120;
 
     private readonly ScanRunner _scans = new(null);
+
+    public Task InitializeAsync() => Task.CompletedTask;
+
+    async Task IAsyncLifetime.DisposeAsync() => await DisposeAsync();
 
     public ValueTask DisposeAsync() => _scans.DisposeAsync();
 
