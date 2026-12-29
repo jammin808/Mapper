@@ -156,13 +156,17 @@ public sealed partial class EngineCore
     /// <summary>The library's files as this node plays them, each where it is on this machine; one that is not there fails its job by name.</summary>
     private ImmutableArray<MediaItem> ExportFiles(Project p, string folder)
     {
-        var formats = (Services.Media as MediaBackend)?.Formats ?? BlockFormats.Bc1 | BlockFormats.Bc3 | BlockFormats.Bc4;
+        var node = Services.Media as MediaBackend;
+        var formats = node?.Formats ?? BlockFormats.Bc1 | BlockFormats.Bc3 | BlockFormats.Bc4;
         string? Kept(string hash) => Services.Media?.PathForHash(hash);
         return
         [
             .. p.Media.Where(m => m.Kind is MediaKind.Video or MediaKind.Image or MediaKind.ImageSequence)
                 .Select(m => VersionChoice.Played(m, formats, h => Kept(h) is not null))
-                .Select(m => m with { Location = Kept(m.ContentHash) ?? MediaLibrary.ResolvePath(m, folder) }),
+                .Select(m => m with
+                {
+                    Location = Kept(m.ContentHash) ?? (node?.Packages.TryFind(m.ContentHash, out var packaged) == true ? packaged : MediaLibrary.ResolvePath(m, folder)),
+                }),
         ];
     }
 

@@ -13,6 +13,7 @@ using PlayMap.Engine.Host;
 using PlayMap.Engine.Optimise;
 using PlayMap.Engine.Tests.Fleet;
 using PlayMap.Engine.Tests.Optimise;
+using PlayMap.Engine.Tests.Packages;
 using PlayMap.Engine.Tests.Rendering;
 using PlayMap.Engine.Tests.Show;
 using PlayMap.Engine.Tests.Spine;
@@ -84,11 +85,11 @@ public sealed class ExportOutputTests : IAsyncDisposable
         ],
     };
 
-    private async Task Start(Project? show = null, bool saved = true)
+    private async Task Start(Project? show = null, bool saved = true, MediaBackend? media = null)
     {
         _service = new ExportService(NullLogger.Instance, _options);
         _part = new ExportExtension(_service);
-        _rig = new ShowRig(show ?? Show(), s => _part.Configure(s with { Outputs = _windows, ProjectFolder = saved ? _folder.Folder.FullName : null }));
+        _rig = new ShowRig(show ?? Show(), s => _part.Configure(s with { Outputs = _windows, Media = media, ProjectFolder = saved ? _folder.Folder.FullName : null }));
         await _part.StartAsync(_rig.Engine, CancellationToken.None);
     }
 
@@ -164,6 +165,32 @@ public sealed class ExportOutputTests : IAsyncDisposable
         await Until(() => Job(id).State == ExportStates.Done, "the second file");
         Assert.Equal(2, Files.Length);
         await Fixture();
+    }
+
+    /// <summary>A show made on another machine names its titles' folders there: the package on this one has the same pictures.</summary>
+    [Host.FfmpegFact]
+    public async Task ATitleOfAPackageIsReadWhereThisNodeHasIt()
+    {
+        var (home, stick) = (_folder.At("node"), TitlePackages.Make(_folder.At("stick")));
+        TitlePackages.Stored(home, stick);
+        var manifest = TitlePackages.Read(stick);
+        await using var media = TitlePackages.Media(home);
+        var waited = Stopwatch.StartNew();
+        while (!media.Packages.IsRead)
+        {
+            Assert.True(waited.Elapsed < TimeSpan.FromMinutes(1), "the packages here were never read");
+            await Task.Delay(20);
+        }
+        await Start(Show() with
+        {
+            Media = [new MediaItem("md_title", "Titles r3 p0001", MediaKind.ImageSequence, "/the/other/machine/" + manifest.Outputs[0].Folder, manifest.Identities()[0], 1,
+                MediaInfo.Unknown with { Width = 64, Height = 36, FrameRate = "24/1" }, [])],
+            Outputs = [HostRig.Screen("op_title", SourceRef.Media("md_title"), 64, 36)],
+        }, media: media);
+
+        var id = await Asked("EXPORT OUTPUT op_title SECONDS 0.2");
+        await Until(() => ExportStates.IsOver(Job(id).State), "its end");
+        Assert.True(Job(id) is { State: ExportStates.Done, Frames: 5 }, Job(id).Words);
     }
 
     /// <summary>A file system counts a name in bytes, 255 of them on Linux, and a letter here is three.</summary>
