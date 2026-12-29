@@ -208,6 +208,26 @@ public sealed class ExportEngineTests(ITestOutputHelper log)
         Assert.Empty(different);
     }
 
+    /// <summary>Pictures that go to the output as they are, with no conversion between: each frame is its own, not the first held.</summary>
+    [Host.FfmpegFact]
+    public async Task PicturesShownStraightOnAnOutputAreEachTheirOwn()
+    {
+        using var files = new ExportShow();
+        var numbers = new MediaItem("Opening", "Numbers", MediaKind.ImageSequence, files.Numbered("numbers", 30), "", 0,
+            MediaInfo.Unknown with { DurationNs = 30 * ExportShow.Rate.FrameDurationNs, Width = 64, Height = 48, FrameRate = "25" }, []);
+        var item = Plays([numbers], PlaylistItem.For("it_a", SourceRef.Media("Opening"), "a"));
+        foreach (var show in new[] { item, item with { Outputs = [item.Outputs[0] with { Source = SourceRef.Media("Opening") }] } })
+        {
+            var seen = new List<int>();
+            await using (var engine = await ExportEngine.StartAsync(ExportShow.Request(show, null), CancellationToken.None))
+            {
+                for (var k = 0; k < 20; k++)
+                    seen.Add(Clips.IndexIn((await Frame(engine, k))[0], 64));
+            }
+            Assert.Equal(Enumerable.Range(0, 20), seen);
+        }
+    }
+
     /// <summary>The frames of a two-second clip an export draws otherwise than the air does, or why it draws none.</summary>
     private static async Task<List<string>> AgainstTheAir(string name, string args, int rate)
     {

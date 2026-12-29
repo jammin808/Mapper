@@ -80,6 +80,14 @@ internal sealed class ExportShow : IDisposable
         return At(name);
     }
 
+    /// <summary>A folder of pictures that carry their numbers, from 0.</summary>
+    public string Numbered(string name, int count)
+    {
+        Directory.CreateDirectory(At(name));
+        Ffmpeg(string.Create(CultureInfo.InvariantCulture, $"-i \"{Clips.Counted(count / 25.0)}\" -start_number 1"), At(name, "p%04d.png"));
+        return At(name);
+    }
+
     /// <summary>A file of this show's folder made by FFmpeg: H.264 and VP8 as the container has them, but for what the arguments say.</summary>
     public string Encoded(string name, string args)
     {
