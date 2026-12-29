@@ -170,48 +170,134 @@ public sealed class AirHoldTests
         Assert.DoesNotContain(rig.Engine.Journal.Recent(50), r => r.Kind == "hold");
     }
 
-    /// <summary>The node's clock, on which time passes once between a tick's own instant and the tick's taking the line in: the first read
-    /// from the lane after <see cref="Passes"/> finds that much gone by.</summary>
-    private sealed class PassingClock(ManualClock clock, string lane) : IMonoClock
+    /// <summary>The node's clock, whose reader on the lane a test can stand in for: a tick reads the machine's clock once it has taken its
+    /// own instant and before it takes the lines in, so what is done in that read is done between the two.</summary>
+    private sealed class TickClock(ManualClock clock) : IMonoClock
     {
-        private long _passes;
-
-        public bool IsPassed { get; private set; }
+        private readonly Lock _gate = new();
+        private (Action Work, TaskCompletionSource Done)? _next;
 
         public long NowNs
         {
             get
             {
-                if (Thread.CurrentThread.Name == lane && Interlocked.Exchange(ref _passes, 0) is > 0 and var ns)
+                if (Thread.CurrentThread.Name == "PlayMap control" && Take() is { } next)
                 {
-                    clock.Advance(ns);
-                    IsPassed = true;
+                    next.Work();
+                    next.Done.SetResult();
                 }
                 return clock.NowNs;
             }
         }
 
-        public void Passes(long ns) => Interlocked.Exchange(ref _passes, ns);
+        /// <summary>Done inside one tick of the lane, the next that reads this clock.</summary>
+        public Task InATickAsync(Action work)
+        {
+            var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            lock (_gate)
+                _next = (work, done);
+            return done.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        }
+
+        private (Action Work, TaskCompletionSource Done)? Take()
+        {
+            lock (_gate)
+            {
+                var next = _next;
+                _next = null;
+                return next;
+            }
+        }
+    }
+
+    private static (ShowRig Rig, TickClock Clock) Ticking()
+    {
+        TickClock? clock = null;
+        var rig = new ShowRig(services: s =>
+        {
+            clock = new TickClock((ManualClock)s.Mono);
+            return s with { Mono = clock };
+        });
+        return (rig, clock!);
     }
 
     [Fact]
     public async Task TimeThatPassesInsideTheTickThatTakesALineInIsNotCountedAsItsWait()
     {
-        PassingClock? mono = null;
-        await using var rig = new ShowRig(services: s =>
+        var (rig, clock) = Ticking();
+        await using var engine = rig;
+        HeldLine? line = null;
+        await clock.InATickAsync(() =>
         {
-            mono = new PassingClock((ManualClock)s.Mono, "PlayMap control");
-            return s with { Mono = mono };
+            line = Hear(rig.Engine, "PANIC FADE 1000");
+            rig.Advance(5);
         });
-        var heard = rig.Now;
-        mono!.Passes(5 * Ms);
-        using var ticket = Hear(rig.Engine, "PANIC FADE 1000");
-        Assert.True(await ShowRig.Eventually(() => mono.IsPassed), "no time passed inside a tick");
-        Assert.Equal(heard + 5 * Ms, rig.Now);
+        using var ticket = line!;
+        await rig.Ticked();
         await Pass(rig, MakeSafe.TurnWaitMs - 6);
         Assert.Null(rig.Engine.AirLevelsNow);
         await Pass(rig, 1);
         Assert.IsType<HeldLevels>(rig.Engine.AirLevelsNow);
+    }
+
+    /// <summary>A tick that stood still past a line's wait before it took the line in lays the hold itself, ahead of the work that queued
+    /// behind it meanwhile.</summary>
+    [Fact]
+    public async Task ATickThatStoodStillPastALinesWaitLaysItsHoldBeforeWhatQueuedBehindIt()
+    {
+        var (rig, clock) = Ticking();
+        await using var engine = rig;
+        HeldLine? line = null;
+        var behind = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        await CaughtUpAsync(rig);
+        await clock.InATickAsync(() =>
+        {
+            QueueBehind(rig, () => behind.SetResult(rig.Engine.AirLevelsNow is HeldLevels));
+            line = Hear(rig.Engine, "BLACKOUT ON");
+            rig.Advance(5 * MakeSafe.TurnWaitMs);
+        });
+        using var ticket = line!;
+        Assert.True(await behind.Task.WaitAsync(TimeSpan.FromSeconds(30)), "the work behind the tick ran in a lit room");
+    }
+
+    /// <summary>Waits until the lane has run what queued on it as the engine started, so its next tick is the only work before it.</summary>
+    private static async Task CaughtUpAsync(ShowRig rig)
+    {
+        for (var i = 0; i < 3; i++)
+        {
+            var ran = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            QueueBehind(rig, ran.SetResult);
+            await ran.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        }
+    }
+
+    /// <summary>Queues work behind what the lane runs now, from another thread: what the lane gives itself runs at once.</summary>
+    private static void QueueBehind(ShowRig rig, Action work)
+    {
+        var other = new Thread(() => rig.Engine.Services.Clock.StepOn!(work));
+        other.Start();
+        other.Join();
+    }
+
+    /// <summary>A PANIC's own instant counts from when it was heard, however late in the lane's tick its hold is laid.</summary>
+    [Fact]
+    public async Task APanicsOwnInstantCountsFromWhenItWasHeardWhateverPassesInsideTheTickThatLaysItsHold()
+    {
+        var (rig, clock) = Ticking();
+        await using var engine = rig;
+        var heard = rig.Now;
+        using var ticket = Hear(rig.Engine, "PANIC FADE 0 AT +300");
+        await CaughtUpAsync(rig);
+        // Its wait is over inside one tick, and 5 ms more go by inside the next: the hold is laid in one or the other.
+        var next = new TaskCompletionSource<Task>(TaskCreationOptions.RunContinuationsAsynchronously);
+        await clock.InATickAsync(() =>
+        {
+            QueueBehind(rig, () => next.SetResult(clock.InATickAsync(() => rig.Advance(5))));
+            rig.Advance(MakeSafe.TurnWaitMs);
+        });
+        await await next.Task;
+        await rig.Ticked();
+        Assert.Equal((1f, 0f), (rig.Engine.AirGain("op_1", heard + 300 * Ms), rig.Engine.AirGain("op_1", heard + 300 * Ms + 1)));
     }
 
     /// <summary>The hold began before the line's own fade, so at every instant it is at or below it: as the turn comes nothing gets lighter,
