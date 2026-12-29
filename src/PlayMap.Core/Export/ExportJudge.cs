@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using System.Collections.Immutable;
 using PlayMap.Core.Content;
 using PlayMap.Core.Effects;
@@ -27,6 +28,15 @@ public static class ExportJudge
     private const string ClockWords = "its clock starts with the run; in the show it runs on";
     private const string SoundWords = "reacts to sound: a file hears none";
     private const string TrailWords = "its trail starts empty";
+
+    /// <summary>The generators whose picture in a file is known to be the air's, but for the words a verdict adds. One the catalogue gains
+    /// later is left out until it is written here.</summary>
+    public static readonly FrozenSet<string> Generators = FrozenSet.Create(StringComparer.OrdinalIgnoreCase,
+        "pattern.testcard", "pattern.grid", "pattern.checker", "pattern.bars", "pattern.ramp", "pattern.focus", "pattern.geometry", "pattern.flat",
+        "pattern.ledwall", "pattern.videowall", "pattern.blend", "pattern.motion", "pattern.colorcycle", "pattern.syncmarks", "pattern.framecode",
+        "pattern.identify", "pattern.convergence", "pattern.uvchecker", "fractal.mandelbrot", "fractal.julia", "fractal.burningship", "fractal.newton",
+        "fractal.warp", "fractal.mandelbulb", "fractal.mandelbox", "fractal.kifs", "particles.field", "particles.flow", "particles.image",
+        "reactive.scene", "effect.sweep", "effect.outline", "effect.relight");
 
     /// <param name="playing">The items each playlist of the run plays; a playlist that is not here is left out.</param>
     /// <param name="effect">An effect kind this node has.</param>
@@ -228,6 +238,11 @@ public static class ExportJudge
             if (GeneratorCatalog.Find(g.Kind) is not { } kind)
             {
                 leaf(name, ExportVerdict.Out, $"is a {g.Kind}, which this node does not have");
+                return;
+            }
+            if (!Generators.Contains(kind.Id))
+            {
+                leaf(name, ExportVerdict.Out, $"is a {g.Kind}, which no file is known to hold as the air shows it");
                 return;
             }
             var traits = GeneratorTraits.Of(g.Kind);

@@ -133,10 +133,19 @@ internal sealed class ExportEngine : IAsyncDisposable
         {
             return await _host.StepAsync(look).WaitAsync(ct).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is not (ExportException or OperationCanceledException))
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            throw new ExportException($"the frame at {Instant(_at)} could not be drawn: {ex.Message}", ex);
+            throw new ExportException(NoFolder(ex is ExportException ? ex.Message : $"the frame at {Instant(_at)} could not be drawn: {ex.Message}"), ex);
         }
+    }
+
+    /// <summary>Words that go to everyone who sees the job: a file by its name, not where this machine keeps it.</summary>
+    private string NoFolder(string words)
+    {
+        foreach (var file in _request.Files)
+            if (Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(file.Location)) is { Length: > 0 } folder)
+                words = words.Replace(Path.Join(folder, "x")[..^1], "", StringComparison.Ordinal);
+        return _request.ProjectFolder is { Length: > 0 } show ? words.Replace(Path.Join(show, "x")[..^1], "", StringComparison.Ordinal) : words;
     }
 
     // ---- on the render thread, on the frame just drawn -----------------------------------------------------

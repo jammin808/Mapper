@@ -105,6 +105,8 @@ public sealed class ExportJudgeTests
     [Fact]
     public void EveryGeneratorKindIsInAndOneThisNodeDoesNotHaveIsOut()
     {
+        // A new kind stays out of files until somebody has seen that its picture there is the air's, and writes it in the judge's list.
+        Assert.Equal(GeneratorCatalog.All.Select(k => k.Id).Order(StringComparer.Ordinal), ExportJudge.Generators.Order(StringComparer.Ordinal));
         foreach (var kind in GeneratorCatalog.All)
         {
             var output = Judge(Show(SourceRef.Generator("gn"), Look("gn", "Look", kind.Id)));

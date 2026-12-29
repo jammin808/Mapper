@@ -479,7 +479,11 @@ public sealed class ExportEngineTests(ITestOutputHelper log)
             Media = [ExportShow.Clip("Opening", "/nowhere/gone.mp4", 3)],
             Playlists = [new Playlist("pl_main", "Main", [PlaylistItem.For("it_a", SourceRef.Media("Opening"), "a")], false, null)],
         };
-        Assert.StartsWith("Opening had no frame at 0.000 s (", await Fails(ExportShow.Request(show, null)), StringComparison.Ordinal);
+        var why = await Fails(ExportShow.Request(show, null));
+        Assert.StartsWith("Opening had no frame at 0.000 s (", why, StringComparison.Ordinal);
+        // The words go to a job's list and its sheet: the file by its name, no folder of this machine.
+        Assert.Contains("gone.mp4", why, StringComparison.Ordinal);
+        Assert.DoesNotContain("nowhere", why, StringComparison.Ordinal);
     }
 
     [Fact]

@@ -109,6 +109,10 @@ The lab checks still to do:
   the desk's views do not yet.
 - A right-click on an imported model in MAP's 3D view opens the menu of empty space: the desk's own pick knows the shapes PlayMap makes
   and no file's (`SceneCache.Pick`).
+- `EXPORT CHECK` says nothing of a file that is not there: it reads the project alone, and the export then stops at the first frame that
+  needs the file, by its name (`ExportJudge.cs`, `EngineCore.Export.cs`).
+- An export's frames are held to the air's on one show and on OpenGL 3.30 only (`ExportEngineTests.cs`). A second small show, with a still, a
+  dip, a playlist inside a playlist and a tempo of 90, is not in that proof, and neither is the ES 3.00 leg.
 - A scan's own folder is read back as this node wrote it (`ScanArchive.Load` in `ScanOutcome.cs`): its `mesh.ply` is held to the
   bytes of its file but to no import's rules, and a scan's `dataPath` in a project is followed wherever it leads. A show folder or
   a backup from elsewhere brings both.
