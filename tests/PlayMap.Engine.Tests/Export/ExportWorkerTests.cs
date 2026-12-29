@@ -5,6 +5,7 @@ using PlayMap.Core.Model;
 using PlayMap.Core.Numerics;
 using PlayMap.Engine.Export;
 using PlayMap.Engine.Optimise;
+using PlayMap.Engine.Tests.Packages;
 using PlayMap.Engine.Tests.Rendering;
 using PlayMap.Engine.Tests.Spine;
 using PlayMap.Media.Export;
@@ -14,14 +15,20 @@ namespace PlayMap.Engine.Tests.Export;
 /// <summary>The export worker as the process it is (tools/PlayMap.Node export-worker): the frames of a request in the files beside it,
 /// each once and in order, with no port opened and nothing written anywhere else; held, cancelled and left alone.</summary>
 [Collection("render host")]
-public sealed class ExportWorkerTests : IDisposable
+public sealed class ExportWorkerTests : IAsyncLifetime, IAsyncDisposable
 {
     private const int Width = 320, Height = 180, Frames = 60;
 
     private readonly ExportShow _show = new();
     private readonly List<Process> _started = [];
 
-    public void Dispose()
+    public Task InitializeAsync() => Task.CompletedTask;
+
+    async Task IAsyncLifetime.DisposeAsync() => await DisposeAsync();
+
+    /// <summary>The workers ended and the folder gone. Windows says a process has ended a moment before it lets go of its current folder,
+    /// which is in there: the folder is asked for again until then, and one held for longer fails the test.</summary>
+    public async ValueTask DisposeAsync()
     {
         foreach (var process in _started)
         {
@@ -29,7 +36,8 @@ public sealed class ExportWorkerTests : IDisposable
                 process.Kill(entireProcessTree: true);
             process.Dispose();
         }
-        _show.Dispose();
+        _started.Clear();
+        await TitlePackages.RemoveAsync(_show.Folder.FullName);
     }
 
     private string Job => _show.At("job");
@@ -67,6 +75,7 @@ public sealed class ExportWorkerTests : IDisposable
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             UseShellExecute = false,
+            CreateNoWindow = true,
             WorkingDirectory = Directory.CreateDirectory(_show.At("cwd")).FullName,
         };
         foreach (var name in (string[])["HOME", "USERPROFILE", "TMPDIR", "TMP", "TEMP", "LOCALAPPDATA", "APPDATA", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_RUNTIME_DIR"])
