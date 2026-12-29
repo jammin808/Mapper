@@ -195,4 +195,64 @@ public sealed class TimecodeStateTests
             Assert.Equal(revision, rev);
         }
     }
+
+    /// <summary>STATE of the one chase of <see cref="TimecodeEngineTests.Show"/>, in STATE's two places for it.</summary>
+    private static (bool Engaged, string State, string Words, bool OnPlaylist) ChaseSaid(ControlRig rig)
+    {
+        var state = rig.State();
+        var chase = state.GetProperty("timecode").GetProperty("chases")[0];
+        var list = state.GetProperty("playlists").EnumerateArray().First(p => p.GetProperty("id").GetString() == "pl_show").GetProperty("chase");
+        Assert.Equal(chase.GetProperty("state").GetString(), list.GetProperty("state").GetString());
+        return (chase.GetProperty("engaged").GetBoolean(), chase.GetProperty("state").GetString()!, chase.GetProperty("words").GetString()!, list.GetProperty("engaged").GetBoolean());
+    }
+
+    private static async Task<ControlRig> ChasedAsync()
+    {
+        var rig = await ControlRig.StartAsync(TimecodeEngineTests.Show(), clock: new ManualClock(5 * S));
+        await rig.Ok("TIMECODE SOURCE ADD Rehearsal INTERNAL FORMAT 25");
+        await rig.Ok("TIMECODE CHASE Show Rehearsal");
+        await rig.Engine.StepChasesAsync();
+        return rig;
+    }
+
+    /// <summary>A recovery record's disengaged chase is said to be so from the action that loads it, not from the lane's next tick: STATE says
+    /// what the lane has published, and the lane publishes as it loads. The lane is held for the load and the read, so no tick comes between.</summary>
+    [Fact]
+    public async Task ARecoveredChaseIsSaidDisengagedBeforeTheLaneTicks()
+    {
+        await using var rig = await ChasedAsync();
+        await rig.Ok("TIMECODE ENGAGE Show OFF");
+        var saved = rig.Engine.SaveModuleRecovery();
+        await using var again = await ControlRig.StartAsync(rig.Engine.Store.Project, clock: new ManualClock(5 * S));
+        var said = await again.Engine.Lane.RunAsync(() =>
+        {
+            again.Engine.LoadModuleRecovery(saved);
+            return ChaseSaid(again);
+        });
+        Assert.Equal((false, "disengaged", "disengaged — Show plays by hand", false), said);
+        Assert.Equal(rig.Engine.Store.Project.Timecode.Sources[0].Id, again.Engine.ChaseOf("pl_show")!.Active);
+    }
+
+    /// <summary>A playlist let go of and set to chase again within one tick is engaged from the line that sets it, and what is said of a chase
+    /// goes with the chase.</summary>
+    [Fact]
+    public async Task AChaseSetAgainIsSaidEngagedBeforeTheLaneTicksAndOneTurnedOffLeavesNothingSaid()
+    {
+        await using var rig = await ChasedAsync();
+        await rig.Ok("TIMECODE ENGAGE Show OFF");
+        Assert.Equal((false, "disengaged", "disengaged — Show plays by hand", false), ChaseSaid(rig));
+        var said = await rig.Engine.Lane.RunAsync(() =>
+        {
+            var off = rig.Ok("TIMECODE CHASE Show OFF");
+            var on = rig.Ok("TIMECODE CHASE Show Rehearsal");
+            Assert.True(off.IsCompletedSuccessfully && on.IsCompletedSuccessfully);
+            return ChaseSaid(rig);
+        });
+        Assert.Equal((true, "waiting", "engaged — waiting for code", true), said);
+
+        await rig.Ok("TIMECODE CHASE Show OFF");
+        await rig.Engine.StepChasesAsync();
+        Assert.Null(rig.Engine.ChaseOf("pl_show"));
+        Assert.Empty(rig.State().GetProperty("timecode").GetProperty("chases").EnumerateArray());
+    }
 }

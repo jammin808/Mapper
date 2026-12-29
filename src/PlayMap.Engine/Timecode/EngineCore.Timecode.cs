@@ -20,6 +20,11 @@ public sealed partial class EngineCore
 {
     private const long ReanchorEveryNs = 250_000_000;
 
+    /// <summary>What is said of a chase that is engaged and has had no code yet.</summary>
+    private const string WaitingWords = "engaged — waiting for code";
+
+    /// <summary>The chases' runs, the lane's alone. What is said of a run off the lane (STATE, the context, INDEX, preflight) is its view,
+    /// laid wherever the lane makes, loads, changes or drops the run.</summary>
     private readonly Dictionary<string, ChaseRun> _chases = new(StringComparer.Ordinal);
     private volatile ImmutableDictionary<string, ChaseView> _chaseViews = ImmutableDictionary<string, ChaseView>.Empty.WithComparers(StringComparer.Ordinal);
     private Project? _timecodeProject;
@@ -29,7 +34,8 @@ public sealed partial class EngineCore
     /// <summary>The show's timecode sources at run time (fed by the control service's inputs, read by the chase).</summary>
     public TimecodeBoard TimecodeSources { get; } = new();
 
-    /// <summary>A playlist's chase as the last tick left it, or null.</summary>
+    /// <summary>A playlist's chase as the lane last left it; null when it has none, or one the lane has not run yet, which is engaged and
+    /// waits for its code.</summary>
     public ChaseView? ChaseOf(string playlistId) => _chaseViews.GetValueOrDefault(playlistId);
 
     /// <summary>A chase as STATE shows it, with the auto jump threshold for its code as it last ran (max(2 frames, 5σ)).</summary>
@@ -102,9 +108,24 @@ public sealed partial class EngineCore
         foreach (var gone in _chases.Keys.Where(k => p.FindPlaylist(k)?.Chase is null).ToList())
         {
             _chases.Remove(gone);
+            _chaseViews = _chaseViews.Remove(gone);
             if (p.FindPlaylist(gone) is { } released)
                 Playback.Guard(released, null, leaderNs);
         }
+    }
+
+    /// <summary>Lays what is said of a playlist's run between two ticks: engaged and waiting for its code, or let go of. Nothing for a playlist
+    /// that chases nothing in the show itself (a blind draft's chase has no run to show).</summary>
+    private void ShowChase(string playlistId, ChaseRun run)
+    {
+        if (Store.Project.FindPlaylist(playlistId) is not { Chase: { } chase } list)
+            return;
+        var was = _chaseViews.GetValueOrDefault(playlistId);
+        var active = run.Active.Length > 0 ? run.Active : chase.Sources.FirstOrDefault() ?? "";
+        var jump = was?.AutoJumpNs ?? AutoJump(chase);
+        _chaseViews = _chaseViews.SetItem(playlistId, run.Engaged
+            ? new ChaseView(list.Id, chase.Sources, active, true, ChaseState.Waiting, "", Playback.Lane(list.Id)?.ItemId, 0, -1, WaitingWords, run.LastJump, jump)
+            : DisengagedView(list, chase.Sources, run, was?.Text ?? "", jump) with { Active = active });
     }
 
     /// <summary>A source's or a chase's state, format or words changed: STATE's revision moves. A source's frame or a chase's code
@@ -242,7 +263,10 @@ public sealed partial class EngineCore
         if (list.Chase is not { } chase)
         {
             if (commit && _chases.Remove(list.Id))
+            {
+                _chaseViews = _chaseViews.Remove(list.Id);
                 LetGoForPanic(list, atLeaderNs);
+            }
             return;
         }
         if (_chases.TryGetValue(list.Id, out var run) && !run.Engaged)
@@ -262,8 +286,7 @@ public sealed partial class EngineCore
         run.Memory = ChaseMemory.Start;
         run.DisengagedBy = by;
         LetGoForPanic(list, atLeaderNs);
-        _chaseViews = _chaseViews.SetItem(list.Id, DisengagedView(list, chase.Sources, run, _chaseViews.GetValueOrDefault(list.Id)?.Text ?? "",
-            _chaseViews.GetValueOrDefault(list.Id)?.AutoJumpNs ?? AutoJump(chase)));
+        ShowChase(list.Id, run);
         PublishTimecodeFacts(Store.Project, Services.Mono.NowNs);
     }
 
@@ -584,10 +607,12 @@ public sealed partial class EngineCore
         var r = Edits.Apply($"{list.Name} chases {string.Join(", ", ids.Select(SourceName))}", p => p with { Playlists = p.Playlists.Update(list.Id, l => l with { Chase = chase }) });
         if (!r.Changed)
             return CommandReply.Fail(r.Effect);
-        if (_chases.TryGetValue(list.Id, out var run))
+        if (_chases.TryGetValue(list.Id, out var run) && !run.Engaged)
         {
             run.Engaged = true;
             run.DisengagedBy = null;
+            ShowChase(list.Id, run);
+            PublishTimecodeFacts(Store.Project, Services.Mono.NowNs);
         }
         return CommandReply.Success(effect: $"{list.Name} chases {SourceName(ids[0])} (locked), engaged — waiting for code") with { Applied = false };
     }
@@ -608,7 +633,10 @@ public sealed partial class EngineCore
             if (list.Chase is null)
                 return CommandReply.Fail($"{list.Name} chases no timecode — TIMECODE CHASE {list.Name} <source>");
             if (!_chases.TryGetValue(list.Id, out var run))
+            {
                 _chases[list.Id] = run = new ChaseRun();
+                ShowChase(list.Id, run);
+            }
             var on = args[1].ToUpperInvariant() switch { "ON" => true, "OFF" => false, _ => !run.Engaged };
             if (on == run.Engaged)
             {
@@ -864,7 +892,7 @@ public sealed partial class EngineCore
         w.WriteEndArray();
         w.WriteString("active", v?.Active ?? chase.Sources.FirstOrDefault() ?? "");
         w.WriteString("mode", "locked");
-        w.WriteBoolean("engaged", v?.Engaged ?? !_chases.TryGetValue(list.Id, out var r) || r.Engaged);
+        w.WriteBoolean("engaged", v?.Engaged ?? true);
         w.WriteString("state", StateWord(v?.State ?? ChaseState.Waiting));
         w.WriteString("text", v?.Text ?? "");
         if (v?.ItemId is { } item)
@@ -888,7 +916,7 @@ public sealed partial class EngineCore
             w.WriteString("lastJump", jump);
         else
             w.WriteNull("lastJump");
-        w.WriteString("words", v?.Words ?? "engaged — waiting for code");
+        w.WriteString("words", v?.Words ?? WaitingWords);
         w.WriteEndObject();
     }
 
@@ -941,7 +969,7 @@ public sealed partial class EngineCore
                 ChaseState.Disengaged when TimecodeSources.ReadingOf(v?.Active ?? "", mono).State == "rolling" => Light.Amber,
                 _ => Light.Grey,
             };
-            items.Add(new ContextItem("chase:" + list.Id, "chase", list.Name, light, v is null ? "engaged — waiting for code" : v.Text.Length > 0 ? $"{v.Text} · {v.Words}" : v.Words));
+            items.Add(new ContextItem("chase:" + list.Id, "chase", list.Name, light, v is null ? WaitingWords : v.Text.Length > 0 ? $"{v.Text} · {v.Words}" : v.Words));
             links.Add(new ContextLink("chase:" + list.Id, "playlist:" + list.Id, ContextLinkKinds.Drives, light));
             foreach (var s in list.Chase!.Sources)
                 links.Add(new ContextLink("chase:" + list.Id, "timecode:" + s, ContextLinkKinds.Follows, light));
@@ -1029,7 +1057,9 @@ public sealed partial class EngineCore
                 _chases[id] = run = new ChaseRun();
             run.Engaged = false;
             run.DisengagedBy = by.GetValueOrDefault(id);
+            ShowChase(id, run);
         }
+        PublishTimecodeFacts(Store.Project, Services.Mono.NowNs);
     }
 
     /// <summary>INDEX's "timecode" section: one row per chased playlist, its key engages or disengages the chase.</summary>
