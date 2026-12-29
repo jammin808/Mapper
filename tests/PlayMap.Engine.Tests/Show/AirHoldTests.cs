@@ -684,6 +684,109 @@ public sealed class AirHoldTests
         answer.TrySetResult();
     }
 
+    /// <summary>STATE and the context are written on whichever thread asks, while the lane lays holds and takes them off: a reader has the
+    /// holds whole, as they were before a change or after it. The first line's hold is of many parts, each looked for in a long list of
+    /// outputs, so a reader is among the holds for most of its read and every change of theirs falls inside one.</summary>
+    [Fact]
+    public async Task AReaderOffTheLaneHasTheHoldsWholeWhileTheyAreLaidAndTakenOff()
+    {
+        const int changes = 20;
+        var p = ShowRig.OneScreen();
+        var off = p.Outputs[0] with { Enabled = false };
+        await using var rig = new ShowRig(p with { Outputs = [.. Enumerable.Range(1000, 2000).Select(i => off with { Id = $"op_{i}", Name = $"Output {i}" })] });
+        using var first = await Held(rig, "PANIC ON " + string.Join(' ', rig.Engine.Store.Project.Outputs[^200..].Select(o => o.Id)) + " FADE 0");
+        await Pass(rig, 1);
+        const string words = "held dark, waiting for its turn: ";
+        Assert.Contains(words + "PANIC ON op_2800 ", rig.Engine.Context(), StringComparison.Ordinal);
+        using var stop = new CancellationTokenSource();
+        long Reads()
+        {
+            var reads = 0L;
+            for (; !stop.IsCancellationRequested; reads++)
+                Assert.Contains(words, rig.Engine.Context(), StringComparison.Ordinal);
+            return reads;
+        }
+        Task<long>[] readers = [Task.Run(Reads), Task.Run(Reads)];
+        try
+        {
+            for (var i = 0; i < changes && !readers.Any(r => r.IsCompleted); i++)
+            {
+                var second = await Held(rig, "BLACKOUT ON");
+                await Pass(rig, 1);
+                Assert.Contains(words + "BLACKOUT ON by Remote desk", rig.Engine.Context(), StringComparison.Ordinal);
+                second.Dispose();
+                await Pass(rig, 1);
+                await Pass(rig, 1_000);
+            }
+        }
+        finally
+        {
+            await stop.CancelAsync();
+        }
+        Assert.All(await Task.WhenAll(readers), reads => Assert.True(reads > 0));
+        Assert.Contains(words + "PANIC ON op_2800 ", rig.Engine.Context(), StringComparison.Ordinal);
+    }
+
+    /// <summary>Whoever is told that STATE moved and asks for it there and then has the holds it moved for, and the STATE kept for the next
+    /// reader says the same. The master fades throughout, so STATE is not said to move once more as the air settles.</summary>
+    [Fact]
+    public async Task AStateAskedForAsItIsSaidToMoveHasTheHoldsItMovedFor()
+    {
+        await using var rig = new ShowRig(Two());
+        await rig.Ok("MASTER 50 FADE 60000");
+        var told = -1;
+        rig.Engine.StateChanged += _ =>
+        {
+            if (Thread.CurrentThread.Name == "PlayMap control")
+                Volatile.Write(ref told, Lines(rig));
+        };
+        var one = await Held(rig, "PANIC ON op_1 FADE 0");
+        await Pass(rig, 1);
+        Assert.Equal((1, 1), (Volatile.Read(ref told), Lines(rig)));
+        var two = await Held(rig, "FREEZE ON");
+        await Pass(rig, 1);
+        Assert.Equal((2, 2), (Volatile.Read(ref told), Lines(rig)));
+        two.Dispose();
+        await Pass(rig, 1);
+        Assert.Equal((1, 1), (Volatile.Read(ref told), Lines(rig)));
+        one.Dispose();
+        await Pass(rig, 1);
+        await Pass(rig, 1_000);
+        Assert.Equal((0, 0), (Volatile.Read(ref told), Lines(rig)));
+    }
+
+    /// <summary>The lines STATE says hold the air.</summary>
+    private static int Lines(ShowRig rig)
+    {
+        var held = rig.State().GetProperty("air").GetProperty("held");
+        return held.ValueKind == JsonValueKind.Null ? 0 : held.GetProperty("lines").GetInt32();
+    }
+
+    /// <summary>An output whose light is back is no longer said to be held, however long another output of the same line still is.</summary>
+    [Fact]
+    public async Task AnOutputWhoseLightIsBackIsNotSaidToBeHeldWhileAnotherStillIs()
+    {
+        var project = Two();
+        project = (project with
+        {
+            Show = project.Show with { Panic = [new OutputPanicPlan("op_1", PanicOutcome.Black, 0, null), new OutputPanicPlan("op_2", PanicOutcome.Shutter, 0, null)] },
+        }).WithStage(s => s with { Devices = [new DeviceLink("dv_1", "Box", DeviceLink.DefaultProtocol, "127.0.0.1", 1, "", "", "op_2", 5000, false)] });
+        await using var rig = new ShowRig(project);
+        var answer = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        rig.Engine.RowHeldForTests = (l, _) => l.Raw.StartsWith("DEVICE SHUTTER", StringComparison.Ordinal) ? answer.Task : Task.CompletedTask;
+        string Outputs() => rig.State().GetProperty("air").GetProperty("held").GetProperty("outputs").GetRawText();
+        var ticket = await Held(rig, "PANIC FADE 0");
+        await Pass(rig, 1);
+        Assert.True((await Turn(rig, ticket)).Ok);
+        await Pass(rig, 1);
+        await Pass(rig, MakeSafe.ReturnAfterMs);
+        Assert.Equal("\"all\"", Outputs());
+        await Pass(rig, MakeSafe.ReturnMs + 1);
+        await Pass(rig, 1);
+        Assert.Equal("[\"op_2\"]", Outputs());
+        answer.TrySetResult();
+    }
+
     [Fact]
     public async Task ReadingTheHeldLevelsAllocatesNothing()
     {

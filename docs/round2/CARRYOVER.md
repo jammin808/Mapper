@@ -7218,3 +7218,20 @@ Round 2 W1 notes:
 - Tests: three in `AirHoldTests` that let time pass inside the very tick; each failed on the sources it mends.
 - Not changed: `RenderHost.Led.cs` reads the machine's clock and then the show's as it dates an LED frame, so that date is off by the gap
   between the two; read, not measured.
+- Seen after it, once in a run of 565 of the engine's tests: STATE asked for off the lane threw "Collection was modified" as the lane took a
+  hold off.
+- Cause: STATE and the context are written on whichever thread asks, and what they say of the holds was read from the lane's own lists while
+  the lane laid, let go and brought back.
+- What it did on a node, read and not staged on one: the web port's `/ws` screen that met it was cut with no close words, and had to dial
+  again; `/api/state` and `/api/context` answered 500, once; a line of the wire was answered `ERR` and its connection lived, but one whose
+  HELLO greeting or SUBSCRIBE STATE met it heard no STATE push until it subscribed or dialled again; the wire's push to all was logged and
+  the next change pushed; the post to Stagewatch was counted and sent again in five seconds. The air and the holds were never touched.
+- Done (`EngineCore.Panic.cs`, `EngineCore.ShowMode.cs`): the lane puts one picture of the holds, never changed after, where it builds the
+  levels, before STATE is said to have moved for them; every reader off the lane takes that picture once. No lock, and nothing made on a
+  tick that changed nothing. An output whose light is back now moves STATE as it leaves its line's hold: until now a STATE kept from before
+  went on naming it while another output of the same line waited for its projector.
+- Tests: three in `AirHoldTests`; the readers' and the light's failed on the old sources, the third holds the order of picture and word.
+- Not changed: one STATE takes the picture for its Show item, its headline and `air.held` each, so the three may be of two pictures when a
+  hold moves between them; the STATE after it agrees.
+- Open (`WireSession.cs`, `WebSocketSession.cs`): any other fault in a STATE write still ends a `/ws` screen, and still leaves a wire client
+  greeted or subscribed in word and not in fact.
