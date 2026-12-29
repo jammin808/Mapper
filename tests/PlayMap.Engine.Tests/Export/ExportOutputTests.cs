@@ -341,15 +341,25 @@ public sealed class ExportOutputTests : IAsyncDisposable
         await Rig.Engine.Services.PreflightChecks.Single(c => c.Section == "export")
             .RunAsync(new PreflightContext(Rig.Engine, PreflightDepth.Quick, false), CancellationToken.None);
 
+    /// <summary>A show on another machine's share: its room is asked of the folder, for it is on no drive of this one.</summary>
+    [WindowsFact]
+    public void AFolderOnAShareHasRoomToo()
+    {
+        var folder = _folder.Folder.FullName;
+        var share = $@"\\localhost\{folder[0]}${folder[2..]}";
+        Assert.True(Directory.Exists(share), share);
+        Assert.InRange(new ExportOptions().Free(share), 1, new DriveInfo(folder).TotalSize);
+    }
+
     [Host.FfmpegFact]
     public async Task ADiskThatFillsWhileItIsWrittenEndsTheExport()
     {
         await Start();
         var id = await Asked(Long);
         var pid = await Drawing(id);
-        Interlocked.Exchange(ref _free, ExportService.LeastFree);
+        Interlocked.Exchange(ref _free, 5_100_000_000);
         await Until(() => Job(id).State == ExportStates.Failed, "the failure");
-        Assert.Equal("the disk is nearly full: 10 GB left", Job(id).Words);
+        Assert.Equal("the disk has 5.1 GB left, and an export leaves it 10", Job(id).Words);
         Assert.True(Gone(pid));
         Assert.Empty(Files);
 

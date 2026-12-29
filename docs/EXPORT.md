@@ -64,7 +64,7 @@ that was never saved has no such place and is refused. The content of the show i
   and the air is not blacked out; while a version of a clip is made; and for a minute after the node drops a frame.
 - It ends when the show is armed. Its job stays first in the queue and starts over once the show is not. No new one is taken while armed.
 - One job at a time. The queue is in memory: a node that restarts has forgotten it, and removes what was unfinished.
-- It leaves the disk 10 GB. At that the job fails with those words, and nothing of it is left.
+- It leaves the disk 10 GB. At that the job fails and says how much there is, and nothing of it is left.
 
 ## On the desk
 

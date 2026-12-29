@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using Microsoft.Extensions.Logging;
 using PlayMap.Core.Led;
@@ -30,8 +31,16 @@ public sealed record ExportOptions
     internal Action<Process> Kill { get; init; } = static p => p.Kill(entireProcessTree: true);
 
     /// <summary>The bytes free on a folder's disk; a test stands in a disk that fills.</summary>
-    internal Func<string, long> Free { get; init; } = static folder =>
-        new DriveInfo(OperatingSystem.IsWindows() ? Path.GetPathRoot(folder)! : folder).AvailableFreeSpace;
+    internal Func<string, long> Free { get; init; } = FreeOf;
+
+    /// <summary>Windows is asked of the folder itself: a folder on another machine (\\server\share\show) has no drive to ask.</summary>
+    private static long FreeOf(string folder) => !OperatingSystem.IsWindows() ? new DriveInfo(folder).AvailableFreeSpace
+        : GetDiskFreeSpaceExW(Path.TrimEndingDirectorySeparator(folder) + "\\", out var free, 0, 0) ? free : throw new IOException(null, Marshal.GetHRForLastWin32Error());
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetDiskFreeSpaceExW(string folder, out long free, nint total, nint totalFree);
 }
 
 public static class ExportStates
@@ -409,8 +418,8 @@ public sealed class ExportService(ILogger log, ExportOptions? options = null) : 
     {
         try
         {
-            return _options.Free(job.Folder) <= LeastFree
-                ? string.Create(CultureInfo.InvariantCulture, $"the disk is nearly full: {LeastFree / 1_000_000_000} GB left") : null;
+            return _options.Free(job.Folder) is var free && free <= LeastFree
+                ? string.Create(CultureInfo.InvariantCulture, $"the disk has {free / 1e9:0.0} GB left, and an export leaves it {LeastFree / 1e9:0}") : null;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
         {
