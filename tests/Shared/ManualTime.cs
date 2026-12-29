@@ -31,6 +31,10 @@ internal sealed class ManualTime(DateTimeOffset? start = null) : TimeProvider
         return timer;
     }
 
+    /// <summary>How long before its instant a timer comes by this clock's own count, as one of a coarse system clock may; never before half
+    /// of its wait, so a reader that waits again for what is left still gets there.</summary>
+    public TimeSpan Early { get; init; }
+
     /// <summary>Timers waiting now.</summary>
     public int Waiting
     {
@@ -78,6 +82,27 @@ internal sealed class ManualTime(DateTimeOffset? start = null) : TimeProvider
         }
     }
 
+    /// <summary>The machine stood still for <paramref name="by"/> (asleep, or its process stopped) while the clock went on: the clock is
+    /// moved first, then each timer that came due in between fires once, late, on the caller's thread, as the runtime's timers do.</summary>
+    public void Pause(TimeSpan by)
+    {
+        List<ManualTimer> late;
+        lock (_gate)
+        {
+            _ticks += by.Ticks;
+            late = [.. _timers.Where(t => t.DueTicks <= _ticks).OrderBy(t => t.DueTicks).ThenBy(t => t.Order)];
+            foreach (var timer in late)
+            {
+                if (timer.PeriodTicks > 0)
+                    timer.DueTicks = _ticks + timer.PeriodTicks;
+                else
+                    _timers.Remove(timer);
+            }
+        }
+        foreach (var timer in late)
+            timer.Fire();
+    }
+
     private void Schedule(ManualTimer timer, TimeSpan due, TimeSpan period)
     {
         lock (_gate)
@@ -85,7 +110,8 @@ internal sealed class ManualTime(DateTimeOffset? start = null) : TimeProvider
             _timers.Remove(timer);
             if (due == Timeout.InfiniteTimeSpan)
                 return;
-            timer.DueTicks = _ticks + Math.Max(0, due.Ticks);
+            var wait = Math.Max(0, due.Ticks);
+            timer.DueTicks = _ticks + (Early > TimeSpan.Zero ? Math.Max(wait - Early.Ticks, (wait + 1) / 2) : wait);
             timer.PeriodTicks = period == Timeout.InfiniteTimeSpan || period <= TimeSpan.Zero ? 0 : period.Ticks;
             timer.Order = ++_order;
             _timers.Add(timer);

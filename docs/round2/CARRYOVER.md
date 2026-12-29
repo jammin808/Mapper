@@ -1106,6 +1106,40 @@ Round 2 W1 notes:
   run), and 3 of 3 without it (0 s); the 54 Fleet tests all passed. The watched "peer not live" below is consistent with this, not
   proven: the failing runs kept only the journal, and in this rig, whose node ids are random, a stray hello under B's id is not the
   likely way in; a dial refused or cut is.
+- Done: a fleet monitor's subscription that carries no record ends, and the same test's wait gives a dial under way its deadline.
+  The test failed again on the Windows job (run 544, attempt 1, at a change of the scan alone) after 14 s: "A does not hear B live",
+  B's hello live, one subscription running, not waiting to dial again and with no words. Three things stand so, each reproduced here:
+  a dial never answered while nothing moves the monitor's clock (its 5 s deadline runs on it), a peer that upgrades and says
+  nothing, and a host whose thread pool runs nothing for seconds (the unchanged wait gave that message after 12 looks in 16 s of
+  its 10 s of wall clock, B's hub with no watcher).
+  - The product's fault was the second: a connected subscription had no deadline on any clock, and the monitor never dials a peer
+    whose subscription runs, so a peer that answered and said nothing was unheard until a restart. A subscription that reads no
+    record for 12 s of the fleet's clock (`PeerLink.DropMs`, as every other link; counted from its connect, then from each record) is
+    dropped and dialled again after the backoff. Two tests in `HealthFeedsTests` failed on the code before (125 s of that clock moved
+    and no second dial) and pass. The count takes at most a second between two looks and none while a record is handed on: counted as
+    a plain 12 s, a node stopped for 14 s dropped a peer whose records lay unread in 4 of 6 stops, and in none of 6 as it counts now.
+  - The wait (`FleetWait.UntilAsync`) counts its patience in looks (500, of 20 ms), which a stalled pool does not spend, and moves the
+    clock at a show's pace while the monitor dials a machine that is none of the test's (a stray hello's), so that dial meets its
+    deadline: `BackupRigTests.NodesMeetThoughOnesFirstDialWentToAMachineThatNeverAnswers` fails without it. While one of the test's
+    nodes dials another at the port it serves no clock moves, so a dial a live node never answers, which is what run 544 most likely
+    met, still fails the wait (`ADialTheHealthyPeerNeverAnswersFailsTheWaitWhichNamesIt`). The message says where the subscription
+    stands (`FleetMonitor.StandsOf`: dialling which address, connected with no record, hearing, waiting), which dials are under way
+    between the nodes, and how many watchers the peer feeds.
+  - What held run 544's subscription is not proven. Its scheduling probe shows the pool dispatching nothing for about 1.8 s and
+    0.8 s inside the wait and some 4 s of collections; between those it dispatched at once for some 3 s in all, in pieces of 1.3 s
+    and less, and still no record came. The test took 14.2 s, its wait 10 s of them, and a B with a feed open takes 5 s to stop, so
+    the subscription most likely stood in its dial, never upgraded. What kept that dial is not known: a dial lost the same way fails
+    the test again, its stage named.
+  - Open: `HealthHub` counts its watchers under its lock and raises the count outside it, so one that joins as the last one leaves
+    can have the publisher read 0 last and stop its clock (13 of 20 000 raced pairs). The fleet now dials again after 12 s of
+    that; a `SUBSCRIBE HEALTH` line has no such deadline.
+  - Found by the review and mended: one message with half a surrogate pair in a string (`"\ud800"`) threw out of `HealthJson.Parse`, and
+    the monitor never dialled that peer again. The feed reads such a message as no record, and a subscription that ends on any fault is
+    said, waited out and dialled again (`HealthFeedsTests`). `HealthJson.Parse` itself still throws on it; the feed is its only caller in
+    `src/`. A hot-backup meeting that had to dial a node again returns what ended the first subscription, and says it when it fails.
+  - Accepted: a node whose thread pool is behind by more than the 12 s, while it still runs, may drop a healthy peer (seen on Linux with
+    12 800 queued items of 5 ms, the pool 15 s behind); it dials the peer again. Counting in the pool's own queue would cost every look a
+    second hop for a node that has larger troubles by then.
 - Done: `OptimiseJobTests.CancelStopsTheRunningJobAndLeavesNoPartialFile` holds its worker after the first frame
   (`OptimiseRig.HeldAtFirstFrame`), so its cancel lands mid-job. The job's partial file is on disk only while the clip encodes and
   until the service takes the end in (a few seconds here), and the test looked for it every 50 ms before it cancelled, so a test
@@ -7170,3 +7204,17 @@ Round 2 W1 notes:
     Not this batch's. Where no Playwright is installed those tests are skipped.
 - CI on this batch (67a07d01): Linux, Windows and the installer green, so the section's access list, the refusal of another account's
   section and the frozen engine stopped through the real section are proved on `windows-2025`; not on an installed node with a display (L11).
+
+## Integrator notes from a mend (a make-safe line's hold, before its wait was up)
+
+- Seen: `AirHoldTests.ALineThatDarkensHoldsTheRoomDarkAndChangesNothingElse` found the room held 99 ms after its line was heard; the
+  wait is 100 ms (`MakeSafe.TurnWaitMs`). Unhelped, 2 of 60 runs beside others.
+- Cause: the lane's tick took how long ago the line was heard off its own instant, read as the tick began, so what passed since then
+  counted as waiting, and the hold came early by that much; how much that is on a show machine was not measured.
+- Done (`EngineCore.Panic.cs`): a line waits from the instant it was heard, put on the show's time line by the clock's own mapping, with
+  no second reading beside it; the holds are judged against the show clock once the lines are taken in, so a tick that stood still past
+  the wait lays the hold itself; and a PANIC's `AT +ms` counts from when it was heard, whatever passes as its hold is laid (it came as
+  much later as the tick had run).
+- Tests: three in `AirHoldTests` that let time pass inside the very tick; each failed on the sources it mends.
+- Not changed: `RenderHost.Led.cs` reads the machine's clock and then the show's as it dates an LED frame, so that date is off by the gap
+  between the two; read, not measured.

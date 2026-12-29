@@ -624,7 +624,7 @@ public sealed partial class EngineCore
     /// STATE move when every fade has settled (levels move without revisions while they fade).</summary>
     private void TickPanic(long now)
     {
-        TickHolds(now);
+        TickHolds();
         if (_panicSteps.Count > 0)
             RunDueSteps(now, null, null);
         for (var i = 0; i < _panicLinesDue.Count;)
@@ -912,12 +912,17 @@ public sealed partial class EngineCore
             _heardLines.Enqueue((line, Services.Mono.NowNs));
     }
 
-    /// <summary>The holds' work each tick: the lines whose turn is over let go, those heard taken in, those that have waited long enough
-    /// laid (let go first, so none is laid for a line that is over), and what is let go brought back up.</summary>
-    private void TickHolds(long now)
+    /// <summary>The holds' work each tick: the lines heard taken in, those whose turn is over let go, those that have waited long enough
+    /// laid (let go first, so none is laid for a line that is over), and what is let go brought back up. A line waits from the instant it
+    /// was heard, on the show's time line, and is judged against that line's now once all are taken in, never against the tick's own
+    /// instant: a tick that stood still neither lays a hold early nor leaves one that is due to the next.</summary>
+    private void TickHolds()
     {
         if (_holds.Count == 0 && _heldWaiting.Count == 0 && _heardLines.IsEmpty)
             return;
+        while (_heardLines.TryDequeue(out var heard))
+            _heldWaiting.Add(new HeldWait(heard.Ticket, Services.Clock.ToLeader(heard.MonoNs)));
+        var now = LeaderNowNs;
         var changed = false;
         foreach (var h in _holds)
         {
@@ -927,8 +932,6 @@ public sealed partial class EngineCore
                 changed = true;
             }
         }
-        while (_heardLines.TryDequeue(out var heard))
-            _heldWaiting.Add(new HeldWait(heard.Ticket, now - Math.Max(0, Services.Mono.NowNs - heard.MonoNs)));
         for (var i = 0; i < _heldWaiting.Count;)
         {
             var w = _heldWaiting[i];
@@ -1141,7 +1144,11 @@ public sealed partial class EngineCore
     {
         var p = Store.Project;
         var relative = args.FindIndex(w => w.Equals("AT", StringComparison.OrdinalIgnoreCase)) is var i and >= 0 && i + 1 < args.Count ? args[i + 1].StartsWith('+') : true;
-        var (at, atError) = TakeAt(args);
+        long? at;
+        string? atError;
+        // A PANIC's +ms, as one with no AT, counts from when it was heard: read as if at that instant, whenever its hold is laid.
+        using (Services.Clock.Pin(relative ? heard : LeaderNowNs))
+            (at, atError) = TakeAt(args);
         if (atError is not null)
             return null;
         var every = NamesFrom(args) < 0;
@@ -1166,7 +1173,7 @@ public sealed partial class EngineCore
 
         var rules = p.Show.Rules;
         var lead = ticket.Session.Transport == LeaderTransport ? 0 : rules.PanicLeadMs;
-        var instant = Math.Max(start, (relative ? at!.Value - now + heard : at!.Value) + lead * NsPerMs);
+        var instant = Math.Max(start, at!.Value + lead * NsPerMs);
         var parts = new List<HeldPart>();
         var later = new List<HeldLater>();
         foreach (var o in targets)
