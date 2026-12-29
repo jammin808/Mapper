@@ -783,7 +783,8 @@ public sealed class MediaBackend : IMediaBackend, IMediaStore, IAsyncDisposable
             _nextLookNs = now + Math.Min(took, _lastLookNs ?? took) * LookRest;
             _lastLookNs = took;
         }
-        foreach (var (hex, entry) in _index.ToList())
+        // Copied in one step: the workers and the pulls add files meanwhile.
+        foreach (var (hex, entry) in _index.ToArray())
             if (!Still(entry.Path, entry.Stat))
                 moved |= _index.TryRemove(new KeyValuePair<string, Indexed>(hex, entry));
         if (!string.Equals(ProjectFolder(), _indexedFolder, StringComparison.Ordinal))

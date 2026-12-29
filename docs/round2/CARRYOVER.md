@@ -7260,5 +7260,8 @@ Round 2 W1 notes:
 - Done (`EngineCore.Timecode.cs`): what is said of a chase is only what the lane publishes, and the lane publishes it wherever it makes,
   loads, lets go of or drops a run. Until now a chase that came back disengaged after a restart, or was set again after being let go of, was
   said wrongly until the lane's next tick, and one turned off stayed among the published ones when it was the last.
-- Open (`MediaBackend.cs`): the sweep takes its index with `ToList`, the count and then the rows, beside the workers that add to it: a hit is
-  logged and the sweep runs again; read, not run.
+- Done (`MediaBackend.cs`): the sweep copies its index in one step.
+- Tests: each failed on the old sources, on both runtimes: `SacnTests`, `ArtNetInTests`, `SacnInTests`, `WebSocketFaultTests`,
+  `WebSocketTopicTests`, `WireFaultTests`, `WireServerTests`, `TimecodeStateTests`, `MediaIndexTests`.
+- Open (`HttpHost.cs`, `CommandRunner.cs`): `/api/state`, `/api/context` and a bare `STATE` or `CONTEXT` in `/api/cmd` still answer 500 to
+  a fault behind them, that request alone; the next one is answered. Read, not run here.
