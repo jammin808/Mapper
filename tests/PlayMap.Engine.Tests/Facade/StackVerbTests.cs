@@ -11,9 +11,13 @@ namespace PlayMap.Engine.Tests.Facade;
 /// correction through the ledger — the truth's misregistration drops under 0.2 px, STATE and the context say aligned, a second run is
 /// refused as no change, UNDO takes it back; STACK MATCH lands gains ≤ 1; a lock on the output, a stopping node and a scan without a
 /// member refuse with words; from a blind draft both stage.</summary>
-public sealed class StackVerbTests(ITestOutputHelper log) : IAsyncDisposable
+public sealed class StackVerbTests(ITestOutputHelper log) : IAsyncLifetime, IAsyncDisposable
 {
     private readonly ScanRunner _scans = new(null);
+
+    public Task InitializeAsync() => Task.CompletedTask;
+
+    async Task IAsyncLifetime.DisposeAsync() => await DisposeAsync();
 
     public ValueTask DisposeAsync() => _scans.DisposeAsync();
 

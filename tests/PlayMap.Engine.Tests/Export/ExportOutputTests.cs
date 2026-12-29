@@ -25,7 +25,7 @@ namespace PlayMap.Engine.Tests.Export;
 /// STATE, the context, preflight and the journal say of it. The worker is a real process; a job that has to be met on its way is an hour
 /// long.</summary>
 [Collection("render host")]
-public sealed class ExportOutputTests : IAsyncDisposable
+public sealed class ExportOutputTests : IAsyncLifetime, IAsyncDisposable
 {
     private const long Second = 1_000_000_000;
 
@@ -54,13 +54,17 @@ public sealed class ExportOutputTests : IAsyncDisposable
 
     private ExportView View => _service!.View;
 
+    public Task InitializeAsync() => Task.CompletedTask;
+
+    async Task IAsyncLifetime.DisposeAsync() => await DisposeAsync();
+
     public async ValueTask DisposeAsync()
     {
         if (_part is not null)
             await _part.DisposeAsync();
         if (_rig is not null)
             await _rig.DisposeAsync();
-        _folder.Dispose();
+        await TitlePackages.RemoveAsync(_folder.Folder.FullName);
     }
 
     /// <summary>A flat output and one that plays Main: a second of flat, then a slide until told; a camera nothing shows.</summary>
