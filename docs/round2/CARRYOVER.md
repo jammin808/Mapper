@@ -7222,10 +7222,12 @@ Round 2 W1 notes:
   hold off.
 - Cause: STATE and the context are written on whichever thread asks, and what they say of the holds was read from the lane's own lists while
   the lane laid, let go and brought back.
-- What it did on a node, read and not staged on one: the web port's `/ws` screen that met it was cut with no close words, and had to dial
-  again; `/api/state` and `/api/context` answered 500, once; a line of the wire was answered `ERR` and its connection lived, but one whose
-  HELLO greeting or SUBSCRIBE STATE met it heard no STATE push until it subscribed or dialled again; the wire's push to all was logged and
-  the next change pushed; the post to Stagewatch was counted and sent again in five seconds. The air and the holds were never touched.
+- What it did, each staged since with such a fault put into STATE or the context of a real engine behind its real doors: the web port's
+  `/ws` screen that met it was cut with no close words, and had to dial again; `/api/state` and `/api/context` answered 500, once; a line of
+  the wire was answered `ERR` and its connection lived, but a HELLO or a SUBSCRIBE STATE that met it was answered twice under its one id, OK
+  and then ERR, so a client that takes the first answer believes it is greeted or subscribed, and it heard no STATE push until it subscribed
+  or dialled again (a second HELLO does not bring them back); the wire's push to all was logged and the next change pushed. Read and not
+  staged: the post to Stagewatch was counted and sent again in five seconds. The air and the holds were never touched.
 - Done (`EngineCore.Panic.cs`, `EngineCore.ShowMode.cs`): the lane puts one picture of the holds, never changed after, where it builds the
   levels, before STATE is said to have moved for them; every reader off the lane takes that picture once. No lock, and nothing made on a
   tick that changed nothing. An output whose light is back now moves STATE as it leaves its line's hold: until now a STATE kept from before
@@ -7233,5 +7235,20 @@ Round 2 W1 notes:
 - Tests: three in `AirHoldTests`; the readers' and the light's failed on the old sources, the third holds the order of picture and word.
 - Not changed: one STATE takes the picture for its Show item, its headline and `air.held` each, so the three may be of two pictures when a
   hold moves between them; the STATE after it agrees.
+- A second cause of the same kind, found by racing readers against the lane: a panic's lines (its projectors, its effects) are in a table
+  safe beside writers, but STATE ordered it with LINQ, which takes the count and then the rows. A line added between the two threw out of
+  STATE as above; one dropped between them (a PANIC CLEAR before the panic's instant) left a `devices` row of nulls. The panic itself was
+  never touched.
+- Done (`EngineCore.Panic.cs`): the table copies itself in one step, and the copy is ordered. Test: one in `AirHoldTests`, two readers
+  beside a panic called and cleared again; it failed on the old source in each of ten runs, five on each runtime, eight by the throw and two
+  by a null row.
 - Open (`WireSession.cs`, `WebSocketSession.cs`): any other fault in a STATE write still ends a `/ws` screen, and still leaves a wire client
-  greeted or subscribed in word and not in fact.
+  greeted or subscribed in word and not in fact. STATE belongs before the OK, and the push asked for before either.
+- Open (`LineSessions.cs`): the push to all marks a STATE as sent before it reads the context, so a context that faults loses that STATE
+  until a different one comes; read, not run.
+- Open (`SacnInput.cs`, `ControlService.cs`): the same fault in STATE's `control.dmx.sacn`, on a node with sACN input on. The sources heard
+  are in plain dictionaries the control loop changes as a console comes, goes or falls silent, and STATE walks them on the asker's thread.
+  Raced: about one throw in 250 comings and goings, with STATE read back to back. The loop should publish the list whole.
+- Open (`EngineCore.Timecode.cs`): between a chase being set and the lane's next tick, STATE looks its engagement up in the lane's own
+  dictionary; read, not run. `MediaBackend.cs`'s sweep takes its index with `ToList`, the count and then the rows, beside the workers that
+  add to it: a hit is logged and the sweep runs again; read, not run.

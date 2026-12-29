@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Text.Json;
 using PlayMap.Core.Model;
 using PlayMap.Core.Numerics;
@@ -785,6 +786,56 @@ public sealed class AirHoldTests
         await Pass(rig, 1);
         Assert.Equal("[\"op_2\"]", Outputs());
         answer.TrySetResult();
+    }
+
+    /// <summary>A show whose one output closes the shutters of so many projectors in a PANIC. Nothing answers for any of them.</summary>
+    private static Project WithShutters(int projectors) => ShowRig.OneScreen().WithStage(s => s with
+    {
+        Devices = [.. Enumerable.Range(1, projectors).Select(i => new DeviceLink($"dv_{i}", $"Box {i}", DeviceLink.DefaultProtocol, "127.0.0.1", 1, "", "", "op_1", 5000, false))],
+    });
+
+    /// <summary>What a panic asked of the projectors is written on whichever thread asks for STATE, while the lane adds a line for each and
+    /// drops the ones that never went: a reader has lines, each with its projector, and never a fault. The readers write nothing but the panic,
+    /// so they are among its lines for most of the time.</summary>
+    [Fact]
+    public async Task AReaderOffTheLaneHasThePanicsLinesWholeWhileTheyAreAddedAndDropped()
+    {
+        const int rounds = 500;
+        const int projectors = 40;
+        await using var rig = new ShowRig(WithShutters(projectors));
+        await rig.Ok("PANIC SHUTTER FADE 0 AT +5000");
+        var panic = rig.Engine.Air.Panic;
+        using var stop = new CancellationTokenSource();
+        long Reads()
+        {
+            var reads = 0L;
+            var bytes = new ArrayBufferWriter<byte>();
+            using var w = new Utf8JsonWriter(bytes);
+            for (; !stop.IsCancellationRequested; reads++)
+            {
+                bytes.ResetWrittenCount();
+                w.Reset(bytes);
+                rig.Engine.WritePanic(w, panic);
+                w.Flush();
+                Assert.Equal(-1, bytes.WrittenSpan.IndexOf("null"u8));
+            }
+            return reads;
+        }
+        Task<long>[] readers = [Task.Run(Reads), Task.Run(Reads)];
+        try
+        {
+            for (var i = 0; i < rounds && !readers.Any(r => r.IsCompleted); i++)
+            {
+                await rig.Ok("PANIC CLEAR FADE 0");
+                await rig.Ok("PANIC SHUTTER FADE 0 AT +5000");
+            }
+        }
+        finally
+        {
+            await stop.CancelAsync();
+        }
+        Assert.All(await Task.WhenAll(readers), reads => Assert.True(reads > 0));
+        Assert.Equal(projectors, rig.Show().GetProperty("panic").GetProperty("devices").GetArrayLength());
     }
 
     [Fact]

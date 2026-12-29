@@ -762,10 +762,12 @@ public sealed partial class EngineCore
         w.WriteEndObject();
     });
 
+    /// <summary>What became of each line of the panic (any thread): one copy the table makes of itself in one step, so a line that comes or
+    /// goes meanwhile is in it whole or not at all. LINQ asked of the table itself takes its count and its rows in two steps.</summary>
     private void WritePanicLines(Utf8JsonWriter w)
     {
         w.WriteStartArray("devices");
-        foreach (var (key, stage) in _panicLines.OrderBy(kv => kv.Key, StringComparer.Ordinal))
+        foreach (var (key, stage) in _panicLines.ToArray().OrderBy(kv => kv.Key, StringComparer.Ordinal))
         {
             w.WriteStartObject();
             w.WriteString("id", key);
