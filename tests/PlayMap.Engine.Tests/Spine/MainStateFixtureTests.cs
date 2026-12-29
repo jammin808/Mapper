@@ -1,7 +1,9 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Microsoft.Extensions.Logging.Abstractions;
 using PlayMap.Assistant;
 using PlayMap.Core.Time;
+using PlayMap.Engine.Export;
 using PlayMap.Engine.Tests.Host;
 using PlayMap.Engine.Tests.Rendering;
 
@@ -40,8 +42,10 @@ public sealed class MainStateFixtureTests
         // The node's clock reads one second at the rig's start, so a generator timed from origin 0 writes the same STATE
         // whatever the machine's uptime (past 65 536 s the real clock would add a time-precision warning).
         var clock = new OffsetClock(MonoClock.Instance, 1_000_000_000 - MonoClock.Instance.NowNs);
+        // The export part is there, as in a node: main.json's keys are what the desk's tests take for STATE's.
+        await using var export = new ExportService(NullLogger.Instance);
         var rig = new OpsRig(assistant: AssistantSettings.Local("show-model", "http://127.0.0.1:11434/v1"), project: BlendSolveTests.TwoProjectorsOnAWall(),
-            clock: clock);
+            clock: clock, services: s => s with { Export = export });
         try
         {
             var solve = await rig.Run("BLEND SOLVE", OpsRig.Desk);
@@ -78,7 +82,7 @@ public sealed class MainStateFixtureTests
     public void EveryPackageHasAFixtureAndACardDescriptorThatParse()
     {
         string[] packages = ["show", "fleet", "sync", "output", "decode", "optimise", "videoio", "control", "companion", "fx", "audio",
-            "content", "led", "facade", "align", "phonescan", "wall"];
+            "content", "led", "facade", "align", "phonescan", "wall", "export"];
         foreach (var pkg in packages)
         {
             using var state = JsonDocument.Parse(PlayMap.Core.Storage.DurableFile.ReadAllText(FixturePath(pkg + ".json")));

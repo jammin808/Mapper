@@ -53,6 +53,7 @@ public static partial class EngineEntry
         DispatchOptimise(args, ref dispatched);
         DispatchObserver(args, ref dispatched);
         DispatchShaderWorker(args, ref dispatched);
+        DispatchExport(args, ref dispatched);
         exit = dispatched ?? BadArguments;
         return dispatched is not null;
     }
@@ -65,6 +66,9 @@ public static partial class EngineEntry
 
     /// <summary>wp3-shaders' shader worker process (Host/EngineEntry.ShaderWorker.cs).</summary>
     static partial void DispatchShaderWorker(string[] args, ref int? exit);
+
+    /// <summary>An export's worker process (Host/EngineEntry.Export.cs).</summary>
+    static partial void DispatchExport(string[] args, ref int? exit);
 
     /// <summary>Runs the node with these parts.</summary>
     public static int Run(string[] args, EngineParts parts)

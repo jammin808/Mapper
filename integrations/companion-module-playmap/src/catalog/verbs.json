@@ -12646,6 +12646,190 @@
     "press": "instant"
   },
   {
+    "name": "EXPORT CHECK",
+    "syntax": "EXPORT CHECK [\u003Cplaylist\u003E]",
+    "words": "What the outputs would be as files: a playlist\u0027s runs from GO to wait and how long each is, or the outputs as they stand, and what each file leaves out and why; changes nothing",
+    "category": "output",
+    "risk": "low",
+    "mutates": false,
+    "aliases": [],
+    "show": "query",
+    "riskWhen": [],
+    "ephemeral": false,
+    "gesture": false,
+    "pairedOnly": false,
+    "forms": [
+      "EXPORT CHECK [\u003Cplaylist\u003E]"
+    ],
+    "available": false,
+    "params": [
+      {
+        "name": "playlist",
+        "kind": "entity",
+        "optional": true,
+        "prefix": "pl"
+      }
+    ],
+    "formParams": [
+      [
+        {
+          "name": "playlist",
+          "kind": "entity",
+          "optional": true,
+          "prefix": "pl"
+        }
+      ]
+    ],
+    "press": "instant"
+  },
+  {
+    "name": "EXPORT OUTPUT",
+    "syntax": "EXPORT OUTPUT \u003Coutput\u003E [PLAYLIST \u003Cplaylist\u003E [FROM \u003Citem\u003E]] [SECONDS \u003Cn\u003E] [TO \u003Ckind\u003E]",
+    "words": "One output as a file in the show\u0027s exports folder (hap-q, the one kind made): the run a GO on the playlist\u0027s item plays, or, with no PLAYLIST, the output as it stands for SECONDS (60 when not said); made in the background, held while anything moves in front of people and ended when the show is armed; answers accepted, and STATE\u0027s export says how it goes",
+    "category": "output",
+    "risk": "review",
+    "mutates": true,
+    "aliases": [],
+    "show": "heavy",
+    "riskWhen": [],
+    "ephemeral": false,
+    "gesture": false,
+    "pairedOnly": false,
+    "forms": [
+      "EXPORT OUTPUT \u003Coutput\u003E [PLAYLIST \u003Cplaylist\u003E [FROM \u003Citem\u003E]] [SECONDS \u003Cn\u003E] [TO \u003Ckind\u003E]"
+    ],
+    "available": false,
+    "params": [
+      {
+        "name": "output",
+        "kind": "entity",
+        "prefix": "op"
+      },
+      {
+        "name": "playlist",
+        "kind": "entity",
+        "optional": true,
+        "prefix": "pl",
+        "keyword": "PLAYLIST"
+      },
+      {
+        "name": "from",
+        "kind": "entity",
+        "optional": true,
+        "prefix": "it",
+        "keyword": "FROM"
+      },
+      {
+        "name": "seconds",
+        "kind": "integer",
+        "optional": true,
+        "keyword": "SECONDS"
+      },
+      {
+        "name": "to",
+        "kind": "text",
+        "optional": true,
+        "keyword": "TO"
+      }
+    ],
+    "formParams": [
+      [
+        {
+          "name": "output",
+          "kind": "entity",
+          "prefix": "op"
+        },
+        {
+          "name": "playlist",
+          "kind": "entity",
+          "optional": true,
+          "prefix": "pl",
+          "keyword": "PLAYLIST"
+        },
+        {
+          "name": "from",
+          "kind": "entity",
+          "optional": true,
+          "prefix": "it",
+          "keyword": "FROM"
+        },
+        {
+          "name": "seconds",
+          "kind": "integer",
+          "optional": true,
+          "keyword": "SECONDS"
+        },
+        {
+          "name": "to",
+          "kind": "text",
+          "optional": true,
+          "keyword": "TO"
+        }
+      ]
+    ],
+    "press": "instant"
+  },
+  {
+    "name": "EXPORT JOBS",
+    "syntax": "EXPORT JOBS",
+    "words": "The exports asked for: the one being made, those that wait and the latest that ended",
+    "category": "output",
+    "risk": "low",
+    "mutates": false,
+    "aliases": [],
+    "show": "query",
+    "riskWhen": [],
+    "ephemeral": false,
+    "gesture": false,
+    "pairedOnly": false,
+    "forms": [
+      "EXPORT JOBS"
+    ],
+    "available": false,
+    "params": [],
+    "formParams": [
+      []
+    ],
+    "press": "instant"
+  },
+  {
+    "name": "EXPORT CANCEL",
+    "syntax": "EXPORT CANCEL [\u003Cjob\u003E|ALL]",
+    "words": "Stops an export, or every one when none is named: nothing of its file is left; a failed one is let go",
+    "category": "output",
+    "risk": "low",
+    "mutates": true,
+    "aliases": [],
+    "show": "perform",
+    "riskWhen": [],
+    "ephemeral": false,
+    "gesture": false,
+    "pairedOnly": false,
+    "forms": [
+      "EXPORT CANCEL [\u003Cjob\u003E|ALL]"
+    ],
+    "available": false,
+    "params": [
+      {
+        "name": "job",
+        "kind": "text",
+        "optional": true,
+        "alt": "ALL"
+      }
+    ],
+    "formParams": [
+      [
+        {
+          "name": "job",
+          "kind": "text",
+          "optional": true,
+          "alt": "ALL"
+        }
+      ]
+    ],
+    "press": "instant"
+  },
+  {
     "name": "PROJECTOR PRIOR",
     "syntax": "PROJECTOR PRIOR \u003Cprojector\u003E THROW \u003Cratio\u003E [\u00B1\u003Cpct\u003E] | PROJECTOR PRIOR \u003Cprojector\u003E AT \u003Ccontrol\u003E [\u00B1\u003Cm\u003E] | PROJECTOR PRIOR \u003Cprojector\u003E AT \u003Cx\u003E \u003Cy\u003E \u003Cz\u003E [\u00B1\u003Cm\u003E] | PROJECTOR PRIOR \u003Cprojector\u003E CLEAR",
     "words": "What a solve may assume about a projector\u0027s lens and position",

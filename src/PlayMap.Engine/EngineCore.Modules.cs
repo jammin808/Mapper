@@ -250,7 +250,7 @@ public sealed partial class EngineCore : IVerbAvailability, IPushTopics
         RouteContent(_routes); RouteLed(_routes); RouteSite(_routes); RouteAlign(_routes); RoutePhone(_routes); RouteWall(_routes);
         // Round 3's, by hook word (docs/round3/PLAN.md §2.3).
         RouteMachine(_routes); RouteGpu(_routes); RouteObserve(_routes); RouteShaders(_routes); RouteUndo(_routes); RouteHandles(_routes);
-        RouteCanvas(_routes); RouteGuide(_routes); RouteCapture(_routes); RoutePackages(_routes);
+        RouteCanvas(_routes); RouteGuide(_routes); RouteCapture(_routes); RouteExport(_routes); RoutePackages(_routes);
     }
 
     /// <summary>Every package's lane work each 10 ms tick, after the playlists' own tick, with the leader's now.</summary>
@@ -261,7 +261,7 @@ public sealed partial class EngineCore : IVerbAvailability, IPushTopics
     }
 
     /// <summary>STATE's new top-level keys, in this order, after "cameras": round 2's, then round 3's (render, observe, previews,
-    /// guides). STATE is written on whichever thread asks for it and cached by <see cref="StateKey"/>: every State, Air, Output …
+    /// guides), then export. STATE is written on whichever thread asks for it and cached by <see cref="StateKey"/>: every State, Air, Output …
     /// hook reads published state only (never the lane's working fields), a package whose facts move outside the project, the
     /// playback and the air calls <see cref="FactsChanged"/>, and one whose shown values move with time on their own calls
     /// <see cref="Moved"/> when they move. Each package's part is timed by its hook word.</summary>
@@ -272,7 +272,8 @@ public sealed partial class EngineCore : IVerbAvailability, IPushTopics
         StateFx(w); parts.Wrote("fx"); StateAudio(w); parts.Wrote("audio"); StateContent(w); parts.Wrote("content");
         StateLed(w); parts.Wrote("led"); StateWall(w); parts.Wrote("wall"); StateAlign(w); parts.Wrote("align");
         StatePhone(w); parts.Wrote("phone"); StateGpu(w); parts.Wrote("gpu"); StateObserve(w); parts.Wrote("observe");
-        StatePreview(w); parts.Wrote("preview"); StateGuide(w); parts.Wrote("guide"); StatePackages(w); parts.Wrote("packages");
+        StatePreview(w); parts.Wrote("preview"); StateGuide(w); parts.Wrote("guide"); StateExport(w); parts.Wrote("export");
+        StatePackages(w); parts.Wrote("packages");
     }
 
     /// <summary>Keys added at the end of existing STATE objects, in package order (round 2's, then round 3's).</summary>
@@ -337,7 +338,7 @@ public sealed partial class EngineCore : IVerbAvailability, IPushTopics
         ContextFx(items, links); ContextAudio(items, links); ContextContent(items, links); ContextLed(items, links);
         ContextSite(items, links); ContextAlign(items, links); ContextPhone(items, links); ContextWall(items, links);
         ContextMachine(items, links); ContextGpu(items, links); ContextObserve(items, links); ContextGuide(items, links);
-        ContextPackages(items);
+        ContextExport(items, links); ContextPackages(items);
         ShapeContext(items, links);
     }
 
@@ -531,11 +532,14 @@ public sealed partial class EngineCore : IVerbAvailability, IPushTopics
     partial void RouteCanvas(VerbRoutes routes);
     partial void RouteGuide(VerbRoutes routes);
     partial void RouteCapture(VerbRoutes routes);
+    partial void RouteExport(VerbRoutes routes);
 
     partial void StateGpu(Utf8JsonWriter w);
     partial void StateObserve(Utf8JsonWriter w);
     partial void StatePreview(Utf8JsonWriter w);
     partial void StateGuide(Utf8JsonWriter w);
+
+    partial void StateExport(Utf8JsonWriter w);
 
     partial void OverlayHandles(Utf8JsonWriter w);
     partial void RenderPlan(Utf8JsonWriter w);
@@ -554,6 +558,8 @@ public sealed partial class EngineCore : IVerbAvailability, IPushTopics
     partial void ContextGpu(List<ContextItem> items, List<ContextLink> links);
     partial void ContextObserve(List<ContextItem> items, List<ContextLink> links);
     partial void ContextGuide(List<ContextItem> items, List<ContextLink> links);
+
+    partial void ContextExport(List<ContextItem> items, List<ContextLink> links);
 
     partial void ValidateObserve(Project p, object entity, ref string? why);
     partial void ValidateCanvas(Project p, object entity, ref string? why);

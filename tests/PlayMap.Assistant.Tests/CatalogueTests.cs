@@ -35,6 +35,7 @@ public sealed class CatalogueTests
         "DRAWING READ", "DRAWING LIST", "DRAWING ACCEPT", "DRAWING DISCARD", // E9: a stage drawing (MVR), read and taken in
         "PACKAGE IMPORT", "PACKAGE LIST", "PACKAGE USE", // E15: a delivery package of titles
         "STAGE STILL", // E12: pictures of the stage, as files beside the show
+        "EXPORT CHECK", "EXPORT OUTPUT", "EXPORT JOBS", "EXPORT CANCEL", // E10: the outputs as files
     ];
 
     /// <summary>The connection's own verbs: the gate refuses them by design.</summary>
