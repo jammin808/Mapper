@@ -5,6 +5,7 @@ using PlayMap.Core.Media;
 using PlayMap.Core.Model;
 using PlayMap.Core.Time;
 using PlayMap.Engine.Content;
+using PlayMap.Engine.Rendering;
 using PlayMap.Render.Effects;
 
 namespace PlayMap.Engine.Export;
@@ -25,16 +26,34 @@ public sealed record ExportRequest(string Project, string? ProjectFolder, string
     /// <summary>The show as a file draws it: nothing is sent and no picture is held back for a slower display; what is timed from the
     /// moment it was made begins at the first frame, a bounded field with its run-in behind it; an effect a file leaves out is
     /// bypassed; a playlist that follows timecode runs on its own.</summary>
+    /// <param name="outputs">Those asked for. Each is whole, and so is every output it blends with. The others keep their number, and a
+    /// projector its size, for a surface's picture is as large as the largest needs; they show nothing, so nothing wrong with them, or with
+    /// a mesh no surface is on, stops a file.</param>
     /// <param name="quarantined">The effects this node will not draw, by content hash.</param>
-    public static Project Freeze(Project project, IReadOnlySet<string> quarantined)
+    public static Project Freeze(Project project, IReadOnlyCollection<string> outputs, IReadOnlySet<string> quarantined)
     {
         ArgumentNullException.ThrowIfNull(project);
+        ArgumentNullException.ThrowIfNull(outputs);
         ArgumentNullException.ThrowIfNull(quarantined);
         var catalog = FxCatalog.For(project.FxAssets);
         bool Draws(FxSlot slot) => catalog.Find(slot.Kind) is { Traits: { ReadsWallClock: false, NativeCode: false } } kind
             && !(catalog.Source(kind.Id) is { } files && quarantined.Contains(files.Hash));
         FxChain Fx(FxChain chain) => chain.IsEmpty ? chain
             : new([.. chain.Slots.Select(s => s with { OriginNs = 0, Bypass = s.Bypass || !Draws(s) })]);
+        var blends = project.Outputs.Any(o => outputs.Contains(o.Id) && BlendInputs.Blends(o));
+        Output Shown(Output o) => outputs.Contains(o.Id) || (blends && BlendInputs.Blends(o)) ? o with { Fx = Fx(o.Fx), LatencyMs = 0 }
+            : o with
+            {
+                Enabled = o.Enabled && o.Mode == OutputMode.Projector && o.ProjectorId is not null,
+                ProjectorId = "",
+                Warp = OutputWarp.None,
+                Blend = o.Blend with { Auto3D = false },
+                Masks = [],
+                Measured = null,
+                Fx = FxChain.Empty,
+            };
+        var shown = project.Outputs.Select(Shown).ToList();
+        var stage = shown.Any(o => o.Mode == OutputMode.Projector && project.FindProjector(o.ProjectorId) is not null);
         return project with
         {
             Sends = [],
@@ -47,8 +66,12 @@ public sealed record ExportRequest(string Project, string? ProjectFolder, string
             Timecode = TimecodeModel.Empty,
             Playlists = [.. project.Playlists.Select(l => l with { Chase = null, Items = [.. l.Items.Select(i => i with { Fx = Fx(i.Fx) })] })],
             Canvases = [.. project.Canvases.Select(c => c with { Fx = Fx(c.Fx), Layers = [.. c.Layers.Select(y => y with { Fx = Fx(y.Fx) })] })],
-            Stage = project.Stage with { Surfaces = [.. project.Stage.Surfaces.Select(s => s with { Fx = Fx(s.Fx) })] },
-            Outputs = [.. project.Outputs.Select(o => o with { Fx = Fx(o.Fx), LatencyMs = 0 })],
+            Stage = project.Stage with
+            {
+                Meshes = [.. project.Stage.Meshes.Where(m => stage && project.Stage.Surfaces.Any(s => s.Visible && s.MeshId == m.Id))],
+                Surfaces = [.. project.Stage.Surfaces.Select(s => s with { Fx = Fx(s.Fx) })],
+            },
+            Outputs = [.. shown],
         };
     }
 }

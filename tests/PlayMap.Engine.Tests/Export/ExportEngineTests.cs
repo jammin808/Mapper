@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using PlayMap.Core.Media;
 using PlayMap.Core.Model;
+using PlayMap.Core.Numerics;
 using PlayMap.Core.Time;
 using PlayMap.Engine.Export;
 using PlayMap.Engine.Rendering;
@@ -13,7 +14,8 @@ using Xunit.Abstractions;
 namespace PlayMap.Engine.Tests.Export;
 
 /// <summary>An export's frames are the air's: the engine stepped by hand and a node's own render host draw the same show at the same
-/// instants to the same bytes, on every output. What a frame lacks stops the export by name.</summary>
+/// instants to the same bytes, on every output (on OpenGL 3.30, the context both ask for here). What a frame lacks stops the export by
+/// name.</summary>
 [Collection("render host")]
 public sealed class ExportEngineTests(ITestOutputHelper log)
 {
@@ -132,6 +134,13 @@ public sealed class ExportEngineTests(ITestOutputHelper log)
             log.WriteLine(line);
         Assert.Empty(different);
 
+        // One output of the blend asked for by itself is the one of the whole.
+        await using (var left = await ExportEngine.StartAsync(ExportShow.Request(project, show.Folder.FullName, "op_left"), CancellationToken.None))
+        {
+            for (var k = 0; k < frames; k++)
+                Assert.Equal(0, Different((await Frame(left, k)).Single(), drawn[k][0]));
+        }
+
         // And a pixel's move of one corner.
         var moved = project with { Outputs = [.. project.Outputs.Select(o => o.Id == "op_turned" ? o with { Warp = ExportShow.Pinned(1) } : o)] };
         await using var other = await ExportEngine.StartAsync(ExportShow.Request(moved, show.Folder.FullName), CancellationToken.None);
@@ -228,6 +237,65 @@ public sealed class ExportEngineTests(ITestOutputHelper log)
         Assert.Equal((215, 185, 155), HostRig.At((await Frame(engine, 0))[0], 64, 10, 10));
         var (r, g, b) = HostRig.At((await Frame(engine, 25))[0], 64, 10, 10);
         Assert.Equal((r, r), (g, b));
+    }
+
+    /// <summary>What is wrong with an output nobody asked for, or with a mesh no surface is on, stops no file.</summary>
+    [Host.FfmpegFact]
+    public async Task AFaultOutsideWhatIsAskedForStopsNothing()
+    {
+        using var files = new ExportShow();
+        var broken = ExportShow.Isf("fa000000b1", Broken);
+        MeasuredCorrection gone = new(new MeasuredWarp(9, 7, "align/gone/warp.pfm", "00", 0.1), null, null, null, 0.1, "", "", "gone", 1);
+        static MeshAsset Lost() => new("ms_old", "Old set", MeshOrigin.Imported, "old.obj", "", "", ParamSet.Empty, 0, 0);
+        var other = HostRig.Screen("op_other", SourceRef.Solid("#FFFFFF"), 64, 36);
+        var show = Grey() with
+        {
+            Media = [ExportShow.Clip("Opening", "/nowhere/gone.mp4", 3)],
+            FxAssets = [broken],
+            Generators = [new("gn_lost", "Lost", "pattern.nosuch", ParamSet.Empty)],
+            Stage = Stage.Empty with { Meshes = [Lost()] },
+        };
+        Output[] others =
+        [
+            other with { Source = SourceRef.Media("Opening") }, other with { Source = SourceRef.Generator("gn_lost") },
+            other with { Fx = new([ExportShow.Slot("fx00000009", FxCatalog.AssetKindId(broken.Id))]) }, other with { Measured = gone },
+        ];
+        foreach (var o in others)
+        {
+            var request = ExportShow.Request(show with { Outputs = [show.Outputs[0], o] }, files.Folder.FullName, "op_t");
+            await using var engine = await ExportEngine.StartAsync(request, CancellationToken.None);
+            Assert.Equal((40, 70, 100), HostRig.At((await Frame(engine, 0))[0], 64, 10, 10));
+        }
+
+        // One output of a blend is asked for: the other's fault is its own, and a surface's mesh is its picture.
+        var wall = files.Everything();
+        var neighbour = wall with { Outputs = [.. wall.Outputs.Select(o => o.Id == "op_right" ? o with { Measured = gone } : o)] };
+        Assert.StartsWith("op_right: ", await Fails(ExportShow.Request(neighbour, files.Folder.FullName, "op_left")), StringComparison.Ordinal);
+        var off = wall with { Stage = wall.Stage with { Meshes = [Lost() with { Id = "ms_wall" }] } };
+        Assert.StartsWith("Old set: ", await Fails(ExportShow.Request(off, files.Folder.FullName, "op_left")), StringComparison.Ordinal);
+    }
+
+    /// <summary>A surface with a chain has one picture, at the size of the largest projector: also when that one is not asked for.</summary>
+    [Fact]
+    public async Task AProjectorAskedForAloneShowsWhatItShowsBesideALargerOne()
+    {
+        static Output On(string id, int w, int h) => HostRig.Screen(id, SourceRef.None, w, h) with { Mode = OutputMode.Projector, ProjectorId = "pj_a", Blend = BlendSettings.Default with { Auto3D = false } };
+        var show = HostRig.WithOutputs(On("op_small", 96, 54), On("op_large", 384, 216)) with
+        {
+            Generators = [new("gn_grid", "Grid", "pattern.testcard", ParamSet.Empty)],
+            Stage = Stage.Empty with
+            {
+                Meshes = [new MeshAsset("ms_wall", "Wall", MeshOrigin.Primitive, "", "", "plane", ParamSet.Empty.With("width", 6.0).With("height", 3.0), 0, 0)],
+                Surfaces = [new Surface("sf_wall", "Wall", "ms_wall", Transform3.Identity, [], SurfaceContent.Empty with { Source = SourceRef.Generator("gn_grid") }, 1, [], true, false, "#ffffff", [])
+                {
+                    Fx = new([ExportShow.Slot("fx00000001", "fx.invert")]),
+                }],
+                Projectors = [new("pj_a", "A", Intrinsics.FromThrowRatio(96, 54, 1.0), LensDistortion.None, Pose.LookAt(new Vec3d(0, 0, 4), Vec3d.Zero, Vec3d.UnitY), 0, "#ffffff", false, [], SolveLocks.None, 0)],
+            },
+        };
+        await using var both = await ExportEngine.StartAsync(ExportShow.Request(show, null), CancellationToken.None);
+        await using var alone = await ExportEngine.StartAsync(ExportShow.Request(show, null, "op_small"), CancellationToken.None);
+        Assert.Equal(0, Different((await Frame(both, 0))[0], (await Frame(alone, 0))[0]));
     }
 
     [Fact]

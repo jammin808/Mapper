@@ -48,10 +48,14 @@ internal sealed class ExportShow : IDisposable
     public static MediaItem Clip(string id, string path, double seconds) => new(id, id, MediaKind.Video, path, "", 0,
         MediaInfo.Unknown with { DurationNs = (long)(seconds * 1e9), Width = 64, Height = 48, FrameRate = "25", VideoCodec = "h264" }, []);
 
-    public static ExportRequest Request(Project project, string? folder) => new(ProjectJson.Serialize(
-        ExportRequest.Freeze(project, new HashSet<string>())), folder, NodeId, project.Media,
-        [.. project.Playlists.Take(1).Select(l => new ExportStart(l.Id, 0))],
-        [.. project.Outputs.Select(o => o.Id)], Rate);
+    /// <param name="outputs">The outputs asked for; every one when none is named.</param>
+    public static ExportRequest Request(Project project, string? folder, params string[] outputs)
+    {
+        if (outputs.Length == 0)
+            outputs = [.. project.Outputs.Select(o => o.Id)];
+        return new(ProjectJson.Serialize(ExportRequest.Freeze(project, outputs, new HashSet<string>())), folder, NodeId, project.Media,
+            [.. project.Playlists.Take(1).Select(l => new ExportStart(l.Id, 0))], [.. outputs], Rate);
+    }
 
     /// <summary>Moving pictures no two of which are alike, encoded.</summary>
     public string Moving(string name, double seconds)

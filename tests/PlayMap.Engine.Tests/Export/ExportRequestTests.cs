@@ -39,13 +39,13 @@ public sealed class ExportRequestTests
             ],
         };
 
-        var frozen = ExportRequest.Freeze(show, new HashSet<string>());
+        var frozen = ExportRequest.Freeze(show, ["op_t"], new HashSet<string>());
         Assert.Equal([true, false, true, false], frozen.Outputs[0].Fx.Slots.Select(s => s.Bypass));
         Assert.All(frozen.Outputs[0].Fx.Slots, s => Assert.Equal(0, s.OriginNs));
         Assert.Equal((0, 0), (frozen.Outputs[0].LatencyMs, frozen.Sends.Length));
         Assert.Equal([0, -6_000_000_000], frozen.Generators.Select(g => g.OriginNs));
 
-        var held = ExportRequest.Freeze(show, new HashSet<string> { plain.ContentHash });
+        var held = ExportRequest.Freeze(show, ["op_t"], new HashSet<string> { plain.ContentHash });
         Assert.Equal([true, true, true, false], held.Outputs[0].Fx.Slots.Select(s => s.Bypass));
     }
 
@@ -57,7 +57,7 @@ public sealed class ExportRequestTests
             Timecode = new TimecodeModel { Sources = [new TimecodeSource("tc_house", "House", TimecodeKind.Ltc)] },
             Playlists = [new Playlist("pl_a", "A", [], false, null) { Chase = new TimecodeChase(["tc_house"]) }, new Playlist("pl_b", "B", [], false, null) { Chase = new TimecodeChase([]) }],
         };
-        var frozen = ExportRequest.Freeze(show, new HashSet<string>());
+        var frozen = ExportRequest.Freeze(show, ["op_t"], new HashSet<string>());
         Assert.All(frozen.Playlists, l => Assert.Null(l.Chase));
         Assert.Empty(frozen.Timecode.Sources);
     }
