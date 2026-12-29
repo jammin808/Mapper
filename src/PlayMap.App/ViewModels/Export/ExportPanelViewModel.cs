@@ -5,6 +5,7 @@ using System.Text.Json;
 using PlayMap.App.Infrastructure;
 using PlayMap.App.Link;
 using PlayMap.App.State;
+using PlayMap.App.ViewModels.Show;
 using PlayMap.Core.Effects;
 using PlayMap.Core.Export;
 using PlayMap.Core.Model;
@@ -43,7 +44,6 @@ public sealed class ExportPanelViewModel : ObservableObject
     private readonly Dictionary<(string Kind, string Id), (string Output, string List)> _pairs = [];
     private AirState _air = AirState.Normal;
     private string? _cannot;
-    private bool _unsaved;
     private long _epoch = -1;
     private Dictionary<string, string> _states = [];
 
@@ -226,6 +226,12 @@ public sealed class ExportPanelViewModel : ObservableObject
     /// <summary>Why the node would refuse any file now: no line of the panel's own is sent while it would.</summary>
     private string? Refused => !_session.IsLive ? "not connected to an engine" : !Makes ? "this node makes no files" : _session.GateWords(Line());
 
+    /// <summary>Why the show as it is held has no file yet; what one would hold is said all the same.</summary>
+    private string? Held => _session.State is not { Root.ValueKind: JsonValueKind.Object } state ? null
+        : state.Project.Path.Length == 0 ? ExportReport.NoPlace
+        : BlindState.Read(state.Root.Obj("show")?.Obj("blind"))?.IsOf(_session) == true ? ExportReport.OfADraft
+        : null;
+
     private void SetList<T>(ref IReadOnlyList<T> list, IReadOnlyList<T> value, params ReadOnlySpan<string> names)
     {
         if (list.SequenceEqual(value))
@@ -300,7 +306,6 @@ public sealed class ExportPanelViewModel : ObservableObject
     public void OnState(StateSnapshot state)
     {
         ArgumentNullException.ThrowIfNull(state);
-        _unsaved = state.Project.Path.Length == 0;
         var export = state.Root.ValueKind == JsonValueKind.Object ? state.Root.Obj("export") : null;
         Makes = export is not null;
         // Another node, or something else on the air: what was read is read again.
@@ -337,7 +342,7 @@ public sealed class ExportPanelViewModel : ObservableObject
         foreach (var j in Jobs)
         {
             if (known.TryGetValue(j.Id, out var was) && !ExportStates.IsOver(was) && j.State is ExportStates.Done or ExportStates.Failed)
-                _session.Notify(j.State == ExportStates.Done ? ToastKind.Done : ToastKind.Refused, $"{j.Title}: {j.Words}", "EXPORT JOBS");
+                _session.Notify(j.State == ExportStates.Failed ? ToastKind.Refused : j.Note.Length > 0 ? ToastKind.Info : ToastKind.Done, $"{j.Title}: {j.Ended}", "EXPORT JOBS");
         }
         Raise(nameof(HasJobs));
     }
@@ -408,7 +413,7 @@ public sealed class ExportPanelViewModel : ObservableObject
             : _failed.Length > 0 ? new Said(_failed)
             : _check is { } check ? Say(check, output)
             : new Said("reading what would be in the file");
-        _cannot = said.Cannot;
+        _cannot = said.Cannot ?? Held;
         (Why, Runs, AsksSeconds, SecondsHint) = (Refused ?? _cannot ?? "", said.Runs, said.AsksSeconds, said.Hint);
         (Holds, Leaves, Goes) = (said.Holds, said.Leaves, said.Goes);
         Actions.RefreshAll();
@@ -444,12 +449,16 @@ public sealed class ExportPanelViewModel : ObservableObject
             : node.Str("refused") is { Length: > 0 } whole ? whole
             : run.Arr("without").Where(o => o.Str("id") == output.Id).Select(o => o.Str("words")).FirstOrDefault("");
         if (refused.Length > 0)
-            return said with { Cannot = $"{output.Name}: {refused}" };
+        {
+            // As it stands no playlist runs: one that this output shows is a person's to choose.
+            var shown = _list.Length == 0 && output.Enabled ? _project?.FindPlaylist(Pair(_project, "output", output.Id).List) : null;
+            return said with { Cannot = shown is null ? $"{output.Name}: {refused}" : $"{output.Name} shows the playlist {shown.Name}: choose it under What plays" };
+        }
 
         var typed = told ? Typed : null;
         var last = ItemName(run.Arr("items").Select(i => i.GetString()).LastOrDefault());
         var cannot = !told || typed is not null ? null
-            : _seconds.Length > 0 ? $"the seconds are a number, {VerbText.Num(MostSeconds)} at most"
+            : _seconds.Length > 0 ? $"the seconds are more than 0 and at most {VerbText.Num(MostSeconds)}"
             : given < 0 ? $"{last} plays until a person's next GO: say how many seconds of it to make"
             : null;
         List<ExportLine> holds = [];
@@ -462,17 +471,17 @@ public sealed class ExportPanelViewModel : ObservableObject
             holds.Add(new ExportLine("green", string.Create(CultureInfo.InvariantCulture, $"{Length(seconds)}: {frames} pictures of {output.Width} × {output.Height}, {rate} a second")));
             // HAP Q is a byte a pixel in blocks of 4 × 4 before its last packing, which leaves about a twentieth of a flat picture.
             var most = (double)frames * ((output.Width + 3) / 4 * 4) * ((output.Height + 3) / 4 * 4);
-            goes = $"One video file (HAP Q, .mov, which Windows' own player does not play), {Bytes(most / 20)} to {Bytes(most)} by how much is in the picture, in the folder {ExportService.FolderName} beside the show."
-                + (_unsaved ? " Save the show first, so that it has a place." : "");
+            goes = $"One video file (HAP Q, .mov, which Windows' own player does not play), {Bytes(most / 20)} to {Bytes(most)} by how much is in the picture, in the folder {ExportService.FolderName} beside the show{(_session.Transport == "desk" ? "" : ", on " + _session.State.Name)}.";
         }
-        holds.Add(new ExportLine("green", "All this output is sent: its warp, blend, masks, colour and effects"));
+        var notes = node.Arr("notes").Where(n => n.Arr("runs").Select(r => r.GetString()).ToList() is { } of && (of.Count == 0 || of.Contains(_from))).ToList();
+        holds.Add(notes.Any(n => n.Bool("out")) ? new ExportLine("amber", "This output's warp, blend, masks, colour and effects, but for what is not in the file")
+            : new ExportLine("green", "All this output is sent: its warp, blend, masks, colour and effects"));
         var words = run.Str("words").Split("; it cuts to ", 2);
         holds.Add(new ExportLine("green", !told ? "It " + words[0]
             : _list.Length == 0 ? "What the output shows now, as it stands"
             : $"{last}, which plays until a person's next GO" + (typed is not null || given >= 0 ? $": {Length(typed ?? given - lead)} of it" : "")));
         if (words.Length > 1)
             holds.Add(new ExportLine("amber", "It cuts to " + words[1]));
-        var notes = node.Arr("notes").Where(n => n.Arr("runs").Select(r => r.GetString()).ToList() is { } of && (of.Count == 0 || of.Contains(_from))).ToList();
         holds.AddRange(notes.Where(n => !n.Bool("out")).Select(n => new ExportLine("amber", n.Str("words"))));
 
         List<ExportLine> leaves = [new ExportLine("grey", "Sound: the file is silent")];

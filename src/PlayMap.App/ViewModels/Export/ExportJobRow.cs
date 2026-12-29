@@ -10,7 +10,7 @@ namespace PlayMap.App.ViewModels.Export;
 /// <summary>A file asked for, as STATE says it: how it goes, and what a person can still do about it.</summary>
 public sealed class ExportJobRow : ObservableObject, IMenuTarget
 {
-    private string _state = "", _line = "", _title = "", _value = "", _words = "";
+    private string _state = "", _line = "", _title = "", _value = "", _words = "", _file = "";
 
     public ExportJobRow(DeskSession session, string id)
     {
@@ -47,12 +47,18 @@ public sealed class ExportJobRow : ObservableObject, IMenuTarget
 
     public string Light => _state switch
     {
-        ExportStates.Done => "green",
+        ExportStates.Done => Note.Length > 0 ? "amber" : "green",
         ExportStates.Drawing => "info",
         ExportStates.Queued or ExportStates.Held => "amber",
         ExportStates.Failed => "red",
         _ => "grey",
     };
+
+    /// <summary>What is weaker in a finished file; "" when nothing is.</summary>
+    public string Note { get; private set; } = "";
+
+    /// <summary>How it ended, what is weak in it first.</summary>
+    public string Ended => Note.Length > 0 ? $"{Note}, in {_file}" : _words;
 
     public bool CanStop => Stop.IsEnabled;
 
@@ -79,7 +85,7 @@ public sealed class ExportJobRow : ObservableObject, IMenuTarget
 
     public void Read(JsonElement job)
     {
-        _line = job.Str("line");
+        (_line, _file, Note) = (job.Str("line"), job.Str("file"), job.Str("note"));
         State = job.Str("state");
         Title = job.Str("name");
         Words = job.Str("words") is { Length: > 0 } words ? words : "waits for its turn";

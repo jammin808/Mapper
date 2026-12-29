@@ -8,6 +8,7 @@ using PlayMap.App.ViewModels.Export;
 using PlayMap.Core.Model;
 using PlayMap.Core.Show;
 using PlayMap.Core.Wire;
+using PlayMap.Engine.Export;
 
 namespace PlayMap.App.Tests.Export;
 
@@ -54,6 +55,12 @@ public sealed class ExportDeskTests
         link.SetSection("export", """{"state":"idle","jobs":[]}""");
         link.WithoutVerbs.UnionWith(without);
     }, project: Show());
+
+    private static DeskHarness Desk(Action<FakeEngineLink> more, Project show) => new(link =>
+    {
+        link.SetSection("export", """{"state":"idle","jobs":[]}""");
+        more(link);
+    }, project: show);
 
     private static ExportPanelViewModel Panel(DeskHarness desk) => Assert.IsType<ExportPanelViewModel>(desk.Main.Drawers.Outputs.Tabs.Single(t => t.Key == "export").Content);
 
@@ -126,6 +133,7 @@ public sealed class ExportDeskTests
         // The camera is said of its own run alone.
         panel.Run = panel.Runs[1];
         Assert.Equal(["grey Sound: the file is silent", "grey Camera 1 is live", "grey Where a picture is left out, the file is black"], Said(panel.Leaves));
+        Assert.Equal("amber This output's warp, blend, masks, colour and effects, but for what is not in the file", Said(panel.Holds)[1]);
         DeskHarness.Pump();
         var view = window.GetVisualDescendants().OfType<ExportPanelView>().Single();
         Assert.Equal(panel.Holds.Concat(panel.Leaves).Select(l => l.Words),
@@ -154,7 +162,7 @@ public sealed class ExportDeskTests
         Assert.True(panel.AsksSeconds);
         Assert.Equal(("Slide plays until a person's next GO: say how many seconds of it to make", false), (panel.Why, panel.Make.IsEnabled));
         panel.Seconds = "a while";
-        Assert.Equal("the seconds are a number, 86400 at most", panel.Why);
+        Assert.Equal("the seconds are more than 0 and at most 86400", panel.Why);
         panel.Seconds = "2.5";
         Assert.Equal(("", "EXPORT OUTPUT op_left PLAYLIST pl_main FROM it_slide SECONDS 2.5"), (panel.Why, panel.Make.Verb));
         Assert.Equal("2.5 s: 63 pictures of 1920 × 1080, 25 a second", panel.Holds[0].Words);
@@ -168,6 +176,50 @@ public sealed class ExportDeskTests
         desk.Link.ClearSent();
         await panel.Make.Command.ExecuteAsync();
         Assert.Equal(["EXPORT OUTPUT op_left"], Exports(desk));
+    }
+
+    /// <summary>What the node would refuse is said before the press, in the node's words, beside what the file would hold.</summary>
+    [AvaloniaFact]
+    public async Task AShowNeverSavedAndADraftOfThisDeskAreSaidBeforeThePress()
+    {
+        await using var desk = Desk();
+        var panel = await Open(desk, Output(desk, "op_left"));
+        Assert.True(panel.Make.IsEnabled);
+        desk.Link.SetSection("project", """{"path":""}""");
+        await Read(desk);
+        Assert.Equal((ExportReport.NoPlace, false, true), (panel.Why, panel.Make.IsEnabled, panel.HasReport));
+        desk.Link.SetSection("project", """{"path":"/shows/a.playmap"}""");
+        await Read(desk);
+        Assert.Equal(("", true), (panel.Why, panel.Make.IsEnabled));
+
+        string Draft(string session) => $$$"""{"blind":{"on":true,"owner":"x","session":"{{{session}}}","transport":"{{{desk.Session.Transport}}}","changes":1}}""";
+        desk.Link.SetSection("show", Draft("another"));
+        await Read(desk);
+        Assert.Equal(("", true), (panel.Why, panel.Make.IsEnabled));
+        desk.Link.SetSection("show", Draft(desk.Session.SessionId));
+        await Read(desk);
+        Assert.Equal((ExportReport.OfADraft, false, true), (panel.Why, panel.Make.IsEnabled, panel.HasReport));
+    }
+
+    [AvaloniaFact]
+    public async Task AnOutputThatShowsAPlaylistAloneSaysToChooseIt()
+    {
+        var show = Show();
+        await using var desk = Desk(_ => { }, show with { Outputs = [show.Outputs[0], show.Outputs[1] with { Source = SourceRef.Playlist("pl_main") }] });
+        var panel = await Open(desk, Output(desk, "op_right"));
+        panel.Show = panel.Shows[0];
+        await Read(desk);
+        Assert.Equal(("Stage right shows the playlist Main: choose it under What plays", false), (panel.Why, panel.Make.IsEnabled));
+    }
+
+    /// <summary>The file lands on the node's machine: a desk on another one says which.</summary>
+    [AvaloniaFact]
+    public async Task ADeskOnAnotherMachineNamesTheNodeTheFileLandsOn()
+    {
+        await using var desk = Desk(link => link.Role = "remote", Show());
+        var panel = await Open(desk, Output(desk, "op_left"));
+        Assert.EndsWith($", in the folder exports beside the show, on {desk.Session.State.Name}.", panel.Goes, StringComparison.Ordinal);
+        Assert.NotEqual("", desk.Session.State.Name);
     }
 
     [AvaloniaFact]
@@ -266,6 +318,15 @@ public sealed class ExportDeskTests
         Assert.Equal(("EXPORT OUTPUT op_flat SECONDS 3600", true, "Take it off the list"), (making.Again.Verb, making.Again.IsEnabled, making.Stop.Label));
         var said = Assert.Single(desk.Session.Toasts, t => t.Verb == "EXPORT JOBS");
         Assert.Equal((ToastKind.Refused, "Flat wall: Opening.mov is not there"), (said.Kind, said.Text));
+
+        // A file that is softer than it should be is no plain done.
+        Say("drawing", "making ready");
+        DeskHarness.Pump();
+        desk.Link.SetSection("export", """{"state":"idle","words":"","jobs":[{"id":"ex00000001","state":"done","words":"exports/Flat-wall.mov, soft at 1:12 (27 dB)","file":"exports/Flat-wall.mov","note":"soft at 1:12 (27 dB)"}]}""");
+        DeskHarness.Pump();
+        Assert.Equal("amber", making.Light);
+        said = desk.Session.Toasts.Last(t => t.Verb == "EXPORT JOBS");
+        Assert.Equal((ToastKind.Info, "Flat wall: soft at 1:12 (27 dB), in exports/Flat-wall.mov"), (said.Kind, said.Text));
         window.Close();
     }
 

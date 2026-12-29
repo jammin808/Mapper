@@ -16,6 +16,10 @@ public static class ExportReport
     /// <summary>How long an output is exported as it stands, and a picture on which nothing moves.</summary>
     public const int AsItStandsSeconds = 60, StillSeconds = 10;
 
+    /// <summary>Why the show as it is held has no file yet.</summary>
+    public const string NoPlace = $"save the show first: its files go to the {ExportService.FolderName} folder beside it",
+        OfADraft = "a file is made of the live show, not of a blind draft — BLIND COMMIT or BLIND DISCARD first";
+
     /// <summary>The answer as JSON, and as words: the list's runs, or the outputs as they stand with none.</summary>
     /// <param name="held">The effects this node keeps off the air, by the hash of their source.</param>
     /// <param name="onTheAir">What a person has on the air now over the show.</param>

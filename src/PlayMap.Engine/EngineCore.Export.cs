@@ -82,9 +82,9 @@ public sealed partial class EngineCore
         if (told is not null && !(double.TryParse(told, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out seconds) && seconds is >= 0.001 and <= MostSeconds))
             return CommandReply.Fail(string.Create(CultureInfo.InvariantCulture, $"SECONDS is a number up to {MostSeconds}, not {told}"));
         if (OwnsDraft(c.Session))
-            return CommandReply.Fail("a file is made of the live show, not of a blind draft — BLIND COMMIT or BLIND DISCARD first");
+            return CommandReply.Fail(ExportReport.OfADraft);
         if (ProjectFolderForFiles is not { } folder)
-            return CommandReply.Fail($"save the show first: its files go to the {ExportService.FolderName} folder beside it");
+            return CommandReply.Fail(ExportReport.NoPlace);
 
         var p = Store.Project;
         var output = p.FindOutput(c.Args[0]) ?? p.Outputs.FirstOrDefault(o => o.Name.Equals(c.Args[0], StringComparison.OrdinalIgnoreCase));
