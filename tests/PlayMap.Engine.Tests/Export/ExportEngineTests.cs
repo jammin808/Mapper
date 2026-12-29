@@ -144,6 +144,43 @@ public sealed class ExportEngineTests(ITestOutputHelper log)
 
     private static int Most(byte[] a, byte[] b) => a.Zip(b).Max(p => Math.Abs(p.First - p.Second));
 
+    /// <summary>One output that shows a playlist, with its pictures 64 × 48.</summary>
+    private static Project Plays(MediaItem[] media, params PlaylistItem[] items) =>
+        HostRig.WithOutputs(HostRig.Screen("op_t", SourceRef.Playlist("pl_main"), 64, 48)) with
+        {
+            Media = [.. media],
+            Playlists = [new Playlist("pl_main", "Main", [.. items], false, null)],
+        };
+
+    private static PlaylistItem Colour(string id, string colour) => PlaylistItem.For(id, SourceRef.Solid(colour), id) with { DurationNs = 200_000_000 };
+
+    /// <summary>In a file a playlist that follows timecode runs on its own: the same frames as without it.</summary>
+    [Fact]
+    public async Task APlaylistThatFollowsTimecodeRunsOnItsOwn()
+    {
+        var alone = Plays([], Colour("it_a", "#FF0000"), Colour("it_b", "#00FF00"), Colour("it_c", "#0000FF"), Colour("it_d", "#FFFFFF"));
+        var chased = alone with
+        {
+            Timecode = new TimecodeModel { Sources = [new TimecodeSource("tc_house", "House", TimecodeKind.Internal)] },
+            Playlists = [alone.Playlists[0] with { Chase = new TimecodeChase(["tc_house"]) }],
+        };
+        var seen = new List<(int, int, int)[]>();
+        foreach (var show in new[] { alone, chased })
+        {
+            await using var engine = await ExportEngine.StartAsync(ExportShow.Request(show, null), CancellationToken.None);
+            var colours = new List<(int, int, int)>();
+            foreach (var k in new[] { 0, 4, 5, 10, 14, 15, 19 })
+            {
+                colours.Add(HostRig.At((await Frame(engine, k))[0], 64, 10, 10));
+                // Long enough for an engine's own ticks to run between two frames.
+                await Task.Delay(50);
+            }
+            seen.Add([.. colours]);
+        }
+        Assert.Equal([(255, 0, 0), (255, 0, 0), (0, 255, 0), (0, 0, 255), (0, 0, 255), (255, 255, 255), (255, 255, 255)], seen[0]);
+        Assert.Equal(seen[0], seen[1]);
+    }
+
     [Host.FfmpegFact]
     public async Task FramesDrawnOutOfOrderAreThoseDrawnInOrder()
     {

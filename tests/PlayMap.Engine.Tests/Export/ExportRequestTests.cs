@@ -48,4 +48,17 @@ public sealed class ExportRequestTests
         var held = ExportRequest.Freeze(show, new HashSet<string> { plain.ContentHash });
         Assert.Equal([true, true, true, false], held.Outputs[0].Fx.Slots.Select(s => s.Bypass));
     }
+
+    [Fact]
+    public void AFrozenShowFollowsNoTimecode()
+    {
+        var show = HostRig.WithOutputs(HostRig.Screen("op_t", SourceRef.Playlist("pl_a"), 64, 36)) with
+        {
+            Timecode = new TimecodeModel { Sources = [new TimecodeSource("tc_house", "House", TimecodeKind.Ltc)] },
+            Playlists = [new Playlist("pl_a", "A", [], false, null) { Chase = new TimecodeChase(["tc_house"]) }, new Playlist("pl_b", "B", [], false, null) { Chase = new TimecodeChase([]) }],
+        };
+        var frozen = ExportRequest.Freeze(show, new HashSet<string>());
+        Assert.All(frozen.Playlists, l => Assert.Null(l.Chase));
+        Assert.Empty(frozen.Timecode.Sources);
+    }
 }

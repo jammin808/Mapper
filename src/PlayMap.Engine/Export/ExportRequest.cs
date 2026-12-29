@@ -24,7 +24,7 @@ public sealed record ExportRequest(string Project, string? ProjectFolder, string
 {
     /// <summary>The show as a file draws it: nothing is sent and no picture is held back for a slower display; what is timed from the
     /// moment it was made begins at the first frame, a bounded field with its run-in behind it; an effect a file leaves out is
-    /// bypassed.</summary>
+    /// bypassed; a playlist that follows timecode runs on its own.</summary>
     /// <param name="quarantined">The effects this node will not draw, by content hash.</param>
     public static Project Freeze(Project project, IReadOnlySet<string> quarantined)
     {
@@ -44,7 +44,8 @@ public sealed record ExportRequest(string Project, string? ProjectFolder, string
                 OriginNs = GeneratorTraits.Of(g.Kind).Time == TimeClass.Bounded ? -(long)(ContentBoard.HorizonSeconds(g) * 1e9) : 0,
                 Morph = null,
             })],
-            Playlists = [.. project.Playlists.Select(l => l with { Items = [.. l.Items.Select(i => i with { Fx = Fx(i.Fx) })] })],
+            Timecode = TimecodeModel.Empty,
+            Playlists = [.. project.Playlists.Select(l => l with { Chase = null, Items = [.. l.Items.Select(i => i with { Fx = Fx(i.Fx) })] })],
             Canvases = [.. project.Canvases.Select(c => c with { Fx = Fx(c.Fx), Layers = [.. c.Layers.Select(y => y with { Fx = Fx(y.Fx) })] })],
             Stage = project.Stage with { Surfaces = [.. project.Stage.Surfaces.Select(s => s with { Fx = Fx(s.Fx) })] },
             Outputs = [.. project.Outputs.Select(o => o with { Fx = Fx(o.Fx), LatencyMs = 0 })],
