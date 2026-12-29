@@ -16,7 +16,7 @@
   <ScrollViewer Padding="12,6,12,12">
     <StackPanel Spacing="10" ui:DeskMenu.Actions="{Binding Actions}" Background="Transparent">
       <TextBlock TextWrapping="Wrap" x:Name="ExportIntro"
-                 Text="Makes a video file of exactly what one output is sent, so that any player can show it when this machine cannot. The show goes on meanwhile and never waits for it: the making pauses while anything moves in front of people, and stops when the show is armed and starts over once it is not." />
+                 Text="Makes a video file of what one output is sent, for a player to show when this machine cannot. The player has to play HAP Q, which Windows' own does not: try the file on it before the show. The show goes on meanwhile and never waits for it: the making pauses while anything moves in front of people, and stops when the show is armed and starts over once it is not." />
 
       <Grid ColumnDefinitions="110,*" RowDefinitions="Auto,Auto,Auto,Auto" ColumnSpacing="8" RowSpacing="6">
         <TextBlock Text="The output" VerticalAlignment="Center" />

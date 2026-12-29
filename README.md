@@ -78,7 +78,7 @@ PlayMap engine headless     a rack render node driven by Patterns, with no desk 
   it, as PNG files beside the show (`STAGE STILL`, or a right-click where MAP is empty). The pieces stand on a
   floor under a plain light, the towers and trusses whole. They show where things are and what is on them, not how bright it is, the blend or shadows. Refused while armed; what a set had to leave out is named.
 - **Makes a file of an output.** *Export to a file…* on an output's right-click, or `EXPORT OUTPUT`: a video file of exactly what that projector
-  is sent, warp, blend, masks and colour in it, for a simple player, a check away from the venue or a client. It says first what will be in the
+  is sent, warp, blend, masks and colour in it, for a player that plays HAP Q (Windows' own does not), a check away from the venue or a client. It says first what will be in the
   file and what will not. It is made in the background and pauses while anything moves in front of people, so the show never waits for it. HAP Q and silent for now;
   where there is a second machine, the hot backup is the better spare.
 - **Drives LEDs.** Fixtures laid on a canvas, an output, a surface or a source sample its picture in linear light every frame

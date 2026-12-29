@@ -1,10 +1,10 @@
 # An output as a file
 
 `EXPORT OUTPUT` makes a video file of exactly what one output is sent: its warp, blend, masks, colour, rotation and effects are in the
-picture. Any player that plays the file shows on that projector what PlayMap would have shown. On the desk it is *Export to a file…* on an
-output's or a playlist's right-click. The verbs and STATE are in `docs/wire/export.md`.
+picture. A player that plays HAP Q, which Windows' own does not, shows on that projector what PlayMap would have shown. On the desk it is
+*Export to a file…* on an output's or a playlist's right-click. The verbs and STATE are in `docs/wire/export.md`.
 
-It serves three things: a file for one projector on a simple player, a check of a blend away from the venue, and something to send to a
+It serves three things: a file for one projector on a player that plays HAP Q, a check of a blend away from the venue, and something to send to a
 client. It is also what stands in when PlayMap itself cannot run and there is no second PlayMap machine. Where there is a second machine,
 the hot backup (`docs/FLEET.md`) is better in every way: it follows the show live, takes over in place and stays in time.
 
@@ -79,7 +79,7 @@ that ends is said once in a toast. The right-click of the panel has the same lin
 ## Playing it
 
 - VLC 3's Windows package carries decoders for HAP and HAP Q, and Patterns plays through the same library. Neither was run with a file of
-  PlayMap's. Windows' own player does not play HAP.
+  PlayMap's, so try the file on the player before the show. Windows' own player does not play HAP.
 - The file is warped already. Any warp in the player or in the projector would warp it twice: set both to none, and the player's output to the size
   of the file, full screen.
 - Files on several players keep no common time. Two projectors that share a blend drift apart, by as much as their players do.

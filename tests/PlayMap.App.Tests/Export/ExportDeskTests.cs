@@ -118,7 +118,9 @@ public sealed class ExportDeskTests
             "amber Opening.mov starts its clock with the run; in the show it runs on",
         ], Said(panel.Holds));
         Assert.Equal(["grey Sound: the file is silent"], Said(panel.Leaves));
-        Assert.Equal("One video file (HAP Q, .mov), 39 MB to 778 MB by how much is in the picture, in the folder exports beside the show.", panel.Goes);
+        // Few players play HAP Q: said before the press, first and where the file is named.
+        Assert.Contains("The player has to play HAP Q, which Windows' own does not", MainWindowTests.Find<TextBlock>(window, "ExportIntro").Text, StringComparison.Ordinal);
+        Assert.Equal("One video file (HAP Q, .mov, which Windows' own player does not play), 39 MB to 778 MB by how much is in the picture, in the folder exports beside the show.", panel.Goes);
         Assert.Equal("", panel.Why);
 
         // The camera is said of its own run alone.

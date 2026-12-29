@@ -462,7 +462,7 @@ public sealed class ExportPanelViewModel : ObservableObject
             holds.Add(new ExportLine("green", string.Create(CultureInfo.InvariantCulture, $"{Length(seconds)}: {frames} pictures of {output.Width} × {output.Height}, {rate} a second")));
             // HAP Q is a byte a pixel in blocks of 4 × 4 before its last packing, which leaves about a twentieth of a flat picture.
             var most = (double)frames * ((output.Width + 3) / 4 * 4) * ((output.Height + 3) / 4 * 4);
-            goes = $"One video file (HAP Q, .mov), {Bytes(most / 20)} to {Bytes(most)} by how much is in the picture, in the folder {ExportService.FolderName} beside the show."
+            goes = $"One video file (HAP Q, .mov, which Windows' own player does not play), {Bytes(most / 20)} to {Bytes(most)} by how much is in the picture, in the folder {ExportService.FolderName} beside the show."
                 + (_unsaved ? " Save the show first, so that it has a place." : "");
         }
         holds.Add(new ExportLine("green", "All this output is sent: its warp, blend, masks, colour and effects"));
