@@ -1133,6 +1133,13 @@ Round 2 W1 notes:
   - Open: `HealthHub` counts its watchers under its lock and raises the count outside it, so one that joins as the last one leaves
     can have the publisher read 0 last and stop its clock (13 of 20 000 raced pairs). The fleet now dials again after 12 s of
     that; a `SUBSCRIBE HEALTH` line has no such deadline.
+  - Found by the review and mended: one message with half a surrogate pair in a string (`"\ud800"`) threw out of `HealthJson.Parse`, and
+    the monitor never dialled that peer again. The feed reads such a message as no record, and a subscription that ends on any fault is
+    said, waited out and dialled again (`HealthFeedsTests`). `HealthJson.Parse` itself still throws on it; the feed is its only caller in
+    `src/`. A hot-backup meeting that had to dial a node again returns what ended the first subscription, and says it when it fails.
+  - Accepted: a node whose thread pool is behind by more than the 12 s, while it still runs, may drop a healthy peer (seen on Linux with
+    12 800 queued items of 5 ms, the pool 15 s behind); it dials the peer again. Counting in the pool's own queue would cost every look a
+    second hop for a node that has larger troubles by then.
 - Done: `OptimiseJobTests.CancelStopsTheRunningJobAndLeavesNoPartialFile` holds its worker after the first frame
   (`OptimiseRig.HeldAtFirstFrame`), so its cancel lands mid-job. The job's partial file is on disk only while the clip encodes and
   until the service takes the end in (a few seconds here), and the test looked for it every 50 ms before it cancelled, so a test
@@ -7197,3 +7204,17 @@ Round 2 W1 notes:
     Not this batch's. Where no Playwright is installed those tests are skipped.
 - CI on this batch (67a07d01): Linux, Windows and the installer green, so the section's access list, the refusal of another account's
   section and the frozen engine stopped through the real section are proved on `windows-2025`; not on an installed node with a display (L11).
+
+## Integrator notes from a mend (a make-safe line's hold, before its wait was up)
+
+- Seen: `AirHoldTests.ALineThatDarkensHoldsTheRoomDarkAndChangesNothingElse` found the room held 99 ms after its line was heard; the
+  wait is 100 ms (`MakeSafe.TurnWaitMs`). Unhelped, 2 of 60 runs beside others.
+- Cause: the lane's tick took how long ago the line was heard off its own instant, read as the tick began, so what passed since then
+  counted as waiting, and the hold came early by that much; how much that is on a show machine was not measured.
+- Done (`EngineCore.Panic.cs`): a line waits from the instant it was heard, put on the show's time line by the clock's own mapping, with
+  no second reading beside it; the holds are judged against the show clock once the lines are taken in, so a tick that stood still past
+  the wait lays the hold itself; and a PANIC's `AT +ms` counts from when it was heard, whatever passes as its hold is laid (it came as
+  much later as the tick had run).
+- Tests: three in `AirHoldTests` that let time pass inside the very tick; each failed on the sources it mends.
+- Not changed: `RenderHost.Led.cs` reads the machine's clock and then the show's as it dates an LED frame, so that date is off by the gap
+  between the two; read, not measured.
