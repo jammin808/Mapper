@@ -281,7 +281,7 @@ public sealed class PackageUseTests(ITestOutputHelper log) : IAsyncLifetime, IAs
         var picture = Path.Combine("media", TitlePackages.Second, "64x36", TitlePackages.Second + "_64x36_00003.png");
         File.Delete(Path.Combine(here.Folder, picture));
         await No($"{Four.Words} is not whole on this machine: '{picture.Replace('\\', '/')}' is not there", Four);
-        Directory.Delete(here.Folder, recursive: true);
+        await TitlePackages.RemoveAsync(here.Folder);
         _media.Packages.ForgetGone();
         await No($"{Four.Words} is not on this machine: import it here", Four);
         await No("no package pk00000000 in the show — PACKAGE LIST names them", Four with { Id = "pk00000000" });

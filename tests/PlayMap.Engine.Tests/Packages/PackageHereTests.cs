@@ -163,7 +163,7 @@ public sealed class PackageHereTests : IAsyncLifetime, IAsyncDisposable
         var (media, engine) = await NodeAsync("deleted");
         Assert.True(await Eventually.TrueAsync(() => media.Packages.Packages.Length == 1), "the package here was never read");
         await CheckedAsync(media, engine);
-        Directory.Delete(package.Folder, recursive: true);
+        await TitlePackages.RemoveAsync(package.Folder);
 
         for (var n = 0; n < 4; n++)
         {

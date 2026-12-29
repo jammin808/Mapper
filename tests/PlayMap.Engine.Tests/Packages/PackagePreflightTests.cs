@@ -118,7 +118,7 @@ public sealed class PackagePreflightTests : IAsyncLifetime, IAsyncDisposable
     public async Task APackageThatIsNotHereIsRedWithItsName()
     {
         await InUse(approved: true);
-        Directory.Delete(Here, recursive: true);
+        await TitlePackages.RemoveAsync(Here);
         _media.Packages.ForgetGone();
         var words = Show.Packages[0].Words + " is not on this machine: import it here";
         Assert.Equal((Light.Red, "missing", words), await Row());
@@ -168,7 +168,7 @@ public sealed class PackagePreflightTests : IAsyncLifetime, IAsyncDisposable
         await TwoReleases(approved: false);
         if (!here)
         {
-            Directory.Delete(Here, recursive: true);
+            await TitlePackages.RemoveAsync(Here);
             _media.Packages.ForgetGone();
         }
         Assert.Equal(["Titles release 4: Green approved"], await Rows());
@@ -181,7 +181,7 @@ public sealed class PackagePreflightTests : IAsyncLifetime, IAsyncDisposable
     {
         await TwoReleases(approved: true);
         foreach (var package in _media.Packages.Packages)
-            Directory.Delete(package.Folder, recursive: true);
+            await TitlePackages.RemoveAsync(package.Folder);
         _media.Packages.ForgetGone();
         Assert.Equal(["Titles release 4: Red missing"], await Rows());
         Assert.Equal(["4 red 2", "3 grey 0"], State());

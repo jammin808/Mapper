@@ -113,6 +113,25 @@ public sealed class PackageImportTests(ITestOutputHelper log) : IAsyncLifetime, 
         Assert.Empty(_media.Packages.Packages);
     }
 
+    [Fact]
+    public async Task AFolderWithAPictureOpenGoesOnceThePictureIsLetGoAndNotBefore()
+    {
+        var held = Directory.EnumerateFiles(_source, "*.png", SearchOption.AllDirectories).First();
+        var there = Directory.EnumerateFiles(_source, "*", SearchOption.AllDirectories).Count();
+        Task gone;
+        using (File.OpenRead(held))
+        {
+            gone = TitlePackages.RemoveAsync(_source);
+            await Task.Delay(300);
+            Assert.False(gone.IsCompleted);
+            Assert.True(File.Exists(held));
+            if (OperatingSystem.IsLinux())
+                Assert.Equal(there, Directory.EnumerateFiles(_source, "*", SearchOption.AllDirectories).Count());
+        }
+        await gone;
+        Assert.False(Directory.Exists(_source));
+    }
+
     [FfmpegFact]
     public async Task ATitleComesInAsAnItemThatPlaysHere()
     {
@@ -411,7 +430,7 @@ public sealed class PackageImportTests(ITestOutputHelper log) : IAsyncLifetime, 
         Assert.Single(_rig.State().GetProperty("packages").GetProperty("rows").EnumerateArray());
 
         // Somebody deleted what the show uses.
-        Directory.Delete(_media.Packages.Packages[0].Folder, recursive: true);
+        await TitlePackages.RemoveAsync(_media.Packages.Packages[0].Folder);
         _media.Packages.ForgetGone();
         await _rig.Ok("BLACKOUT ON");
         Assert.Equal("red", Row().GetProperty("light").GetString());
@@ -476,7 +495,7 @@ public sealed class PackageImportTests(ITestOutputHelper log) : IAsyncLifetime, 
         }
         var both = States();
         foreach (var package in _media.Packages.Packages)
-            Directory.Delete(package.Folder, recursive: true);
+            await TitlePackages.RemoveAsync(package.Folder);
         _media.Packages.ForgetGone();
         foreach (var (what, times) in new[] { ("PACKAGE USE's edit", uses), ("STATE with both here", both), ("STATE with neither here", States()), ("the context then", States(context: true)) })
         {

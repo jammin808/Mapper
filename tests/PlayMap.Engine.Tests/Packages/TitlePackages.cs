@@ -6,6 +6,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using PlayMap.Core.Media.Packages;
 using PlayMap.Core.Model;
 using PlayMap.Engine.Host;
+using PlayMap.Engine.Tests.Host;
 using PlayMap.Media.Packages;
 
 namespace PlayMap.Engine.Tests.Packages;
@@ -21,6 +22,31 @@ internal static class TitlePackages
 
     /// <summary>Patterns' own package as it made it, of one person at 960 × 540 and 59.94 pictures a second.</summary>
     public static string Wide => Fixture("patterns-package-wide");
+
+    /// <summary>A package's folder is deleted on a node that runs. The node opens each new title once to check it, and Windows deletes no file
+    /// that is open, so as a person would this tries again until the node has let go; where the disk would delete it all the same, what is
+    /// open is looked for first.</summary>
+    public static async Task RemoveAsync(string folder)
+    {
+        var left = "";
+        Assert.True(await Eventually.TrueAsync(() =>
+        {
+            try
+            {
+                new DirectoryInfo(folder).DeleteClosed();
+                return true;
+            }
+            catch (DirectoryNotFoundException)
+            {
+                return true;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                left = ex.Message;
+                return false;
+            }
+        }, 60_000), left);
+    }
 
     private static string Copy(string from, string folder)
     {

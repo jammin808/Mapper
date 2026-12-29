@@ -40,7 +40,7 @@ public sealed class BackupPackageTests
         await Import(a, folder);
         // The two nodes of this test share a disk, where a second machine would find nothing at the first one's paths.
         foreach (var here in a.Host.Media.Packages.Packages)
-            Directory.Delete(here.Folder, recursive: true);
+            await TitlePackages.RemoveAsync(here.Folder);
         await a.OkAsync("SYNC LEAD show");
         await BackupRig.MeetAsync(a, b);
         await b.OkAsync($"CREDENTIAL SET node.{a.Id} {HostRig.Token}");
@@ -73,7 +73,7 @@ public sealed class BackupPackageTests
         var folder = TitlePackages.MakeStills(Path.Combine(a.Dir.FullName, "stick"));
         await Import(a, folder);
         foreach (var here in a.Host.Media.Packages.Packages)
-            Directory.Delete(here.Folder, recursive: true);
+            await TitlePackages.RemoveAsync(here.Folder);
         await Import(b, folder);
         await a.OkAsync("SYNC LEAD show");
         await BackupRig.MeetAsync(a, b);
