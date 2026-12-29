@@ -122,10 +122,15 @@ The lab checks still to do:
   needs the file, by its name (`ExportJudge.cs`, `EngineCore.Export.cs`).
 - An export's frames are held to the air's on one show and on OpenGL 3.30 only (`ExportEngineTests.cs`). A second small show, with a still, a
   dip, a playlist inside a playlist and a tempo of 90, is not in that proof, and neither is the ES 3.00 leg.
-- **On the air, an image sequence, a GIF, an APNG or an FFV1 clip shown straight on an output can hold its first picture.** Seen on a headless
-  node with one such output and nothing else drawn. `GlDevice.BindTextureId` answers for a texture its unit still holds without making that
-  unit active, so the next picture is written to another texture. The mend is there: make the unit active before that answer. An export goes
-  round it in `RenderHost.StepAsked`, whose line goes with the mend. Nothing reads what the device says of its errors, in a node or an export.
+- **Nothing reads what the graphics device says of its errors**, in a node or an export: a call the driver refuses leaves an old or a wrong
+  picture with no row in the journal (`GlDevice.TakeErrors` has one reader, the HAP encoder). That hid the fault that was here: an image
+  sequence, a GIF, an APNG or an FFV1 clip shown straight on an output held its picture from the moment a mask, a lens or a blend landed on
+  that output, and an export's from its first frame, the next ones written to another texture. Mended in `GlDevice.BindTextureId`, which
+  makes the unit active also when the unit holds the texture already (`StraightPicturesTests.cs`, `GlTextureUnitTests.cs`); an export needs
+  no way round it any more.
+- **An APNG shown from the library stands at its first picture.** The file states no length, and an output that shows a library item of no
+  length asks for its start at every instant (`EngineSources.MediaAt`), so the decoder never reaches the end that would give the length.
+  From a playlist it plays.
 - An export's file carries no colour tags, so a player chooses its own matrix for it by its size; and the queue of exports is in memory, so
   a node that restarts has forgotten it (`ExportService.cs`).
 - An export's worker that hangs, in a driver or on a lost disk, stays "drawing" at its last speed until a person cancels it or the show is

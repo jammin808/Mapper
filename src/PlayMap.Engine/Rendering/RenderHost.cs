@@ -468,12 +468,7 @@ public sealed partial class RenderHost : IRenderHost
         while (!_stopping)
         {
             if (!_steps.IsEmpty)
-            {
-                // A new texture takes the place the last frame's drawing left a picture in: the picture's next one is written to it, not
-                // to whatever texture was drawn with last.
-                _platform!.Device.CreateTexture(new TextureDesc(1, 1, TextureFormat.R8, TextureUsage.Sampled)).Dispose();
                 return true;
-            }
             while (_work.TryDequeue(out var work))
                 work();
             _wake.WaitOne(TimeSpan.FromMilliseconds(250));
