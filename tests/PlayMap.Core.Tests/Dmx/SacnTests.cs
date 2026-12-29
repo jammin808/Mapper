@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using PlayMap.Core.Control;
 using PlayMap.Core.Dmx;
+using PlayMap.Tests;
 
 namespace PlayMap.Core.Tests.Dmx;
 
@@ -248,5 +249,73 @@ public sealed class SacnTests
         events.Clear();
         input.Receive(Data(ConsoleA, 9, 2, 100, Levels((300, 8))), AddressA, 4, events);
         Assert.Equal(["SACN Main 9 300"], events.Select(e => e.Address.Format()));
+    }
+
+    /// <summary>What is said of the sources is laid by the thread that feeds the input, once for each change: a console joining, saying
+    /// another name, address or priority of itself, or going. A packet that says nothing new of its console leaves it as it is, and one
+    /// already read is never changed.</summary>
+    [Fact]
+    public void TheSourcesAreLaidAnewOnlyWhenWhatTheySayChanges()
+    {
+        var input = new SacnDmxInput();
+        input.Want([new DmxChannel(1, 1, 0)]);
+        var events = new List<InputEvent>();
+        input.Receive(Data(ConsoleA, 1, 1, 100, Levels((1, 1))), AddressA, 0, events);
+        var one = input.Sources;
+        for (byte i = 2; i < 200; i++)
+            input.Receive(Data(ConsoleA, 1, i, 100, Levels((1, i))), AddressA, i * 1_000_000L, events);
+        input.Tick(200_000_000, events);
+        Assert.Same(one, input.Sources);
+
+        // A second console joins; the priority, the address and the name of one that is there move; each is a list of its own.
+        input.Receive(Data(ConsoleB, 1, 1, 100, Levels((1, 9))), AddressB, 300_000_000, events);
+        var two = input.Sources;
+        Assert.Equal([ConsoleA, ConsoleB], two[1].Select(s => s.Cid));
+        input.Receive(Data(ConsoleB, 1, 2, 150, Levels((1, 9))), AddressB, 300_000_001, events);
+        Assert.Equal([100, 150], input.Sources[1].Select(s => s.Priority));
+        input.Receive(Data(ConsoleB, 1, 3, 150, Levels((1, 9))), AddressA, 300_000_002, events);
+        Assert.Equal([AddressA, AddressA], input.Sources[1].Select(s => s.Address));
+        var renamed = Data(ConsoleB, 1, 4, 150, Levels((1, 9)));
+        "Backup"u8.CopyTo(renamed.AsSpan(44));
+        input.Receive(renamed, AddressA, 300_000_003, events);
+        Assert.Equal(["A", "Backup"], input.Sources[1].Select(s => s.Name));
+
+        // One goes by its own word and the other by its silence.
+        input.Receive(Data(ConsoleB, 1, 5, 150, Levels(), terminated: true), AddressA, 300_000_004, events);
+        Assert.Equal([ConsoleA], input.Sources[1].Select(s => s.Cid));
+        input.Tick(200_000_000 + SacnDmxInput.LossNs, events);
+        Assert.Empty(input.Sources);
+        Assert.Equal([100, 100], two[1].Select(s => s.Priority));
+        Assert.Equal([ConsoleA], one[1].Select(s => s.Cid));
+    }
+
+    /// <summary>STATE is written on whichever thread asks for it, while the control loop's own takes consoles in and lets them go: a reader has
+    /// sources that are whole, and never a fault.</summary>
+    [Fact]
+    public void AReaderOnAnotherThreadHasTheSourcesWholeWhileConsolesComeAndGo()
+    {
+        const int rounds = 400;
+        const int consoles = 24;
+        var input = new SacnDmxInput();
+        input.Want([new DmxChannel(1, 1, 0), new DmxChannel(2, 1, 0)]);
+        var cids = Enumerable.Range(1, consoles).Select(i => new Guid(i, 0, 0, new byte[8])).ToArray();
+        var levels = Levels((1, 1));
+        var joins = cids.SelectMany(c => new[] { Data(c, 1, 1, 100, levels), Data(c, 2, 1, 100, levels) }).ToArray();
+        var leaves = cids.SelectMany(c => new[] { Data(c, 1, 2, 100, levels, terminated: true), Data(c, 2, 2, 100, levels, terminated: true) }).ToArray();
+        var readers = Racers.Start(2, "readers of the sources", () =>
+        {
+            foreach (var (_, sources) in input.Sources)
+                foreach (var s in sources)
+                    Assert.Equal(("B", AddressA, 100), (s.Name, s.Address, s.Priority));
+        });
+        var events = new List<InputEvent>();
+        for (var i = 0; i < rounds && !readers.Faulted; i++)
+        {
+            foreach (var p in joins.Concat(leaves))
+                input.Receive(p, AddressA, i, events);
+            events.Clear();
+        }
+        readers.Stop();
+        Assert.Empty(input.Sources);
     }
 }

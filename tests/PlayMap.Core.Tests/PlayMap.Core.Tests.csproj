@@ -30,6 +30,12 @@
     <Compile Include="..\Shared\LockWaitProbe.cs" Link="Shared\LockWaitProbe.cs" />
   </ItemGroup>
 
+  <!-- A test's work on threads of its own beside the test, shared with the Engine suite. -->
+  <ItemGroup>
+    <Compile Include="..\Shared\OwnThread.cs" Link="Shared\OwnThread.cs" />
+    <Compile Include="..\Shared\Racers.cs" Link="Shared\Racers.cs" />
+  </ItemGroup>
+
   <!-- The scheduling probe: a row every 50 ms of this host's wake overshoot and pool dispatch latency, only where CI sets
        PLAYMAP_SCHEDULING_PROBE=1. -->
   <ItemGroup>

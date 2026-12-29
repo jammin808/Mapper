@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using PlayMap.Core.Control;
 using PlayMap.Core.Numerics;
 
@@ -17,7 +18,8 @@ public readonly record struct PollDue(uint To, long DueNs);
 /// once an ArtSync is seen, frames are held and applied together at the next ArtSync, and 4 s without one returns to applying
 /// at once. ArtPoll: a unicast ArtPollReply is due after a random delay of up to 1 s (from a seeded <see cref="Pcg32"/>).
 /// ArtTimeCode is handed out as is. The bound channels that changed become <see cref="InputEvent"/>s (8-bit /255, 16-bit
-/// coarse+fine /65535); while learning, every changed channel does. Not thread-safe: one reader.</summary>
+/// coarse+fine /65535); while learning, every changed channel does. One thread feeds it;
+/// <see cref="Sources"/> alone is for any thread.</summary>
 public sealed class ArtNetDmxInput
 {
     public const long SyncTimeoutNs = 4_000_000_000;
@@ -30,6 +32,7 @@ public sealed class ArtNetDmxInput
     private HashSet<DmxChannel> _wanted = [];
     private readonly HashSet<DmxChannel> _fresh = [];
     private long _lastSyncNs = long.MinValue;
+    private volatile ImmutableSortedDictionary<int, ImmutableSortedSet<uint>> _sources = ImmutableSortedDictionary<int, ImmutableSortedSet<uint>>.Empty;
 
     public ArtNetDmxInput(ulong seed)
     {
@@ -47,9 +50,9 @@ public sealed class ArtNetDmxInput
 
     public long Polls { get; private set; }
 
-    /// <summary>The universes heard, with their sources (IPv4 as on the wire) and the last time each was heard.</summary>
-    public IReadOnlyDictionary<int, IReadOnlyDictionary<uint, long>> Sources =>
-        _universes.ToDictionary(kv => kv.Key, kv => (IReadOnlyDictionary<uint, long>)kv.Value.Sources.ToDictionary(s => s.Key, s => s.Value.LastNs));
+    /// <summary>The universes heard, each with every source that has sent on it (IPv4 as on the wire). Any thread may read it: it is never
+    /// changed, only replaced, and only when a source is heard on a universe for the first time.</summary>
+    public ImmutableSortedDictionary<int, ImmutableSortedSet<uint>> Sources => _sources;
 
     /// <summary>Whether frames wait for ArtSync now.</summary>
     public bool Synced(long nowNs) => _lastSyncNs != long.MinValue && nowNs - _lastSyncNs < SyncTimeoutNs;
@@ -152,7 +155,10 @@ public sealed class ArtNetDmxInput
         if (!_universes.TryGetValue(h.PortAddress, out var u))
             _universes[h.PortAddress] = u = new Universe();
         if (!u.Sources.TryGetValue(from, out var source))
+        {
             u.Sources[from] = source = new Source();
+            _sources = _sources.SetItem(h.PortAddress, _sources.GetValueOrDefault(h.PortAddress, []).Add(from));
+        }
         if (h.Sequence != 0 && source.Sequence != 0)
         {
             var step = (h.Sequence - source.Sequence) & 0xFF;
@@ -163,7 +169,6 @@ public sealed class ArtNetDmxInput
             }
         }
         source.Sequence = h.Sequence;
-        source.LastNs = nowNs;
         Frames++;
         var frame = new byte[512];
         data.CopyTo(frame);
@@ -215,6 +220,5 @@ public sealed class ArtNetDmxInput
     private sealed class Source
     {
         public byte Sequence { get; set; }
-        public long LastNs { get; set; }
     }
 }

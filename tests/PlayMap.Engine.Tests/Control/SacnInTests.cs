@@ -1,6 +1,8 @@
+using System.Buffers;
 using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
+using System.Text.Json;
 using PlayMap.Core.Bus;
 using PlayMap.Core.Dmx;
 using PlayMap.Core.Preflight;
@@ -149,5 +151,53 @@ public sealed class SacnInTests
         var personality = await rig.Ok($$"""BIND ADD {"personality":"playmap","source":"sacn","universe":{{u}},"address":101}""");
         Assert.Contains($"SACN {u} 101", string.Join(' ', rig.Engine.Store.Project.Control.Bindings.Select(b => b.Input)), StringComparison.Ordinal);
         Assert.Contains("\"sheet\"", personality.Payload, StringComparison.Ordinal);
+    }
+
+    /// <summary>STATE is written on whichever thread asks for it, while the control loop takes consoles in and lets them go: two readers have it
+    /// whole, every console in it with what it said of itself, and never a fault.</summary>
+    [Fact]
+    public async Task AReaderOfStateHasTheConsolesWholeWhileTheyComeAndGo()
+    {
+        const int rounds = 250;
+        const int consoles = 12;
+        var u = Universe(3);
+        var iface = ControlRig.Address(231);
+        await using var rig = await ControlRig.StartAsync(BindingEngineTests.Show(), service: true, settings: s => s with { SacnEnabled = true, SacnInterface = iface });
+        await rig.Ok($"BIND ADD SACN {u} 1 TO SET sf_lobby opacity *");
+        await ControlRig.Until(() => rig.Service!.SacnListening, "the receiver open");
+        using var desk = Console(ControlRig.Address(232));
+        var node = IPAddress.Parse(iface);
+        var cids = Enumerable.Range(1, consoles).Select(i => new Guid(i, 0, 0, new byte[8])).ToArray();
+        int Heard()
+        {
+            var bytes = new ArrayBufferWriter<byte>();
+            using var w = new Utf8JsonWriter(bytes);
+            rig.Service!.WritePorts(w);
+            w.Flush();
+            using var doc = JsonDocument.Parse(bytes.WrittenMemory);
+            var heard = doc.RootElement.GetProperty("sacn").GetProperty("sources");
+            Assert.All(heard.EnumerateArray(), s => Assert.Equal((u, "Backup desk", ControlRig.Address(232), 100), (s.GetProperty("universe").GetInt32(),
+                s.GetProperty("name").GetString(), s.GetProperty("address").GetString(), s.GetProperty("priority").GetInt32())));
+            return heard.GetArrayLength();
+        }
+        byte sequence = 0;
+        await ControlRig.Until(() =>
+        {
+            sequence++;
+            foreach (var cid in cids)
+                Send(desk, node, cid, u, sequence, 100, 1);
+            return Heard() == consoles;
+        }, "every console in STATE");
+        var readers = Racers.Start(2, "readers of STATE", () => Heard());
+        for (var i = 0; i < rounds && !readers.Faulted; i++)
+        {
+            foreach (var cid in cids)
+                Send(desk, node, cid, u, 2, 100, 1, terminated: true);
+            await Task.Delay(1);
+            foreach (var cid in cids)
+                Send(desk, node, cid, u, 1, 100, 1);
+            await Task.Delay(1);
+        }
+        readers.Stop();
     }
 }

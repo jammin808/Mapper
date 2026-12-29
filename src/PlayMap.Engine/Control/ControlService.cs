@@ -920,7 +920,7 @@ public sealed class ControlService : IAsyncDisposable, INodeFaults
             w.WriteNumberValue(u);
         w.WriteEndArray();
         w.WriteStartArray("sources");
-        foreach (var (universe, sources) in _sacnIn.Sources.OrderBy(kv => kv.Key))
+        foreach (var (universe, sources) in _sacnIn.Sources)
         {
             foreach (var src in sources)
             {

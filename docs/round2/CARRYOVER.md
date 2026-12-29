@@ -7242,13 +7242,15 @@ Round 2 W1 notes:
 - Done (`EngineCore.Panic.cs`): the table copies itself in one step, and the copy is ordered. Test: one in `AirHoldTests`, two readers
   beside a panic called and cleared again; it failed on the old source in each of ten runs, five on each runtime, eight by the throw and two
   by a null row.
+- Done (`SacnInput.cs`, `ArtNetInput.cs`, `ControlService.cs`): the same fault in STATE's `control.dmx.sacn`, on a node with sACN input on.
+  The sources heard were in plain dictionaries the control loop changes as a console comes, goes or falls silent, and STATE walked them on
+  the asker's thread. The loop publishes the list whole, replaced only when a source comes, goes or says another name, address or priority
+  of itself. When a source was last heard is no longer in the list: it moves with every packet and nobody read it. Art-Net's list, which
+  nothing reads yet, is kept the same way.
 - Open (`WireSession.cs`, `WebSocketSession.cs`): any other fault in a STATE write still ends a `/ws` screen, and still leaves a wire client
   greeted or subscribed in word and not in fact. STATE belongs before the OK, and the push asked for before either.
 - Open (`LineSessions.cs`): the push to all marks a STATE as sent before it reads the context, so a context that faults loses that STATE
   until a different one comes; read, not run.
-- Open (`SacnInput.cs`, `ControlService.cs`): the same fault in STATE's `control.dmx.sacn`, on a node with sACN input on. The sources heard
-  are in plain dictionaries the control loop changes as a console comes, goes or falls silent, and STATE walks them on the asker's thread.
-  Raced: about one throw in 250 comings and goings, with STATE read back to back. The loop should publish the list whole.
 - Open (`EngineCore.Timecode.cs`): between a chase being set and the lane's next tick, STATE looks its engagement up in the lane's own
   dictionary; read, not run. `MediaBackend.cs`'s sweep takes its index with `ToList`, the count and then the rows, beside the workers that
   add to it: a hit is logged and the sweep runs again; read, not run.
