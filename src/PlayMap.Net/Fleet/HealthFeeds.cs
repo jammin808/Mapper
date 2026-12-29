@@ -119,7 +119,7 @@ public sealed class HealthFeedClient(Func<PinStore> pins, TimeProvider time, ILo
                     continue;
                 var json = Encoding.UTF8.GetString(message.GetBuffer(), 0, (int)message.Length);
                 message.SetLength(0);
-                if (HealthJson.Parse(json) is not { } record)
+                if (Read(json) is not { } record)
                     continue;
                 if (record.Facts.Node != dial.NodeId)
                     return new FeedEnd($"{dial.Name}'s address answers as another node ({record.Facts.Node}): not read", heard, false);
@@ -144,10 +144,24 @@ public sealed class HealthFeedClient(Func<PinStore> pins, TimeProvider time, ILo
         return new FeedEnd($"{dial.Name}'s health feed ended", heard, false);
     }
 
+    /// <summary>The peer's record, or null for what is none: JSON whose text no string can hold (half a surrogate pair) included.</summary>
+    private static HealthRecord? Read(string json)
+    {
+        try
+        {
+            return HealthJson.Parse(json);
+        }
+        catch (InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
     /// <summary>The time a subscription has gone without a record, as the clock counts it while this node could have read one: none while
     /// the last record is still being handed on, and at most <see cref="Step"/> between two looks, so a machine that slept or a process
-    /// that stood still counts one step for all of it and what the peer sent meanwhile is read before the peer is called silent. Once the
-    /// quiet is met the read is cut (<see cref="Token"/>).</summary>
+    /// that stood still counts one step for all of it and what the peer sent meanwhile is read before the peer is called silent. A process
+    /// that runs with its thread pool behind by more than the whole quiet has no such promise: the looks come while the read waits its
+    /// turn, and the peer is dropped and dialled again. Once the quiet is met the read is cut (<see cref="Token"/>).</summary>
     private sealed class RecordSilence : IDisposable
     {
         private static readonly TimeSpan Step = TimeSpan.FromSeconds(1);

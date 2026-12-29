@@ -74,7 +74,9 @@ last record on the monitor's clock (an injected `TimeProvider`): stale at 3 s, g
 to 8 s while nothing is heard. A dial has 5 s to connect and upgrade, and a subscription that has read no record for 12 s (from its
 connect, then from each record) is dropped as every link of the node is, and dialled again the same way: a machine that lost its power,
 or one that answers and says nothing, is never waited on for good. Only the time this node was there to read a record counts: a laptop
-that slept counts one second for all of it, and reads what the peer sent meanwhile before it calls the peer silent. A peer that sent
+that slept counts one second for all of it, and reads what the peer sent meanwhile before it calls the peer silent. (A node that runs
+with its thread pool more than 12 s behind may still drop a healthy peer; it dials it again.) Text that is no record, malformed or of
+another shape, counts as silence, and a subscription that ends on a fault of this node's own is dialled again as any other. A peer that sent
 one record on each subscription and then nothing would read live, quiet and gone in turn, about every 13 s: what the board shows is
 what was heard, and no node is known to stay so. A changed certificate is refused and shown red with words until the
 operator decides (the pins are

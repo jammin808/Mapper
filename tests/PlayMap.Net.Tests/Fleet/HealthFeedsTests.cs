@@ -16,7 +16,8 @@ namespace PlayMap.Net.Tests.Fleet;
 /// <summary>A peer's health dial: a dial the peer fails before the monitor stops ends with words that say so; one the peer fails as
 /// the monitor's stop is taken ends as the stop, never as a fault of the feed. And its silence: a peer that upgrades and then sends no
 /// record is dropped once it has said nothing for a link's drop time on the feed's clock, and dialled again; what is no record is
-/// silence too, and the time this node's reader or the whole machine stood still is not the peer's silence.</summary>
+/// silence too, and the time this node's reader or the whole machine stood still is not the peer's silence. Whatever ends a
+/// subscription, the monitor dials again.</summary>
 public sealed class HealthFeedsTests
 {
     private const string PeerId = "0badc0de";
@@ -226,6 +227,89 @@ public sealed class HealthFeedsTests
         var end = await run.WaitAsync(Patience);
         Assert.Equal("FOH-B sent no health record for 12 s: its feed is dropped", end.Words);
         Assert.True(end.Heard && !end.Refused);
+    }
+
+    [Fact]
+    public async Task ASilentPeerIsDroppedAtTheDropTimeThoughEveryTimerComesEarly()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var time = new ManualTime { Early = TimeSpan.FromMilliseconds(15) };
+        var client = new HealthFeedClient(new PinStore(), time);
+        var connected = Signal();
+        var run = client.RunAsync(new FleetDial(PeerId, "FOH-B", "127.0.0.1", ((IPEndPoint)listener.LocalEndpoint).Port, null), _ => { },
+            _ => connected.TrySetResult(), CancellationToken.None);
+        using var peer = await UpgradeAsync(listener);
+        await connected.Task.WaitAsync(Patience);
+        await CountedAsync(time);
+        time.Advance(Drop - Moment);
+        Assert.False(run.IsCompleted);
+        time.Advance(Moment);
+        Assert.Equal("FOH-B sent no health record for 12 s: its feed is dropped", (await run.WaitAsync(Patience)).Words);
+    }
+
+    [Fact]
+    public async Task TextNoRecordCanHoldIsSilenceAndTheNextRecordIsRead()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var client = new HealthFeedClient(new PinStore(), new ManualTime());
+        var names = new List<string>();
+        var heard = Signal();
+        using var stop = new CancellationTokenSource();
+        var run = client.RunAsync(new FleetDial(PeerId, "FOH-B", "127.0.0.1", ((IPEndPoint)listener.LocalEndpoint).Port, null), r =>
+        {
+            names.Add(r.Facts.Name);
+            heard.TrySetResult();
+        }, _ => { }, stop.Token);
+        using var peer = await UpgradeAsync(listener);
+        // Half a surrogate pair is JSON that no string can hold.
+        foreach (var json in new[] { $$"""{"node":"{{PeerId}}","name":"\ud800"}""", """{"node":"\udc00","name":"FOH-B"}""" })
+            await peer.SendAsync(Encoding.UTF8.GetBytes(json), WebSocketMessageType.Text, true, CancellationToken.None);
+        await SayAsync(peer);
+        Assert.Same(heard.Task, await Task.WhenAny(heard.Task, run).WaitAsync(Patience));
+        Assert.Equal(["FOH-B"], names);
+        await stop.CancelAsync();
+        await run.WaitAsync(Patience);
+    }
+
+    [Fact]
+    public async Task ASubscriptionThatFaultsIsSaidAndDialledAgain()
+    {
+        var time = new ManualTime();
+        var table = new PeerTable(new ManualClock());
+        var feeds = new FaultsFirst();
+        await using var monitor = new FleetMonitor(new FleetMonitorOptions { SelfId = "5e1f0000", Table = () => table, Feeds = feeds, Time = time });
+        monitor.Start();
+        table.Hear(new ShowBusHello(ShowBusConstants.KindPlayMap, 1, 1, PeerId, "FOH-B", "show-pc", new Dictionary<string, int> { ["http"] = 9940 },
+            ShowBusHello.PlayMapCaps, 0, null, null), "127.0.0.1");
+        for (var looks = 0; monitor.Redialling == 0; looks++)
+        {
+            Assert.True(looks < 1500, $"it does not wait to dial again: {monitor.StandsOf(PeerId)}");
+            await Task.Delay(20);
+        }
+        Assert.Equal("FOH-B's health feed faulted: broken by the test", monitor.WordsOf(PeerId));
+        Assert.False(feeds.Again.IsCompleted);
+        time.Advance(FleetMonitor.Backoff(PeerId, 1));
+        await feeds.Again.WaitAsync(Patience);
+    }
+
+    /// <summary>A transport whose first subscription throws what no transport should; the next one stands.</summary>
+    private sealed class FaultsFirst : IHealthFeeds
+    {
+        private readonly TaskCompletionSource _again = Signal();
+        private int _dials;
+
+        public Task Again => _again.Task;
+
+        public async Task<FeedEnd> RunAsync(FleetDial dial, Action<HealthRecord> onRecord, Action<string> onPin, CancellationToken ct)
+        {
+            if (Interlocked.Increment(ref _dials) == 1)
+                throw new InvalidOperationException("broken by the test");
+            _again.TrySetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+            return new FeedEnd("", false, false);
+        }
     }
 
     [Fact]

@@ -217,7 +217,8 @@ public sealed class FleetMonitor : IFleetPeers, IAsyncDisposable
         new(peer.Id, peer.Name, peer.Address, peer.Hello.Port("https") > 0 ? peer.Hello.Port("https") : peer.Hello.Port("http"),
             peer.Hello.Port("https") > 0 ? peer.Hello.TlsFingerprint : null);
 
-    /// <summary>One peer's subscription, dialled again with a backoff while the peer is on the table.</summary>
+    /// <summary>One peer's subscription, dialled again with a backoff while the peer is on the table, whatever ended it: a transport that
+    /// throws ended with nothing heard.</summary>
     private async Task FeedAsync(Entry entry, CancellationToken ct)
     {
         var attempt = 0;
@@ -232,7 +233,16 @@ public sealed class FleetMonitor : IFleetPeers, IAsyncDisposable
                     entry.Dialled = dial;
                     entry.Stands = FeedStands.Dialling;
                 }
-                var end = await _o.Feeds.RunAsync(dial, record => Take(entry, record), pin => Pin(entry, pin), ct);
+                FeedEnd end;
+                try
+                {
+                    end = await _o.Feeds.RunAsync(dial, record => Take(entry, record), pin => Pin(entry, pin), ct);
+                }
+                catch (Exception ex) when (!ct.IsCancellationRequested)
+                {
+                    _log.LogWarning(ex, "The health feed of {Peer} faulted.", dial.Name);
+                    end = new FeedEnd($"{dial.Name}'s health feed faulted: {ex.Message}", false, false);
+                }
                 Ended(entry, end);
                 attempt = end.Heard ? 0 : Math.Min(attempt + 1, 4);
                 if (_table?.Find(entry.Id) is null)
