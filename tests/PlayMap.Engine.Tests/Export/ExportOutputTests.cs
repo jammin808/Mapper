@@ -33,7 +33,7 @@ public sealed class ExportOutputTests : IAsyncDisposable
 
     private readonly ExportShow _folder = new();
     private readonly HealthTests.Outputs _windows = new() { Now = [] };
-    private readonly ExportOptions _options;
+    private ExportOptions _options;
     private long _free = 100_000_000_000;
     private ExportService? _service;
     private ExportExtension? _part;
@@ -166,6 +166,50 @@ public sealed class ExportOutputTests : IAsyncDisposable
         await Fixture();
     }
 
+    /// <summary>A file system counts a name in bytes, 255 of them on Linux, and a letter here is three.</summary>
+    [Host.FfmpegFact]
+    public async Task ALongNameInAnotherScriptStillGivesTheFileAName()
+    {
+        var name = string.Concat(Enumerable.Repeat("映", 60));
+        var show = Show();
+        await Start(show with
+        {
+            Outputs = [show.Outputs[1] with { Name = name }],
+            Playlists = [show.Playlists[0] with { Name = name, Items = [show.Playlists[0].Items[0] with { Label = name }] }],
+        });
+        var id = await Asked("EXPORT OUTPUT op_main PLAYLIST pl_main");
+        await Until(() => ExportStates.IsOver(Job(id).State), "the end");
+        Assert.Equal((ExportStates.Done, $"exports/{Assert.Single(Files)}"), (Job(id).State, Job(id).File));
+        var part = name[..23];
+        Assert.StartsWith($"{part}-{part}-{part}-", Files[0], StringComparison.Ordinal);
+    }
+
+    /// <summary>The folders a machine is searched in are no reader's business.</summary>
+    [LinuxFact]
+    public async Task ANodeWithoutFfmpegSaysSoAndNoneOfItsFolders()
+    {
+        _options = _options with { Worker = new WorkerLaunch("/usr/bin/env", ["-u", "PLAYMAP_FFMPEG_DIR", _options.Worker.FileName, .. _options.Worker.Prefix]) };
+        await Start();
+        var id = await Asked("EXPORT OUTPUT op_flat SECONDS 1");
+        await Until(() => ExportStates.IsOver(Job(id).State), "the end");
+        Assert.Equal((ExportStates.Failed, "this node has no FFmpeg 9 libraries that load"), (Job(id).State, Job(id).Words));
+    }
+
+    /// <summary>A line sent over and over fills the queue to its bound and no further.</summary>
+    [Fact]
+    public async Task TheQueueIsBounded()
+    {
+        await Start();
+        await Rig.Ok("PLAYLIST GO pl_main it_slide");
+        await Until(() => View.Words.Length == 0, "the start");
+        for (var i = 0; i < ExportService.MostOpen; i++)
+            await Asked(Long);
+        Assert.Equal("50 exports are asked for already: EXPORT CANCEL takes one off", await Rig.Refused(Long));
+        Assert.Equal(50, View.Jobs.Length);
+        await Rig.Ok($"EXPORT CANCEL {View.Jobs[^1].Id}");
+        await Asked(Long);
+    }
+
     /// <summary>A GO starts its own playlist, on a node and in a file: another of its sync group stays idle.</summary>
     [Host.FfmpegFact]
     public async Task APlaylistOfTheSameSyncGroupIsAsIdleInTheFileAsOnTheAir()
@@ -208,6 +252,7 @@ public sealed class ExportOutputTests : IAsyncDisposable
         Assert.Equal(("held", "waits: Main plays. Stop it, or export after the show"), (View.State, View.Words));
         var frame = Job(id).Frames;
         Assert.True(frame > 0);
+        Assert.Equal(string.Create(CultureInfo.InvariantCulture, $"{frame} of 90000 frames"), Job(id).Words);
         await Task.Delay(500);
         Assert.Equal(frame, Job(id).Frames);
 
@@ -401,7 +446,7 @@ public sealed class ExportOutputTests : IAsyncDisposable
         await using var service = _service = new ExportService(NullLogger.Instance, _options);
         service.Attach(rig.Engine);
         var show = Show() with { Outputs = [Show().Outputs[0]] };
-        var id = service.Add(new ExportAsk(ExportShow.Request(show, null) with { Starts = [] }, 25, "Flat wall", "EXPORT OUTPUT op_flat SECONDS 1", _folder.Folder.FullName, "Flat-wall"));
+        var id = service.Add(new ExportAsk(ExportShow.Request(show, null) with { Starts = [] }, 25, "Flat wall", "EXPORT OUTPUT op_flat SECONDS 1", _folder.Folder.FullName, "Flat-wall"))!;
         service.Release(id);
         await Until(() => View.Words == "waits: a version of a clip is being made", "the wait");
         await Task.Delay(500);
@@ -436,12 +481,12 @@ public sealed class ExportOutputTests : IAsyncDisposable
     [InlineData("op_flat TO /home/x.mov", "/home/x.mov files are not made on this node: TO hap-q")]
     [InlineData("op_nine", "no output 'op_nine'")]
     [InlineData("op_off", "Spare: it is off")]
-    [InlineData("op_flat SECONDS 0", "SECONDS is a number up to 86400, not 0")]
-    [InlineData("op_flat SECONDS 86401", "SECONDS is a number up to 86400, not 86401")]
+    [InlineData("op_flat SECONDS 0", "SECONDS is more than 0 and at most 86400, not 0")]
+    [InlineData("op_flat SECONDS 86401", "SECONDS is more than 0 and at most 86400, not 86401")]
     [InlineData("op_flat PLAYLIST pl_main", "Flat wall: it does not show Main")]
     [InlineData("op_main PLAYLIST pl_nine", "no playlist 'pl_nine'")]
     [InlineData("op_main PLAYLIST pl_main FROM it_nine", "Main has no item 'it_nine'")]
-    [InlineData("op_main", "Stage left: all it shows is left out: Main is not in this run: nobody can know where it would be")]
+    [InlineData("op_main", "Stage left: all it shows is left out: Main is a playlist: name it, PLAYLIST pl_main, and it is in the file")]
     public async Task ALineThatNamesNoFileIsRefusedWithItsReason(string line, string why)
     {
         await Start();

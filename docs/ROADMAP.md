@@ -119,6 +119,8 @@ The lab checks still to do:
   round it in `RenderHost.StepAsked`, whose line goes with the mend. Nothing reads what the device says of its errors, in a node or an export.
 - An export's file carries no colour tags, so a player chooses its own matrix for it by its size; and the queue of exports is in memory, so
   a node that restarts has forgotten it (`ExportService.cs`).
+- An export's worker that hangs, in a driver or on a lost disk, stays "drawing" at its last speed until a person cancels it or the show is
+  armed: nothing looks at how long ago it last said something (`ExportService.cs`).
 - A scan's own folder is read back as this node wrote it (`ScanArchive.Load` in `ScanOutcome.cs`): its `mesh.ply` is held to the
   bytes of its file but to no import's rules, and a scan's `dataPath` in a project is followed wherever it leads. A show folder or
   a backup from elsewhere brings both.

@@ -4,6 +4,7 @@ using PlayMap.Core.Content;
 using PlayMap.Core.Effects;
 using PlayMap.Core.Model;
 using PlayMap.Core.Modulation;
+using PlayMap.Core.Wire;
 
 namespace PlayMap.Core.Export;
 
@@ -182,7 +183,8 @@ public static class ExportJudge
                     if (playing.TryGetValue(list.Id, out var items))
                         Items(items, picture);
                     else
-                        Leaf(list.Name, ExportVerdict.Out, "is not in this run: nobody can know where it would be");
+                        Leaf(list.Name, ExportVerdict.Out, playing.Count == 0 ? $"is a playlist: name it, PLAYLIST {WireGrammar.Quote(list.Id)}, and it is in the file"
+                            : "is not in this run: nobody can know where it would be");
                     break;
                 case SourceKind.Media or SourceKind.Generator or SourceKind.Canvas or SourceKind.Playlist:
                     Gone();

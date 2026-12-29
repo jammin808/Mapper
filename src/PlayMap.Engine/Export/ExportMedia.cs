@@ -1,7 +1,6 @@
 using PlayMap.Core.Media;
 using PlayMap.Core.Media.Hap;
 using PlayMap.Core.Model;
-using PlayMap.Engine.Host;
 using PlayMap.Media;
 using PlayMap.Media.Ffmpeg;
 using PlayMap.Media.Hap;
@@ -32,8 +31,6 @@ internal sealed class ExportMedia(IEnumerable<MediaItem> files) : IMediaBackend
             return null;
         if (!_files.TryGetValue(item.Id, out var file))
             throw new InvalidOperationException("the export was given no file for it");
-        if (!MediaBackend.FfmpegReady(out var words))
-            throw new InvalidOperationException(words);
         // As the node does: HAP (by its family's name when its own is not known) goes to the GPU, but where that lacks its blocks and FFmpeg
         // decodes it; one neither can refuses with the words.
         var hap = string.Equals(file.Info.VideoCodec, "hap", StringComparison.Ordinal) || (HapCodecs.TryFromName(file.Info.VideoCodec, out var codec)

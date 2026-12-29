@@ -13,7 +13,8 @@ playlist next waits.
 | `EXPORT CANCEL` | `EXPORT CANCEL [<job>\|ALL]` | stops a job, or every one when none is named, and lets a failed one go; done once nothing of the file is left | low | yes |
 
 An output, a playlist and an item are named by id or by name. `SECONDS` is 0.001 to 86400, and is for what plays until told: a run that ends
-on such an item, where it counts from the instant that item is alone on the picture, or an output as it stands (60 when not said).
+on such an item, where it counts from the instant that item is alone on the picture, or an output as it stands (60 when not said). An
+output as it stands runs no playlist: one it shows is named with `PLAYLIST`.
 
 **Show Mode, blind edit, the group.** `EXPORT OUTPUT` is heavy work: refused while armed but for the node itself, never staged in a blind draft,
 and refused to the session that holds one. A job that runs as the show arms ends there and is first in the queue again.
@@ -22,7 +23,7 @@ and refused to the session that holds one. A job that runs as the show arms ends
 **Refusals.** An unknown output, playlist or item; an output that is off, shows nothing, shows only what is left out, or does not show the
 playlist (its name, then why); a show that was never saved ("save the show first: its files go to the exports folder beside it"); a run
 that plays until told and moves, without `SECONDS`; `SECONDS` for a run that ends by itself; `TO` anything but `hap-q` ("av1 files are not
-made on this node: TO hap-q").
+made on this node: TO hap-q"); a fifty-first export while fifty are open.
 
 ## EXPORT CHECK's answer
 

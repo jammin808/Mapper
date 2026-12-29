@@ -60,6 +60,9 @@ public static class ExportWorker
 
     private static void Make(ExportJob job, string folder, Action<string> say, ManualResetEventSlim go, CancellationToken ct)
     {
+        // Its words go to STATE, the journal and the desk: none of this machine's folders in them.
+        if (!FfmpegLoader.TryLoad(out _))
+            throw new ExportException("this node has no FFmpeg 9 libraries that load");
         var request = job.Request;
         var surfaceless = OperatingSystem.IsLinux() && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY"))
             && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("WAYLAND_DISPLAY"));

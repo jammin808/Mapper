@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using System.Globalization;
+using System.Text;
 using System.Text.Json;
 using PlayMap.Core.Bus;
 using PlayMap.Core.Export;
@@ -80,7 +81,7 @@ public sealed partial class EngineCore
             return CommandReply.Fail($"{to} files are not made on this node: TO hap-q");
         var seconds = 0.0;
         if (told is not null && !(double.TryParse(told, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out seconds) && seconds is >= 0.001 and <= MostSeconds))
-            return CommandReply.Fail(string.Create(CultureInfo.InvariantCulture, $"SECONDS is a number up to {MostSeconds}, not {told}"));
+            return CommandReply.Fail(string.Create(CultureInfo.InvariantCulture, $"SECONDS is more than 0 and at most {MostSeconds}, not {told}"));
         if (OwnsDraft(c.Session))
             return CommandReply.Fail(ExportReport.OfADraft);
         if (ProjectFolderForFiles is not { } folder)
@@ -136,6 +137,8 @@ public sealed partial class EngineCore
                 ExportFiles(p, folder), run is null ? [] : [new ExportStart(run.List.Id, run.First)], [output.Id], rate),
             frames, output.Name + (run is null ? "" : $", {run.List.Name} from {item!.Label}"), line, folder,
             string.Join('-', new[] { output.Name, run?.List.Name, item?.Label }.OfType<string>().Select(FileWord))));
+        if (id is null)
+            return CommandReply.Fail($"{ExportService.MostOpen} exports are asked for already: EXPORT CANCEL takes one off");
         c.AfterRow(() => service.Release(id));
         var left = string.Join("; ", judged.Leaves.Where(l => l.Verdict != ExportVerdict.In).Select(l => $"{l.Name} {l.Words}"));
         var length = (rate.TimeOf(frames) / (double)ExportSecond).ToString("0.###", CultureInfo.InvariantCulture);
@@ -163,10 +166,20 @@ public sealed partial class EngineCore
         ];
     }
 
-    /// <summary>A name as part of a file's: letters and digits, and a dash for anything else.</summary>
+    /// <summary>A name as part of a file's: letters and digits, and a dash for anything else, in at most 70 bytes, for a file system
+    /// counts a name in bytes and three of these with the time stay under the 255 that Linux takes.</summary>
     private static string FileWord(string name)
     {
-        var word = string.Concat(name.Take(40).Select(c => char.IsLetterOrDigit(c) ? c : '-')).Trim('-');
+        var bytes = 0;
+        var made = new StringBuilder();
+        foreach (var letter in name.EnumerateRunes())
+        {
+            bytes += letter.Utf8SequenceLength;
+            if (bytes > 70)
+                break;
+            made.Append(Rune.IsLetterOrDigit(letter) ? letter.ToString() : "-");
+        }
+        var word = made.ToString().Trim('-');
         return word.Length > 0 ? word : "x";
     }
 

@@ -67,7 +67,7 @@ public sealed class ExportJudgeTests
             [SourceKind.Media] = (SourceRef.Media("still"), ["In Logo.png: "], ""),
             [SourceKind.Generator] = (SourceRef.Generator("gn_testcard"), ["In Test card: "], ""),
             [SourceKind.Canvas] = (SourceRef.Canvas("cv_main"), ["In Test card: "], ""),
-            [SourceKind.Playlist] = (SourceRef.Playlist("pl_1"), ["Out Main: is not in this run: nobody can know where it would be"], "all it shows is left out: Main is not in this run: nobody can know where it would be"),
+            [SourceKind.Playlist] = (SourceRef.Playlist("pl_1"), ["Out Main: is a playlist: name it, PLAYLIST pl_1, and it is in the file"], "all it shows is left out: Main is a playlist: name it, PLAYLIST pl_1, and it is in the file"),
             [SourceKind.Live] = (SourceRef.Live("ndi:HALL (cam)"), ["Out ndi:HALL (cam): is live"], "all it shows is left out: ndi:HALL (cam) is live"),
             [SourceKind.Timer] = (SourceRef.Timer("tm_1"), ["Out Stagewatch's timer: is live"], "all it shows is left out: Stagewatch's timer is live"),
         };

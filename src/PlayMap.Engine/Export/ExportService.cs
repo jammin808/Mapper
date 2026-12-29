@@ -104,6 +104,9 @@ public sealed class ExportService(ILogger log, ExportOptions? options = null) : 
 
     public const int MostAttempts = 3;
 
+    /// <summary>The most jobs open at a time, for each holds a copy of its show.</summary>
+    public const int MostOpen = 50;
+
     /// <summary>The most ended jobs remembered.</summary>
     public const int EndedKept = 12;
 
@@ -193,13 +196,16 @@ public sealed class ExportService(ILogger log, ExportOptions? options = null) : 
         _loop = LoopAsync(engine);
     }
 
-    /// <summary>Takes a job into the queue; it waits there for <see cref="Release"/>, so nothing it journals comes before its verb's row.</summary>
-    public string Add(ExportAsk ask)
+    /// <summary>Takes a job into the queue; it waits there for <see cref="Release"/>, so nothing it journals comes before its verb's row.
+    /// Answers null, and takes nothing, with <see cref="MostOpen"/> open.</summary>
+    public string? Add(ExportAsk ask)
     {
         ArgumentNullException.ThrowIfNull(ask);
         var id = "ex" + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(4));
         lock (_gate)
         {
+            if (_open.Count >= MostOpen)
+                return null;
             _open.Add(new Job(id, ask)
             {
                 Folder = Path.Combine(ask.Folder, FolderName, $"{id}-{ask.Request.NodeId}{PartEnding}"),
@@ -428,6 +434,8 @@ public sealed class ExportService(ILogger log, ExportOptions? options = null) : 
         }
     }
 
+    private static string Drawn(long frames, long of) => string.Create(CultureInfo.InvariantCulture, $"{frames} of {of} frames");
+
     /// <summary>A worker's line, on its reader's thread.</summary>
     private void Heard(Job job, WorkerEvent e)
     {
@@ -442,11 +450,11 @@ public sealed class ExportService(ILogger log, ExportOptions? options = null) : 
                     {
                         Frames = e.Frames,
                         Fps = e.Fps,
-                        Words = e.Frames == e.Of ? "reading its file back" : string.Create(CultureInfo.InvariantCulture, $"{e.Frames} of {e.Of} frames"),
+                        Words = e.Frames == e.Of ? "reading its file back" : Drawn(e.Frames, e.Of),
                     };
                     break;
                 case "held":
-                    v = v with { State = e.On ? ExportStates.Held : ExportStates.Drawing, Frames = e.Frames, Fps = 0 };
+                    v = v with { State = e.On ? ExportStates.Held : ExportStates.Drawing, Frames = e.Frames, Fps = 0, Words = Drawn(e.Frames, v.Of) };
                     said = string.Create(CultureInfo.InvariantCulture, $"{v.Name} {(e.On ? "held" : "goes on")} at frame {e.Frames}") + (e.On && _waits is { } why ? " — " + why : "");
                     break;
                 case "done":

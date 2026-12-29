@@ -140,7 +140,7 @@ public sealed class ExportCheckTests
         Assert.Equal(JsonValueKind.Null, check.GetProperty("playlist").ValueKind);
         var run = check.GetProperty("runs")[0];
         Assert.Equal((60.0, 1500L), (run.GetProperty("seconds").GetDouble(), run.GetProperty("frames").GetInt64()));
-        Assert.Equal("all it shows is left out: Main is not in this run: nobody can know where it would be", check.GetProperty("outputs")[0].GetProperty("refused").GetString());
+        Assert.Equal("all it shows is left out: Main is a playlist: name it, PLAYLIST pl_main, and it is in the file", check.GetProperty("outputs")[0].GetProperty("refused").GetString());
     }
 
     [Fact]
