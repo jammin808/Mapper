@@ -928,7 +928,13 @@ public sealed partial class EngineCore
             }
         }
         while (_heardLines.TryDequeue(out var heard))
-            _heldWaiting.Add(new HeldWait(heard.Ticket, now - Math.Max(0, Services.Mono.NowNs - heard.MonoNs)));
+        {
+            // How long ago it was heard counts back from the show clock read beside it, not from the tick's own instant: whatever passes
+            // between the tick's start and here would else count as waiting, and lay the hold before the line had waited its time. The
+            // machine's clock is read first, so a stop between the two reads never shortens the wait.
+            var ago = Math.Max(0, Services.Mono.NowNs - heard.MonoNs);
+            _heldWaiting.Add(new HeldWait(heard.Ticket, LeaderNowNs - ago));
+        }
         for (var i = 0; i < _heldWaiting.Count;)
         {
             var w = _heldWaiting[i];

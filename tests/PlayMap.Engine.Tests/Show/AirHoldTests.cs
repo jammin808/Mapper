@@ -170,6 +170,50 @@ public sealed class AirHoldTests
         Assert.DoesNotContain(rig.Engine.Journal.Recent(50), r => r.Kind == "hold");
     }
 
+    /// <summary>The node's clock, on which time passes once between a tick's own instant and the tick's taking the line in: the first read
+    /// from the lane after <see cref="Passes"/> finds that much gone by.</summary>
+    private sealed class PassingClock(ManualClock clock, string lane) : IMonoClock
+    {
+        private long _passes;
+
+        public bool IsPassed { get; private set; }
+
+        public long NowNs
+        {
+            get
+            {
+                if (Thread.CurrentThread.Name == lane && Interlocked.Exchange(ref _passes, 0) is > 0 and var ns)
+                {
+                    clock.Advance(ns);
+                    IsPassed = true;
+                }
+                return clock.NowNs;
+            }
+        }
+
+        public void Passes(long ns) => Interlocked.Exchange(ref _passes, ns);
+    }
+
+    [Fact]
+    public async Task TimeThatPassesInsideTheTickThatTakesALineInIsNotCountedAsItsWait()
+    {
+        PassingClock? mono = null;
+        await using var rig = new ShowRig(services: s =>
+        {
+            mono = new PassingClock((ManualClock)s.Mono, "PlayMap control");
+            return s with { Mono = mono };
+        });
+        var heard = rig.Now;
+        mono!.Passes(5 * Ms);
+        using var ticket = Hear(rig.Engine, "PANIC FADE 1000");
+        Assert.True(await ShowRig.Eventually(() => mono.IsPassed), "no time passed inside a tick");
+        Assert.Equal(heard + 5 * Ms, rig.Now);
+        await Pass(rig, MakeSafe.TurnWaitMs - 6);
+        Assert.Null(rig.Engine.AirLevelsNow);
+        await Pass(rig, 1);
+        Assert.IsType<HeldLevels>(rig.Engine.AirLevelsNow);
+    }
+
     /// <summary>The hold began before the line's own fade, so at every instant it is at or below it: as the turn comes nothing gets lighter,
     /// and once the panic is dark itself the hold goes unseen.</summary>
     [Fact]
