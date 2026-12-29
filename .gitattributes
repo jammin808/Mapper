@@ -3,3 +3,7 @@ integrations/companion-module-playmap/src/palette/palette.js text eol=lf
 # The calibration truth is judged as it was made, on every machine: its pictures are never read as text, its numbers never converted to CRLF.
 tests/fixtures/calibration-truth/**/*.png binary
 tests/fixtures/calibration-truth/**/*.json text eol=lf
+# Patterns' cases of a delivery package are carried byte for byte (PackageManifestTests hashes them): never converted to CRLF on checkout.
+tests/PlayMap.Core.Tests/Media/Packages/*.json text eol=lf
+# Packages as Patterns made them, whose lists have the hash of every file: never converted on checkout.
+tests/PlayMap.Media.Tests/Fixtures/patterns-package*/** -text

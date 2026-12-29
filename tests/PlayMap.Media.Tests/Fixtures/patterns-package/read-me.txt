@@ -1,0 +1,14 @@
+Titles for the screen: Titles, release 3
+
+CONFIDENTIAL. The names and the faces of real people are in here, of those held back from
+the contact sheet too. Only the folder 'sheet' is made to be shown round.
+
+media     The titles: one folder a person, in it one a size, in it PNG pictures.
+          They play at 24 frames a second, 28 frames a title, numbered from 00000.
+          What is clear in them is clear: 8 bits a channel, straight alpha, sRGB.
+sheet     The contact sheet: how each title looks while it stands.
+desk      The same titles for another Patterns, to put on a screen live.
+
+Fonts are named in the list of this package and not included.
+The list is 'patterns-package.json'. It knows every file by its content: one that is changed, added
+or taken away breaks the approval. Do not edit anything here: ask for the next release.

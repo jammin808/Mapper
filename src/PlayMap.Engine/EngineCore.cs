@@ -668,6 +668,7 @@ public sealed partial class EngineCore : IWireEndpoint, IAsyncDisposable
         await _ticker.DisposeAsync().ConfigureAwait(false);
         _lane.Dispose();
         await EndSurveyAsync().ConfigureAwait(false);
+        await EndPackagesAsync().ConfigureAwait(false);
         await EndStillsAsync().ConfigureAwait(false);
         await Journal.DisposeAsync().ConfigureAwait(false);
     }

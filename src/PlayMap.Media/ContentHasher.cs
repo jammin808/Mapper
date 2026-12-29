@@ -99,6 +99,18 @@ public sealed class ContentHasher
         return (whole, size);
     }
 
+    /// <summary>Takes a hash that somebody else has just made of a file, or of the pictures of a sequence, <paramref name="size"/> bytes in all.
+    /// Another size there now is not what was read, and is not remembered. The caller saves the cache once, after the last.</summary>
+    public void Remember(string location, string hash, long size)
+    {
+        ArgumentNullException.ThrowIfNull(Cache);
+        var full = Path.GetFullPath(location);
+        var (stamp, there) = Followed(full) is { Exists: true } file ? (file.LastWriteTimeUtc, file.Length)
+            : StampOf([.. ImageSequence.Resolve(full).Select(SequencePicture.Of)]);
+        if (there == size)
+            Cache.Put(full, size, stamp, hash);
+    }
+
     /// <summary>A digest as the time a cache entry keeps: its first 61 bits, for a <see cref="DateTime"/> ends below the 62nd.</summary>
     public static DateTime Stamp(ReadOnlySpan<byte> digest) =>
         new((long)(BinaryPrimitives.ReadUInt64BigEndian(digest) >> 3), DateTimeKind.Utc);

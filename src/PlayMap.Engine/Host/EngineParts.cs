@@ -67,6 +67,7 @@ public sealed partial record EngineParts
         // Round 3's, by hook word (docs/round3/PLAN.md §2.3).
         AddMachineParts(extensions); AddInstallParts(extensions); AddPlanParts(extensions); AddObserveParts(extensions);
         AddShadersParts(extensions); AddPreviewParts(extensions); AddCaptureParts(extensions);
+        extensions.Add(Packages.PackageExtension.Factory);
         return new EngineParts { RenderHost = render, ScanBackend = scan, Extensions = extensions };
     }
 

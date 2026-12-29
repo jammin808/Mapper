@@ -9,6 +9,7 @@ using PlayMap.Core.Wire;
 
 using ImageSequence = PlayMap.Media.ImageSequence;
 using MediaCheck = PlayMap.Engine.Show.MediaCheck;
+using PackageManifest = PlayMap.Core.Media.Packages.PackageManifest;
 using PrivateAddress = PlayMap.Core.Media.PrivateAddress;
 using ProjectFile = PlayMap.Core.Model.ProjectJson;
 using SequenceRate = PlayMap.Core.Media.SequenceRate;
@@ -396,6 +397,8 @@ public sealed partial class EngineCore
             return CommandReply.Fail($"{Path.GetFileName(args[0])} is a survey or model, not media — SURVEY IMPORT {WireGrammar.Quote(args[0])} brings it onto the stage");
         if (Path.GetExtension(args[0]).Equals(".mvr", StringComparison.OrdinalIgnoreCase))
             return CommandReply.Fail($"{Core.Drawing.DrawingProposal.Shown(Path.GetFileName(args[0]))} is a stage drawing, not media — DRAWING READ <path> reads it");
+        if (File.Exists(Path.Combine(args[0], PackageManifest.FileName)))
+            return CommandReply.Fail($"that folder is a delivery package — PACKAGE IMPORT {WireGrammar.Quote(args[0])} takes its titles in");
         if (Services.Media is not { } media)
             return CommandReply.Fail("no media engine on this node");
         var location = args[0];
@@ -626,6 +629,9 @@ public sealed partial class EngineCore
             return CommandReply.Fail(IsPage(live)
                 ? $"{live.Name} is {(live.Kind == MediaKind.Embed ? "an embed" : "a web page")}, not a file, and PlayMap has no browser source for it (ROADMAP L10): never fetched"
                 : $"{live.Name} is a live input: it is received from the network, never fetched");
+        if (args.Count > 0 && !args.Contains("VERSION", StringComparer.OrdinalIgnoreCase) && Store.Project.FindMedia(args[0]) is { Kind: MediaKind.ImageSequence } title
+            && Store.Project.PackageOf(title.Id) is { } package)
+            return CommandReply.Fail($"{title.Name} is a title of {package.Words}, and its pictures do not travel between nodes: import that package here");
         // With the fleet part, pulls go with the peer's proof over its pinned HTTPS; VERSION fetches one optimised version (wp2-backup).
         if (FleetFetch(args) is { } fleet)
             return fleet;

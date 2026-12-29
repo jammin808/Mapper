@@ -104,7 +104,7 @@ public static class ShowPolicy
             Ids.Output or Ids.LedNode or Ids.LedFixture or Ids.LedType => ShowClass.Layout,
             Ids.Canvas or Ids.Layer or Ids.Generator or Ids.Fx or Ids.FxAsset or Ids.GeneratorPreset or Ids.Send => ShowClass.Content,
             Ids.Playlist or Ids.PlaylistItem => ShowClass.Playlists,
-            Ids.Media or Ids.MediaVersion => ShowClass.Media,
+            Ids.Media or Ids.MediaVersion or Ids.Package => ShowClass.Media,
             Ids.Device => ShowClass.DeviceSafe,
             Ids.Project => ShowClass.Project,
             Ids.ControlSurface or Ids.ControlBinding or Ids.TimecodeSource => ShowClass.Setup,
@@ -115,7 +115,7 @@ public static class ShowPolicy
     /// <summary>The class of the show's entity of this id, or null where it has none; the lists in the order a generic edit looks for it.</summary>
     private static ShowClass? ClassIn(Project p, string id)
     {
-        if (p.FindMedia(id) is not null)
+        if (p.FindMedia(id) is not null || p.FindPackage(id) is not null)
             return ShowClass.Media;
         if (p.FindPlaylist(id) is not null)
             return ShowClass.Playlists;

@@ -76,12 +76,14 @@ internal static class NodeTools
 }
 
 /// <summary>A fact that needs node (and, when named, a test package): on a machine without them it is skipped with the reason, as an
-/// FFmpeg fact is without FFmpeg.</summary>
+/// FFmpeg fact is without FFmpeg. Where PLAYMAP_BROWSER_REQUIRED is 1 (the Linux job) nothing is skipped: what is missing fails.</summary>
 [AttributeUsage(AttributeTargets.Method, AllowMultiple = false)]
 internal sealed class NodeFactAttribute : FactAttribute
 {
     public NodeFactAttribute(string? module = null)
     {
+        if (Environment.GetEnvironmentVariable("PLAYMAP_BROWSER_REQUIRED") == "1")
+            return;
         if (NodeTools.Node is null)
             Skip = "node (22 or later) is not installed: the camera page's checks run under it";
         else if (module is not null && !NodeTools.Has(module))

@@ -6,7 +6,9 @@ using PlayMap.App.Link;
 using PlayMap.App.State;
 using PlayMap.Core.Content;
 using PlayMap.Core.Media;
+using PlayMap.Core.Media.Packages;
 using PlayMap.Core.Model;
+using PlayMap.Core.Threading;
 
 namespace PlayMap.App.ViewModels;
 
@@ -250,12 +252,17 @@ public sealed class PlayViewModel : ObservableObject
     /// <summary>Puts a line on the status strip (a view's own failure, never an engine refusal).</summary>
     public void Report(string text) => _session.Notify(ToastKind.Fault, text);
 
-    /// <summary>Files dropped on the bin: one MEDIA IMPORT each.</summary>
+    /// <summary>Files dropped on the bin: one MEDIA IMPORT each, and PACKAGE IMPORT for the folder of a delivery package. A folder this machine
+    /// cannot read is the node's to refuse, with the line that takes it.</summary>
     public async Task ImportFilesAsync(IEnumerable<string> paths, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(paths);
         foreach (var path in paths)
-            await _session.SendAsync("MEDIA IMPORT " + VerbText.Word(path), ct);
+        {
+            // Off the desk's thread: the folder may be on a share that takes its time to answer.
+            var package = await Compute.RunAsync(() => File.Exists(Path.Combine(path, PackageManifest.FileName)), ct);
+            await _session.SendAsync((package ? "PACKAGE IMPORT " : "MEDIA IMPORT ") + VerbText.Word(path), ct);
+        }
     }
 
     /// <summary>A source dropped on (or sent to) a playlist: PLAYLIST ADD.</summary>

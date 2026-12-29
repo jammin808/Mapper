@@ -66,6 +66,9 @@ jobs:
       # The Media suite's native test doubles (the fake NDI runtime, libvmx) are built with the runner's cc and clang++; one that
       # does not build fails its tests here rather than skipping them.
       PLAYMAP_NATIVE_REQUIRED: "1"
+      # The phone camera page's checks in a real browser (tests/e2e/phonescan): without it they fail here rather than being skipped.
+      PLAYMAP_BROWSER_REQUIRED: "1"
+      PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.playwright
     steps:
       - uses: actions/checkout@v5
       # The Windows jobs' PowerShell scripts, read with PowerShell's own parser before anything is built (the runner's pwsh): a script
@@ -139,6 +142,21 @@ jobs:
           # that has them, tools/without-libs.sh hides them for one command.
           present=$(ldconfig -p | grep -oE '(libva(-drm)?|libopenal)\.so\.[0-9]+' | sort -u | tr '\n' ' ')
           if [ -n "$present" ]; then echo "::error::the runner has $present; run the suites through tools/without-libs.sh"; exit 1; fi
+      - name: Node for the camera page's checks and the Companion module
+        uses: actions/setup-node@v5
+        with:
+          node-version: "22.20.0"
+          cache: npm
+          cache-dependency-path: |
+            integrations/companion-module-playmap/package-lock.json
+            tests/e2e/phonescan/package-lock.json
+      # The browser's libraries are the runner's own (its Chrome needs the same). --with-deps would add fonts, which the suites' drawn
+      # text could pick up.
+      - name: Playwright and its Chromium for the camera page's checks (the lock file's version)
+        working-directory: tests/e2e/phonescan
+        run: |
+          npm ci
+          npx playwright install --only-shell chromium
       - name: Test (every project to its end; one crash hides no other result)
         id: suites
         env:
@@ -189,13 +207,6 @@ jobs:
           done
       # The Companion module (integrations/companion-module-playmap): its type check, lint and tests — the e2e test against this
       # job's Release engine — then Companion's own module check. It runs whatever the .NET suites said.
-      - name: Node for the Companion module
-        if: ${{ !cancelled() }}
-        uses: actions/setup-node@v5
-        with:
-          node-version: "22.20.0"
-          cache: npm
-          cache-dependency-path: integrations/companion-module-playmap/package-lock.json
       - name: The Companion module (npm ci, npm test, npm run check)
         if: ${{ !cancelled() }}
         working-directory: integrations/companion-module-playmap
