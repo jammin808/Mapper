@@ -68,6 +68,7 @@ public sealed partial record EngineParts
         AddMachineParts(extensions); AddInstallParts(extensions); AddPlanParts(extensions); AddObserveParts(extensions);
         AddShadersParts(extensions); AddPreviewParts(extensions); AddCaptureParts(extensions);
         AddExportParts(extensions);
+        extensions.Add(Packages.PackageExtension.Factory);
         return new EngineParts { RenderHost = render, ScanBackend = scan, Extensions = extensions };
     }
 

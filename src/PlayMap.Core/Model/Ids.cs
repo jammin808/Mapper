@@ -51,6 +51,7 @@ public static class Ids
     public const string Align = "al";            // wp2-align
     public const string Calibration = "cs";      // wp2-wall
     public const string FleetMember = "fm";      // wp2-fleet
+    public const string Package = "pk";          // a delivery package taken in
 
     /// <summary>Node-local runtime ids (never project ids, never in a project file): a preflight report, an optimise job,
     /// an align run, a calibration task, a phone, a scan suggestion, a decode probe, a fleet takeover.</summary>

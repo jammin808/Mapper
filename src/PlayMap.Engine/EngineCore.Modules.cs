@@ -250,8 +250,7 @@ public sealed partial class EngineCore : IVerbAvailability, IPushTopics
         RouteContent(_routes); RouteLed(_routes); RouteSite(_routes); RouteAlign(_routes); RoutePhone(_routes); RouteWall(_routes);
         // Round 3's, by hook word (docs/round3/PLAN.md §2.3).
         RouteMachine(_routes); RouteGpu(_routes); RouteObserve(_routes); RouteShaders(_routes); RouteUndo(_routes); RouteHandles(_routes);
-        RouteCanvas(_routes); RouteGuide(_routes); RouteCapture(_routes);
-        RouteExport(_routes);
+        RouteCanvas(_routes); RouteGuide(_routes); RouteCapture(_routes); RouteExport(_routes); RoutePackages(_routes);
     }
 
     /// <summary>Every package's lane work each 10 ms tick, after the playlists' own tick, with the leader's now.</summary>
@@ -273,8 +272,8 @@ public sealed partial class EngineCore : IVerbAvailability, IPushTopics
         StateFx(w); parts.Wrote("fx"); StateAudio(w); parts.Wrote("audio"); StateContent(w); parts.Wrote("content");
         StateLed(w); parts.Wrote("led"); StateWall(w); parts.Wrote("wall"); StateAlign(w); parts.Wrote("align");
         StatePhone(w); parts.Wrote("phone"); StateGpu(w); parts.Wrote("gpu"); StateObserve(w); parts.Wrote("observe");
-        StatePreview(w); parts.Wrote("preview"); StateGuide(w); parts.Wrote("guide");
-        StateExport(w); parts.Wrote("export");
+        StatePreview(w); parts.Wrote("preview"); StateGuide(w); parts.Wrote("guide"); StateExport(w); parts.Wrote("export");
+        StatePackages(w); parts.Wrote("packages");
     }
 
     /// <summary>Keys added at the end of existing STATE objects, in package order (round 2's, then round 3's).</summary>
@@ -339,7 +338,7 @@ public sealed partial class EngineCore : IVerbAvailability, IPushTopics
         ContextFx(items, links); ContextAudio(items, links); ContextContent(items, links); ContextLed(items, links);
         ContextSite(items, links); ContextAlign(items, links); ContextPhone(items, links); ContextWall(items, links);
         ContextMachine(items, links); ContextGpu(items, links); ContextObserve(items, links); ContextGuide(items, links);
-        ContextExport(items, links);
+        ContextExport(items, links); ContextPackages(items);
         ShapeContext(items, links);
     }
 

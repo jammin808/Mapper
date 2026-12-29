@@ -563,6 +563,7 @@ public sealed partial class FakeEngineLink : IEngineLink
                 "SURFACE SHOW" => SurfaceShow(line),
                 "DRAWING READ" or "DRAWING LIST" or "DRAWING ACCEPT" or "DRAWING DISCARD" => Drawing(spec.Name, line),
                 "EXPORT CHECK" => ExportCheck(line),
+                "PACKAGE IMPORT" or "PACKAGE LIST" or "PACKAGE USE" => Package(spec.Name, line),
                 "PROJECTOR SOLVE" => ProjectorSolve(line),
                 "BLEND SOLVE" => Ok("blend maps computed"),
                 "WARP RESET" => WarpReset(line),
@@ -757,6 +758,19 @@ public sealed partial class FakeEngineLink : IEngineLink
                     : line.Word(2) != mark ? Err($"the drawing read is {mark}, not {line.Word(2)}")
                     : Ok("taking it in");
         }
+    }
+
+    /// <summary>The delivery packages' lines. This link has no disk, so the packages it lists are the ones its STATE was given, and it imports none.</summary>
+    private WireReply Package(string verb, WireLine line)
+    {
+        var held = _sections.TryGetValue("packages", out var s) ? s as System.Text.Json.Nodes.JsonObject : null;
+        if (verb == "PACKAGE LIST")
+            return Ok(held?["rows"]?.ToJsonString() ?? "[]");
+        if (verb == "PACKAGE USE")
+            return Err(_store.Project.FindPackage(line.Word(2)) is { } package ? $"{package.Words} is not on this machine: import it here"
+                : $"no package {line.Word(2)} in the show — PACKAGE LIST names them");
+        return line.WordUpper(2) != "CANCEL" ? Err("the demo engine imports no package — a real engine does")
+            : held?["state"]?.ToString() == "importing" ? Ok("stopping the import") : Err("no package is being imported");
     }
 
     private WireReply MediaImport(WireLine line)

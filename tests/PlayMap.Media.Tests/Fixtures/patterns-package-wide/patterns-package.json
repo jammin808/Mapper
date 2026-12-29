@@ -1,0 +1,135 @@
+{
+  "kind": "patterns title package",
+  "version": 1,
+  "name": "Titles",
+  "release": 4,
+  "media": {
+    "folder": "media",
+    "list": "media/patterns-export.json",
+    "as": "sequence",
+    "rate": {
+      "num": 60000,
+      "den": 1001
+    },
+    "frames": 9,
+    "hold": {
+      "first": 3,
+      "out": 6
+    },
+    "picture": {
+      "format": "png",
+      "bits": 8,
+      "alpha": "straight",
+      "clear": "black",
+      "colour": "srgb",
+      "scan": "progressive"
+    },
+    "outputs": [
+      {
+        "folder": "media/id-2210/960x540",
+        "person": "id-2210",
+        "width": 960,
+        "height": 540,
+        "shape": "wide"
+      }
+    ]
+  },
+  "sheet": {
+    "pages": [
+      "sheet/sheet-001.png"
+    ],
+    "shown": 1,
+    "heldBack": 0
+  },
+  "titles": "desk/titles.json",
+  "ograf": null,
+  "fonts": [
+    {
+      "family": "Inter",
+      "style": "Regular",
+      "hash": "sha256:40d692fce188e4471e2b3cba937be967878f631ad3ebbbdcd587687c7ebe0c82",
+      "from": "patterns",
+      "licence": "OFL-1.1"
+    },
+    {
+      "family": "Inter",
+      "style": "SemiBold",
+      "hash": "sha256:78a843fade9d4612a5567302fb595b56976eb5fcebf4fea5a5912d638bafcde3",
+      "from": "patterns",
+      "licence": "OFL-1.1"
+    }
+  ],
+  "notes": [],
+  "files": [
+    {
+      "path": "desk/titles.json",
+      "size": 12891,
+      "hash": "sha256:30eacbb8d2682703e5c40df1d8ff3212a60fd755ee4a7428b32d943a44c20b7f"
+    },
+    {
+      "path": "media/id-2210/960x540/id-2210_960x540_00000.png",
+      "size": 10201,
+      "hash": "sha256:45a9539efe3e6ddd517e0f4ed32a7acf18ee6cdc6b0e09051b92022e02098581"
+    },
+    {
+      "path": "media/id-2210/960x540/id-2210_960x540_00001.png",
+      "size": 10691,
+      "hash": "sha256:f0d6265b2f02aab73a8d9435ae16c990331ef7b2e5ff56f6f411aef700e8f0cf"
+    },
+    {
+      "path": "media/id-2210/960x540/id-2210_960x540_00002.png",
+      "size": 15905,
+      "hash": "sha256:b49db343f3d62c0ed724a56a9096414976384482da3b707532938cb833bf0e95"
+    },
+    {
+      "path": "media/id-2210/960x540/id-2210_960x540_00003.png",
+      "size": 16374,
+      "hash": "sha256:9ee1e4871a37fb10ae4c35c10c1ee6c2cf3d79c99deaec5177750fe467551f95"
+    },
+    {
+      "path": "media/id-2210/960x540/id-2210_960x540_00004.png",
+      "size": 16374,
+      "hash": "sha256:9ee1e4871a37fb10ae4c35c10c1ee6c2cf3d79c99deaec5177750fe467551f95"
+    },
+    {
+      "path": "media/id-2210/960x540/id-2210_960x540_00005.png",
+      "size": 16374,
+      "hash": "sha256:9ee1e4871a37fb10ae4c35c10c1ee6c2cf3d79c99deaec5177750fe467551f95"
+    },
+    {
+      "path": "media/id-2210/960x540/id-2210_960x540_00006.png",
+      "size": 16378,
+      "hash": "sha256:b9759089c8937828658bab8f6dce61ba6cf66ce516d2c27223cf6be53c0bc0af"
+    },
+    {
+      "path": "media/id-2210/960x540/id-2210_960x540_00007.png",
+      "size": 17095,
+      "hash": "sha256:7f54f088cf31020610352a0156729b69a31a02bca7c884a320ebb482789dad94"
+    },
+    {
+      "path": "media/id-2210/960x540/id-2210_960x540_00008.png",
+      "size": 17010,
+      "hash": "sha256:c0d7392b8a3051b62e29594b91cbb739dd7fe507ecef98e73ebe4fc570604676"
+    },
+    {
+      "path": "media/patterns-export.json",
+      "size": 1835,
+      "hash": "sha256:968ebc7d1b21971b7b9050052c49720c5be77784d7cda2aff438b2c7f4d9b11e"
+    },
+    {
+      "path": "media/people.csv",
+      "size": 74,
+      "hash": "sha256:b3c0c882f18ec914637a58f320c373eb6d3fbd2a6bea8ff9a47a2192a0f151fb"
+    },
+    {
+      "path": "read-me.txt",
+      "size": 851,
+      "hash": "sha256:6645e7f175d94a1d575d7a93218ece8c052b6ddb40ec23fdefa1df37c0ede67b"
+    },
+    {
+      "path": "sheet/sheet-001.png",
+      "size": 24914,
+      "hash": "sha256:93dd771c7d6c028d9e7e5144857dd47f8104fa78a1998efd5924668faf7fee15"
+    }
+  ]
+}

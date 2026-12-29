@@ -174,6 +174,8 @@ pictures' worth however many there are, 2,000 pictures peak where 200 do: 180 MB
 
 **On another node.** The pictures do not travel; the version does, by `MEDIA FETCH <media> VERSION <version>` and with a hot backup's
 mirror. A node that holds the version and not the pictures plays the item, and says "mv_1 plays: the pictures are not on this node".
+The pictures of a delivery package's title are there once the package is taken in on that node (docs/PACKAGES.md). There `MEDIA OPTIMISE` still
+looks for them where the show was made, and finds none: the version is made on the first node, or the title plays from its pictures.
 
 **A show made before this.** Nothing is made by itself after an upgrade: a library's items are known when the show opens, and `MEDIA RULE
 MODE AUTO` acts on imports, and for a sequence on its rate once it is given. Three things are new to such a show: `MEDIA OPTIMISE ALL`

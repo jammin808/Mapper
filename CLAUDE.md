@@ -166,6 +166,7 @@ The owner's rule (2026-12-22). A small fix does not wait for every suite; `main`
 | The Show Bus node (Patterns/Stagewatch interop) | `docs/SHOWBUS-NODE.md` |
 | Mapping and scanning | `docs/MAPPING.md` |
 | Playback, sync, media distribution | `docs/SYNC.md`, `docs/DECODE.md`, `docs/VIDEO.md`, `docs/OPTIMISE.md`, `docs/FLEET.md` |
+| Titles from Patterns as a delivery package | `src/PlayMap.Core/Media/Packages`, `src/PlayMap.Media/Packages`, `src/PlayMap.Engine/Packages`, `docs/PACKAGES.md`, `docs/wire/package.md` |
 | An output as a file: what of a show can be one, the stepped engine, its worker and queue | `src/PlayMap.Core/Export`, `src/PlayMap.Engine/Export`, `src/PlayMap.Media/Export`, `src/PlayMap.App/ViewModels/Export`, `docs/EXPORT.md`, `docs/wire/export.md` |
 | The desk | `docs/DESK.md`, `docs/UX.md` |
 | The lab kit: one command that measures a Windows laptop, its finished folders | `tools/lab-kit`, `docs/round3/lab/KIT.md`, `docs/round3/lab/records/` |

@@ -42,7 +42,7 @@ public sealed class StateOrderTests
              "scan", "sync", "links", "peers", "machine", "project", "faults", "ai", "devices", "solve", "cameras"],
             ["show", "fleet", "eye", "decode", "videoio", "control", "timecode", "clients", "events", "selection", "fx", "audio",
              "modulation", "content", "led", "calibration", "onboarding", "align", "phones",
-             "render", "observe", "previews", "guides", "export"],
+             "render", "observe", "previews", "guides", "export", "packages"],
             Keys(s));
         TodayThenOnly("air", ["blackout", "frozen", "pattern", "identify", "patternsBlackout", "followPatternsBlackout"],
             ["master", "panic", "overlay", "held"], Keys(s.GetProperty("air")));

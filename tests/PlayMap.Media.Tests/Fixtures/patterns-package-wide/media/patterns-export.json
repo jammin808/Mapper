@@ -1,0 +1,52 @@
+{
+  "kind": "patterns lower thirds",
+  "version": 2,
+  "as": "sequence",
+  "rate": "60000/1001",
+  "frames": 9,
+  "holdMs": 50,
+  "firstHoldFrame": 3,
+  "firstOutFrame": 6,
+  "picture": "PNG, 8 bits a channel, straight alpha, sRGB values",
+  "sizes": [
+    "960x540"
+  ],
+  "people": [
+    "id-2210"
+  ],
+  "notes": [],
+  "made": {
+    "designs": {
+      "wide": "4e7dec2416ada42ae912cf9809c36d3155cd6e4e3fa1fff77f0a5d7528629705"
+    },
+    "brand": "7b57a802db0363efaac22d66eb049edfb0939bf8a4207f1e21db7e82cf18bdc8",
+    "frames": "4ad39753ffc0d9c29f98a7a17ea0523a45a02fe1f2e29e54f9e8235c406cd6f2",
+    "maker": "e2f9e2f06867c9b82f1162f1a067912df57bdca31747eba932eec8f6b041e1a3",
+    "people": {
+      "id-2210": {
+        "words": "85bad790fb733ed0115977fc8b6dae868a5886a597be1c3332b025ae79962960",
+        "pictures": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    }
+  },
+  "outputs": {
+    "id-2210/960x540": {
+      "fingerprint": "bb7a9f7e0ff6393484b071fe0472a6bf4786c580017b2a2e014f4b9e0e84eb00",
+      "fonts": "0db61f327c9c27edf25276e93c5008bdb141e3234adcdefae7bfeb25d93fdd71",
+      "files": "37a1292f3a94cf1e8d3030c46193274cd8a963163f8b6724d1100608431e31be"
+    }
+  },
+  "sheet": "663348ebd4381a0f0065295bb4c43a6ea9aae115570f551783f3697e25c6a5e2",
+  "files": {
+    "id-2210/960x540/id-2210_960x540_00000.png": 10201,
+    "id-2210/960x540/id-2210_960x540_00001.png": 10691,
+    "id-2210/960x540/id-2210_960x540_00002.png": 15905,
+    "id-2210/960x540/id-2210_960x540_00003.png": 16374,
+    "id-2210/960x540/id-2210_960x540_00004.png": 16374,
+    "id-2210/960x540/id-2210_960x540_00005.png": 16374,
+    "id-2210/960x540/id-2210_960x540_00006.png": 16378,
+    "id-2210/960x540/id-2210_960x540_00007.png": 17095,
+    "id-2210/960x540/id-2210_960x540_00008.png": 17010,
+    "people.csv": 74
+  }
+}

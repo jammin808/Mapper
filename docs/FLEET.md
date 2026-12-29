@@ -71,7 +71,15 @@ offers TLS, the certificate checked against the pin (and the hello's fingerprint
 own; `ws://` when it offers none. A peer appears on the board when its first record arrives; its liveness is the silence since its
 last record on the monitor's clock (an injected `TimeProvider`): stale at 3 s, gone at 6 s. A gone machine stays on the board, red
 "gone quiet 12 s", until it is heard again — never removed silently. A subscription that ends is dialled again after 0.5 s, doubling
-to 8 s while nothing is heard. A changed certificate is refused and shown red with words until the operator decides (the pins are
+to 8 s while nothing is heard. A dial has 5 s to connect and upgrade, and a subscription that has read no record for 12 s (from its
+connect, then from each record) is dropped as every link of the node is, and dialled again the same way: a machine that lost its power,
+or one that answers and says nothing, is never waited on for good. Only the time this node was there to read a record counts: a laptop
+that slept counts one second for all of it, and reads what the peer sent meanwhile before it calls the peer silent. (A node that runs
+with its thread pool more than 12 s behind may still drop a healthy peer; it dials it again.) Text that is no record, malformed or of
+another shape, counts as silence, and a subscription that ends on a fault of this node's own is dialled again as any other. A peer that sent
+one record on each subscription and then nothing would read live, quiet and gone in turn, about every 13 s: what the board shows is
+what was heard, and no node is known to stay so. A changed certificate is refused and shown red with words until the
+operator decides (the pins are
 `keys/fleet-pins.json` beside the node's own): removing the machine's line pins its new certificate on its next record — the file
 is read again whenever it changes, with no restart, and a pin set afterwards never writes the removed line back. The monitor keeps at most 64 machines (twice its subscriptions, at least 64): when it is
 full, a machine it dialled and never heard (on no board) is let go to make room; a machine the board shows is never let go. The board changes (and STATE moves) only when what it shows moved — a light, a
@@ -135,7 +143,8 @@ primary's **mirror** (`SUBSCRIBE MIRROR <node>`, paired only):
   `/mirror/media/<sha256>` by hash, in ranges, verified before they land — so the backup plays the version the primary plays. An image
   sequence is a folder of pictures and does not travel; its version does, and is all the backup needs to play it. One this
   node can play from neither is counted in the mirror's words, and preflight says what brings it: the folder copied, or its version
-  fetched (`docs/OPTIMISE.md`);
+  fetched (`docs/OPTIMISE.md`). A title of a delivery package is such a folder too: preflight names the package to import on the backup,
+  before it joins or between `FLEET SOLO` and `FLEET BACKUP` (`docs/PACKAGES.md`);
 - the files the show names beside its folder — a mesh read from a file (a survey's or a scan's), each output's measured warp and
   blend map, a survey's thinned cloud — pulled by key from `/mirror/file/<kind>/<id>` into the backup's folder for them (its own
   project's, else `mirror/<primary id>` in the node's home), each checked against the hash the show names, before the show that

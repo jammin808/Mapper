@@ -72,7 +72,37 @@ public sealed class FleetMonitor : IFleetPeers, IAsyncDisposable
         get
         {
             lock (_gate)
-                return _entries.Values.Count(e => e.Redialling);
+                return _entries.Values.Count(e => e.Stands == FeedStands.Waiting);
+        }
+    }
+
+    /// <summary>The dials under way (the connect, the TLS handshake or the upgrade), each to the address it was given: the transport's
+    /// deadline for it runs on <see cref="FleetMonitorOptions.Time"/>.</summary>
+    public IReadOnlyList<FleetDial> Dialling
+    {
+        get
+        {
+            lock (_gate)
+                return [.. _entries.Values.Where(e => e.Stands == FeedStands.Dialling).Select(e => e.Dialled)];
+        }
+    }
+
+    /// <summary>Where the subscription to a machine stands now, in words: dialling, connected with no record yet, hearing records,
+    /// waiting to dial again, or none running.</summary>
+    public string StandsOf(string nodeId)
+    {
+        lock (_gate)
+        {
+            if (!_entries.TryGetValue(nodeId, out var e))
+                return "not kept";
+            return e.Stands switch
+            {
+                FeedStands.Dialling => string.Create(CultureInfo.InvariantCulture, $"dialling {e.Dialled.Host}:{e.Dialled.Port}, not connected"),
+                FeedStands.Connected => $"connected ({e.Pin}), no record yet",
+                FeedStands.Hearing => $"connected ({e.Pin}), records heard",
+                FeedStands.Waiting => "ended, waiting to dial again",
+                _ => "no subscription running",
+            };
         }
     }
 
@@ -187,7 +217,8 @@ public sealed class FleetMonitor : IFleetPeers, IAsyncDisposable
         new(peer.Id, peer.Name, peer.Address, peer.Hello.Port("https") > 0 ? peer.Hello.Port("https") : peer.Hello.Port("http"),
             peer.Hello.Port("https") > 0 ? peer.Hello.TlsFingerprint : null);
 
-    /// <summary>One peer's subscription, dialled again with a backoff while the peer is on the table.</summary>
+    /// <summary>One peer's subscription, dialled again with a backoff while the peer is on the table, whatever ended it: a transport that
+    /// throws ended with nothing heard.</summary>
     private async Task FeedAsync(Entry entry, CancellationToken ct)
     {
         var attempt = 0;
@@ -197,24 +228,29 @@ public sealed class FleetMonitor : IFleetPeers, IAsyncDisposable
             {
                 FleetDial dial;
                 lock (_gate)
+                {
                     dial = entry.Dial;
-                var end = await _o.Feeds.RunAsync(dial, record => Take(entry, record), pin => Pin(entry, pin), ct);
+                    entry.Dialled = dial;
+                    entry.Stands = FeedStands.Dialling;
+                }
+                FeedEnd end;
+                try
+                {
+                    end = await _o.Feeds.RunAsync(dial, record => Take(entry, record), pin => Pin(entry, pin), ct);
+                }
+                catch (Exception ex) when (!ct.IsCancellationRequested)
+                {
+                    _log.LogWarning(ex, "The health feed of {Peer} faulted.", dial.Name);
+                    end = new FeedEnd($"{dial.Name}'s health feed faulted: {ex.Message}", false, false);
+                }
                 Ended(entry, end);
                 attempt = end.Heard ? 0 : Math.Min(attempt + 1, 4);
                 if (_table?.Find(entry.Id) is null)
                     break;   // forgotten by the hello: the machine stays on the board as it was last heard
                 var wait = Task.Delay(Backoff(entry.Id, attempt), _o.Time, ct);
                 lock (_gate)
-                    entry.Redialling = true;
-                try
-                {
-                    await wait;
-                }
-                finally
-                {
-                    lock (_gate)
-                        entry.Redialling = false;
-                }
+                    entry.Stands = FeedStands.Waiting;
+                await wait;
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -228,7 +264,10 @@ public sealed class FleetMonitor : IFleetPeers, IAsyncDisposable
         finally
         {
             lock (_gate)
+            {
                 entry.Running = false;
+                entry.Stands = FeedStands.None;
+            }
         }
     }
 
@@ -252,6 +291,7 @@ public sealed class FleetMonitor : IFleetPeers, IAsyncDisposable
             moved = projection != entry.Projection || entry.Heard != FleetHeard.Live || entry.Health is null || entry.Refused;
             entry.Projection = projection;
             entry.Health = record;
+            entry.Stands = FeedStands.Hearing;
             entry.Name = record.Facts.Name.Length > 0 ? record.Facts.Name : entry.Name;
             entry.HeardTs = _o.Time.GetTimestamp();
             entry.Heard = FleetHeard.Live;
@@ -265,7 +305,12 @@ public sealed class FleetMonitor : IFleetPeers, IAsyncDisposable
     private void Pin(Entry entry, string pin)
     {
         lock (_gate)
+        {
             entry.Pin = pin;
+            // The verdict of a dial that connected; "pinned" comes again with the first record.
+            if (entry.Stands == FeedStands.Dialling && pin != "refused")
+                entry.Stands = FeedStands.Connected;
+        }
     }
 
     private void Ended(Entry entry, FeedEnd end)
@@ -341,6 +386,15 @@ public sealed class FleetMonitor : IFleetPeers, IAsyncDisposable
         _stop.Dispose();
     }
 
+    private enum FeedStands
+    {
+        None,
+        Dialling,
+        Connected,
+        Hearing,
+        Waiting,
+    }
+
     private sealed class Entry(string id)
     {
         public string Id { get; } = id;
@@ -354,7 +408,10 @@ public sealed class FleetMonitor : IFleetPeers, IAsyncDisposable
         public string Projection { get; set; } = "";
         public bool Refused { get; set; }
         public bool Running { get; set; }
-        public bool Redialling { get; set; }
+        public FeedStands Stands { get; set; }
+
+        /// <summary>What the subscription running now dialled (<see cref="Dial"/> is what the next one will).</summary>
+        public FleetDial Dialled { get; set; } = new(id, id, "", 0, null);
 
         public FleetPeer View(TimeSpan silent) =>
             new(Id, Name, Dial.Host, Health, Health is null ? FleetHeard.Gone : Heard, Words)

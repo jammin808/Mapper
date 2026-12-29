@@ -161,7 +161,7 @@ public class WireAndBusTests
     [Fact]
     public void TheRowsThatTakeAPathAreTheFileVerbsAndOnlyTheirPathIsHeldToItsSpelling()
     {
-        Assert.Equal(["MEDIA IMPORT", "PROJECT SAVE", "PROJECT OPEN", "FX IMPORT", "LED IMPORT", "SITE POINTS", "SURVEY IMPORT", "DRAWING READ"],
+        Assert.Equal(["MEDIA IMPORT", "PROJECT SAVE", "PROJECT OPEN", "PACKAGE IMPORT", "FX IMPORT", "LED IMPORT", "SITE POINTS", "SURVEY IMPORT", "DRAWING READ"],
             VerbCatalog.All.Where(VerbSyntax.TakesPath).Select(v => v.Name));
         var import = VerbCatalog.Find("MEDIA IMPORT")!;
         Assert.True(WireGrammar.TryParse(@"MEDIA IMPORT ""C:\My clips\a.mp4"" ""Act\1""", out var typed, out _));
