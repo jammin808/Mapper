@@ -104,7 +104,8 @@ The router journals who did what and the transports fence by it. The transport i
    `PROJECT {"revision":N,"project":{…}}` — the revision rides beside the document, which does not carry it; a
    reader compares revisions, never contents). Each subscription answers `OK subscribed …` and pushes at once (none of
    its pushes comes before its `OK`); one whose first push faults as it is written is answered `ERR` alone and changes
-   nothing.
+   nothing. A `STATE` or a `CONTEXT` push that faults takes nothing from the other, and is tried again every second until
+   it is written.
 3. `AUTH-PROOF <hex>` = HMAC-SHA256(token, nonce + name) → `OK paired`, then the greeting `STATE` a HELLO before
    it owed, if it is still owed; wrong → `ERR wrong token — …` and a fresh `NONCE` line, and no `STATE`; five wrong → closed.
    `AUTH <token>` only from loopback (its `OK paired` greets as a proof's does). Open node: `OK open — this node asks

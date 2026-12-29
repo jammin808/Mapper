@@ -5,12 +5,15 @@ using PlayMap.Core.Bus;
 using PlayMap.Core.Time;
 using PlayMap.Core.Wire;
 using PlayMap.Net.Commands;
+using PlayMap.Net.Http;
 
 namespace PlayMap.Net.Wire;
 
 /// <summary>The line wire's sessions behind one door (the TCP port, or the web port's <c>/ws</c> line channel): the session table,
 /// the STATE, CONTEXT and PROJECT pushes (trailing throttle, latest wins, a repeat skipped) and the once-a-second STATE while the node
-/// animates. Each door has its own, so a door that cannot open leaves the other serving lines.</summary>
+/// animates. A STATE or a context that faults as it is read loses itself and never the other: it is logged, it is not remembered as
+/// pushed, and it is asked for again once a second until it is written. Each door has its own, so a door that cannot open leaves the
+/// other serving lines.</summary>
 internal sealed class LineSessions : IAsyncDisposable
 {
     private readonly Func<NodeSettings> _settings;
@@ -26,6 +29,11 @@ internal sealed class LineSessions : IAsyncDisposable
     private readonly TrailingThrottle _projectThrottle;
     private readonly Func<bool> _isAnimating;
     private readonly Lock _pushGate = new();
+    private readonly FaultLog _stateFaults;
+    private readonly FaultLog _contextFaults;
+
+    /// <summary>A listener waits for a STATE or a context that faulted (written under the push gate).</summary>
+    private volatile bool _owed;
     private Task? _animateLoop;
     private string _lastState = "";
     private string _lastContext = "";
@@ -46,6 +54,8 @@ internal sealed class LineSessions : IAsyncDisposable
         _log = log;
         _prefix = prefix;
         _runner = new CommandRunner(endpoint, wall, log);
+        _stateFaults = new FaultLog(log);
+        _contextFaults = new FaultLog(log);
         _isAnimating = options.IsAnimating ?? (() => endpoint is INodeActivity { IsAnimating: true });
         _stateThrottle = new TrailingThrottle(options.PushThrottle, PushState, log, options.Time, _stop.Token);
         _projectThrottle = new TrailingThrottle(options.PushThrottle, PushProject, log, options.Time, _stop.Token);
@@ -123,7 +133,7 @@ internal sealed class LineSessions : IAsyncDisposable
         {
             try
             {
-                if (_isAnimating() && HasListeners())
+                if ((_owed || _isAnimating()) && HasListeners())
                     _stateThrottle.Arm();
             }
             catch (Exception ex)
@@ -156,7 +166,10 @@ internal sealed class LineSessions : IAsyncDisposable
     public void OweState()
     {
         lock (_pushGate)
+        {
             _lastState = "";
+            _owed = true;
+        }
         _stateThrottle.Arm();
     }
 
@@ -171,37 +184,43 @@ internal sealed class LineSessions : IAsyncDisposable
                 wantsState |= s.WantsState;
                 wantsContext |= s.WantsContext;
             }
-            string? stateLine = null;
-            string? contextLine = null;
-            if (wantsState)
+            var state = wantsState ? ReadOrNull(() => _endpoint.State().Json, _stateFaults, "STATE") : null;
+            var context = wantsContext ? ReadOrNull(_endpoint.Context, _contextFaults, "The context") : null;
+            _owed = (wantsState && state is null) || (wantsContext && context is null);
+            if (string.Equals(state, _lastState, StringComparison.Ordinal))
             {
-                var json = _endpoint.State().Json;
-                if (string.Equals(json, _lastState, StringComparison.Ordinal))
-                {
-                    Interlocked.Increment(ref _skipped);
-                }
-                else
-                {
-                    _lastState = json;
-                    stateLine = "STATE " + json;
-                }
+                Interlocked.Increment(ref _skipped);
             }
-            if (wantsContext)
+            else if (state is not null)
             {
-                var context = _endpoint.Context();
-                if (!string.Equals(context, _lastContext, StringComparison.Ordinal))
-                {
-                    _lastContext = context;
-                    contextLine = "CONTEXT " + context;
-                }
+                var line = "STATE " + state;
+                foreach (var s in _sessions.Keys)
+                    if (s.WantsState)
+                        s.Writer.Push(PushKind.State, line);
+                _lastState = state;
             }
-            foreach (var s in _sessions.Keys)
+            if (context is not null && !string.Equals(context, _lastContext, StringComparison.Ordinal))
             {
-                if (stateLine is not null && s.WantsState)
-                    s.Writer.Push(PushKind.State, stateLine);
-                if (contextLine is not null && s.WantsContext)
-                    s.Writer.Push(PushKind.Context, contextLine);
+                var line = "CONTEXT " + context;
+                foreach (var s in _sessions.Keys)
+                    if (s.WantsContext)
+                        s.Writer.Push(PushKind.Context, line);
+                _lastContext = context;
             }
+        }
+    }
+
+    /// <summary>What the node says of itself for its listeners, null when it faulted, which is logged.</summary>
+    private static string? ReadOrNull(Func<string> read, FaultLog faults, string what)
+    {
+        try
+        {
+            return read();
+        }
+        catch (Exception ex)
+        {
+            faults.Say(ex, what + " for the line wire's listeners");
+            return null;
         }
     }
 

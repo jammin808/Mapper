@@ -7255,8 +7255,8 @@ Round 2 W1 notes:
   said, with the door's pushes held for that moment: a fault is one `ERR` and changes nothing, no push comes before the OK, and no change
   between the first line and the pushes is lost (it was, when it came just there). HELLO's own answer stays where it is, before the
   handshake that may follow it, so a greeting that faults is no second answer: the client is greeted and its STATE comes as a push.
-- Open (`LineSessions.cs`): the push to all marks a STATE as sent before it reads the context, so a context that faults loses that STATE
-  until a different one comes; read, not run.
+- Done (`LineSessions.cs`): STATE and the context pushed to all are read each by itself, a line is remembered as pushed once it has been,
+  and one that faulted is asked for again every second.
 - Open (`EngineCore.Timecode.cs`): between a chase being set and the lane's next tick, STATE looks its engagement up in the lane's own
   dictionary; read, not run. `MediaBackend.cs`'s sweep takes its index with `ToList`, the count and then the rows, beside the workers that
   add to it: a hit is logged and the sweep runs again; read, not run.

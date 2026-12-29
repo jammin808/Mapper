@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using PlayMap.Core.Bus;
 using PlayMap.Core.Wire;
 using PlayMap.Net.Wire;
@@ -5,8 +6,9 @@ using PlayMap.Net.Wire;
 namespace PlayMap.Net.Tests;
 
 /// <summary>A fault in the node as the line wire reads its STATE, its context or its project: a line is answered once, by its OK or by its
-/// fault and never by both; a subscription that faulted has changed nothing; and a connection whose greeting faulted is a listener like any
-/// other and hears its STATE as a push.</summary>
+/// fault and never by both; a subscription that faulted has changed nothing; a connection whose greeting faulted is a listener like any
+/// other and hears its STATE as a push; and of a STATE and a context pushed together one that faults takes nothing from the other, is
+/// asked for again though nothing changes, and is never taken for pushed.</summary>
 public sealed class WireFaultTests
 {
     private static readonly WireServerOptions Remote = new() { PlainAuthOnLoopback = false };
@@ -126,5 +128,79 @@ public sealed class WireFaultTests
         AssertState(1, await c.ReadAsync());
         AssertState(2, await c.ReadAsync());
         await published;
+    }
+
+    /// <summary>A listener of both, its pushes on a clock the test moves; what it heard as it subscribed is behind it.</summary>
+    private static async Task<LineClient> ListenerAsync(WireServer server)
+    {
+        var c = await LineClient.ConnectAsync(server.Port);
+        Assert.Equal("OK", await c.AskAsync("HELLO Stagewatch"));
+        AssertState(1, await c.ReadAsync());
+        Assert.Equal("OK subscribed context", await c.AskAsync("SUBSCRIBE CONTEXT"));
+        Assert.StartsWith("CONTEXT {", await c.ReadAsync(), StringComparison.Ordinal);
+        return c;
+    }
+
+    private static async Task PushAsync(ManualTime time, TimeSpan window)
+    {
+        Assert.True(await Eventually.TrueAsync(() => time.Waiting >= 1), "no push window stands");
+        time.Advance(window);
+    }
+
+    [Fact]
+    public async Task AContextThatFaultsLosesNoStateAndIsPushedByItself()
+    {
+        var endpoint = new FakeEndpoint();
+        var time = new ManualTime();
+        await using var server = Start(endpoint, options: Remote with { Time = time });
+        await using var c = await ListenerAsync(server);
+
+        endpoint.FaultContexts(1);
+        endpoint.Publish(() => endpoint.Headline = "moved");
+        await PushAsync(time, Remote.PushThrottle);
+        AssertState(2, await c.ReadAsync());
+        // Nothing changes again: the context that faulted is asked for by the door itself.
+        await PushAsync(time, Remote.PushThrottle);
+        Assert.Contains("\"headline\":\"moved\"", await c.ReadAsync(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AStateThatFaultsLosesNoContextAndIsPushedByItself()
+    {
+        var endpoint = new FakeEndpoint();
+        var time = new ManualTime();
+        await using var server = Start(endpoint, options: Remote with { Time = time });
+        await using var c = await ListenerAsync(server);
+
+        endpoint.FaultStates(1);
+        endpoint.Publish(() => endpoint.Headline = "moved");
+        await PushAsync(time, Remote.PushThrottle);
+        Assert.Contains("\"headline\":\"moved\"", await c.ReadAsync(), StringComparison.Ordinal);
+        await PushAsync(time, Remote.PushThrottle);
+        AssertState(2, await c.ReadAsync());
+    }
+
+    [Fact]
+    public async Task AFaultThatGoesOnIsAskedAboutAtTheAnimatingPaceAndSaidOnce()
+    {
+        var endpoint = new FakeEndpoint();
+        var log = new KeptLines();
+        await using var server = Start(endpoint, options: Remote with { PushThrottle = TimeSpan.FromMilliseconds(1), AnimatingPushEvery = TimeSpan.FromMilliseconds(100) }, log: log);
+        await using var c = await ListenerAsync(server);
+        endpoint.ThrowOnState = true;
+        var reads = endpoint.StateReads;
+        endpoint.Publish();
+        var clock = Stopwatch.StartNew();
+        Assert.True(await Eventually.TrueAsync(() => endpoint.StateReads - reads >= 5), "asked again though nothing changes");
+        reads = endpoint.StateReads - reads;
+        Assert.InRange(reads, 5, (clock.ElapsedMilliseconds / 100) + 2);
+        Assert.Single(log.Warnings, w => w.StartsWith("STATE for the line wire's listeners could not be written", StringComparison.Ordinal));
+        endpoint.ThrowOnState = false;
+        AssertState(2, await c.ReadAsync());
+        // Written, so it is asked for no more.
+        await Task.Delay(150);
+        reads = endpoint.StateReads;
+        Assert.Null(await c.TryReadAsync(400));
+        Assert.InRange(endpoint.StateReads - reads, 0, 1);
     }
 }
