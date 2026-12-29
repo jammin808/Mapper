@@ -60,7 +60,7 @@ public sealed class ExportEngineTests(ITestOutputHelper log)
 
     /// <summary>Every output as the node's air shows it at its clock's instant: read once its sources have the frame of that instant and
     /// until two readings in a row are equal.</summary>
-    private static async Task<byte[][]> Air(HostRig rig, Func<bool> has)
+    private static async Task<byte[][]> Air(HostRig rig, Func<bool> has, params string[] outputs)
     {
         byte[][]? last = null;
         var waited = Stopwatch.StartNew();
@@ -68,9 +68,9 @@ public sealed class ExportEngineTests(ITestOutputHelper log)
         {
             var ready = has();
             await rig.Host.FramesAsync(2).WaitAsync(HostRig.Patience);
-            var now = new byte[Outputs.Length][];
+            var now = new byte[outputs.Length][];
             for (var i = 0; i < now.Length; i++)
-                now[i] = await rig.Host.ReadOutputAsync(Outputs[i]).WaitAsync(HostRig.Patience) ?? throw new InvalidOperationException($"{Outputs[i]} has drawn nothing");
+                now[i] = await rig.Host.ReadOutputAsync(outputs[i]).WaitAsync(HostRig.Patience) ?? throw new InvalidOperationException($"{outputs[i]} has drawn nothing");
             if (ready && last is not null && now.Zip(last).All(p => p.First.AsSpan().SequenceEqual(p.Second)))
                 return now;
             last = ready ? now : null;
@@ -120,7 +120,7 @@ public sealed class ExportEngineTests(ITestOutputHelper log)
             });
             var air = await Air(node, () => (k >= ExportShow.Alone || media.Has("md_open", at))
                 && (k is < (int)ExportShow.FadeFrom or >= (int)ExportShow.Cut || media.Has("md_second", at - ExportShow.Rate.TimeOf(ExportShow.FadeFrom)))
-                && media.Has("md_titles", at % (12 * ExportShow.Rate.FrameDurationNs)));
+                && media.Has("md_titles", at % (12 * ExportShow.Rate.FrameDurationNs)), Outputs);
             for (var i = 0; i < Outputs.Length; i++)
             {
                 var off = Different(drawn[k][i], air[i]);
@@ -188,6 +188,63 @@ public sealed class ExportEngineTests(ITestOutputHelper log)
         }
         Assert.Equal([(255, 0, 0), (255, 0, 0), (0, 255, 0), (0, 0, 255), (0, 0, 255), (255, 255, 255), (255, 255, 255)], seen[0]);
         Assert.Equal(seen[0], seen[1]);
+    }
+
+    /// <summary>Clips whose pictures do not each last until the next: times rounded to the millisecond, a rate that varies, sound that goes
+    /// on after the last picture.</summary>
+    [Host.FfmpegFact]
+    public async Task EveryPictureIsTheAirsWhateverItsTimes()
+    {
+        const string varies = " -vf select='lt(n\\,30)+not(mod(n\\,5))' -fps_mode vfr";
+        var different = new List<string>();
+        foreach (var (name, args, rate) in new[]
+        {
+            ("film.mkv", "-f lavfi -i testsrc2=s=64x48:r=24000/1001:d=2", 60), ("video.mkv", "-f lavfi -i testsrc2=s=64x48:r=60000/1001:d=2", 60),
+            ("film.webm", "-f lavfi -i testsrc2=s=64x48:r=24000/1001:d=2", 50), ("varies.mp4", "-f lavfi -i testsrc2=s=64x48:r=60:d=2" + varies, 60),
+            ("varies.mkv", "-f lavfi -i testsrc2=s=64x48:r=60:d=2" + varies, 60),
+            ("sound.mkv", "-f lavfi -i testsrc2=s=64x48:r=25:d=1 -f lavfi -i sine=d=2 -c:a pcm_s16le", 50),
+        })
+            different.AddRange(await AgainstTheAir(name, args, rate));
+        Assert.Empty(different);
+    }
+
+    /// <summary>The frames of a two-second clip an export draws otherwise than the air does, or why it draws none.</summary>
+    private static async Task<List<string>> AgainstTheAir(string name, string args, int rate)
+    {
+        const int seconds = 2;
+        using var files = new ExportShow();
+        var show = Plays([ExportShow.Clip("Opening", files.Encoded(name, args), seconds)], PlaylistItem.For("it_a", SourceRef.Media("Opening"), "a"));
+        var request = ExportShow.Request(show, null) with { Rate = new FrameRate(rate, 1) };
+        var drawn = new List<byte[]>();
+        try
+        {
+            await using var engine = await ExportEngine.StartAsync(request, CancellationToken.None);
+            for (var k = 0; k < seconds * rate; k++)
+                drawn.Add((await Frame(engine, k))[0]);
+        }
+        catch (ExportException ex)
+        {
+            return [$"{name}: {ex.Message}"];
+        }
+
+        var media = new Watched();
+        var clock = new ManualClock();
+        await using var node = HostRig.Start(ProjectJson.Deserialize(request.Project), media, clock: clock);
+        await node.Ok("PLAYLIST GO pl_main");
+        var different = new List<string>();
+        for (var k = 0; k < drawn.Count; k++)
+        {
+            var at = request.Rate.TimeOf(k);
+            await node.Engine.Lane.RunAsync(() =>
+            {
+                clock.NowNs = at;
+                node.Engine.Playback.Tick(node.Engine.Store.Project, at);
+            });
+            var air = await Air(node, () => media.Has("Opening", at) && media.Has("Opening", at + 50_000_000), "op_t");
+            if (Different(drawn[k], air[0]) > 0)
+                different.Add($"{name}: frame {k}");
+        }
+        return different;
     }
 
     [Host.FfmpegFact]

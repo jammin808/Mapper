@@ -2,6 +2,7 @@ using PlayMap.Core.Media;
 using PlayMap.Core.Model;
 using PlayMap.Core.Threading;
 using PlayMap.Engine.Playback;
+using PlayMap.Media.Export;
 using PlayMap.Media.Sources;
 using PlayMap.Render.Engine;
 
@@ -69,6 +70,8 @@ internal sealed class EngineSources : ISourceProvider, IDisposable
         public long PreparedSeq = long.MinValue;
         public (bool On, long In, long Out) Loop;
         public bool LoopSet;
+        /// <summary>When the clip's pictures begin, read for an export alone, once a picture's own length does not say what follows it.</summary>
+        public long[]? Times;
     }
 
     private readonly IMediaBackend? _media;
@@ -417,6 +420,14 @@ internal sealed class EngineSources : ISourceProvider, IDisposable
     {
         Await(slot, src, at);
         var lease = src.Acquire(at);
+        if (lease is not null && Clip(src) is not null)
+        {
+            // A picture may say it lasts into the next: which is the newest at the instant is known once the one after it is here.
+            var ends = lease.PtsNs + lease.DurationNs;
+            lease.Dispose();
+            SpinWait.SpinUntil(() => src.IsReadyAt(ends) || Failed(slot), _exact!.Value);
+            lease = src.Acquire(at);
+        }
         if (lease is not null && (src is ImageSource || Holds(lease, slot, src, at)))
             return lease;
         lease?.Dispose();
@@ -428,6 +439,13 @@ internal sealed class EngineSources : ISourceProvider, IDisposable
         src.Prepare(at, true, 1);
         SpinWait.SpinUntil(() => src.IsReadyAt(at) || Failed(slot), _exact!.Value);
     }
+
+    private static string? Clip(IVideoSource src) => src switch
+    {
+        FfmpegVideoSource video => video.Path,
+        PlayMap.Media.Hap.HapVideoSource hap => hap.Path,
+        _ => null,
+    };
 
     private static bool Holds(VideoFrameLease lease, Slot slot, IVideoSource src, long at)
     {
@@ -441,8 +459,18 @@ internal sealed class EngineSources : ISourceProvider, IDisposable
         if (pass > 0)
             since = ((since % pass) + pass) % pass;
         // A sequence's picture that lasts longer stands in for one before it that could not be read.
-        return since >= 0 && since < lease.DurationNs
-            && !(src is ImageSequenceSource pictures && lease.DurationNs > 3 * pictures.Rate.FrameDurationNs / 2);
+        if (since >= 0 && since < lease.DurationNs)
+            return !(src is ImageSequenceSource pictures && lease.DurationNs > 3 * pictures.Rate.FrameDurationNs / 2);
+        if (Clip(src) is not { } path)
+            return false;
+        // Past its own length a clip's picture stands only while the file has none newer: with one, that one was lost.
+        slot.Times ??= PictureTimes.Of(path);
+        var file = pass > 0 ? slot.Loop.In + ((at - slot.Loop.In) % pass + pass) % pass : at;
+        var newest = Array.BinarySearch(slot.Times, file);
+        if (newest < 0)
+            newest = ~newest - 1;
+        // What a file keeps beside a picture and never shows (VP8's hidden frames) is given the picture's time and a tick.
+        return newest >= 0 && Math.Abs(file - since - slot.Times[newest]) <= 2_000_000;
     }
 
     private VideoFrameLease? Miss(MediaItem item, string? why, long leaderNs)

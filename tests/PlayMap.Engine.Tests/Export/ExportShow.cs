@@ -80,6 +80,14 @@ internal sealed class ExportShow : IDisposable
         return At(name);
     }
 
+    /// <summary>A file of this show's folder made by FFmpeg: H.264 and VP8 as the container has them, but for what the arguments say.</summary>
+    public string Encoded(string name, string args)
+    {
+        Ffmpeg(args + (args.Contains("-c:v", StringComparison.Ordinal) ? "" : name.EndsWith(".webm", StringComparison.Ordinal) ? " -c:v libvpx -b:v 2M" : " -c:v libopenh264 -b:v 2M")
+            + " -pix_fmt yuv420p", At(name));
+        return At(name);
+    }
+
     private static void Ffmpeg(string args, string path)
     {
         using var p = Process.Start(new ProcessStartInfo(Clips.Ffmpeg(), $"-hide_banner -loglevel error -y {args} \"{path}\"") { RedirectStandardError = true, UseShellExecute = false })!;
