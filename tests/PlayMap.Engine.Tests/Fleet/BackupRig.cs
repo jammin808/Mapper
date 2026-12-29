@@ -87,13 +87,15 @@ internal static class BackupRig
 
     /// <summary>Introduces the nodes to each other and waits until each hears the others' hellos, at the web port each serves (so the
     /// machine a fleet monitor dials under that id is the rig's own), and their health. A monitor whose subscription ended without a
-    /// record dials again only once its backoff has run out on the fleet's clock, which these tests move by hand: while a node lacks a
-    /// peer's health and its monitor waits to dial any machine again, each look moves every node's fleet clock a step on
-    /// (<see cref="FleetWait.UntilAsync"/>). That step also moves any dial a node has under way (its connect timeout runs on that clock)
-    /// and ages every record a node holds; no look moves it while the node's monitor waits to dial none, or once the node holds the
-    /// peer's health.</summary>
-    public static async Task MeetAsync(params HostRig[] rigs)
+    /// record dials again only once its backoff has run out on the fleet's clock, and a dial to a machine that never answers ends only at its
+    /// deadline on it, and these tests move that clock by hand: while a node lacks a peer's health and its monitor dials a machine that is
+    /// none of these or waits to dial any again, the looks move every node's fleet clock on (<see cref="FleetWait.UntilAsync"/>), and age
+    /// every record a node holds. No look moves the clock once the node holds the peer's health, or while one of these nodes dials another
+    /// where it serves: such a dial that is never answered fails the meeting, named. Returns what ended the subscriptions that had to be
+    /// dialled again on the way, each beside the two nodes it stood between: empty when every first one carried a record.</summary>
+    public static async Task<string> MeetAsync(params HostRig[] rigs)
     {
+        var ended = new List<string>();
         foreach (var a in rigs)
         {
             a.Network.Hello!.Targets = [.. rigs.Where(b => b != a).Select(b => new System.Net.IPEndPoint(System.Net.IPAddress.Loopback, b.Network.HelloPort))];
@@ -105,11 +107,15 @@ internal static class BackupRig
             {
                 Assert.True(await Eventually.TrueAsync(() => a.Network.Hello!.Peers.Find(b.Id)?.Hello.Port("http") == b.Network.HttpPort),
                     $"{a.Id} does not hear {b.Id} at its web port: {FleetWait.Knows(a, b)}");
-                var (held, _) = await FleetWait.UntilAsync(() => a.Engine.Services.FleetPeers!.Peers().Any(p => p.Id == b.Id && p.Health is not null),
-                    a.Engine.Services.FleetPeers as FleetMonitor, clocks);
-                Assert.True(held, $"{a.Id} has no health of {b.Id}: {FleetWait.Knows(a, b)}");
+                var met = await FleetWait.UntilAsync(() => a.Engine.Services.FleetPeers!.Peers().Any(p => p.Id == b.Id && p.Health is not null),
+                    a, b, rigs, clocks);
+                if (met.Met.Length > 0)
+                    ended.Add($"{a.Id} to {b.Id}: {met.Met}");
+                Assert.True(met.Held,
+                    $"{a.Id} has no health of {b.Id}: {FleetWait.Knows(a, b, [.. rigs.Where(r => r != a && r != b)])}; ended on the way: {string.Join("; ", ended)}");
             }
         }
+        return string.Join("; ", ended);
     }
 
     /// <summary>The backup proves the primary's token, joins its mirror, and is identical.</summary>

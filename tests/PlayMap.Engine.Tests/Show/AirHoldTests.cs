@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Text.Json;
 using PlayMap.Core.Model;
 using PlayMap.Core.Numerics;
@@ -168,6 +169,136 @@ public sealed class AirHoldTests
         await Pass(rig, 200);
         Assert.Null(rig.Engine.AirLevelsNow);
         Assert.DoesNotContain(rig.Engine.Journal.Recent(50), r => r.Kind == "hold");
+    }
+
+    /// <summary>The node's clock, whose reader on the lane a test can stand in for: a tick reads the machine's clock once it has taken its
+    /// own instant and before it takes the lines in, so what is done in that read is done between the two.</summary>
+    private sealed class TickClock(ManualClock clock) : IMonoClock
+    {
+        private readonly Lock _gate = new();
+        private (Action Work, TaskCompletionSource Done)? _next;
+
+        public long NowNs
+        {
+            get
+            {
+                if (Thread.CurrentThread.Name == "PlayMap control" && Take() is { } next)
+                {
+                    next.Work();
+                    next.Done.SetResult();
+                }
+                return clock.NowNs;
+            }
+        }
+
+        /// <summary>Done inside one tick of the lane, the next that reads this clock.</summary>
+        public Task InATickAsync(Action work)
+        {
+            var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            lock (_gate)
+                _next = (work, done);
+            return done.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        }
+
+        private (Action Work, TaskCompletionSource Done)? Take()
+        {
+            lock (_gate)
+            {
+                var next = _next;
+                _next = null;
+                return next;
+            }
+        }
+    }
+
+    private static (ShowRig Rig, TickClock Clock) Ticking()
+    {
+        TickClock? clock = null;
+        var rig = new ShowRig(services: s =>
+        {
+            clock = new TickClock((ManualClock)s.Mono);
+            return s with { Mono = clock };
+        });
+        return (rig, clock!);
+    }
+
+    [Fact]
+    public async Task TimeThatPassesInsideTheTickThatTakesALineInIsNotCountedAsItsWait()
+    {
+        var (rig, clock) = Ticking();
+        await using var engine = rig;
+        HeldLine? line = null;
+        await clock.InATickAsync(() =>
+        {
+            line = Hear(rig.Engine, "PANIC FADE 1000");
+            rig.Advance(5);
+        });
+        using var ticket = line!;
+        await rig.Ticked();
+        await Pass(rig, MakeSafe.TurnWaitMs - 6);
+        Assert.Null(rig.Engine.AirLevelsNow);
+        await Pass(rig, 1);
+        Assert.IsType<HeldLevels>(rig.Engine.AirLevelsNow);
+    }
+
+    /// <summary>A tick that stood still past a line's wait before it took the line in lays the hold itself, ahead of the work that queued
+    /// behind it meanwhile.</summary>
+    [Fact]
+    public async Task ATickThatStoodStillPastALinesWaitLaysItsHoldBeforeWhatQueuedBehindIt()
+    {
+        var (rig, clock) = Ticking();
+        await using var engine = rig;
+        HeldLine? line = null;
+        var behind = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        await CaughtUpAsync(rig);
+        await clock.InATickAsync(() =>
+        {
+            QueueBehind(rig, () => behind.SetResult(rig.Engine.AirLevelsNow is HeldLevels));
+            line = Hear(rig.Engine, "BLACKOUT ON");
+            rig.Advance(5 * MakeSafe.TurnWaitMs);
+        });
+        using var ticket = line!;
+        Assert.True(await behind.Task.WaitAsync(TimeSpan.FromSeconds(30)), "the work behind the tick ran in a lit room");
+    }
+
+    /// <summary>Waits until the lane has run what queued on it as the engine started, so its next tick is the only work before it.</summary>
+    private static async Task CaughtUpAsync(ShowRig rig)
+    {
+        for (var i = 0; i < 3; i++)
+        {
+            var ran = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            QueueBehind(rig, ran.SetResult);
+            await ran.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        }
+    }
+
+    /// <summary>Queues work behind what the lane runs now, from another thread: what the lane gives itself runs at once.</summary>
+    private static void QueueBehind(ShowRig rig, Action work)
+    {
+        var other = new Thread(() => rig.Engine.Services.Clock.StepOn!(work));
+        other.Start();
+        other.Join();
+    }
+
+    /// <summary>A PANIC's own instant counts from when it was heard, however late in the lane's tick its hold is laid.</summary>
+    [Fact]
+    public async Task APanicsOwnInstantCountsFromWhenItWasHeardWhateverPassesInsideTheTickThatLaysItsHold()
+    {
+        var (rig, clock) = Ticking();
+        await using var engine = rig;
+        var heard = rig.Now;
+        using var ticket = Hear(rig.Engine, "PANIC FADE 0 AT +300");
+        await CaughtUpAsync(rig);
+        // Its wait is over inside one tick, and 5 ms more go by inside the next: the hold is laid in one or the other.
+        var next = new TaskCompletionSource<Task>(TaskCreationOptions.RunContinuationsAsynchronously);
+        await clock.InATickAsync(() =>
+        {
+            QueueBehind(rig, () => next.SetResult(clock.InATickAsync(() => rig.Advance(5))));
+            rig.Advance(MakeSafe.TurnWaitMs);
+        });
+        await await next.Task;
+        await rig.Ticked();
+        Assert.Equal((1f, 0f), (rig.Engine.AirGain("op_1", heard + 300 * Ms), rig.Engine.AirGain("op_1", heard + 300 * Ms + 1)));
     }
 
     /// <summary>The hold began before the line's own fade, so at every instant it is at or below it: as the turn comes nothing gets lighter,
@@ -552,6 +683,159 @@ public sealed class AirHoldTests
         await Pass(rig, 601);
         Assert.Equal(1f, Gain(rig));
         answer.TrySetResult();
+    }
+
+    /// <summary>STATE and the context are written on whichever thread asks, while the lane lays holds and takes them off: a reader has the
+    /// holds whole, as they were before a change or after it. The first line's hold is of many parts, each looked for in a long list of
+    /// outputs, so a reader is among the holds for most of its read and every change of theirs falls inside one.</summary>
+    [Fact]
+    public async Task AReaderOffTheLaneHasTheHoldsWholeWhileTheyAreLaidAndTakenOff()
+    {
+        const int changes = 20;
+        var p = ShowRig.OneScreen();
+        var off = p.Outputs[0] with { Enabled = false };
+        await using var rig = new ShowRig(p with { Outputs = [.. Enumerable.Range(1000, 2000).Select(i => off with { Id = $"op_{i}", Name = $"Output {i}" })] });
+        using var first = await Held(rig, "PANIC ON " + string.Join(' ', rig.Engine.Store.Project.Outputs[^200..].Select(o => o.Id)) + " FADE 0");
+        await Pass(rig, 1);
+        const string words = "held dark, waiting for its turn: ";
+        Assert.Contains(words + "PANIC ON op_2800 ", rig.Engine.Context(), StringComparison.Ordinal);
+        using var stop = new CancellationTokenSource();
+        long Reads()
+        {
+            var reads = 0L;
+            for (; !stop.IsCancellationRequested; reads++)
+                Assert.Contains(words, rig.Engine.Context(), StringComparison.Ordinal);
+            return reads;
+        }
+        Task<long>[] readers = [Task.Run(Reads), Task.Run(Reads)];
+        try
+        {
+            for (var i = 0; i < changes && !readers.Any(r => r.IsCompleted); i++)
+            {
+                var second = await Held(rig, "BLACKOUT ON");
+                await Pass(rig, 1);
+                Assert.Contains(words + "BLACKOUT ON by Remote desk", rig.Engine.Context(), StringComparison.Ordinal);
+                second.Dispose();
+                await Pass(rig, 1);
+                await Pass(rig, 1_000);
+            }
+        }
+        finally
+        {
+            await stop.CancelAsync();
+        }
+        Assert.All(await Task.WhenAll(readers), reads => Assert.True(reads > 0));
+        Assert.Contains(words + "PANIC ON op_2800 ", rig.Engine.Context(), StringComparison.Ordinal);
+    }
+
+    /// <summary>Whoever is told that STATE moved and asks for it there and then has the holds it moved for, and the STATE kept for the next
+    /// reader says the same. The master fades throughout, so STATE is not said to move once more as the air settles.</summary>
+    [Fact]
+    public async Task AStateAskedForAsItIsSaidToMoveHasTheHoldsItMovedFor()
+    {
+        await using var rig = new ShowRig(Two());
+        await rig.Ok("MASTER 50 FADE 60000");
+        var told = -1;
+        rig.Engine.StateChanged += _ =>
+        {
+            if (Thread.CurrentThread.Name == "PlayMap control")
+                Volatile.Write(ref told, Lines(rig));
+        };
+        var one = await Held(rig, "PANIC ON op_1 FADE 0");
+        await Pass(rig, 1);
+        Assert.Equal((1, 1), (Volatile.Read(ref told), Lines(rig)));
+        var two = await Held(rig, "FREEZE ON");
+        await Pass(rig, 1);
+        Assert.Equal((2, 2), (Volatile.Read(ref told), Lines(rig)));
+        two.Dispose();
+        await Pass(rig, 1);
+        Assert.Equal((1, 1), (Volatile.Read(ref told), Lines(rig)));
+        one.Dispose();
+        await Pass(rig, 1);
+        await Pass(rig, 1_000);
+        Assert.Equal((0, 0), (Volatile.Read(ref told), Lines(rig)));
+    }
+
+    /// <summary>The lines STATE says hold the air.</summary>
+    private static int Lines(ShowRig rig)
+    {
+        var held = rig.State().GetProperty("air").GetProperty("held");
+        return held.ValueKind == JsonValueKind.Null ? 0 : held.GetProperty("lines").GetInt32();
+    }
+
+    /// <summary>An output whose light is back is no longer said to be held, however long another output of the same line still is.</summary>
+    [Fact]
+    public async Task AnOutputWhoseLightIsBackIsNotSaidToBeHeldWhileAnotherStillIs()
+    {
+        var project = Two();
+        project = (project with
+        {
+            Show = project.Show with { Panic = [new OutputPanicPlan("op_1", PanicOutcome.Black, 0, null), new OutputPanicPlan("op_2", PanicOutcome.Shutter, 0, null)] },
+        }).WithStage(s => s with { Devices = [new DeviceLink("dv_1", "Box", DeviceLink.DefaultProtocol, "127.0.0.1", 1, "", "", "op_2", 5000, false)] });
+        await using var rig = new ShowRig(project);
+        var answer = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        rig.Engine.RowHeldForTests = (l, _) => l.Raw.StartsWith("DEVICE SHUTTER", StringComparison.Ordinal) ? answer.Task : Task.CompletedTask;
+        string Outputs() => rig.State().GetProperty("air").GetProperty("held").GetProperty("outputs").GetRawText();
+        var ticket = await Held(rig, "PANIC FADE 0");
+        await Pass(rig, 1);
+        Assert.True((await Turn(rig, ticket)).Ok);
+        await Pass(rig, 1);
+        await Pass(rig, MakeSafe.ReturnAfterMs);
+        Assert.Equal("\"all\"", Outputs());
+        await Pass(rig, MakeSafe.ReturnMs + 1);
+        await Pass(rig, 1);
+        Assert.Equal("[\"op_2\"]", Outputs());
+        answer.TrySetResult();
+    }
+
+    /// <summary>A show whose one output closes the shutters of so many projectors in a PANIC. Nothing answers for any of them.</summary>
+    private static Project WithShutters(int projectors) => ShowRig.OneScreen().WithStage(s => s with
+    {
+        Devices = [.. Enumerable.Range(1, projectors).Select(i => new DeviceLink($"dv_{i}", $"Box {i}", DeviceLink.DefaultProtocol, "127.0.0.1", 1, "", "", "op_1", 5000, false))],
+    });
+
+    /// <summary>What a panic asked of the projectors is written on whichever thread asks for STATE, while the lane adds a line for each and
+    /// drops the ones that never went: a reader has lines, each with its projector, and never a fault. The readers write nothing but the panic,
+    /// so they are among its lines for most of the time.</summary>
+    [Fact]
+    public async Task AReaderOffTheLaneHasThePanicsLinesWholeWhileTheyAreAddedAndDropped()
+    {
+        const int rounds = 500;
+        const int projectors = 40;
+        await using var rig = new ShowRig(WithShutters(projectors));
+        await rig.Ok("PANIC SHUTTER FADE 0 AT +5000");
+        var panic = rig.Engine.Air.Panic;
+        using var stop = new CancellationTokenSource();
+        long Reads()
+        {
+            var reads = 0L;
+            var bytes = new ArrayBufferWriter<byte>();
+            using var w = new Utf8JsonWriter(bytes);
+            for (; !stop.IsCancellationRequested; reads++)
+            {
+                bytes.ResetWrittenCount();
+                w.Reset(bytes);
+                rig.Engine.WritePanic(w, panic);
+                w.Flush();
+                Assert.Equal(-1, bytes.WrittenSpan.IndexOf("null"u8));
+            }
+            return reads;
+        }
+        Task<long>[] readers = [Task.Run(Reads), Task.Run(Reads)];
+        try
+        {
+            for (var i = 0; i < rounds && !readers.Any(r => r.IsCompleted); i++)
+            {
+                await rig.Ok("PANIC CLEAR FADE 0");
+                await rig.Ok("PANIC SHUTTER FADE 0 AT +5000");
+            }
+        }
+        finally
+        {
+            await stop.CancelAsync();
+        }
+        Assert.All(await Task.WhenAll(readers), reads => Assert.True(reads > 0));
+        Assert.Equal(projectors, rig.Show().GetProperty("panic").GetProperty("devices").GetArrayLength());
     }
 
     [Fact]

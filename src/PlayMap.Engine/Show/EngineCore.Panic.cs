@@ -624,7 +624,7 @@ public sealed partial class EngineCore
     /// STATE move when every fade has settled (levels move without revisions while they fade).</summary>
     private void TickPanic(long now)
     {
-        TickHolds(now);
+        TickHolds();
         if (_panicSteps.Count > 0)
             RunDueSteps(now, null, null);
         for (var i = 0; i < _panicLinesDue.Count;)
@@ -678,7 +678,9 @@ public sealed partial class EngineCore
         return true;
     }
 
-    /// <summary>Builds the render thread's levels from the air now (null when nothing differs from full).</summary>
+    /// <summary>Builds the render thread's levels from the air and the holds now (null when nothing differs from full), and the picture of
+    /// the same holds that is said of them. On the lane, after every change of either; a change of the holds is said to
+    /// have moved STATE only after this.</summary>
     private void RebuildLevels()
     {
         var air = _air;
@@ -687,6 +689,7 @@ public sealed partial class EngineCore
             ? null
             : new AirLevels(air.Master, air.Panic, _returns, gains);
         _airLevels = levels;
+        _heldSaid = _holds.Count == 0 ? [] : HeldPicture();
         _levels = _holds.Count == 0 ? levels : new HeldLevels(levels, HoldsNow());
         _airSettledNoted = false;
         if (_takeDue is { } due)
@@ -759,10 +762,12 @@ public sealed partial class EngineCore
         w.WriteEndObject();
     });
 
+    /// <summary>What became of each line of the panic (any thread): one copy the table makes of itself in one step, so a line that comes or
+    /// goes meanwhile is in it whole or not at all. LINQ asked of the table itself takes its count and its rows in two steps.</summary>
     private void WritePanicLines(Utf8JsonWriter w)
     {
         w.WriteStartArray("devices");
-        foreach (var (key, stage) in _panicLines.OrderBy(kv => kv.Key, StringComparer.Ordinal))
+        foreach (var (key, stage) in _panicLines.ToArray().OrderBy(kv => kv.Key, StringComparer.Ordinal))
         {
             w.WriteStartObject();
             w.WriteString("id", key);
@@ -841,8 +846,18 @@ public sealed partial class EngineCore
     /// <summary>The lines taken in that no hold is laid for yet.</summary>
     private readonly List<HeldWait> _heldWaiting = [];
 
-    /// <summary>The lines the air is, or is still, held for.</summary>
+    /// <summary>The lines the air is, or is still, held for: the lane's own, with their parts, read and changed by nothing else.</summary>
     private readonly List<HeldAir> _holds = [];
+
+    /// <summary>The holds as every reader off the lane has them (STATE and the context are written on whichever thread asks): one picture,
+    /// never changed once it is here. Put here with the levels that hold the same (<see cref="RebuildLevels"/>), before STATE is said to
+    /// have moved for them, so a STATE kept under its new key never says the holds before it.</summary>
+    private volatile HeldSaid[] _heldSaid = [];
+
+    /// <summary>One line the air is held for, as it is said: whether its turn is over, and the parts that hold, or will.</summary>
+    private sealed record HeldSaid(HeldLine Ticket, long SinceUnixMs, bool IsOver, ImmutableArray<HeldSaidPart> Parts);
+
+    private readonly record struct HeldSaidPart(AirHold Hold, bool HasBegun);
 
     private readonly record struct HeldWait(HeldLine Ticket, long HeardLeaderNs);
 
@@ -912,12 +927,17 @@ public sealed partial class EngineCore
             _heardLines.Enqueue((line, Services.Mono.NowNs));
     }
 
-    /// <summary>The holds' work each tick: the lines whose turn is over let go, those heard taken in, those that have waited long enough
-    /// laid (let go first, so none is laid for a line that is over), and what is let go brought back up.</summary>
-    private void TickHolds(long now)
+    /// <summary>The holds' work each tick: the lines heard taken in, those whose turn is over let go, those that have waited long enough
+    /// laid (let go first, so none is laid for a line that is over), and what is let go brought back up. A line waits from the instant it
+    /// was heard, on the show's time line, and is judged against that line's now once all are taken in, never against the tick's own
+    /// instant: a tick that stood still neither lays a hold early nor leaves one that is due to the next.</summary>
+    private void TickHolds()
     {
         if (_holds.Count == 0 && _heldWaiting.Count == 0 && _heardLines.IsEmpty)
             return;
+        while (_heardLines.TryDequeue(out var heard))
+            _heldWaiting.Add(new HeldWait(heard.Ticket, Services.Clock.ToLeader(heard.MonoNs)));
+        var now = LeaderNowNs;
         var changed = false;
         foreach (var h in _holds)
         {
@@ -927,8 +947,6 @@ public sealed partial class EngineCore
                 changed = true;
             }
         }
-        while (_heardLines.TryDequeue(out var heard))
-            _heldWaiting.Add(new HeldWait(heard.Ticket, now - Math.Max(0, Services.Mono.NowNs - heard.MonoNs)));
         for (var i = 0; i < _heldWaiting.Count;)
         {
             var w = _heldWaiting[i];
@@ -943,8 +961,9 @@ public sealed partial class EngineCore
             {
                 _holds.Add(hold);
                 changed = true;
-                if (hold.Parts.Where(x => HoldsAny(x.Hold)).ToList() is { Count: > 0 } later && later.TrueForAll(x => now < x.Hold.Down.StartLeaderNs))
-                    Journal.Add("hold", $"{HoldWords(later, begun: false)}: {ShownLine(hold)} by {w.Ticket.Session.ClientName} waits for its turn");
+                if (hold.Parts.Select(x => x.Hold).Where(x => HoldsAny(Store.Project, x)).ToList() is { Count: > 0 } later
+                    && later.TrueForAll(x => now < x.Down.StartLeaderNs))
+                    Journal.Add("hold", $"{HoldWords(later, begun: false)}: {ShownLine(hold.Ticket)} by {w.Ticket.Session.ClientName} waits for its turn");
             }
         }
         foreach (var h in _holds)
@@ -961,9 +980,9 @@ public sealed partial class EngineCore
         FactsChanged();
     }
 
-    private static string ShownLine(HeldAir h) => VerbCatalog.Redacted(h.Ticket.Line);
+    private static string ShownLine(HeldLine ticket) => VerbCatalog.Redacted(ticket.Line);
 
-    private static string HoldWords(IEnumerable<HeldPart> parts, bool begun = true) => (parts.All(p => p.Hold.Still), begun) switch
+    private static string HoldWords(IEnumerable<AirHold> holds, bool begun = true) => (holds.All(h => h.Still), begun) switch
     {
         (true, true) => "held still",
         (false, true) => "held dark",
@@ -1002,10 +1021,10 @@ public sealed partial class EngineCore
             if (!part.HasBegun && now >= part.Hold.Down.StartLeaderNs)
                 part.HasBegun = begun = true;
         }
-        if (begun && !h.IsSaid && h.Parts.Where(x => x.HasBegun && HoldsAny(x.Hold)).ToList() is { Count: > 0 } said)
+        if (begun && !h.IsSaid && h.Parts.Where(x => x.HasBegun && HoldsAny(Store.Project, x.Hold)).Select(x => x.Hold).ToList() is { Count: > 0 } said)
         {
             h.IsSaid = true;
-            Journal.Add("hold", $"{HoldWords(said)}: {ShownLine(h)} by {h.Ticket.Session.ClientName} waits for its turn");
+            Journal.Add("hold", $"{HoldWords(said)}: {ShownLine(h.Ticket)} by {h.Ticket.Session.ClientName} waits for its turn");
         }
         return begun;
     }
@@ -1013,59 +1032,69 @@ public sealed partial class EngineCore
     /// <summary>The air has the output at a panic's outcome.</summary>
     private bool IsAt(string outputId, PanicOutcome outcome) => _air.Panic?.Outputs.Any(x => x.OutputId == outputId && x.Outcome == outcome) == true;
 
-    /// <summary>What the air is held for, as its readers say it: the line laid last of those that wait, or of those whose light still comes
-    /// back, and what all of them together make of the room. While none holds the room yet, the line whose own instant is still to come: due,
-    /// and nothing is dark or still for it. Null when nothing holds the air or will.</summary>
-    private (HeldAir Line, List<HeldPart> Parts, int Lines, string Stage, string Words)? HeldNow()
-    {
-        var begun = Holding(due: false);
-        var holds = begun.Count > 0 ? begun : Holding(due: true);
-        if (holds.Count == 0)
-            return null;
-        var waiting = holds.Exists(h => h.Line.OverNs is null);
-        var line = holds.FindLast(h => !waiting || h.Line.OverNs is null).Line;
-        var parts = holds.SelectMany(h => h.Parts).ToList();
-        var words = HoldWords(parts, begun.Count > 0) + (waiting ? ", waiting for its turn" : ", its line has run")
-            + (waiting && Services.GroupSync is { Leads: true } ? " (this node only)" : "");
-        return (line, parts, holds.Count, begun.Count == 0 ? "due" : waiting ? "waiting" : "ending", words);
+    /// <summary>The lane's holds as they are now, for the readers off it.</summary>
+    private HeldSaid[] HeldPicture() =>
+        [.. _holds.Select(h => new HeldSaid(h.Ticket, h.SinceUnixMs, h.OverNs is not null, [.. h.Parts.Select(p => new HeldSaidPart(p.Hold, p.HasBegun))]))];
 
-        List<(HeldAir Line, List<HeldPart> Parts)> Holding(bool due) =>
+    /// <summary>What the air is held for, as its readers say it (any thread): the line laid last of those that wait, or of those whose light
+    /// still comes back, and what all of them together make of the outputs of <paramref name="project"/>. While none holds the room yet, the
+    /// line whose own instant is still to come: due, and nothing is dark or still for it. Null when nothing holds the air or will. All of it
+    /// comes of one picture of the holds, read once.</summary>
+    private (HeldSaid Line, List<AirHold> Holds, int Lines, string Stage, string Words)? HeldNow(Project project)
+    {
+        var picture = _heldSaid;
+        if (picture.Length == 0)
+            return null;
+        var begun = Holding(due: false);
+        var lines = begun.Count > 0 ? begun : Holding(due: true);
+        if (lines.Count == 0)
+            return null;
+        var waiting = lines.Exists(h => !h.Line.IsOver);
+        var line = lines.FindLast(h => !waiting || !h.Line.IsOver).Line;
+        var holds = lines.SelectMany(h => h.Holds).ToList();
+        var words = HoldWords(holds, begun.Count > 0) + (waiting ? ", waiting for its turn" : ", its line has run")
+            + (waiting && Services.GroupSync is { Leads: true } ? " (this node only)" : "");
+        return (line, holds, lines.Count, begun.Count == 0 ? "due" : waiting ? "waiting" : "ending", words);
+
+        List<(HeldSaid Line, List<AirHold> Holds)> Holding(bool due) =>
         [
-            .. _holds.Select(h => (Line: h, Parts: h.Parts.Where(p => p.HasBegun != due && HoldsAny(p.Hold)).ToList())).Where(h => h.Parts.Count > 0),
+            .. picture.Select(h => (Line: h, Holds: h.Parts.Where(p => p.HasBegun != due && HoldsAny(project, p.Hold)).Select(p => p.Hold).ToList()))
+                .Where(h => h.Holds.Count > 0),
         ];
     }
 
     private static bool IsEvery(AirHold hold) => hold is { Others: true, Outputs.IsEmpty: true };
 
     /// <summary>The hold lies over an output the show has (or over every one, however many it has).</summary>
-    private bool HoldsAny(AirHold hold) => IsEvery(hold) || Store.Project.Outputs.Any(o => hold.Covers(o.Id));
+    private static bool HoldsAny(Project project, AirHold hold) => IsEvery(hold) || project.Outputs.Any(o => hold.Covers(o.Id));
 
     /// <summary>STATE's <c>air.held</c>, the last key of air: null while nothing holds the air for a line that waits.</summary>
     private void WriteHeld(Utf8JsonWriter w)
     {
-        if (HeldNow() is not { } held)
+        var project = Store.Project;
+        if (HeldNow(project) is not { } held)
         {
             w.WriteNull("held");
             return;
         }
         w.WriteStartObject("held");
         w.WriteString("words", held.Words);
-        w.WriteString("line", ShownLine(held.Line));
+        w.WriteString("line", ShownLine(held.Line.Ticket));
         w.WriteString("by", held.Line.Ticket.Session.ClientName);
         w.WriteNumber("since", held.Line.SinceUnixMs);
         w.WriteNumber("lines", held.Lines);
-        if (held.Parts.Any(p => IsEvery(p.Hold)) || Store.Project.Outputs.All(o => held.Parts.Any(p => p.Hold.Covers(o.Id))))
+        if (held.Holds.Any(IsEvery) || project.Outputs.All(o => held.Holds.Any(h => h.Covers(o.Id))))
         {
             w.WriteString("outputs", "all");
         }
         else
         {
             w.WriteStartArray("outputs");
-            foreach (var o in Store.Project.Outputs.Where(o => held.Parts.Any(p => p.Hold.Covers(o.Id))))
+            foreach (var o in project.Outputs.Where(o => held.Holds.Any(h => h.Covers(o.Id))))
                 w.WriteStringValue(o.Id);
             w.WriteEndArray();
         }
-        w.WriteString("kind", held.Parts.All(p => p.Hold.Still) ? "still" : "dark");
+        w.WriteString("kind", held.Holds.All(h => h.Still) ? "still" : "dark");
         w.WriteString("stage", held.Stage);
         w.WriteEndObject();
     }
@@ -1141,7 +1170,11 @@ public sealed partial class EngineCore
     {
         var p = Store.Project;
         var relative = args.FindIndex(w => w.Equals("AT", StringComparison.OrdinalIgnoreCase)) is var i and >= 0 && i + 1 < args.Count ? args[i + 1].StartsWith('+') : true;
-        var (at, atError) = TakeAt(args);
+        long? at;
+        string? atError;
+        // A PANIC's +ms, as one with no AT, counts from when it was heard: read as if at that instant, whenever its hold is laid.
+        using (Services.Clock.Pin(relative ? heard : LeaderNowNs))
+            (at, atError) = TakeAt(args);
         if (atError is not null)
             return null;
         var every = NamesFrom(args) < 0;
@@ -1166,7 +1199,7 @@ public sealed partial class EngineCore
 
         var rules = p.Show.Rules;
         var lead = ticket.Session.Transport == LeaderTransport ? 0 : rules.PanicLeadMs;
-        var instant = Math.Max(start, (relative ? at!.Value - now + heard : at!.Value) + lead * NsPerMs);
+        var instant = Math.Max(start, at!.Value + lead * NsPerMs);
         var parts = new List<HeldPart>();
         var later = new List<HeldLater>();
         foreach (var o in targets)
@@ -1257,7 +1290,7 @@ public sealed partial class EngineCore
         if (h.IsSaid)
         {
             var ms = (Services.Mono.NowNs - h.LaidMonoNs) / NsPerMs;
-            Journal.Add("hold", string.Create(CultureInfo.InvariantCulture, $"let go after {ms} ms: {ShownLine(h)} by {h.Ticket.Session.ClientName}"));
+            Journal.Add("hold", string.Create(CultureInfo.InvariantCulture, $"let go after {ms} ms: {ShownLine(h.Ticket)} by {h.Ticket.Session.ClientName}"));
         }
         h.Parts = parts;
     }
@@ -1274,10 +1307,13 @@ public sealed partial class EngineCore
             {
                 for (var j = 0; j < h.Parts.Count;)
                 {
-                    if (BringBack(h.Parts[j], over, now, ref changed))
-                        h.Parts.RemoveAt(j);
-                    else
+                    if (!BringBack(h.Parts[j], over, now, ref changed))
+                    {
                         j++;
+                        continue;
+                    }
+                    h.Parts.RemoveAt(j);
+                    changed = true;
                 }
                 if (h.Parts.Count == 0)
                 {
