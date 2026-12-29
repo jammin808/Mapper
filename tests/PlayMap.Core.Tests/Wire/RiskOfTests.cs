@@ -59,6 +59,8 @@ public sealed class RiskOfTests
     [InlineData("ASSISTANT SET enabled true", VerbRisk.High)]
     [InlineData("ASSISTANT SET model x", VerbRisk.Review)]
     [InlineData("PLAYLIST NEW Show", VerbRisk.Low)]
+    [InlineData("EXPORT OUTPUT op_1", VerbRisk.Review)]
+    [InlineData("EXPORT CANCEL", VerbRisk.Low)]
     [InlineData("LAUNCH ROCKETS", VerbRisk.High)]
     [InlineData("SHOWTIME", VerbRisk.High)]
     public void ALinesRiskComesFromItsWords(string line, VerbRisk risk) => Assert.Equal(risk, Risk(line));

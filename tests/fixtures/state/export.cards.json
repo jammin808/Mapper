@@ -1,0 +1,93 @@
+[
+  {
+    "id": "export",
+    "title": "Export",
+    "path": "export",
+    "light": {
+      "path": "export.state",
+      "amber": [
+        "waits",
+        "held"
+      ],
+      "green": [
+        "drawing"
+      ]
+    },
+    "words": "export.words",
+    "fields": [
+      {
+        "label": "Export",
+        "path": "export.name"
+      },
+      {
+        "label": "State",
+        "path": "export.state"
+      },
+      {
+        "label": "Frames",
+        "path": "export.frames"
+      },
+      {
+        "label": "Of",
+        "path": "export.of"
+      },
+      {
+        "label": "fps",
+        "path": "export.fps"
+      },
+      {
+        "label": "Left s",
+        "path": "export.leftS"
+      }
+    ],
+    "actions": [
+      "EXPORT CANCEL ALL"
+    ]
+  },
+  {
+    "id": "export.job",
+    "title": "Export job",
+    "path": "export.jobs[]",
+    "key": "id",
+    "light": {
+      "path": "state",
+      "red": [
+        "failed"
+      ],
+      "amber": [
+        "queued",
+        "held"
+      ],
+      "green": [
+        "drawing",
+        "done"
+      ]
+    },
+    "words": "words",
+    "fields": [
+      {
+        "label": "Export",
+        "path": "name"
+      },
+      {
+        "label": "State",
+        "path": "state"
+      },
+      {
+        "label": "Frames",
+        "path": "frames"
+      },
+      {
+        "label": "Of",
+        "path": "of"
+      },
+      {
+        "label": "File",
+        "path": "file"
+      }
+    ],
+    "actions": [
+      "EXPORT CANCEL {id}"
+    ]
+  }
+]

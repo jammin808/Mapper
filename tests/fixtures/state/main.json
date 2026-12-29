@@ -619,5 +619,16 @@
     "groups": [],
     "devices": []
   },
-  "phones": []
+  "phones": [],
+  "export": {
+    "state": "idle",
+    "words": "",
+    "job": "",
+    "name": "",
+    "frames": 0,
+    "of": 0,
+    "fps": 0,
+    "leftS": null,
+    "jobs": []
+  }
 }

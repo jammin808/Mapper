@@ -486,6 +486,9 @@ public static class VerbCatalog
 
         // The show's outputs as files.
         V2("EXPORT CHECK", "EXPORT CHECK [<playlist>]", "What the outputs would be as files: a playlist's runs from GO to wait and how long each is, or the outputs as they stand, and what each file leaves out and why; changes nothing", VerbCategory.Output, VerbRisk.Low, false),
+        V2("EXPORT OUTPUT", "EXPORT OUTPUT <output> [PLAYLIST <playlist> [FROM <item>]] [SECONDS <n>] [TO <kind>]", "One output as a file in the show's exports folder (hap-q, the one kind made): the run a GO on the playlist's item plays, or, with no PLAYLIST, the output as it stands for SECONDS (60 when not said); made in the background, held while anything moves in front of people and ended when the show is armed; answers accepted, and STATE's export says how it goes", VerbCategory.Output, VerbRisk.Review, true) with { Show = ShowClass.Heavy },
+        V2("EXPORT JOBS", "EXPORT JOBS", "The exports asked for: the one being made, those that wait and the latest that ended", VerbCategory.Output, VerbRisk.Low, false),
+        V2("EXPORT CANCEL", "EXPORT CANCEL [<job>|ALL]", "Stops an export, or every one when none is named: nothing of its file is left; a failed one is let go", VerbCategory.Output, VerbRisk.Low, true) with { Show = ShowClass.Perform },
 
         V2("PROJECTOR PRIOR", "PROJECTOR PRIOR <projector> THROW <ratio> [±<pct>] | PROJECTOR PRIOR <projector> AT <control> [±<m>] | PROJECTOR PRIOR <projector> AT <x> <y> <z> [±<m>] | PROJECTOR PRIOR <projector> CLEAR", "What a solve may assume about a projector's lens and position", VerbCategory.Mapping, VerbRisk.Review, true),
         V2("SITE GUIDE", "SITE GUIDE", "The facade workflow as steps (survey, control points, pins, priors and solve, stacks, blend, score), each with its state and the line that does it", VerbCategory.Site, VerbRisk.Low, false, "FACADE GUIDE"),

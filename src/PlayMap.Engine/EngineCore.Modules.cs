@@ -262,7 +262,7 @@ public sealed partial class EngineCore : IVerbAvailability, IPushTopics
     }
 
     /// <summary>STATE's new top-level keys, in this order, after "cameras": round 2's, then round 3's (render, observe, previews,
-    /// guides). STATE is written on whichever thread asks for it and cached by <see cref="StateKey"/>: every State, Air, Output …
+    /// guides), then export. STATE is written on whichever thread asks for it and cached by <see cref="StateKey"/>: every State, Air, Output …
     /// hook reads published state only (never the lane's working fields), a package whose facts move outside the project, the
     /// playback and the air calls <see cref="FactsChanged"/>, and one whose shown values move with time on their own calls
     /// <see cref="Moved"/> when they move. Each package's part is timed by its hook word.</summary>
@@ -274,6 +274,7 @@ public sealed partial class EngineCore : IVerbAvailability, IPushTopics
         StateLed(w); parts.Wrote("led"); StateWall(w); parts.Wrote("wall"); StateAlign(w); parts.Wrote("align");
         StatePhone(w); parts.Wrote("phone"); StateGpu(w); parts.Wrote("gpu"); StateObserve(w); parts.Wrote("observe");
         StatePreview(w); parts.Wrote("preview"); StateGuide(w); parts.Wrote("guide");
+        StateExport(w); parts.Wrote("export");
     }
 
     /// <summary>Keys added at the end of existing STATE objects, in package order (round 2's, then round 3's).</summary>
@@ -338,6 +339,7 @@ public sealed partial class EngineCore : IVerbAvailability, IPushTopics
         ContextFx(items, links); ContextAudio(items, links); ContextContent(items, links); ContextLed(items, links);
         ContextSite(items, links); ContextAlign(items, links); ContextPhone(items, links); ContextWall(items, links);
         ContextMachine(items, links); ContextGpu(items, links); ContextObserve(items, links); ContextGuide(items, links);
+        ContextExport(items, links);
         ShapeContext(items, links);
     }
 
@@ -538,6 +540,8 @@ public sealed partial class EngineCore : IVerbAvailability, IPushTopics
     partial void StatePreview(Utf8JsonWriter w);
     partial void StateGuide(Utf8JsonWriter w);
 
+    partial void StateExport(Utf8JsonWriter w);
+
     partial void OverlayHandles(Utf8JsonWriter w);
     partial void RenderPlan(Utf8JsonWriter w);
     partial void FxCompileShaders(Utf8JsonWriter w);
@@ -555,6 +559,8 @@ public sealed partial class EngineCore : IVerbAvailability, IPushTopics
     partial void ContextGpu(List<ContextItem> items, List<ContextLink> links);
     partial void ContextObserve(List<ContextItem> items, List<ContextLink> links);
     partial void ContextGuide(List<ContextItem> items, List<ContextLink> links);
+
+    partial void ContextExport(List<ContextItem> items, List<ContextLink> links);
 
     partial void ValidateObserve(Project p, object entity, ref string? why);
     partial void ValidateCanvas(Project p, object entity, ref string? why);

@@ -102,7 +102,7 @@ public static class ExportWorker
                 for (var i = 0; i < files.Count; i++)
                     files[i].Write(pictures[i]);
                 var now = clock.ElapsedMilliseconds;
-                if (k > 0 && now - at < 250)
+                if (k > 0 && k < job.Frames - 1 && now - at < 250)
                     continue;
                 say(WorkerProtocol.Progress("", k + 1, job.Frames, (k + 1 - said) * 1000.0 / Math.Max(1, now - at)));
                 (said, at) = (k + 1, now);

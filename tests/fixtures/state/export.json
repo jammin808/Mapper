@@ -1,0 +1,53 @@
+{
+  "export": {
+    "state": "drawing",
+    "words": "4500 of 90000 frames",
+    "job": "ex00000001",
+    "name": "Flat wall",
+    "frames": 4500,
+    "of": 90000,
+    "fps": 50,
+    "leftS": 1710,
+    "jobs": [
+      {
+        "id": "ex00000001",
+        "name": "Flat wall",
+        "line": "EXPORT OUTPUT op_flat SECONDS 3600",
+        "state": "drawing",
+        "words": "4500 of 90000 frames",
+        "frames": 4500,
+        "of": 90000,
+        "fps": 50,
+        "leftS": 1710,
+        "file": "",
+        "note": ""
+      },
+      {
+        "id": "ex00000002",
+        "name": "Stage left, Main from Opening: day 1",
+        "line": "EXPORT OUTPUT op_main PLAYLIST pl_main FROM it_open",
+        "state": "done",
+        "words": "exports/Stage-left-Main-Opening--day-1-20261222-193002.mov",
+        "frames": 25,
+        "of": 25,
+        "fps": 50,
+        "leftS": null,
+        "file": "exports/Stage-left-Main-Opening--day-1-20261222-193002.mov",
+        "note": ""
+      },
+      {
+        "id": "ex00000003",
+        "name": "Stage left, Main from Opening: day 1",
+        "line": "EXPORT OUTPUT op_main PLAYLIST pl_main FROM it_open",
+        "state": "done",
+        "words": "exports/Stage-left-Main-Opening--day-1-20261222-193003.mov",
+        "frames": 25,
+        "of": 25,
+        "fps": 50,
+        "leftS": null,
+        "file": "exports/Stage-left-Main-Opening--day-1-20261222-193003.mov",
+        "note": ""
+      }
+    ]
+  }
+}
