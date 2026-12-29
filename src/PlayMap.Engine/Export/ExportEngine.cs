@@ -140,12 +140,18 @@ internal sealed class ExportEngine : IAsyncDisposable
     }
 
     /// <summary>Words that go to everyone who sees the job: a file by its name, not where this machine keeps it.</summary>
-    private string NoFolder(string words)
+    private string NoFolder(string words) =>
+        NoFolder(words, [.. _request.Files.Select(f => f.Location), .. _request.ProjectFolder is { Length: > 0 } show ? [show.TrimEnd('/', '\\') + "/."] : Array.Empty<string>()]);
+
+    /// <summary>The words without the folders those files are in. A folder is taken out as it was written, with either separator: a decoder
+    /// says a path as it was given, the system says it its own way, and on Windows both are one folder.</summary>
+    internal static string NoFolder(string words, IEnumerable<string> files)
     {
-        foreach (var file in _request.Files)
-            if (Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(file.Location)) is { Length: > 0 } folder)
-                words = words.Replace(Path.Join(folder, "x")[..^1], "", StringComparison.Ordinal);
-        return _request.ProjectFolder is { Length: > 0 } show ? words.Replace(Path.Join(show, "x")[..^1], "", StringComparison.Ordinal) : words;
+        var folders = files.Select(f => f.TrimEnd('/', '\\')).Select(f => f[..(f.LastIndexOfAny(['/', '\\']) + 1)]).Where(f => f.Trim('/', '\\').Length > 0);
+        // The longest first: a folder's own parent, taken out before it, would leave its name.
+        foreach (var folder in folders.SelectMany(f => new[] { f, f.Replace('/', '\\'), f.Replace('\\', '/') }).Distinct().OrderByDescending(f => f.Length))
+            words = words.Replace(folder, "", OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+        return words;
     }
 
     // ---- on the render thread, on the frame just drawn -----------------------------------------------------

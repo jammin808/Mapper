@@ -506,6 +506,24 @@ public sealed class ExportEngineTests(ITestOutputHelper log)
         Assert.DoesNotContain("nowhere", why, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("cannot open C:/shows/day/gone.mp4: no", "C:/shows/day/gone.mp4")]
+    [InlineData(@"cannot open C:\shows\day\gone.mp4: no", "C:/shows/day/gone.mp4")]
+    [InlineData("cannot open C:/shows/day/gone.mp4: no", @"C:\shows\day\gone.mp4")]
+    [InlineData(@"cannot open C:\shows/day/gone.mp4: no", @"C:\shows/day/gone.mp4")]
+    [InlineData("cannot open /nowhere/gone.mp4: no", "/nowhere/gone.mp4", "/nowhere/day/other.mp4")]
+    [InlineData("cannot open /nowhere/day/gone.mp4: no", "/nowhere/first.mp4", "/nowhere/day/other.mp4")]
+    [InlineData("cannot open /nowhere/gone.mp4: no", "/nowhere/gone.mp4/")]
+    public void AFolderIsTakenOutOfTheWordsWithEitherSeparator(string words, params string[] files) =>
+        Assert.Equal("cannot open gone.mp4: no", ExportEngine.NoFolder(words, files));
+
+    [Theory]
+    [InlineData("read and/or write", "/a.mp4")]
+    [InlineData("read and/or write", "a.mp4")]
+    [InlineData("read and/or write", "")]
+    public void AFileAtARootOrWithNoFolderLeavesTheWordsAlone(string words, string file) =>
+        Assert.Equal(words, ExportEngine.NoFolder(words, [file]));
+
     [Fact]
     public async Task OneStepIsOneDrawAndAHostThatEndsAnswersTheStepsItOwes()
     {
