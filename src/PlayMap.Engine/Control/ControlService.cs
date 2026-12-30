@@ -90,7 +90,8 @@ public sealed class ControlService : IAsyncDisposable, INodeFaults
     private string? _oscProblem;
     private string _midiWords = "";
     private long _lastRescanNs;
-    private (long, long, long, long, long, long, int, long, long, int, (long, long, long, int)) _counts;
+    private (long, long, long, long, long, long, int, long, long, int, (long, long, long)) _counts;
+    private ImmutableSortedDictionary<int, ImmutableSortedSet<SacnSourceView>> _countedSources = ImmutableSortedDictionary<int, ImmutableSortedSet<SacnSourceView>>.Empty;
     private long _countsAtNs = long.MinValue;
     private long _ticks;
     private Project? _seen;
@@ -311,11 +312,14 @@ public sealed class ControlService : IAsyncDisposable, INodeFaults
         var forgot = rescan && ForgetQuietSenders(engine.Services.Wall.UnixMs);
         // Counters move STATE at most four times a second, read after this tick's forgetting. A tick that forgets a sender (at most once
         // in 2 s) moves STATE whatever the pace or the counts last published: a STATE written since the sender was heard may count it.
+        // The sACN sources move it as their list is replaced: a console that goes leaves no count of frames behind it.
+        var sources = _sacnIn.Sources;
         var counts = (_artIn.Frames, _artIn.Dropped, _artIn.Polls, _artIn.Malformed, Interlocked.Read(ref _oscRefused), Interlocked.Read(ref _oscMalformed), _oscSenders.Count,
-            _feedback.Sent, _feedback.Echoes, _feedback.ClientCount, (_sacnIn.Frames, _sacnIn.Dropped, _sacnIn.Previews, _sacnIn.Sources.Count));
-        if (forgot || counts != _counts && (_countsAtNs == long.MinValue || now - _countsAtNs >= 250_000_000))
+            _feedback.Sent, _feedback.Echoes, _feedback.ClientCount, (_sacnIn.Frames, _sacnIn.Dropped, _sacnIn.Previews));
+        if (forgot || (counts != _counts || !ReferenceEquals(sources, _countedSources)) && (_countsAtNs == long.MinValue || now - _countsAtNs >= 250_000_000))
         {
             _counts = counts;
+            _countedSources = sources;
             _countsAtNs = now;
             engine.FactsChanged();
         }
