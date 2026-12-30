@@ -40,6 +40,8 @@ public sealed class WebSocketTopicTests
                 words = "FAKE NO: refused by its owner";
                 return false;
             }
+            if (args.Count > 0 && args[0] == "BOOM")
+                throw new InvalidOperationException("the fake topic faults as it opens");
             Who = session;
             Sink = sink;
             sink.InOrder("FAKE hello");
@@ -93,6 +95,12 @@ public sealed class WebSocketTopicTests
             var refused = await NextAsync(ws, "receipt");
             Assert.False(refused.GetProperty("ok").GetBoolean());
             Assert.Equal("FAKE NO: refused by its owner", refused.GetProperty("error").GetString());
+
+            // A topic whose owner faults as it opens is that line's fault, and the screen's connection stands.
+            await HttpHostTests.SendAsync(ws, "{\"cmd\":\"SUBSCRIBE FAKE BOOM\",\"id\":\"b1\"}");
+            var faulted = await NextAsync(ws, "receipt");
+            Assert.Equal(("b1", false), (faulted.GetProperty("id").GetString(), faulted.GetProperty("ok").GetBoolean()));
+            Assert.StartsWith("the node faulted on this line (InvalidOperationException)", faulted.GetProperty("error").GetString(), StringComparison.Ordinal);
 
             await HttpHostTests.SendAsync(ws, "{\"cmd\":\"SUBSCRIBE FAKE\",\"id\":\"s1\"}");
             // The receipt first, then what the topic said while it opened.

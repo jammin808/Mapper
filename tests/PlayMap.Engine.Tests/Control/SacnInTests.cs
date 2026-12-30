@@ -1,9 +1,12 @@
+using System.Buffers;
 using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
+using System.Text.Json;
 using PlayMap.Core.Bus;
 using PlayMap.Core.Dmx;
 using PlayMap.Core.Preflight;
+using PlayMap.Core.Time;
 
 namespace PlayMap.Engine.Tests.Control;
 
@@ -149,5 +152,96 @@ public sealed class SacnInTests
         var personality = await rig.Ok($$"""BIND ADD {"personality":"playmap","source":"sacn","universe":{{u}},"address":101}""");
         Assert.Contains($"SACN {u} 101", string.Join(' ', rig.Engine.Store.Project.Control.Bindings.Select(b => b.Input)), StringComparison.Ordinal);
         Assert.Contains("\"sheet\"", personality.Payload, StringComparison.Ordinal);
+    }
+
+    /// <summary>The sources CONTROL PORTS names as it is asked, whether or not STATE has moved for them.</summary>
+    private static JsonElement SourcesNow(ControlRig rig)
+    {
+        var bytes = new ArrayBufferWriter<byte>();
+        using var w = new Utf8JsonWriter(bytes);
+        rig.Service!.WritePorts(w);
+        w.Flush();
+        using var doc = JsonDocument.Parse(bytes.WrittenMemory);
+        return doc.RootElement.GetProperty("sacn").GetProperty("sources").Clone();
+    }
+
+    /// <summary>A console that says it has gone leaves STATE though the other one on its universe is silent and nothing else moves: the
+    /// clock is the test's, so neither a frame nor a loss comes to move STATE for it.</summary>
+    [Fact]
+    public async Task AConsoleThatGoesLeavesStateThoughTheOtherOneIsSilent()
+    {
+        var u = Universe(4);
+        var iface = ControlRig.Address(233);
+        var clock = new ManualClock(5_000_000_000);
+        await using var rig = await ControlRig.StartAsync(BindingEngineTests.Show(), service: true, clock: clock,
+            settings: s => s with { SacnEnabled = true, SacnInterface = iface });
+        await rig.Ok($"BIND ADD SACN {u} 1 TO SET sf_lobby opacity *");
+        await ControlRig.Until(() => rig.Service!.SacnListening, "the receiver open");
+        using var desk = Console(ControlRig.Address(234));
+        var node = IPAddress.Parse(iface);
+        string Said() => string.Join(", ", rig.State().GetProperty("control").GetProperty("dmx").GetProperty("sacn").GetProperty("sources").EnumerateArray()
+            .Select(s => s.GetProperty("name").GetString()).Order(StringComparer.Ordinal));
+        Task Ticked()
+        {
+            var from = rig.Service!.Ticks;
+            return ControlRig.Until(() => rig.Service!.Ticks >= from + 2, "the control loop ticked");
+        }
+        await StreamUntil(() => SourcesNow(rig).GetArrayLength() == 2, "both consoles heard", seq =>
+        {
+            Send(desk, node, Main, u, seq, 100, 128);
+            Send(desk, node, Backup, u, seq, 100, 128);
+        });
+
+        // Past the pace STATE's counters move at, for what has come and again for what goes; well before a loss.
+        clock.AdvanceMs(300);
+        await ControlRig.Until(() => Said() == "Backup desk, Main desk", "both consoles in STATE", Said);
+        await Ticked();
+        clock.AdvanceMs(300);
+        await Ticked();
+        Send(desk, node, Backup, u, 0, 100, 128, terminated: true);
+        await ControlRig.Until(() => Said() == "Main desk", "the console gone from STATE", Said);
+    }
+
+    /// <summary>STATE is written on whichever thread asks for it, while the control loop takes consoles in and lets them go: two readers have it
+    /// whole, every console in it with what it said of itself, and never a fault.</summary>
+    [Fact]
+    public async Task AReaderOfStateHasTheConsolesWholeWhileTheyComeAndGo()
+    {
+        const int rounds = 250;
+        const int consoles = 12;
+        var u = Universe(3);
+        var iface = ControlRig.Address(231);
+        await using var rig = await ControlRig.StartAsync(BindingEngineTests.Show(), service: true, settings: s => s with { SacnEnabled = true, SacnInterface = iface });
+        await rig.Ok($"BIND ADD SACN {u} 1 TO SET sf_lobby opacity *");
+        await ControlRig.Until(() => rig.Service!.SacnListening, "the receiver open");
+        using var desk = Console(ControlRig.Address(232));
+        var node = IPAddress.Parse(iface);
+        var cids = Enumerable.Range(1, consoles).Select(i => new Guid(i, 0, 0, new byte[8])).ToArray();
+        int Heard()
+        {
+            var heard = SourcesNow(rig);
+            Assert.All(heard.EnumerateArray(), s => Assert.Equal((u, "Backup desk", ControlRig.Address(232), 100), (s.GetProperty("universe").GetInt32(),
+                s.GetProperty("name").GetString(), s.GetProperty("address").GetString(), s.GetProperty("priority").GetInt32())));
+            return heard.GetArrayLength();
+        }
+        byte sequence = 0;
+        await ControlRig.Until(() =>
+        {
+            sequence++;
+            foreach (var cid in cids)
+                Send(desk, node, cid, u, sequence, 100, 1);
+            return Heard() == consoles;
+        }, "every console in STATE");
+        var readers = Racers.Start(2, "readers of STATE", () => Heard());
+        for (var i = 0; i < rounds && !readers.Faulted; i++)
+        {
+            foreach (var cid in cids)
+                Send(desk, node, cid, u, 2, 100, 1, terminated: true);
+            await Task.Delay(1);
+            foreach (var cid in cids)
+                Send(desk, node, cid, u, 1, 100, 1);
+            await Task.Delay(1);
+        }
+        readers.Stop();
     }
 }

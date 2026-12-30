@@ -22,7 +22,8 @@ namespace PlayMap.Net.Wire;
 /// once when the connection is paired and no line of it waits behind its HELLO, right after "OK paired" or "OK open", or right before
 /// the answer to the first line of a paired connection that is not a handshake word (HELLO, NONCE, AUTH, AUTH-PROOF, PING, LINK's two
 /// forms) — so a dialler that discards what it hears before its handshake ends (Show Bus 1.3 §13.6.3) has nothing to discard, and
-/// nothing is pushed to a connection that has not been greeted. Whether a line waits behind HELLO is read as the next read is asked,
+/// nothing is pushed to a connection that has not been greeted. A greeting whose STATE faults as it is written is no second answer to
+/// the line it follows: the connection is greeted all the same, and its STATE is the next push that can be written. Whether a line waits behind HELLO is read as the next read is asked,
 /// never waited for (a line the session skips unanswered, blank or a peer's own answer, is no line): a dialler whose next line is
 /// not in yet is greeted as a listener is. On the web port's line channel (a
 /// WebSocket) nothing but NONCE, HELLO, AUTH-PROOF and PING is answered until it pairs, plain AUTH is never taken, and wrong proofs
@@ -66,8 +67,6 @@ internal sealed class WireSession : IAsyncDisposable
     /// <summary>A HELLO that made the greeting owed was just answered: the next read says whether a line waits behind it.</summary>
     private bool _afterHello;
 
-    /// <summary>The request id of the HELLO the greeting answers: a greeting that faults is that line's fault.</summary>
-    private string? _helloId;
     private volatile bool _registered;
     private readonly Lock _registerGate = new();
 
@@ -230,7 +229,7 @@ internal sealed class WireSession : IAsyncDisposable
             if (behindHello && _turns.IsQuiet(ct))
             {
                 behindHello = false;
-                GreetFor(ct);   // nothing waits behind HELLO: a listener, greeted now
+                GreetIfPaired();   // nothing waits behind HELLO: a listener, greeted now
             }
             // The answers of lines that waited can all be ready at once: they are said as the peer reads them.
             if (!_turns.IsEmpty)
@@ -296,14 +295,14 @@ internal sealed class WireSession : IAsyncDisposable
     {
         if (turn.Line is not { } line)
         {
-            GreetFor(ct);   // a line that is not one is no handshake word
+            GreetIfPaired();   // a line that is not one is no handshake word
             Writer.Say(turn.Refusal!);
             return;
         }
         if (_greeting is Greeting.Owed or Greeting.Dialling)
         {
             if (!IsHandshake(line))
-                GreetFor(ct);   // the handshake is over: the greeting comes before this line's answer
+                GreetIfPaired();   // the handshake is over: the greeting comes before this line's answer
             else if (_greeting == Greeting.Owed)
                 _greeting = Greeting.Dialling;
         }
@@ -332,7 +331,8 @@ internal sealed class WireSession : IAsyncDisposable
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            // A session verb that faults (the endpoint's STATE threw under HELLO) is that line's, as any verb's is.
+            // A session verb that faults (the endpoint's STATE threw under SUBSCRIBE) is that line's, as any verb's is: it faulted before
+            // its answer was said, so this is its one answer.
             Writer.Say(CommandRunner.WireLineFor(id, _server.Runner.Fault(ex, Info()))!);
         }
     }
@@ -357,7 +357,6 @@ internal sealed class WireSession : IAsyncDisposable
                 {
                     // The greeting is owed from the first HELLO and said once (see the class comment for when).
                     _greeting = Greeting.Owed;
-                    _helloId = id;
                     _afterHello = true;
                 }
                 if (!_strict && _helloName == DeskName && Paired && !ProvedToken() && Pairing.Normalise(_server.Settings.Token).Length > 0)
@@ -459,32 +458,49 @@ internal sealed class WireSession : IAsyncDisposable
             Writer.Say("NONCE " + _nonce);
     }
 
-    /// <summary>The greeting STATE a HELLO made owed, said once; from here on the connection hears STATE's pushes. Right after
-    /// "OK paired" or "OK open" it is said as part of that line's answer.</summary>
+    /// <summary>The greeting STATE a HELLO made owed, if it still is: said once, and from here on the connection hears STATE's pushes. The
+    /// answer of a line that pairs is said before it, since it is as true whether or not STATE can be read, or how long that takes. A
+    /// STATE that faults is no second answer: the fault is counted and logged, and STATE comes as a push.</summary>
     private void Greet()
     {
         if (_greeting is not (Greeting.Owed or Greeting.Dialling))
             return;
         _greeting = Greeting.Said;
-        Writer.SayPush(PushKind.State, "STATE " + _server.Endpoint.State().Json);
-        _wantsState = true;
+        _server.Open(PushKind.State, () =>
+        {
+            string? state = null;
+            try
+            {
+                state = "STATE " + _server.Endpoint.State().Json;
+            }
+            catch (Exception ex)
+            {
+                _server.Runner.Fault(ex, Info());
+            }
+            _wantsState = true;
+            if (state is not null)
+                Writer.SayPush(PushKind.State, state);
+            else
+                _server.OweState();
+        });
     }
 
-    /// <summary>The greeting, said now if it is owed and the connection is paired; a fault is the HELLO's, said with its id, and the
-    /// line being read goes on.</summary>
-    private void GreetFor(CancellationToken ct)
+    /// <summary>The greeting, said now if it is owed and the connection is paired.</summary>
+    private void GreetIfPaired()
     {
-        if (_greeting is not (Greeting.Owed or Greeting.Dialling) || !Paired)
-            return;
-        try
-        {
+        if (Paired)
             Greet();
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
-        {
-            Writer.Say(CommandRunner.WireLineFor(_helloId, _server.Runner.Fault(ex, Info()))!);
-        }
     }
+
+    /// <summary>A subscription begun: what it pushes is read before its OK, so one that faults has said nothing and changed nothing, and its
+    /// one answer is the fault; then it is wanted, and the OK and the first push are said with none between them.</summary>
+    private void Begin(string? id, string words, PushKind kind, Func<string> first, Action want) => _server.Open(kind, () =>
+    {
+        var line = first();
+        want();
+        Writer.Say(WireGrammar.Ok(id, words));
+        Writer.SayPush(kind, line);
+    });
 
     /// <summary>A line skipped unanswered right behind an owed HELLO leaves the question of a listener open for the next read.</summary>
     private void Skipped(bool behindHello)
@@ -508,19 +524,13 @@ internal sealed class WireSession : IAsyncDisposable
         switch (line.WordUpper(1))
         {
             case "STATE":
-                Writer.Say(WireGrammar.Ok(id, "subscribed state"));
-                Writer.SayPush(PushKind.State, "STATE " + _server.Endpoint.State().Json);
-                _wantsState = true;
+                Begin(id, "subscribed state", PushKind.State, () => "STATE " + _server.Endpoint.State().Json, () => _wantsState = true);
                 return;
             case "CONTEXT":
-                Writer.Say(WireGrammar.Ok(id, "subscribed context"));
-                Writer.SayPush(PushKind.Context, "CONTEXT " + _server.Endpoint.Context());
-                _wantsContext = true;
+                Begin(id, "subscribed context", PushKind.Context, () => "CONTEXT " + _server.Endpoint.Context(), () => _wantsContext = true);
                 return;
             case "PROJECT":
-                Writer.Say(WireGrammar.Ok(id, "subscribed project"));
-                Writer.SayPush(PushKind.Project, _server.ProjectLine());
-                _wantsProject = true;
+                Begin(id, "subscribed project", PushKind.Project, _server.ProjectLine, () => _wantsProject = true);
                 return;
             case "OFF":
                 _wantsState = false;

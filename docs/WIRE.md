@@ -98,10 +98,14 @@ The router journals who did what and the transports fence by it. The transport i
    holds on the web port's line channel. Whether a line waits behind `HELLO` is read when the node next reads, never
    waited for (a blank line or a peer's own answer, which the node skips unanswered, is no line): a dialler whose next
    line is not in yet then (one that waits for `HELLO`'s `OK` before its `LINK` or its `NONCE`) is greeted as a listener is. A second `HELLO` greets nothing. A `STATE` query or a `SUBSCRIBE STATE` is a read it asks for
-   (step 4), answered as before.
+   (step 4), answered as before. A greeting whose `STATE` faults as the node writes it is no second answer to `HELLO` or `AUTH`: the
+   connection is a listener all the same, and its `STATE` comes as a push as soon as it can be written.
    `SUBSCRIBE STATE|CONTEXT|PROJECT|OFF` adds or stops pushes (`CONTEXT {json}`, and
    `PROJECT {"revision":N,"project":{…}}` — the revision rides beside the document, which does not carry it; a
-   reader compares revisions, never contents). Each subscription answers `OK subscribed …` and pushes at once.
+   reader compares revisions, never contents). Each subscription answers `OK subscribed …` and pushes at once (none of
+   its pushes comes before its `OK`, and the `OK` waits until the first one can be said); one whose first push faults as it
+   is written is answered `ERR` alone and changes nothing. A `STATE`, `CONTEXT` or `PROJECT` push that faults takes nothing
+   from the others, and is tried again every second until it is written.
 3. `AUTH-PROOF <hex>` = HMAC-SHA256(token, nonce + name) → `OK paired`, then the greeting `STATE` a HELLO before
    it owed, if it is still owed; wrong → `ERR wrong token — …` and a fresh `NONCE` line, and no `STATE`; five wrong → closed.
    `AUTH <token>` only from loopback (its `OK paired` greets as a proof's does). Open node: `OK open — this node asks
@@ -382,9 +386,10 @@ These are the keys every node writes; the packages' keys follow at the end of th
 empty 200), `GET /api/context`, `GET /api/project`, `GET /api/verbs`,
 `POST /api/cmd` (body = one line; `X-Request-Id` → receipt JSON), `GET /api/media/<sha256>` (range requests,
 between nodes), `GET /api/media` (manifest), `GET /api/thumb?ref=<media:…|generator:…|playlist:…|color:#RRGGBB>&w=&h=&fmt=jpeg|png`
-(a key's picture, with an ETag), `GET /ws` (state frames `{"type":"state",…}`, beats every 2 s, `{"cmd":"…","id":"…"}`
-commands with receipts, `{"cmd":"ping","t":…}` → pong, and `{"type":"push","topic":…,"line":…}` frames for a package's
-topic; with the subprotocol `playmap.lines.v1` it is the line wire instead, docs/wire/companion.md), `GET /tls`,
+(a key's picture, with an ETag), `GET /ws` (state frames `{"type":"state",…}`, beats every 2 s — with `"live":false`,
+and no frame, while the show thread is stuck or no STATE can be written, pongs and receipts or not —
+`{"cmd":"…","id":"…"}` commands with receipts (a fault behind one is said in its receipt), `{"cmd":"ping","t":…}` → pong, and
+`{"type":"push","topic":…,"line":…}` frames for a package's topic; with the subprotocol `playmap.lines.v1` it is the line wire instead, docs/wire/companion.md), `GET /tls`,
 `GET /tls.cer`, `/mcp` (Model Context Protocol), `/mirror` (a hot backup's pulls of its primary's show and files, let in by the
 pairing proof in place of the token, docs/wire/backup.md). The token rides in `X-PlayMap-Token` or `Authorization: Bearer`, never in
 a URL. Outside `/api`, two reads need no token: `GET /health` (this machine's health record; as a WebSocket, every record as

@@ -671,9 +671,8 @@ public class WireServerTests
         var endpoint = new FakeEndpoint { ThrowOnState = true };
         await using var server = await StartAsync(endpoint, TestSettings.Make(trustLoopback: true));
         await using var c = await LineClient.ConnectAsync(server.Port);
-        await c.SendAsync("@h HELLO Stagewatch");
-        Assert.Equal("OK @h", await c.ReadAsync());
-        Assert.Equal("ERR @h the node faulted on this line (InvalidOperationException) — fault #1, logged", await c.ReadAsync());
+        await c.SendAsync("@s SUBSCRIBE STATE");
+        Assert.Equal("ERR @s the node faulted on this line (InvalidOperationException) — fault #1, logged", await c.ReadAsync());
         endpoint.ThrowOnState = false;
         Assert.StartsWith("OK @p PONG 3 ", await c.AskAsync("@p PING 3"), StringComparison.Ordinal);
     }

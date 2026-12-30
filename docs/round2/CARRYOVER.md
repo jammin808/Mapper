@@ -7242,16 +7242,54 @@ Round 2 W1 notes:
 - Done (`EngineCore.Panic.cs`): the table copies itself in one step, and the copy is ordered. Test: one in `AirHoldTests`, two readers
   beside a panic called and cleared again; it failed on the old source in each of ten runs, five on each runtime, eight by the throw and two
   by a null row.
-- Open (`WireSession.cs`, `WebSocketSession.cs`): any other fault in a STATE write still ends a `/ws` screen, and still leaves a wire client
-  greeted or subscribed in word and not in fact. STATE belongs before the OK, and the push asked for before either.
-- Open (`LineSessions.cs`): the push to all marks a STATE as sent before it reads the context, so a context that faults loses that STATE
-  until a different one comes; read, not run.
-- Open (`SacnInput.cs`, `ControlService.cs`): the same fault in STATE's `control.dmx.sacn`, on a node with sACN input on. The sources heard
-  are in plain dictionaries the control loop changes as a console comes, goes or falls silent, and STATE walks them on the asker's thread.
-  Raced: about one throw in 250 comings and goings, with STATE read back to back. The loop should publish the list whole.
-- Open (`EngineCore.Timecode.cs`): between a chase being set and the lane's next tick, STATE looks its engagement up in the lane's own
-  dictionary; read, not run. `MediaBackend.cs`'s sweep takes its index with `ToList`, the count and then the rows, beside the workers that
-  add to it: a hit is logged and the sweep runs again; read, not run.
+- Done (`SacnInput.cs`, `ArtNetInput.cs`, `ControlService.cs`): the same fault in STATE's `control.dmx.sacn`, on a node with sACN input on.
+  The sources heard were in plain dictionaries the control loop changes as a console comes, goes or falls silent, and STATE walked them on
+  the asker's thread. The loop publishes the list whole, replaced only when a source comes, goes or says another name, address or priority
+  of itself. A source that comes or goes costs its own row and not the list: laying the whole list for each one, 1000 packets with 1000 new
+  CIDs beside 2500 held took 850 ms and 254 MB, and now take about 200 ms and 2 MB. The list replaced moves STATE: until now a console that
+  said it was going stayed in STATE until the other one on its universe sent a frame or was lost. When a source was last heard is no longer
+  in the list: it moves with every packet and nobody read it. Art-Net's list, which nothing reads yet, is kept the same way.
+- Done (`WebSocketSession.cs`): a STATE that faults no longer ends a `/ws` screen. The next asking comes 200 ms later, whatever changes
+  meanwhile; with none written for a beat's time the screen hears `live:false`, since what it shows may no longer be so, and the pongs and
+  receipts it is sent meanwhile do not put that off (every connector pings oftener than a beat); a fault of the probe that says whether
+  anything moves on its own takes no frame with it; the fault is logged at once and then once a minute with its count. A line that faults (a
+  bare STATE or CONTEXT, a topic as it opens) is answered with the fault's receipt.
+- Done (`WireSession.cs`): STATE, the context and the project are read before `OK subscribed`, and the push is wanted before anything is
+  said, with the door's pushes of that kind held for that moment (of that kind only: a STATE long in the writing for one client holds up
+  whoever asks for STATE, and nobody's context or project): a fault is one `ERR` and changes nothing, no push comes before the OK, and no
+  change between the first line and the pushes is lost (it was, when it came just there). HELLO's own answer stays where it is, before the
+  handshake that may follow it, so a greeting that faults is no second answer: the client is greeted and its STATE comes as a push.
+  `OK paired` and `OK open` are said before the greeting's STATE is read, so a slow one keeps no client waiting for them; `OK subscribed`
+  waits for its first line.
+- Done (`LineSessions.cs`): STATE, the context and the project pushed to all are read each by itself, a line is remembered as pushed once it
+  has been, and one that faulted is asked for again every second. The door's pushes stay whole, one after another: a listener of all three
+  hears the project before STATE and its context or after them, never between, as before (STATE's starts wait for the context pushed with
+  it). The probe that says whether anything moves on
+  its own is logged as the pushes' faults are, at once and then once a minute (it wrote a row a second for each door).
+- Done (`EngineCore.Timecode.cs`): what is said of a chase is only what the lane publishes, and the lane publishes it wherever it makes,
+  loads, lets go of or drops a run. Until now a chase that came back disengaged after a restart, or was set again after being let go of, was
+  said wrongly until the lane's next tick, and one turned off stayed among the published ones when it was the last. A chase's words and its
+  last jump move STATE with the rest: STATE read between a playlist's new name (or a jump under code that stands still) and the lane's word
+  of it kept the old one until something else moved. A freewheeling chase's words count its milliseconds and move nothing. While a chase
+  acquires, its words give the rate its line measures, which goes with the frames of code: STATE is written afresh for them and its
+  revision stays, as for the code itself, so a chase with a tight `JUMP` whose code comes unevenly pushes no more than it did.
+- Done (`MediaBackend.cs`): the sweep copies its index in one step.
+- Tests: each failed on the old sources, on both runtimes: `SacnTests`, `ArtNetInTests`, `SacnInTests`, `WebSocketFaultTests`,
+  `WebSocketTopicTests`, `WireFaultTests`, `WireServerTests`, `TimecodeStateTests`, `MediaIndexTests`. One in `TimecodeStateTests` holds
+  what was so and has to stay: a freewheel's count moves no revision (it fails when those words are counted).
+- Open (`LineWriter.cs`): a client that subscribes again to a kind it already has can hear the newer line first and an older one after it:
+  the first line is queued with the replies while an older push still waits in its kind's slot, and the slots are written last. The next
+  push puts it right. As before; seen only under load. The mend is `SayPush` emptying its kind's slot, since its line was read later.
+- Open (`HttpHost.cs`, `CommandRunner.cs`): `/api/state`, `/api/context` and a bare `STATE` or `CONTEXT` in `/api/cmd` still answer 500 to a
+  fault behind them, that request alone; the next one is answered. Read, not run here.
+- Open (`CommandRunner.cs`): a line that faults writes one Error, its stack with it, for every line asked, on every transport and now on
+  `/ws` too, where the first one used to end the connection: 500 such lines on one screen wrote 500. The bound belongs in the runner, which
+  counts and logs in one step for all of them; the faults of the pushes and the frames are bounded already.
+- Open (`SacnInput.cs`): the number of sources held on a universe has no cap, as before; a sender that gives a new CID with every packet is
+  held to 2.5 s of them, each merged with the rest. A cap refuses a console, so which one and at how many is a decision of its own.
+- Open (`WebSocketSession.cs`): a frame on its way as a `/ws` connection ends is cut, and a cut send resets the socket: the screen that is
+  closing, or one that is closed for a message past 64 KiB, sees the connection drop instead of the close and its reason. As before; on a
+  machine kept busy, 3 of 1500 closes made right behind a change, and none of 1500 made with nothing on its way.
 
 ## Integrator notes from a CI mend (the engine's suite on Windows ran out of time)
 

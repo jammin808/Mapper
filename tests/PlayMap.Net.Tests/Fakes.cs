@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Net.Sockets;
 using System.Text;
+using Microsoft.Extensions.Logging;
 using PlayMap.Core.Bus;
 using PlayMap.Core.Time;
 using PlayMap.Core.Wire;
@@ -18,6 +19,10 @@ internal sealed class FakeEndpoint : IWireEndpoint, INodeActivity
     private long _seq = 1;
     private long _projectRevision = 1;
     private string _projectName = "Show";
+    private int _stateFaults;
+    private int _contextFaults;
+    private int _projectFaults;
+    private int _stateReads;
 
     public FakeEndpoint(string id = "a1b2c3d4", string name = "Stage left")
     {
@@ -41,6 +46,27 @@ internal sealed class FakeEndpoint : IWireEndpoint, INodeActivity
 
     /// <summary>STATE itself faults (an engine bug the transports must survive).</summary>
     public bool ThrowOnState { get; set; }
+
+    /// <summary>So many of the next reads of STATE fault, then it is read as ever.</summary>
+    public void FaultStates(int reads) => Volatile.Write(ref _stateFaults, reads);
+
+    /// <summary>So many of the next reads of the context fault, then it is read as ever.</summary>
+    public void FaultContexts(int reads) => Volatile.Write(ref _contextFaults, reads);
+
+    /// <summary>So many of the next reads of the project's document fault, then it is read as ever.</summary>
+    public void FaultProjects(int reads) => Volatile.Write(ref _projectFaults, reads);
+
+    /// <summary>How often STATE has been asked for, faults included.</summary>
+    public int StateReads => Volatile.Read(ref _stateReads);
+
+    /// <summary>What happens while STATE is being read, once it has been written; null = nothing.</summary>
+    public Action? DuringState { get; set; }
+
+    /// <summary>What happens before the context is read; null = nothing.</summary>
+    public Action? DuringContext { get; set; }
+
+    /// <summary>The context's headline, so a test can move what it says.</summary>
+    public string Headline { get; set; } = "fine";
 
     /// <summary>The context faults each time it is read (a reader's bug a link's side calls must survive).</summary>
     public bool ThrowOnContext { get; set; }
@@ -66,8 +92,18 @@ internal sealed class FakeEndpoint : IWireEndpoint, INodeActivity
 
     public (string Json, long Revision) State()
     {
-        if (ThrowOnState)
+        Interlocked.Increment(ref _stateReads);
+        if (ThrowOnState || Due(ref _stateFaults))
             throw new InvalidOperationException("the fake endpoint's STATE faults");
+        var read = Written();
+        DuringState?.Invoke();
+        return read;
+    }
+
+    private static bool Due(ref int faults) => Volatile.Read(ref faults) > 0 && Interlocked.Decrement(ref faults) >= 0;
+
+    private (string Json, long Revision) Written()
+    {
         lock (_gate)
         {
             var json = string.Create(CultureInfo.InvariantCulture,
@@ -76,11 +112,17 @@ internal sealed class FakeEndpoint : IWireEndpoint, INodeActivity
         }
     }
 
-    public string Context() => ThrowOnContext ? throw new InvalidOperationException("the fake endpoint's context faults") :
-        "{\"v\":1,\"node\":{\"t\":\"playmap\",\"id\":\"" + Id + "\",\"name\":\"" + Name + "\"},\"at\":1,\"light\":\"green\",\"headline\":\"fine\",\"items\":[],\"links\":[],\"recent\":[],\"commands\":[],\"peers\":[]}";
+    public string Context()
+    {
+        DuringContext?.Invoke();
+        return ThrowOnContext || Due(ref _contextFaults) ? throw new InvalidOperationException("the fake endpoint's context faults") :
+            "{\"v\":1,\"node\":{\"t\":\"playmap\",\"id\":\"" + Id + "\",\"name\":\"" + Name + "\"},\"at\":1,\"light\":\"green\",\"headline\":\"" + Headline + "\",\"items\":[],\"links\":[],\"recent\":[],\"commands\":[],\"peers\":[]}";
+    }
 
     public (string Json, long Revision) ProjectJson()
     {
+        if (Due(ref _projectFaults))
+            throw new InvalidOperationException("the fake endpoint's project faults");
         lock (_gate)
             return ("{\"name\":\"" + _projectName + "\"}", _projectRevision);
     }
@@ -159,6 +201,28 @@ internal sealed class FakeEndpoint : IWireEndpoint, INodeActivity
     {
         await hold.WaitAsync(ct);
         return reply;
+    }
+}
+
+/// <summary>A log kept for a test: each line with its level.</summary>
+internal sealed class KeptLines : ILogger, ILoggerProvider
+{
+    public ConcurrentQueue<(LogLevel Level, string Line)> Lines { get; } = new();
+
+    public IEnumerable<string> Warnings => Lines.Where(l => l.Level >= LogLevel.Warning).Select(l => l.Line);
+
+    public ILogger CreateLogger(string categoryName) => this;
+
+    public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+    public bool IsEnabled(LogLevel logLevel) => true;
+
+    public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+        Lines.Enqueue((logLevel, formatter(state, exception)));
+
+    public void Dispose()
+    {
+        // The lines are the test's to read after the log is closed.
     }
 }
 

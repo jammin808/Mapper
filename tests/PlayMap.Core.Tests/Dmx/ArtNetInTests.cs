@@ -1,5 +1,6 @@
 using PlayMap.Core.Control;
 using PlayMap.Core.Dmx;
+using PlayMap.Tests;
 
 namespace PlayMap.Core.Tests.Dmx;
 
@@ -141,5 +142,45 @@ public sealed class ArtNetInTests
         Assert.Equal(ArtNetInputResult.Malformed, input.Receive(packet, Desk, 2, events, out _));
         Assert.Equal(1, input.Malformed);
         Assert.Equal(ArtNetInputResult.Ignored, input.Receive("hello world!"u8, Desk, 3, events, out _));
+    }
+
+    /// <summary>What is said of the sources is laid by the thread that feeds the input, once as each is first heard on a universe: any other
+    /// thread reads it whole, and one already read is never changed.</summary>
+    [Fact]
+    public void TheSourcesAreLaidAnewOnlyWhenOneIsHeardForTheFirstTime()
+    {
+        var input = new ArtNetDmxInput(1);
+        var events = new List<InputEvent>();
+        Assert.Empty(input.Sources);
+        input.Receive(Dmx(0, 3, 1), Desk, 1, events, out _);
+        var one = input.Sources;
+        for (byte i = 1; i < 100; i++)
+            input.Receive(Dmx(0, 3, i), Desk, 1 + i, events, out _);
+        input.Tick(200, events);
+        Assert.Same(one, input.Sources);
+
+        input.Receive(Dmx(0, 3, 1), Desk + 1, 300, events, out _);
+        input.Receive(Dmx(0, 5, 1), Desk, 301, events, out _);
+        Assert.Equal([3, 5], input.Sources.Keys.Order());
+        Assert.Equal([2, 1], input.Sources.OrderBy(kv => kv.Key).Select(kv => kv.Value.Count));
+        Assert.Equal([3], one.Keys);
+        Assert.Single(one[3]);
+    }
+
+    [Fact]
+    public void AReaderOnAnotherThreadHasTheSourcesWholeWhileNewOnesAreHeard()
+    {
+        const int sources = 4000;
+        var input = new ArtNetDmxInput(1);
+        var readers = Racers.Start(2, "readers of the sources", () =>
+        {
+            foreach (var (universe, heard) in input.Sources)
+                Assert.True(universe is 3 or 4 && heard.Count > 0);
+        });
+        var events = new List<InputEvent>();
+        for (var i = 0; i < sources && !readers.Faulted; i++)
+            input.Receive(Dmx(0, 3 + i % 2, 1), Desk + (uint)i, i, events, out _);
+        readers.Stop();
+        Assert.Equal(sources, input.Sources.Values.Sum(s => s.Count));
     }
 }
