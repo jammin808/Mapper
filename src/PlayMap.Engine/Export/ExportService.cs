@@ -37,7 +37,7 @@ public sealed record ExportOptions
 
     internal Action<Process> Kill { get; init; } = static p => p.Kill(entireProcessTree: true);
 
-    /// <summary>Told as a set's job comes to each of its steps ("read", "run 1", "written", "landed", "replaced"): what is on the disk then is
+    /// <summary>Told as a set's job comes to each of its steps ("read", "drawn 1", "run 1", "written", "landed", "replaced"): what is on the disk then is
     /// what a node killed there leaves.</summary>
     internal Action<string> Reached { get; init; } = static _ => { };
 
@@ -106,6 +106,10 @@ public sealed record ExportAsk(ExportRequest Request, long Frames, string Name, 
 
     /// <summary>What one file is called while it is made.</summary>
     internal string Picture => "picture" + Format.Ending;
+
+    /// <summary>The same set of the same show as one asked for before; a file alone is as many as are asked for.</summary>
+    internal bool IsAgain(ExportAsk before) => Set is { } now && before.Set is { } then && Line == before.Line && Folder == before.Folder
+        && now.Project.Id == then.Project.Id && now.ShowFile == then.ShowFile;
 
     internal ImmutableArray<ExportPart> Parts => Set?.Parts ?? [new ExportPart(Request, Frames, [Picture])];
 }
@@ -178,6 +182,9 @@ public sealed class ExportService(ILogger log, ExportOptions? options = null, st
     internal const string PartEnding = ".part";
 
     private const string RequestName = "request.json";
+
+    /// <summary>A job's end by a fault that has no words of its own.</summary>
+    private const string Unforeseen = "something nobody foresaw ended it: the node's log says what";
 
     /// <summary>How often a finished set asks for its place, a step apart.</summary>
     private const int PlaceTries = 10;
@@ -316,16 +323,18 @@ public sealed class ExportService(ILogger log, ExportOptions? options = null, st
         _loop = LoopAsync(engine);
     }
 
-    /// <summary>Takes a job into the queue; it waits there for <see cref="Release"/>, so nothing it journals comes before its verb's row.
-    /// Answers null, and takes nothing, with <see cref="MostOpen"/> open.</summary>
-    public string? Add(ExportAsk ask)
+    /// <summary>Takes a job into the queue; it waits there for <see cref="Release"/>, so nothing it journals comes before its verb's row. Answers no
+    /// id, and why, with <see cref="MostOpen"/> open, and for a set that is asked for already.</summary>
+    public (string? Id, string Refused) Add(ExportAsk ask)
     {
         ArgumentNullException.ThrowIfNull(ask);
         var id = "ex" + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(4));
         lock (_gate)
         {
+            if (_open.FirstOrDefault(j => ask.IsAgain(j.Ask))?.View is { } same)
+                return (null, Asked(same.Name, same.Id, same.State, same.Frames, same.Of));
             if (_open.Count >= MostOpen)
-                return null;
+                return (null, $"{MostOpen} exports are asked for already: EXPORT CANCEL takes one off");
             _open.Add(new Job(id, ask)
             {
                 Folder = Path.Combine(ask.Folder, FolderName, $"{id}-{ask.Request.NodeId}{PartEnding}"),
@@ -333,8 +342,13 @@ public sealed class ExportService(ILogger log, ExportOptions? options = null, st
             });
         }
         Changed();
-        return id;
+        return (id, "");
     }
+
+    /// <summary>What a second press of a set is told; the desk says the same before it.</summary>
+    public static string Asked(string name, string id, string state, long frames, long of) =>
+        (state == ExportStates.Queued ? $"the {name} are asked for already" : string.Create(CultureInfo.InvariantCulture, $"the {name} are being made: {frames} of {of} frames"))
+        + $". EXPORT CANCEL {id} first, to make them of the show as it is now";
 
     public void Release(string id)
     {
@@ -383,8 +397,11 @@ public sealed class ExportService(ILogger log, ExportOptions? options = null, st
 
     private async Task LoopAsync(EngineCore engine)
     {
+        var fault = "";
         while (!_stop.IsCancellationRequested)
         {
+            var was = fault;
+            fault = "";
             var kick = _kick = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             try
             {
@@ -392,11 +409,18 @@ public sealed class ExportService(ILogger log, ExportOptions? options = null, st
                 await StepAsync(engine);
                 await LookAtSetsAsync(engine);
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex) when (!_stop.IsCancellationRequested)
             {
-                log.LogWarning(ex, "The export step faulted.");
+                // One that stays is one line.
+                fault = $"{ex.GetType()} {ex.Message}";
+                if (fault != was)
+                    log.LogWarning(ex, "The export step faulted.");
             }
-            await Task.WhenAny(kick.Task, (Task?)_making?.Worker?.Gone ?? _making?.Side ?? _reading?.Over ?? kick.Task, Task.Delay(_options.Step, _stop.Token));
+            // After a fault only the time is waited for: what ended before it has ended still.
+            if (fault.Length > 0)
+                await Task.WhenAny(Task.Delay(_options.Step, _stop.Token));
+            else
+                await Task.WhenAny(kick.Task, (Task?)_making?.Worker?.Gone ?? _making?.Side ?? _reading?.Over ?? kick.Task, Task.Delay(_options.Step, _stop.Token));
         }
     }
 
@@ -414,7 +438,8 @@ public sealed class ExportService(ILogger log, ExportOptions? options = null, st
         {
             if (worker.Gone.IsCompleted)
             {
-                Ended(job, await worker.Gone);
+                var exit = await worker.Gone;
+                Sure(job, () => Ended(job, exit));
             }
             else
             {
@@ -452,14 +477,14 @@ public sealed class ExportService(ILogger log, ExportOptions? options = null, st
             if (fate is { } left)
                 Leave(idle, left);
             else if (waits is null)
-                Go(idle);
+                Sure(idle, () => Go(idle));
         }
         if (_making is null && waits is null)
         {
             lock (_gate)
                 _making = _open.FirstOrDefault(j => j.Released);
             if (_making is { } next)
-                Go(next);
+                Sure(next, () => Go(next));
         }
         if (moved)
             Changed();
@@ -524,6 +549,21 @@ public sealed class ExportService(ILogger log, ExportOptions? options = null, st
         return engine.Led.Master && engine.Led.PlanFor(p).Groups.Any(g => Taps(g.Binding, g.Key, g.Source)) ? $"the LEDs show a moving picture.{Until}" : null;
     }
 
+    /// <summary>A job's own step, and its end where that faults: the next one is made all the same.</summary>
+    private void Sure(Job job, Action step)
+    {
+        try
+        {
+            step();
+        }
+        catch (Exception ex)
+        {
+            log.LogWarning(ex, "An export's step faulted.");
+            if (_making == job)
+                Leave(job, (ExportStates.Failed, Unforeseen));
+        }
+    }
+
     /// <summary>The job's next step: a worker for its next part, or what a set does beside one.</summary>
     private void Go(Job job)
     {
@@ -538,7 +578,7 @@ public sealed class ExportService(ILogger log, ExportOptions? options = null, st
             job.SideStop = stop;
             if (job.Fate is not null)
                 stop.Cancel();
-            job.View = job.View with { State = ExportStates.Drawing, Fps = 0 };
+            job.View = job.View with { State = ExportStates.Drawing, Words = job.View.Words.Length > 0 ? job.View.Words : "making ready", Fps = 0 };
         }
         job.Side = Task.Run(() => BesideAsync(job, set, stop.Token), CancellationToken.None);
         Changed();
@@ -546,12 +586,19 @@ public sealed class ExportService(ILogger log, ExportOptions? options = null, st
 
     private async Task SideEndedAsync(Job job, Task<(string State, string Words)?> side)
     {
-        var end = await side;
-        lock (_gate)
+        (string, string)? end = null;
+        try
         {
-            job.Side = null;
-            job.SideStop!.Dispose();
-            job.SideStop = null;
+            end = await side;
+        }
+        finally
+        {
+            lock (_gate)
+            {
+                job.Side = null;
+                job.SideStop!.Dispose();
+                job.SideStop = null;
+            }
         }
         if (end is { } fate)
             Leave(job, fate);
@@ -618,6 +665,11 @@ public sealed class ExportService(ILogger log, ExportOptions? options = null, st
             log.LogWarning(ex, "A set's files could not be read or written.");
             return (ExportStates.Failed, $"its files in the show's {FolderName} folder could not be read or written");
         }
+        catch (Exception ex)
+        {
+            log.LogWarning(ex, "A set's step beside its workers faulted.");
+            return (ExportStates.Failed, Unforeseen);
+        }
     }
 
     /// <summary>The hash of each file a set is drawn from. A mesh or a map that is not there has none, for it may be of no output here; what plays
@@ -669,19 +721,20 @@ public sealed class ExportService(ILogger log, ExportOptions? options = null, st
         _options.Reached("written");
         await PlaceAsync(job.Folder, Path.Combine(exports, name), ct);
         // From here it is made, whatever comes.
-        _options.Reached("landed");
+        ImmutableArray<string> kept = [];
         try
         {
             foreach (var file in made.Files)
                 _hashes!.Remember(Path.Combine(exports, name, file.Name), file.Sha256, file.Size);
+            await KeepHashesAsync();
+            _options.Reached("landed");
+            kept = _sets!.Replace(job.Ask.Folder, made);
+            _options.Reached("replaced");
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or MediaOpenException)
+        catch (Exception ex)
         {
-            log.LogWarning(ex, "A file of the new set could not be looked at.");
+            log.LogWarning(ex, "The new set is in its place, and not all that follows was done.");
         }
-        await KeepHashesAsync();
-        var kept = _sets!.Replace(job.Ask.Folder, made);
-        _options.Reached("replaced");
         var place = $"{FolderName}/{name}";
         var weak = made.Files.Count(f => f.Note.Length > 0);
         lock (_gate)
@@ -947,24 +1000,25 @@ public sealed class ExportService(ILogger log, ExportOptions? options = null, st
     private void Ended(Job job, int? exit)
     {
         (string State, string Words)? fate;
+        bool whole;
+        var drawn = false;
         lock (_gate)
         {
             job.Worker = null;
             fate = job.Fate;
+            whole = fate?.State != ExportStates.Cancelled && exit == 0 && job.Whole == true;
+            // A set's files are read and set beside the others next, and a show armed meanwhile finds it so. What was meant for the worker ends with it: a cancel
+            // is read here, or comes to a job without one.
+            if (whole && job.Ask.Set is not null)
+                (drawn, job.Drawn, job.Fate) = (true, true, null);
         }
-        if (fate?.State != ExportStates.Cancelled && exit == 0 && job.Whole == true)
+        if (drawn)
         {
-            if (job.Ask.Set is null)
-                fate = Land(job);
-            else
-            {
-                // Its files are read and set beside the others next, and a show armed meanwhile finds it so.
-                job.Drawn = true;
-                lock (_gate)
-                    job.Fate = null;
-                return;
-            }
+            _options.Reached(string.Create(CultureInfo.InvariantCulture, $"drawn {job.At + 1}"));
+            return;
         }
+        if (whole)
+            fate = Land(job);
         else if (fate?.State == ExportStates.Queued)
             job.Attempts--;
         else if (fate is null && job.Whole == false)
@@ -1106,7 +1160,7 @@ public sealed class ExportService(ILogger log, ExportOptions? options = null, st
             if (job.Side is { } side)
             {
                 await job.SideStop!.CancelAsync();
-                await side;
+                await ((Task)side).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
                 job.SideStop.Dispose();
             }
         }

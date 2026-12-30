@@ -522,7 +522,7 @@ public sealed class ExportOutputTests : IAsyncLifetime, IAsyncDisposable
         await using var service = _service = new ExportService(NullLogger.Instance, _options);
         service.Attach(rig.Engine);
         var show = Show() with { Outputs = [Show().Outputs[0]] };
-        var id = service.Add(new ExportAsk(ExportShow.Request(show, null) with { Starts = [] }, 25, "Flat wall", "EXPORT OUTPUT op_flat SECONDS 1", _folder.Folder.FullName, "Flat-wall"))!;
+        var id = service.Add(new ExportAsk(ExportShow.Request(show, null) with { Starts = [] }, 25, "Flat wall", "EXPORT OUTPUT op_flat SECONDS 1", _folder.Folder.FullName, "Flat-wall")).Id!;
         service.Release(id);
         await Until(() => View.Words == "waits: a version of a clip is being made", "the wait");
         await Task.Delay(500);

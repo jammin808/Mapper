@@ -139,13 +139,13 @@ public sealed partial class EngineCore
             + (told is null ? "" : string.Create(CultureInfo.InvariantCulture, $" SECONDS {seconds}"))
             + (format == ExportFormat.HapQ ? "" : " TO " + format.Id);
         var sound = run is null ? [] : ExportPlan.Sound(p, run, rate.TimeOf(frames), m => SoundFile(m, folder));
-        var id = service.Add(new ExportAsk(
+        var (id, full) = service.Add(new ExportAsk(
             new ExportRequest(Core.Model.ProjectJson.Serialize(ExportRequest.Freeze(p, [output.Id], held)), folder, Services.Settings.NodeId,
                 ExportFiles(p, folder), run is null ? [] : [new ExportStart(run.List.Id, run.First)], [output.Id], rate) { Sound = sound },
             frames, output.Name + (run is null ? "" : $", {run.List.Name} from {item!.Label}"), line, folder,
             string.Join('-', new[] { output.Name, run?.List.Name, item?.Label }.OfType<string>().Select(FileWord))) { Format = format });
         if (id is null)
-            return CommandReply.Fail($"{ExportService.MostOpen} exports are asked for already: EXPORT CANCEL takes one off");
+            return CommandReply.Fail(full);
         c.AfterRow(() => service.Release(id));
         var left = string.Join("; ", judged.Leaves.Where(l => l.Verdict != ExportVerdict.In).Select(l => $"{l.Name} {l.Words}"));
         var length = (rate.TimeOf(frames) / (double)ExportSecond).ToString("0.###", CultureInfo.InvariantCulture);

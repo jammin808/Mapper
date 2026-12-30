@@ -457,7 +457,7 @@ public sealed partial class ExportSetTests : IAsyncLifetime, IAsyncDisposable
         await Rig.Ok("SHOW DISARM");
         await Until(() => ExportStates.IsOver(Job(id).State), "its end");
         Assert.True(Job(id).State == ExportStates.Done, Job(id).Words);
-        Assert.Equal(["read", "run 1", "run 2", "written", "landed", "replaced"], _steps);
+        Assert.Equal(["read", "drawn 1", "run 1", "drawn 2", "run 2", "written", "landed", "replaced"], _steps);
         Whole(Path.Combine(Exports, Assert.Single(Folders)));
     }
 

@@ -1,5 +1,7 @@
+using System.Collections.Concurrent;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using Microsoft.Extensions.Logging;
 using PlayMap.Core.Export;
 using PlayMap.Core.Media.Optimise;
 using PlayMap.Core.Model;
@@ -12,6 +14,8 @@ namespace PlayMap.Engine.Tests.Export;
 /// <summary>What is said of a set that is there: never that it is current where that is not known, and of which show file, playlist and folder it is.</summary>
 public sealed partial class ExportSetTests
 {
+    private static readonly string[] Steps = ["read", "drawn 1", "run 1", "drawn 2", "run 2", "written", "landed", "replaced"];
+
     private async Task Look() => await _service!.LookAsync(false, CancellationToken.None);
 
     /// <summary>A copy that a machine or a person writes over with one of the same length is no file anybody has read.</summary>
@@ -44,6 +48,45 @@ public sealed partial class ExportSetTests
             var row = await Preflight(depth);
             return (row.Light, row.Value, row.Fix);
         }
+    }
+
+    /// <summary>Whatever ends a step of a set, foreseen or not, ends that job and nothing else: its words say so once, the next is made, and the set
+    /// before it is there until another is.</summary>
+    [Host.FfmpegFact]
+    public async Task AFaultAtAnyStepEndsItsOwnJobAlone()
+    {
+        await Start();
+        var good = await Made();
+        foreach (var fault in Steps)
+        {
+            _log.Entries.Clear();
+            var once = 0;
+            _reached = step =>
+            {
+                if (step == fault && Interlocked.Exchange(ref once, 1) == 0)
+                    throw new InvalidOperationException("nobody foresaw this");
+            };
+            Rig.Advance(60_000);
+            var id = await Asked();
+            await Until(() => ExportStates.IsOver(Job(id).State), "the end after a fault at " + fault);
+            Assert.InRange(_log.Entries.Count(e => e.Level >= LogLevel.Warning), 1, 3);
+            await Look();
+            if (fault is "landed" or "replaced")
+            {
+                // From its place on it is made, whatever comes.
+                Assert.Equal((fault, ExportStates.Done), (fault, Job(id).State));
+                good = Path.GetFileName(Job(id).File);
+            }
+            else
+            {
+                Assert.Equal((fault, ExportStates.Failed, "something nobody foresaw ended it: the node's log says what"), (fault, Job(id).State, Job(id).Words));
+            }
+            Assert.Equal((fault, "current", "exports/" + good), (fault, Set.State, Set.Folder));
+            Whole(Path.Combine(Exports, good));
+            Assert.DoesNotContain(Folders, f => f.EndsWith(".part", StringComparison.Ordinal));
+        }
+        _reached = static _ => { };
+        Assert.Equal([await Made()], Folders);
     }
 
     /// <summary>A show saved under another name is another show to the person who has both files: neither takes the other's set away, nor speaks of it.</summary>
@@ -237,6 +280,66 @@ public sealed partial class ExportSetTests
         Directory.Delete(Path.Combine(Exports, own), recursive: true);
         await Look();
         Assert.Equal("exports/A copy 00", Set.Folder);
+    }
+
+    /// <summary>A second press while the first is made would make the same files twice.</summary>
+    [Host.FfmpegFact]
+    public async Task ASetThatIsBeingMadeIsNotAskedForAgain()
+    {
+        await Start();
+        var words = new ConcurrentQueue<string>();
+        _reached = step =>
+        {
+            if (step is "read" or "run 1")
+                words.Enqueue(Rig.Refused(Line).GetAwaiter().GetResult());
+        };
+        var id = await Asked();
+        await Until(() => ExportStates.IsOver(Job(id).State), "the set's end");
+        Assert.Equal(
+        [
+            $"the backup files of Main are being made: 0 of 50 frames. EXPORT CANCEL {id} first, to make them of the show as it is now",
+            $"the backup files of Main are being made: 25 of 50 frames. EXPORT CANCEL {id} first, to make them of the show as it is now",
+        ], words);
+        Assert.Single(View.Jobs);
+        _reached = static _ => { };
+        // One of another kind is another set of files, and once it is over the same line is a new one.
+        await Asked(Line + " TO hap-q");
+        id = await Asked();
+        Assert.StartsWith("the backup files of Main are asked for already", await Rig.Refused(Line), StringComparison.Ordinal);
+        await Rig.Ok("EXPORT CANCEL");
+        await Asked();
+    }
+
+    /// <summary>A cancel is kept however near the end of a run it comes.</summary>
+    [Host.FfmpegFact]
+    public async Task ACancelIsKeptAsARunEnds()
+    {
+        await Start();
+        var good = await Made();
+        Task? cancelled = null;
+        _reached = step =>
+        {
+            if (step == "drawn 1")
+                cancelled = _service!.CancelAsync(null);
+        };
+        Rig.Advance(60_000);
+        var id = await Asked();
+        await Until(() => ExportStates.IsOver(Job(id).State), "the set's end");
+        Assert.Equal((ExportStates.Cancelled, "cancelled"), (Job(id).State, Job(id).Words));
+        await cancelled!;
+        Assert.Equal([good], Folders);
+    }
+
+    /// <summary>A show drawn from no file has a job with words from its first moment.</summary>
+    [Host.FfmpegFact]
+    public async Task WhatIsBeingMadeAlwaysHasWords()
+    {
+        var show = Show();
+        await Start(show with { Playlists = [show.Playlists[0] with { Items = [show.Playlists[0].Items[0]] }] });
+        var said = "";
+        _reached = step => said = step == "read" ? Rig.Run("EXPORT JOBS").GetAwaiter().GetResult().Effect ?? "" : said;
+        await Made();
+        Assert.Matches("^1 export: .*[a-z]", said);
     }
 
     /// <summary>What was only renamed is as it was in the files, and their sheet and their names say what it was called.</summary>

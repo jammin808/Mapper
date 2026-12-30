@@ -90,10 +90,10 @@ public sealed partial class EngineCore
         var set = new ExportSetAsk(p, plan, parts.ToImmutable(), files.ToImmutable(),
             ExportInputs(p, plan.Used, folder), rate.ToString(), seconds, [.. ExportJudge.NotInFiles(p, [list])], Path.GetFileName(ProjectPath) ?? "");
         var line = ExportReport.ShowLine(list.Id, seconds, format.Id);
-        var id = service.Add(new ExportAsk(set.Parts[0].Request, set.Parts.Sum(x => x.Frames), $"backup files of {list.Name}", line, folder,
+        var (id, open) = service.Add(new ExportAsk(set.Parts[0].Request, set.Parts.Sum(x => x.Frames), $"backup files of {list.Name}", line, folder,
             string.Join('-', new[] { p.Name, list.Name }.Select(FileWord))) { Format = format, Set = set });
         if (id is null)
-            return CommandReply.Fail($"{ExportService.MostOpen} exports are asked for already: EXPORT CANCEL takes one off");
+            return CommandReply.Fail(open);
         c.AfterRow(() => service.Release(id));
         var length = set.Parts.Sum(x => rate.TimeOf(x.Frames) / (double)ExportSecond);
         var outputs = plan.Outputs.Length;
