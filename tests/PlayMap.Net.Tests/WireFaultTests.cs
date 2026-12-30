@@ -322,4 +322,21 @@ public sealed class WireFaultTests
         Assert.Null(await c.TryReadAsync(400));
         Assert.InRange(endpoint.StateReads - reads, 0, 1);
     }
+
+    [Fact]
+    public async Task AnActivityProbeThatGoesOnFaultingIsAskedOnAndSaidOnce()
+    {
+        var endpoint = new FakeEndpoint();
+        var log = new KeptLines();
+        var asked = 0;
+        bool Probe()
+        {
+            Interlocked.Increment(ref asked);
+            throw new InvalidOperationException("the probe faults");
+        }
+
+        await using var server = Start(endpoint, options: Remote with { IsAnimating = Probe, AnimatingPushEvery = TimeSpan.FromMilliseconds(20) }, log: log);
+        Assert.True(await Eventually.TrueAsync(() => Volatile.Read(ref asked) >= 5), "the probe is asked again");
+        Assert.Single(log.Warnings);
+    }
 }

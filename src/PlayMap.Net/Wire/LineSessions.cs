@@ -42,6 +42,7 @@ internal sealed class LineSessions : IAsyncDisposable
     private readonly FaultLog _stateFaults;
     private readonly FaultLog _contextFaults;
     private readonly FaultLog _projectFaults;
+    private readonly FaultLog _probeFaults;
 
     /// <summary>A listener waits for a STATE, a context or a project that faulted (each written under its own gate).</summary>
     private volatile bool _stateOwed;
@@ -70,6 +71,7 @@ internal sealed class LineSessions : IAsyncDisposable
         _stateFaults = new FaultLog(log);
         _contextFaults = new FaultLog(log);
         _projectFaults = new FaultLog(log);
+        _probeFaults = new FaultLog(log);
         _isAnimating = options.IsAnimating ?? (() => endpoint is INodeActivity { IsAnimating: true });
         _stateThrottle = new TrailingThrottle(options.PushThrottle, PushState, log, options.Time, _stop.Token);
         _projectThrottle = new TrailingThrottle(options.PushThrottle, PushProject, log, options.Time, _stop.Token);
@@ -155,7 +157,7 @@ internal sealed class LineSessions : IAsyncDisposable
             catch (Exception ex)
             {
                 // An activity probe that faults says nothing this second; the next second asks again.
-                _log.LogWarning(ex, "The node's activity probe faulted.");
+                _probeFaults.Say(ex, "Whether anything moves on its own");
             }
         }
     }
