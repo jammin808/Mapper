@@ -465,8 +465,7 @@ public sealed partial class ExportSetTests : IAsyncLifetime, IAsyncDisposable
     [Fact]
     public async Task ReadingTheShowsFilesEndsWithAnArmingAndACancel()
     {
-        await using (var file = new FileStream(_folder.At("still.png"), FileMode.CreateNew))
-            file.SetLength(4L << 30);
+        SparseFile.Make(_folder.At("still.png"), 4L << 30);
         var show = Show();
         var list = show.Playlists[0];
         await Start(show with
