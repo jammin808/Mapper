@@ -222,6 +222,24 @@ public sealed class WireFaultTests
     }
 
     [Fact]
+    public async Task AProjectThatFaultsIsPushedByItself()
+    {
+        var endpoint = new FakeEndpoint();
+        var log = new KeptLines();
+        await using var server = Start(endpoint, options: Remote with { PushThrottle = TimeSpan.FromMilliseconds(1), AnimatingPushEvery = TimeSpan.FromMilliseconds(100) }, log: log);
+        await using var c = await LineClient.ConnectAsync(server.Port);
+        Assert.Equal("OK subscribed project", await c.AskAsync("SUBSCRIBE PROJECT"));
+        Assert.StartsWith("PROJECT {", await c.ReadAsync(), StringComparison.Ordinal);
+
+        // Two askings fault, and nothing changes again: the door asks by itself until the project is read.
+        endpoint.FaultProjects(2);
+        endpoint.RenameProject("Show 2");
+        Assert.Contains("\"Show 2\"", await c.ReadAsync(), StringComparison.Ordinal);
+        Assert.Single(log.Warnings, w => w.StartsWith("The project for the line wire's listeners could not be read", StringComparison.Ordinal));
+        Assert.Null(await c.TryReadAsync(400));
+    }
+
+    [Fact]
     public async Task AFaultThatGoesOnIsAskedAboutAtTheAnimatingPaceAndSaidOnce()
     {
         var endpoint = new FakeEndpoint();

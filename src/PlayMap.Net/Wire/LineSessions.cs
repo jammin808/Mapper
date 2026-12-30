@@ -11,8 +11,8 @@ namespace PlayMap.Net.Wire;
 
 /// <summary>The line wire's sessions behind one door (the TCP port, or the web port's <c>/ws</c> line channel): the session table,
 /// the STATE, CONTEXT and PROJECT pushes (trailing throttle, latest wins, a repeat skipped) and the once-a-second STATE while the node
-/// animates. A STATE or a context that faults as it is read loses itself and never the other: it is logged, it is not remembered as
-/// pushed, and it is asked for again once a second until it is written. Each door has its own, so a door that cannot open leaves the
+/// animates. A STATE, a context or a project that faults as it is read loses itself and never another: it is logged, it is not
+/// remembered as pushed, and it is asked for again once a second until it is written. Each door has its own, so a door that cannot open leaves the
 /// other serving lines.</summary>
 internal sealed class LineSessions : IAsyncDisposable
 {
@@ -36,10 +36,12 @@ internal sealed class LineSessions : IAsyncDisposable
     private readonly Lock _projectGate = new();
     private readonly FaultLog _stateFaults;
     private readonly FaultLog _contextFaults;
+    private readonly FaultLog _projectFaults;
 
-    /// <summary>A listener waits for a STATE, or a context, that faulted (each written under its own gate).</summary>
+    /// <summary>A listener waits for a STATE, a context or a project that faulted (each written under its own gate).</summary>
     private volatile bool _stateOwed;
     private volatile bool _contextOwed;
+    private volatile bool _projectOwed;
     private Task? _animateLoop;
     private string _lastState = "";
     private string _lastContext = "";
@@ -62,6 +64,7 @@ internal sealed class LineSessions : IAsyncDisposable
         _runner = new CommandRunner(endpoint, wall, log);
         _stateFaults = new FaultLog(log);
         _contextFaults = new FaultLog(log);
+        _projectFaults = new FaultLog(log);
         _isAnimating = options.IsAnimating ?? (() => endpoint is INodeActivity { IsAnimating: true });
         _stateThrottle = new TrailingThrottle(options.PushThrottle, PushState, log, options.Time, _stop.Token);
         _projectThrottle = new TrailingThrottle(options.PushThrottle, PushProject, log, options.Time, _stop.Token);
@@ -137,6 +140,8 @@ internal sealed class LineSessions : IAsyncDisposable
     {
         while (await Waits.DelayAsync(_options.AnimatingPushEvery, ct))
         {
+            if (_projectOwed)
+                _projectThrottle.Arm();
             try
             {
                 if ((_stateOwed || _contextOwed || _isAnimating()) && HasListeners())
@@ -241,18 +246,15 @@ internal sealed class LineSessions : IAsyncDisposable
     {
         lock (_projectGate)
         {
-            var any = false;
-            foreach (var s in _sessions.Keys)
-                any |= s.WantsProject;
-            if (!any)
+            var wanted = _sessions.Keys.Any(s => s.WantsProject);
+            var line = wanted ? ReadOrNull(ProjectLine, _projectFaults, "The project") : null;
+            _projectOwed = wanted && line is null;
+            if (line is null || string.Equals(line, _lastProject, StringComparison.Ordinal))
                 return;
-            var line = ProjectLine();
-            if (string.Equals(line, _lastProject, StringComparison.Ordinal))
-                return;
-            _lastProject = line;
             foreach (var s in _sessions.Keys)
                 if (s.WantsProject)
                     s.Writer.Push(PushKind.Project, line);
+            _lastProject = line;
         }
     }
 
