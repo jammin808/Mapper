@@ -102,4 +102,39 @@ public sealed class WebSocketFaultTests
         await HttpHostTests.ReceiveUntilAsync(ws, m => m.Contains($"\"seq\":{endpoint.Seq},", StringComparison.Ordinal));
         await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "done", CancellationToken.None);
     }
+
+    /// <summary>A screen that pings as every connector must (Show Bus 13.10) is sent a pong oftener than a beat: the pongs say the connection
+    /// lives, and the beat that says the show is not known comes all the same, at every beat's time.</summary>
+    [Fact]
+    public async Task AScreenThatPingsHearsThatItsStateIsNotKnownWhileTheFaultGoesOn()
+    {
+        var endpoint = new FakeEndpoint();
+        await using var host = await HttpHostTests.StartAsync(endpoint, TestSettings.Make(trustLoopback: true), Beats(0.4));
+        using var ws = await ConnectAsync(host);
+        Assert.Contains("\"seq\":1,", await HttpHostTests.ReceiveAsync(ws), StringComparison.Ordinal);
+
+        endpoint.ThrowOnState = true;
+        endpoint.Publish();
+        var clock = Stopwatch.StartNew();
+        var (beats, pongs) = (0, 0);
+        while (beats < 3 && clock.ElapsedMilliseconds < 5000)
+        {
+            await HttpHostTests.SendAsync(ws, "{\"cmd\":\"ping\",\"t\":1}");
+            string heard;
+            do
+            {
+                heard = await HttpHostTests.ReceiveAsync(ws);
+                beats += heard == "{\"type\":\"beat\",\"live\":false}" ? 1 : 0;
+            }
+            while (!heard.StartsWith("{\"type\":\"pong\"", StringComparison.Ordinal));
+            pongs++;
+            await Task.Delay(40);
+        }
+        Assert.True(beats == 3, $"{beats} beats that say the show is not known, {pongs} pongs, in {clock.ElapsedMilliseconds} ms");
+        Assert.True(clock.ElapsedMilliseconds >= 1000, $"three beats in {clock.ElapsedMilliseconds} ms");
+
+        endpoint.ThrowOnState = false;
+        await HttpHostTests.ReceiveUntilAsync(ws, m => m.Contains($"\"seq\":{endpoint.Seq},", StringComparison.Ordinal));
+        await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "done", CancellationToken.None);
+    }
 }

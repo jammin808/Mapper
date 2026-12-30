@@ -18,8 +18,9 @@ namespace PlayMap.Net.Http;
 /// on (<see cref="LineTurns{T}"/>), so the node hears a make-safe line that waits. When the socket is lost the line that runs is
 /// cancelled with it, and what was heard behind it still runs, in its order. One sender at a time on the socket. A fault in the node is
 /// that frame's or that line's, never the screen's: a STATE that cannot be written is logged and asked for again
-/// <see cref="FaultRest"/> later, the screen hears <c>live:false</c> once a beat is due with none written (what it shows is no longer
-/// known to be so), and a line that faults answers a receipt that says so.</summary>
+/// <see cref="FaultRest"/> later, the screen hears <c>live:false</c> once a beat is due and at every beat's time with none written, whatever
+/// else it is sent meanwhile (what it shows is no longer known to be so, and a pong does not say so), and a line that faults answers a
+/// receipt that says so.</summary>
 internal sealed class WebSocketSession(
     WebSocket socket,
     CommandRunner runner,
@@ -110,19 +111,23 @@ internal sealed class WebSocketSession(
     private async Task SendLoopAsync(CancellationToken ct)
     {
         string? last = null;
+        long? unsaidFrom = null;   // since when no STATE could be written and the screen has not been told
         while (!ct.IsCancellationRequested && CanSend)
         {
             var next = changes.Next;
             if (ReadNode() is not var (json, animating))
             {
-                if (IsBeatDue)
+                unsaidFrom ??= Stopwatch.GetTimestamp();
+                if (IsBeatDue || Stopwatch.GetElapsedTime(unsaidFrom.Value) >= beatEvery)
                 {
                     await SendAsync(StuckBeat, ct);
                     last = null;
+                    unsaidFrom = Stopwatch.GetTimestamp();
                 }
                 await Task.Delay(FaultRest, ct);
                 continue;
             }
+            unsaidFrom = null;
             if (json is null)
             {
                 // The show thread is stuck: its STATE is a frozen time, so no frame — a beat that says so.
