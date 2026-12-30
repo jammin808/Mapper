@@ -62,6 +62,9 @@ internal sealed class FakeEndpoint : IWireEndpoint, INodeActivity
     /// <summary>What happens while STATE is being read, once it has been written; null = nothing.</summary>
     public Action? DuringState { get; set; }
 
+    /// <summary>What happens before the context is read; null = nothing.</summary>
+    public Action? DuringContext { get; set; }
+
     /// <summary>The context's headline, so a test can move what it says.</summary>
     public string Headline { get; set; } = "fine";
 
@@ -109,8 +112,12 @@ internal sealed class FakeEndpoint : IWireEndpoint, INodeActivity
         }
     }
 
-    public string Context() => ThrowOnContext || Due(ref _contextFaults) ? throw new InvalidOperationException("the fake endpoint's context faults") :
-        "{\"v\":1,\"node\":{\"t\":\"playmap\",\"id\":\"" + Id + "\",\"name\":\"" + Name + "\"},\"at\":1,\"light\":\"green\",\"headline\":\"" + Headline + "\",\"items\":[],\"links\":[],\"recent\":[],\"commands\":[],\"peers\":[]}";
+    public string Context()
+    {
+        DuringContext?.Invoke();
+        return ThrowOnContext || Due(ref _contextFaults) ? throw new InvalidOperationException("the fake endpoint's context faults") :
+            "{\"v\":1,\"node\":{\"t\":\"playmap\",\"id\":\"" + Id + "\",\"name\":\"" + Name + "\"},\"at\":1,\"light\":\"green\",\"headline\":\"" + Headline + "\",\"items\":[],\"links\":[],\"recent\":[],\"commands\":[],\"peers\":[]}";
+    }
 
     public (string Json, long Revision) ProjectJson()
     {

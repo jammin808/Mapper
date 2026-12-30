@@ -171,6 +171,43 @@ public sealed class WireFaultTests
         AssertState(1, await slow.ReadAsync());
     }
 
+    /// <summary>One change's three pushes reach a listener of all three in the door's order, however long one is in the writing: STATE and the
+    /// context are said together, and the project comes before both or after both, never between.</summary>
+    [Theory]
+    [InlineData("STATE")]
+    [InlineData("CONTEXT")]
+    public async Task AProjectNeverComesBetweenAStateAndItsContext(string slow)
+    {
+        var endpoint = new FakeEndpoint();
+        await using var server = Start(endpoint, options: Remote with { PushThrottle = TimeSpan.FromMilliseconds(1) });
+        await using var c = await ListenerAsync(server);
+        Assert.Equal("OK subscribed project", await c.AskAsync("SUBSCRIBE PROJECT"));
+        Assert.StartsWith("PROJECT {", await c.ReadAsync(), StringComparison.Ordinal);
+        using var reading = new ManualResetEventSlim();
+        using var go = new ManualResetEventSlim();
+        Action hold = () =>
+        {
+            reading.Set();
+            go.Wait(TimeSpan.FromSeconds(30));
+        };
+        endpoint.DuringState = slow == "STATE" ? hold : null;
+        endpoint.DuringContext = slow == "CONTEXT" ? hold : null;
+        try
+        {
+            endpoint.Publish(() => endpoint.Headline = "moved");
+            Assert.True(reading.Wait(TimeSpan.FromSeconds(10)), "the push reads no " + slow);
+            endpoint.RenameProject("Show 2");
+            Assert.Null(await c.TryReadAsync(300));
+        }
+        finally
+        {
+            go.Set();
+        }
+        AssertState(2, await c.ReadAsync());
+        Assert.StartsWith("CONTEXT {", await c.ReadAsync(), StringComparison.Ordinal);
+        Assert.StartsWith("PROJECT {", await c.ReadAsync(), StringComparison.Ordinal);
+    }
+
     /// <summary>A listener of both, its pushes on a clock the test moves; what it heard as it subscribed is behind it.</summary>
     private static async Task<LineClient> ListenerAsync(WireServer server)
     {

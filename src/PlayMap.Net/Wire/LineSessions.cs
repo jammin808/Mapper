@@ -29,8 +29,13 @@ internal sealed class LineSessions : IAsyncDisposable
     private readonly TrailingThrottle _projectThrottle;
     private readonly Func<bool> _isAnimating;
 
+    /// <summary>The door's pushes come one after another, whole: the project is pushed before STATE and its context or after them, never
+    /// between. Taken before a kind's gate, and by no session's start.</summary>
+    private readonly Lock _pushGate = new();
+
     /// <summary>One gate for each kind of push, held while a session's start of that kind or a push of it reads what it says and says it: a
-    /// read that is slow holds up its own kind alone, never another client's start of another kind.</summary>
+    /// start waits for its own kind, and so a STATE that is slow holds up nobody's start of the context or the project. (STATE's gate is
+    /// held until the context pushed with it is said, so a slow context pushed holds up STATE's starts too.)</summary>
     private readonly Lock _stateGate = new();
     private readonly Lock _contextGate = new();
     private readonly Lock _projectGate = new();
@@ -192,38 +197,38 @@ internal sealed class LineSessions : IAsyncDisposable
         _stateThrottle.Arm();
     }
 
+    /// <summary>STATE and the context, each read under its gate and both said together, as one change's.</summary>
     private void PushState()
     {
+        lock (_pushGate)
         lock (_stateGate)
         {
-            var wanted = _sessions.Keys.Any(s => s.WantsState);
-            var state = wanted ? ReadOrNull(() => _endpoint.State().Json, _stateFaults, "STATE") : null;
-            _stateOwed = wanted && state is null;
-            if (string.Equals(state, _lastState, StringComparison.Ordinal))
+            var wantsState = _sessions.Keys.Any(s => s.WantsState);
+            var state = wantsState ? ReadOrNull(() => _endpoint.State().Json, _stateFaults, "STATE") : null;
+            _stateOwed = wantsState && state is null;
+            lock (_contextGate)
             {
-                Interlocked.Increment(ref _skipped);
-            }
-            else if (state is not null)
-            {
-                var line = "STATE " + state;
+                var wantsContext = _sessions.Keys.Any(s => s.WantsContext);
+                var context = wantsContext ? ReadOrNull(_endpoint.Context, _contextFaults, "The context") : null;
+                _contextOwed = wantsContext && context is null;
+                if (string.Equals(state, _lastState, StringComparison.Ordinal))
+                {
+                    Interlocked.Increment(ref _skipped);
+                    state = null;
+                }
+                if (string.Equals(context, _lastContext, StringComparison.Ordinal))
+                    context = null;
+                var stateLine = "STATE " + state;
+                var contextLine = "CONTEXT " + context;
                 foreach (var s in _sessions.Keys)
-                    if (s.WantsState)
-                        s.Writer.Push(PushKind.State, line);
-                _lastState = state;
-            }
-        }
-        lock (_contextGate)
-        {
-            var wanted = _sessions.Keys.Any(s => s.WantsContext);
-            var context = wanted ? ReadOrNull(_endpoint.Context, _contextFaults, "The context") : null;
-            _contextOwed = wanted && context is null;
-            if (context is not null && !string.Equals(context, _lastContext, StringComparison.Ordinal))
-            {
-                var line = "CONTEXT " + context;
-                foreach (var s in _sessions.Keys)
-                    if (s.WantsContext)
-                        s.Writer.Push(PushKind.Context, line);
-                _lastContext = context;
+                {
+                    if (state is not null && s.WantsState)
+                        s.Writer.Push(PushKind.State, stateLine);
+                    if (context is not null && s.WantsContext)
+                        s.Writer.Push(PushKind.Context, contextLine);
+                }
+                _lastState = state ?? _lastState;
+                _lastContext = context ?? _lastContext;
             }
         }
     }
@@ -244,6 +249,7 @@ internal sealed class LineSessions : IAsyncDisposable
 
     private void PushProject()
     {
+        lock (_pushGate)
         lock (_projectGate)
         {
             var wanted = _sessions.Keys.Any(s => s.WantsProject);
