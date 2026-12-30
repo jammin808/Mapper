@@ -31,7 +31,12 @@ public sealed class SacnDmxInput
     private HashSet<DmxChannel> _wanted = [];
     private readonly HashSet<DmxChannel> _fresh = [];
     private HashSet<int> _wantedUniverses = [];
-    private volatile ImmutableSortedDictionary<int, ImmutableArray<SacnSourceView>> _sources = ImmutableSortedDictionary<int, ImmutableArray<SacnSourceView>>.Empty;
+    private volatile ImmutableSortedDictionary<int, ImmutableSortedSet<SacnSourceView>> _sources = ImmutableSortedDictionary<int, ImmutableSortedSet<SacnSourceView>>.Empty;
+
+    /// <summary>A universe's sources as they are said: by CID, one row each, so a source that joins, goes or says something else of itself
+    /// costs its own row whatever the number held (a sender that gives a new CID with every packet is a join with every packet).</summary>
+    private static readonly ImmutableSortedSet<SacnSourceView> NoSources =
+        ImmutableSortedSet.Create<SacnSourceView>(Comparer<SacnSourceView>.Create((a, b) => a.Cid.CompareTo(b.Cid)));
 
     /// <summary>Every changed channel of every heard universe becomes an event (learn); otherwise only the wanted ones.</summary>
     public bool LearnAll { get; set; }
@@ -55,7 +60,7 @@ public sealed class SacnDmxInput
 
     /// <summary>The sources heard on each universe now, by universe and then CID. Any thread may read it: it is never changed, only replaced,
     /// and only when a source joins, goes or says something else of itself, never for a packet that says the same again.</summary>
-    public ImmutableSortedDictionary<int, ImmutableArray<SacnSourceView>> Sources => _sources;
+    public ImmutableSortedDictionary<int, ImmutableSortedSet<SacnSourceView>> Sources => _sources;
 
     /// <summary>The channels bindings read. A channel newly wanted is sent with the next frame of its universe even when it did not
     /// change.</summary>
@@ -128,7 +133,7 @@ public sealed class SacnDmxInput
         {
             if (universe.Sources.Remove(h.Cid))
             {
-                Publish(h.Universe, universe);
+                Publish(h.Universe, SaidOf(h.Universe).Remove(new SacnSourceView(h.Cid, "", 0, 0)));
                 Merge(h.Universe, universe, nowNs, events);
             }
             return SacnInputResult.Terminated;
@@ -156,7 +161,10 @@ public sealed class SacnDmxInput
         source.Priority = h.Priority;
         source.LastNs = nowNs;
         if (moved)
-            Publish(h.Universe, universe);
+        {
+            var said = new SacnSourceView(h.Cid, source.Name, from, source.Priority);
+            Publish(h.Universe, SaidOf(h.Universe).Remove(said).Add(said));
+        }
         Frames++;
         var frame = new byte[512];
         slots.CopyTo(frame);
@@ -182,13 +190,15 @@ public sealed class SacnDmxInput
         foreach (var (number, u) in _universes)
         {
             var changed = false;
+            var said = SaidOf(number);
             foreach (var cid in u.Sources.Where(kv => nowNs - kv.Value.LastNs >= LossNs).Select(kv => kv.Key).ToList())
             {
                 u.Sources.Remove(cid);
+                said = said.Remove(new SacnSourceView(cid, "", 0, 0));
                 changed = true;
             }
             if (changed)
-                Publish(number, u);
+                Publish(number, said);
             foreach (var s in u.Sources.Values.Where(s => s.Pending is not null && !_syncs.ContainsKey(s.PendingSync)))
             {
                 s.Values = s.Pending!;
@@ -201,10 +211,12 @@ public sealed class SacnDmxInput
         }
     }
 
+    /// <summary>What is said of a universe's sources now (a row is found by its CID alone).</summary>
+    private ImmutableSortedSet<SacnSourceView> SaidOf(int number) => _sources.GetValueOrDefault(number, NoSources);
+
     /// <summary>Lays what is said of a universe's sources for the readers of <see cref="Sources"/>.</summary>
-    private void Publish(int number, Universe u) =>
-        _sources = u.Sources.Count == 0 ? _sources.Remove(number)
-            : _sources.SetItem(number, [.. u.Sources.Select(s => new SacnSourceView(s.Key, s.Value.Name, s.Value.Address, s.Value.Priority)).OrderBy(s => s.Cid)]);
+    private void Publish(int number, ImmutableSortedSet<SacnSourceView> said) =>
+        _sources = said.IsEmpty ? _sources.Remove(number) : _sources.SetItem(number, said);
 
     /// <summary>The merged value of a channel (with its fine partner, 0 = 8-bit) and the source that sets it, or null when no source
     /// of the universe has data.</summary>

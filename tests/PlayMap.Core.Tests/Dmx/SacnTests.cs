@@ -289,6 +289,37 @@ public sealed class SacnTests
         Assert.Equal([ConsoleA], one[1].Select(s => s.Cid));
     }
 
+    /// <summary>A sender that gives a new CID with every packet is a console joining with every packet. What a join costs the control loop does
+    /// not rise with the consoles held, and what is said of them stays every one of them, once and in order, as they join and as they fall
+    /// silent together.</summary>
+    [Fact]
+    public void AJoinCostsTheSameHoweverManyConsolesAreHeld()
+    {
+        const int held = 3000;
+        const int more = 200;
+        var input = new SacnDmxInput();
+        input.Want([new DmxChannel(1, 1, 0)]);
+        var events = new List<InputEvent>(held);
+        // The CIDs come in no order of theirs.
+        var cids = Enumerable.Range(0, held + more).Select(i => new Guid(i * 1201 % (held + more), 0, 0, new byte[8])).ToArray();
+        var packets = cids.Select(c => Data(c, 1, 1, 100, Levels((1, 1)))).ToArray();
+        long Join(int from, int count)
+        {
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            for (var i = from; i < from + count; i++)
+                input.Receive(packets[i], AddressA, i < held ? 0 : 1, events);
+            return GC.GetAllocatedBytesForCurrentThread() - before;
+        }
+        Join(0, held);
+        var each = Join(held, more) / more;
+        // Its two frames of 512 levels, its row, and the few rows laid anew on the way to it; the whole list would be 120 KB and more.
+        Assert.InRange(each, 0, 16 * 1024);
+        Assert.Equal(cids.Order(), input.Sources[1].Select(s => s.Cid));
+
+        input.Tick(SacnDmxInput.LossNs, events);
+        Assert.Equal(cids[held..].Order(), input.Sources[1].Select(s => s.Cid));
+    }
+
     /// <summary>STATE is written on whichever thread asks for it, while the control loop's own takes consoles in and lets them go: a reader has
     /// sources that are whole, and never a fault.</summary>
     [Fact]
