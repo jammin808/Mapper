@@ -282,6 +282,28 @@ public sealed partial class ExportSetTests
         Assert.Equal("exports/A copy 00", Set.Folder);
     }
 
+    /// <summary>Windows takes 259 characters for a whole path unless somebody told it otherwise: a set asks for no more than 130 of them beside its show.</summary>
+    [Host.FfmpegFact]
+    public async Task ASetsPathIsShortHoweverLongTheNamesAre()
+    {
+        var show = Show();
+        var (words, runes) = (string.Concat(Enumerable.Repeat("Very long name ", 12)), string.Concat(Enumerable.Repeat("長い名前", 20)));
+        await Start(show with
+        {
+            Name = words,
+            Playlists = [show.Playlists[0] with { Name = runes, Items = [.. show.Playlists[0].Items.Select(i => i with { Label = words })] }],
+            Outputs = [show.Outputs[0] with { Name = words }, show.Outputs[1] with { Name = words }, .. show.Outputs[2..]],
+        });
+        var id = await Asked();
+        await Until(() => ExportStates.IsOver(Job(id).State), "the set's end");
+        Assert.True(Job(id).State == ExportStates.Done, Job(id).Words);
+        var set = Whole(_folder.At(Job(id).File));
+        Assert.Equal(4, set.Files.Select(f => f.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count());
+        Assert.All(set.Files, f => Assert.InRange($"{Job(id).File}{".old"}/{f.Name}".Length, 1, 130));
+        Assert.All(set.Files, f => Assert.StartsWith(f.Run == 1 ? "01-Very" : "02-Very", f.Name, StringComparison.Ordinal));
+        Assert.Contains("長い名前", Job(id).File, StringComparison.Ordinal);
+    }
+
     /// <summary>A second press while the first is made would make the same files twice.</summary>
     [Host.FfmpegFact]
     public async Task ASetThatIsBeingMadeIsNotAskedForAgain()

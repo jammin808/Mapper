@@ -143,7 +143,7 @@ public sealed partial class EngineCore
             new ExportRequest(Core.Model.ProjectJson.Serialize(ExportRequest.Freeze(p, [output.Id], held)), folder, Services.Settings.NodeId,
                 ExportFiles(p, folder), run is null ? [] : [new ExportStart(run.List.Id, run.First)], [output.Id], rate) { Sound = sound },
             frames, output.Name + (run is null ? "" : $", {run.List.Name} from {item!.Label}"), line, folder,
-            string.Join('-', new[] { output.Name, run?.List.Name, item?.Label }.OfType<string>().Select(FileWord))) { Format = format });
+            FileWords(MostNamed, [.. new[] { output.Name, run?.List.Name, item?.Label }.OfType<string>()])) { Format = format });
         if (id is null)
             return CommandReply.Fail(full);
         c.AfterRow(() => service.Release(id));
@@ -193,21 +193,30 @@ public sealed partial class EngineCore
         return !ReferenceEquals(played, media) && played.Info.AudioChannels > 0 && Kept(played.ContentHash) is { } version ? version : path;
     }
 
-    /// <summary>A name as part of a file's: letters and digits, and a dash for anything else, in at most 70 bytes, for a file system
-    /// counts a name in bytes and three of these with the time stay under the 255 that Linux takes.</summary>
-    private static string FileWord(string name)
+    /// <summary>The most characters the names in a file's own take.</summary>
+    private const int MostNamed = 70;
+
+    /// <summary>Names as part of a file's or a folder's: letters and digits, a dash for anything else and between them, in at most so many characters, of which
+    /// a short name leaves the others its share. A player on Windows takes 259 for the whole of a path, and Linux 255 bytes for a name, three for each
+    /// letter of some scripts.</summary>
+    private static string FileWords(int most, params ImmutableArray<string> names)
     {
-        var bytes = 0;
-        var made = new StringBuilder();
-        foreach (var letter in name.EnumerateRunes())
+        var words = names.Select(Word).ToArray();
+        var left = most - words.Length + 1;
+        foreach (var (at, share) in Enumerable.Range(0, words.Length).OrderBy(i => words[i].Length).Select((i, done) => (i, words.Length - done)))
         {
-            bytes += letter.Utf8SequenceLength;
-            if (bytes > 70)
-                break;
-            made.Append(Rune.IsLetterOrDigit(letter) ? letter.ToString() : "-");
+            words[at] = Cut(words[at], left / share);
+            left -= words[at].Length;
         }
-        var word = made.ToString().Trim('-');
-        return word.Length > 0 ? word : "x";
+        return string.Join('-', words);
+
+        static string Word(string name)
+        {
+            var word = string.Concat(name.EnumerateRunes().Select(r => Rune.IsLetterOrDigit(r) ? r.ToString() : "-")).Trim('-');
+            return word.Length > 0 ? word : "x";
+        }
+        static string Cut(string word, int most) =>
+            word.Length <= most ? word : word[..(char.IsHighSurrogate(word[most - 1]) ? most - 1 : most)].TrimEnd('-');
     }
 
     private CommandReply ExportJobs(VerbCall c)

@@ -256,8 +256,9 @@ public sealed class ExportOutputTests : IAsyncLifetime, IAsyncDisposable
         var id = await Asked("EXPORT OUTPUT op_main PLAYLIST pl_main");
         await Until(() => ExportStates.IsOver(Job(id).State), "the end");
         Assert.Equal((ExportStates.Done, $"exports/{Assert.Single(Files)}"), (Job(id).State, Job(id).File));
-        var part = name[..23];
-        Assert.StartsWith($"{part}-{part}-{part}-", Files[0], StringComparison.Ordinal);
+        // The three share 68 letters.
+        Assert.StartsWith($"{name[..22]}-{name[..23]}-{name[..23]}-", Files[0], StringComparison.Ordinal);
+        Assert.InRange(System.Text.Encoding.UTF8.GetByteCount(Files[0]), 1, 255);
     }
 
     /// <summary>The folders a machine is searched in are no reader's business.</summary>

@@ -13,6 +13,9 @@ namespace PlayMap.Engine;
 
 public sealed partial class EngineCore
 {
+    // With the time, the numbers and the ending, a set's file is at most 130 characters from its show's folder.
+    private const int MostOfAFolder = 41, MostOfAFile = 43;
+
     /// <summary>The show's backup files: every output's of every run of a playlist, one job, whose folder takes its name once all of it is made.</summary>
     private CommandReply ExportShow(VerbCall c)
     {
@@ -72,12 +75,12 @@ public sealed partial class EngineCore
             if (!shows.TryGetValue(key, out var show))
                 shows[key] = show = Core.Model.ProjectJson.Serialize(ExportRequest.Freeze(p, ids, held));
             var sound = ExportPlan.Sound(p, run.Of, rate.TimeOf(run.Frames), m => SoundFile(m, folder));
-            var cue = $"{run.Number.ToString(digits, CultureInfo.InvariantCulture)}-{FileWord(run.Of.Items[0].Item.Label)}";
+            var number = run.Number.ToString(digits, CultureInfo.InvariantCulture);
             var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var mine = ImmutableArray.CreateBuilder<string>();
             foreach (var output in run.Outputs)
             {
-                var name = $"{cue}-{FileWord(output.Name)}";
+                var name = $"{number}-{FileWords(MostOfAFile, run.Of.Items[0].Item.Label, output.Name)}";
                 var free = name;
                 for (var n = 2; !names.Add(free); n++)
                     free = string.Create(CultureInfo.InvariantCulture, $"{name}-{n}");
@@ -91,7 +94,7 @@ public sealed partial class EngineCore
             ExportInputs(p, plan.Used, folder), rate.ToString(), seconds, [.. ExportJudge.NotInFiles(p, [list])], Path.GetFileName(ProjectPath) ?? "");
         var line = ExportReport.ShowLine(list.Id, seconds, format.Id);
         var (id, open) = service.Add(new ExportAsk(set.Parts[0].Request, set.Parts.Sum(x => x.Frames), $"backup files of {list.Name}", line, folder,
-            string.Join('-', new[] { p.Name, list.Name }.Select(FileWord))) { Format = format, Set = set });
+            FileWords(MostOfAFolder, p.Name, list.Name)) { Format = format, Set = set });
         if (id is null)
             return CommandReply.Fail(open);
         c.AfterRow(() => service.Release(id));
