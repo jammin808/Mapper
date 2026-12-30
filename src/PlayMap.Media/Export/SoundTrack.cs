@@ -1,5 +1,6 @@
 using FFmpeg.AutoGen;
 using PlayMap.Core.Time;
+using PlayMap.Media.Audio;
 using PlayMap.Media.Ffmpeg;
 using PlayMap.Media.Optimise;
 
@@ -11,8 +12,60 @@ internal static unsafe class SoundTrack
     /// <summary>AAC begins with a frame of its own making and ends on a whole one.</summary>
     private const int AacFrame = 1024;
 
-    /// <summary>Throws for a written file whose sound is shorter than its pictures' or runs on past them. Only its index is read.</summary>
-    public static void Check(string path, long samples, CancellationToken ct)
+    /// <summary>A tenth of a second is judged at a time, without what is above some 6 kHz: what an encoder drops where nobody hears is no fault.</summary>
+    private const int Block = ExportSound.Rate / 10, Together = 8;
+
+    /// <summary>What a level may be off by: this, and a share of the louder one, twice the eighth AAC was measured to move full-scale noise by.</summary>
+    private const double Floor = 0.004, Share = 0.25;
+
+    /// <summary>Throws for a written file whose sound does not begin with its pictures, is shorter than they are, runs on past them, or is not
+    /// as loud, channel by channel, as the run's own (<see cref="ExportSound"/>) at every tenth of a second.</summary>
+    public static void Check(string path, string wav, long samples, Action between)
+    {
+        Whole(path, samples, between);
+        Levels(path, wav, between);
+    }
+
+    private static void Levels(string path, string wav, Action between)
+    {
+        using var written = new FfmpegAudioDecoder(path);
+        using var given = new FfmpegAudioDecoder(wav);
+        var (a, b) = (new float[Block * ExportSound.Channels], new float[Block * ExportSound.Channels]);
+        for (long at = 0; ; at++)
+        {
+            between();
+            var read = given.Read(b);
+            if (read == 0)
+                return;
+            a.AsSpan(written.Read(a) * ExportSound.Channels).Clear();
+            for (var c = 0; c < ExportSound.Channels; c++)
+            {
+                var (now, was) = (Level(a, read, c), Level(b, read, c));
+                if (Math.Abs(now - was) > Floor + Math.Max(now, was) * Share)
+                    throw new InvalidDataException($"the written file's sound at {at / 600}:{at / 10 % 60:00} is not the sound it was given");
+            }
+        }
+    }
+
+    private static double Level(ReadOnlySpan<float> stereo, int frames, int channel)
+    {
+        double sum = 0;
+        var groups = 0;
+        for (var n = 0; n + 2 * Together <= frames; n += Together)
+        {
+            // Each two groups as one value, the samples in their middle weighing the most.
+            double together = 0;
+            for (var i = 0; i < Together; i++)
+                together += (i + 1) * (stereo[(n + i) * ExportSound.Channels + channel] + stereo[(n + 2 * Together - 1 - i) * ExportSound.Channels + channel]);
+            together /= Together * (Together + 1);
+            sum += together * together;
+            groups++;
+        }
+        return groups == 0 ? 0 : Math.Sqrt(sum / groups);
+    }
+
+    /// <summary>Only the file's index is read.</summary>
+    private static void Whole(string path, long samples, Action between)
     {
         using var input = MediaInput.Open(path);
         var sound = input.BestStream(AVMediaType.AVMEDIA_TYPE_AUDIO);
@@ -23,16 +76,23 @@ internal static unsafe class SoundTrack
         var packet = ffmpeg.av_packet_alloc();
         try
         {
-            long held = 0;
+            long held = 0, first = 0;
             while (true)
             {
-                ct.ThrowIfCancellationRequested();
+                between();
                 var read = ffmpeg.av_read_frame(input.Format, packet);
                 if (read == ffmpeg.AVERROR_EOF)
                     break;
                 FfmpegUtil.Check(read, "reading the written file's sound back");
                 if (packet->stream_index == sound)
+                {
+                    var at = ffmpeg.av_rescale_q(packet->pts, tb, new AVRational { num = 1, den = ExportSound.Rate });
+                    first = held == 0 ? at : first;
+                    // An encoder's first frame is before the pictures, and not heard.
+                    if (first is > 0 or < -AacFrame || at != first + held)
+                        throw new InvalidDataException("the written file's sound is at another instant than its pictures");
                     held += ffmpeg.av_rescale_q(packet->duration, tb, new AVRational { num = 1, den = ExportSound.Rate });
+                }
                 ffmpeg.av_packet_unref(packet);
             }
             if (held < samples || held > samples + 2 * AacFrame)

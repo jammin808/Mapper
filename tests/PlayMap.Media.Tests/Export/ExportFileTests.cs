@@ -44,7 +44,7 @@ public sealed class ExportFileTests : IDisposable
         });
         for (var i = 0; i < frames; i++)
             file.Write(Flat((byte)(60 + i), 90, 120));
-        return file.Finish(CancellationToken.None);
+        return file.Finish(() => { }, CancellationToken.None);
     }
 
     /// <summary>What the encoder adds to every colour of a frame: how wrong the file is.</summary>
@@ -62,6 +62,26 @@ public sealed class ExportFileTests : IDisposable
     public void AFileShortOfAFrameIsRefused() =>
         Assert.Contains("74", Assert.Throws<InvalidDataException>(() => Made(Frames - 1, _ => 0, FrameRate.Fps25)).Message, StringComparison.Ordinal);
 
+    /// <summary>Two frames in each other's place, neither of them one whose picture is looked at.</summary>
+    [Fact]
+    public void AFileWhoseFramesChangedPlacesIsRefused()
+    {
+        var other = Path.Combine(_folder.FullName, "other.mov");
+        void Fill(ExportFile file, bool swapped)
+        {
+            for (var i = 0; i < Frames; i++)
+                file.Write(Flat((byte)(60 + 2 * (swapped && i is (20 or 21) ? 41 - i : i)), 90, 120));
+        }
+        using (var file = new ExportFile(other, Width, Height, FrameRate.Fps25, Frames, _hap.Encode))
+        {
+            Fill(file, swapped: true);
+            file.Finish(() => { }, CancellationToken.None);
+        }
+        using var asked = new ExportFile(Mov, Width, Height, FrameRate.Fps25, Frames, _hap.Encode) { Written = () => File.Move(other, Mov, overwrite: true) };
+        Fill(asked, swapped: false);
+        Assert.Contains("are not the ones it was given", Assert.Throws<InvalidDataException>(() => asked.Finish(() => { }, CancellationToken.None)).Message, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void RedStaysRed()
     {
@@ -69,7 +89,7 @@ public sealed class ExportFileTests : IDisposable
         {
             file.Write(Flat(220, 40, 10));
             file.Write(Flat(220, 40, 10));
-            Assert.InRange(file.Finish(CancellationToken.None).Quality.PsnrMin, 35, 100);
+            Assert.InRange(file.Finish(() => { }, CancellationToken.None).Quality.PsnrMin, 35, 100);
         }
         // A player's own reading of it: what the file is checked against was swapped by the writer.
         var raw = Path.Combine(_folder.FullName, "out.raw");

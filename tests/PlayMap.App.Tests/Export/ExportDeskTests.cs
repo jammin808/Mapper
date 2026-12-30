@@ -197,7 +197,7 @@ public sealed class ExportDeskTests
     public async Task TheOtherKindOfFileIsChosenAndWhatItCannotHoldIsSaidBeforeThePress()
     {
         var show = Show();
-        await using var desk = Desk(_ => { }, show with { Outputs = [show.Outputs[0], show.Outputs[0] with { Id = "op_odd", Name = "Narrow", Width = 1919 }] });
+        await using var desk = Desk(_ => { }, show with { Outputs = [show.Outputs[0], show.Outputs[0] with { Id = "op_odd", Name = "Narrow", Width = 1919 }, show.Outputs[0] with { Id = "op_tall", Name = "Tower", Height = 8706 }] });
         var window = MainWindowTests.Open(desk);
         var panel = await Open(desk, Output(desk, "op_left"));
         Assert.Equal(["HAP Q (.mov)", "AV1 (.mp4)"], panel.Kinds.Select(k => k.Label));
@@ -209,6 +209,8 @@ public sealed class ExportDeskTests
 
         panel.Output = panel.Outputs.Single(o => o.Id == "op_odd");
         Assert.Equal(("Narrow: AV1 needs even sides, and this picture is 1919 × 1080: make it as HAP Q", false), (panel.Why, panel.Make.IsEnabled));
+        panel.Output = panel.Outputs.Single(o => o.Id == "op_tall");
+        Assert.Equal(("Tower: AV1 is made of at most 16384 × 8704, and this picture is 1920 × 8706: make it as HAP Q", false), (panel.Why, panel.Make.IsEnabled));
         panel.Kind = panel.Kinds[0];
         Assert.Equal(("", true), (panel.Why, panel.Make.IsEnabled));
         window.Close();

@@ -29,7 +29,7 @@ public static class ExportReport
         ArgumentNullException.ThrowIfNull(p);
         var rate = RateOf(p);
         long Length(string mediaId) => p.FindMedia(mediaId)?.Info.DurationNs ?? 0;
-        ImmutableArray<ExportRun> runs = list is null ? [] : ExportPlan.Runs(list, Length);
+        ImmutableArray<ExportRun> runs = list is null ? [] : ExportPlan.Runs(list, rate, Length);
         // What each run's file has of each output, both in their own order.
         var each = runs.Select(r => Playing([r])).Select(items => p.Outputs.Select(o => Judge(p, o, items, held)).ToList()).ToList();
         // Every item that plays in any of the runs.
@@ -127,6 +127,15 @@ public static class ExportReport
                     foreach (var from in of)
                         w.WriteStringValue(from);
                     w.WriteEndArray();
+                    w.WriteEndObject();
+                }
+                w.WriteEndArray();
+                w.WriteStartArray("formats");
+                foreach (var (format, words) in ExportFormat.All.Select(f => (f, f.Refusal(o.Judged.Output.Width, o.Judged.Output.Height, rate))).Where(f => f.Item2.Length > 0))
+                {
+                    w.WriteStartObject();
+                    w.WriteString("id", format.Id);
+                    w.WriteString("refused", words);
                     w.WriteEndObject();
                 }
                 w.WriteEndArray();

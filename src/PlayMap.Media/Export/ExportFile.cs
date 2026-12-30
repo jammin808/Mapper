@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using FFmpeg.AutoGen;
 using PlayMap.Core.Media.Hap;
 using PlayMap.Core.Model;
@@ -40,8 +41,9 @@ public interface IExportFile : IDisposable
     /// <summary>The next frame: BGRA, rows tight, top row first.</summary>
     void Write(ReadOnlySpan<byte> bgra);
 
-    /// <summary>Ends the file and reads it back; throws when it is not whole or not its pictures.</summary>
-    ExportFileResult Finish(CancellationToken ct);
+    /// <summary>Ends the file and reads it back, every frame of it and its sound; throws when it is not whole or not what it was given.</summary>
+    /// <param name="between">Called between two parts of the reading: it may wait, and what it throws ends it.</param>
+    ExportFileResult Finish(Action between, CancellationToken ct);
 }
 
 /// <summary>One output's file as HAP Q in a .mov, compared in RGB, a run's sound in it as it is.</summary>
@@ -56,6 +58,8 @@ public sealed unsafe class ExportFile : IExportFile
     private readonly PcmTrack? _sound;
     private readonly KeptFrames _samples;
     private readonly byte[] _rgba;
+    private readonly string? _wav;
+    private readonly IncrementalHash _given = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
     private byte[] _packet = [];
     private long _frames;
 
@@ -63,6 +67,7 @@ public sealed unsafe class ExportFile : IExportFile
     public ExportFile(string path, int width, int height, FrameRate rate, long frames, HapFrameEncoder encode, string? sound = null)
     {
         (_path, _size, _rate, _expected, _encode) = (path, (width, height), rate, frames, encode);
+        _wav = sound;
         _samples = new KeptFrames(frames);
         _rgba = new byte[width * height * 4];
         FfmpegLoader.EnsureLoaded();
@@ -77,6 +82,7 @@ public sealed unsafe class ExportFile : IExportFile
         catch
         {
             _sound?.Dispose();
+            _given.Dispose();
             throw;
         }
     }
@@ -89,24 +95,62 @@ public sealed unsafe class ExportFile : IExportFile
             to[i] = (from[i] & 0xFF00FF00) | ((from[i] >> 16) & 0xFF) | ((from[i] & 0xFF) << 16);
         _samples.Offer(_frames, _rate.TimeOf(_frames) / Durations.NsPerMs, _rgba, to.ContainsAnyExcept(0xFF000000u, 0u));
         var length = _encode(_rgba, _size.Width, _size.Height, ref _packet);
+        _given.AppendData(_packet, 0, length);
         _mux.WriteVideo(_packet.AsSpan(0, length), _frames++, 1);
         _sound?.Feed(_mux, _rate.TimeOf(_frames));
     }
 
-    public ExportFileResult Finish(CancellationToken ct)
+    /// <summary>What a test does to the written file before it is read back.</summary>
+    internal Action? Written { get; init; }
+
+    public ExportFileResult Finish(Action between, CancellationToken ct)
     {
+        ArgumentNullException.ThrowIfNull(between);
         _sound?.Feed(_mux, long.MaxValue);
         _mux.Finish();
         _mux.Dispose();
+        Written?.Invoke();
         var (quality, parsed) = HapTranscode.Verify(_path, HapCodec.HapQ, _expected, _size.Width, _size.Height, _samples, ct);
-        if (_sound is not null)
-            SoundTrack.Check(_path, ExportSound.Samples(_rate, _expected), ct);
+        Same(between);
+        if (_wav is not null)
+            SoundTrack.Check(_path, _wav, ExportSound.Samples(_rate, _expected), between);
         return ExportFileResult.Of(parsed, quality) with { Sound = _mux.AudioWords };
+    }
+
+    /// <summary>Every frame of the file is the one it was given there, to the byte: the encoder's own losses are the sampled pictures' to say.</summary>
+    private void Same(Action between)
+    {
+        using var input = MediaInput.Open(_path);
+        var video = input.BestStream(AVMediaType.AVMEDIA_TYPE_VIDEO);
+        input.KeepOnly(video);
+        using var back = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        var packet = ffmpeg.av_packet_alloc();
+        try
+        {
+            while (true)
+            {
+                between();
+                var read = ffmpeg.av_read_frame(input.Format, packet);
+                if (read == ffmpeg.AVERROR_EOF)
+                    break;
+                FfmpegUtil.Check(read, "reading the written file back");
+                if (packet->stream_index == video)
+                    back.AppendData(new ReadOnlySpan<byte>(packet->data, packet->size));
+                ffmpeg.av_packet_unref(packet);
+            }
+        }
+        finally
+        {
+            ffmpeg.av_packet_free(&packet);
+        }
+        if (!back.GetCurrentHash().AsSpan().SequenceEqual(_given.GetCurrentHash()))
+            throw new InvalidDataException("the written file's frames are not the ones it was given");
     }
 
     public void Dispose()
     {
         _mux.Dispose();
         _sound?.Dispose();
+        _given.Dispose();
     }
 }

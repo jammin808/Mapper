@@ -89,8 +89,9 @@ public static class ExportWorker
         ExportEngine? engine = null;
         try
         {
+            var heard = "";
             if (sound is not null)
-                ExportSound.Write(sound, request.Sound, ExportSound.Samples(request.Rate, job.Frames), () => Held(0));
+                heard = ExportSound.Write(sound, request.Sound, ExportSound.Samples(request.Rate, job.Frames), () => Held(0));
             // The files first: one that cannot be made is said before anything is drawn. One of them has the run's sound: from every
             // projector's player it would sound as often.
             for (var i = 0; i < job.Files.Length; i++)
@@ -117,8 +118,9 @@ public static class ExportWorker
             }
             for (var i = 0; i < files.Count; i++)
             {
-                var made = files[i].Finish(ct);
-                say(WorkerProtocol.Done(request.Outputs[i], made.Frames, made.Quality, made.Sound, made.Note));
+                var made = files[i].Finish(() => Held(job.Frames), ct);
+                say(WorkerProtocol.Done(request.Outputs[i], made.Frames, made.Quality, made.Sound,
+                    string.Join("; ", new[] { made.Note, i == 0 ? heard : "" }.Where(n => n.Length > 0))));
             }
         }
         finally

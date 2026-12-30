@@ -95,7 +95,7 @@ public sealed partial class EngineCore
             return CommandReply.Fail($"{output.Name}: it is off");
         if (service.Refusal(format) is { Length: > 0 } without)
             return CommandReply.Fail(without);
-        if (format.Refusal(output.Width, output.Height) is { Length: > 0 } sides)
+        if (format.Refusal(output.Width, output.Height, ExportReport.RateOf(p)) is { Length: > 0 } sides)
             return CommandReply.Fail($"{output.Name}: {sides}");
         var rate = ExportReport.RateOf(p);
         Playlist? list = null;
@@ -111,7 +111,7 @@ public sealed partial class EngineCore
             if (first < 0)
                 return CommandReply.Fail($"{list.Name} has no item '{from}'");
             long Length(string mediaId) => p.FindMedia(mediaId)?.Info.DurationNs ?? 0;
-            run = ExportPlan.Run(list, first, Length);
+            run = ExportPlan.Run(list, first, rate, Length);
         }
         var held = Services.Quarantine.Hashes;
         var judged = ExportReport.Judge(p, output, ExportReport.Playing(run is null ? [] : [run]), held);

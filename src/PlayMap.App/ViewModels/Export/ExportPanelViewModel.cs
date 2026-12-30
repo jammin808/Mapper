@@ -480,7 +480,7 @@ public sealed class ExportPanelViewModel : ObservableObject
             : null;
         var kind = ExportFormat.Find(_kind)!;
         cannot ??= check.Arr("formats").Where(f => f.Str("id") == _kind).Select(f => f.Str("refused")).FirstOrDefault("") is { Length: > 0 } without ? without
-            : kind.Refusal(output.Width, output.Height) is { Length: > 0 } sides ? $"{output.Name}: {sides}"
+            : node.Arr("formats").Where(f => f.Str("id") == _kind).Select(f => f.Str("refused")).FirstOrDefault("") is { Length: > 0 } size ? $"{output.Name}: {size}"
             : null;
         List<ExportLine> holds = [];
         var goes = "";

@@ -10,11 +10,18 @@ using PlayMap.Media.Optimise;
 namespace PlayMap.Media.Export;
 
 /// <summary>One output's file as AV1 in a .mp4: 10-bit 4:2:0 in BT.709's limited range and tagged so, by SVT-AV1, a key frame each second,
-/// frame k at k frames of its rate, a run's sound in it as AAC. The read-back compares the planes the encoder was given with those a decoder gives back, so what
-/// 4:2:0 itself takes from a picture's colour is no fault of the file.</summary>
+/// frame k at k frames of its rate, a run's sound in it as AAC. The read-back decodes the whole file: every picture is the one given there by its marks
+/// (<see cref="PictureMarks"/>), and the first, a middle and the last by their planes, compared with those the encoder was given, so what 4:2:0 itself
+/// takes from a picture's colour is no fault of the file.</summary>
 public sealed unsafe class Av1File : IExportFile
 {
-    private const string Encoder = "libsvtav1", Preset = "10", Crf = "24";
+    private const string Encoder = "libsvtav1", Crf = "24";
+
+    /// <summary>The fastest preset SVT-AV1 itself calls fit to be watched: past it the worst frame of a drawn picture loses 6 dB for a fifth of the time.</summary>
+    private const string Preset = "9";
+
+    /// <summary>The pixels past which SVT-AV1 works on fewer pictures at a time: each it holds takes its memory again.</summary>
+    private const long Large = 4096 * 2304;
     private const AVPixelFormat Yuv = AVPixelFormat.AV_PIX_FMT_YUV420P10LE;
 
     private readonly string _path;
@@ -22,6 +29,8 @@ public sealed unsafe class Av1File : IExportFile
     private readonly FrameRate _rate;
     private readonly long _expected;
     private readonly KeptFrames _samples;
+    private readonly PictureMarks _marks;
+    private readonly string? _wav;
     private readonly byte[] _planes;
     private AVCodecContext* _ctx;
     private SwsContext* _sws;
@@ -32,12 +41,25 @@ public sealed unsafe class Av1File : IExportFile
     private long _frames;
 
     /// <summary>Why this node makes no AV1 file; "" when it does.</summary>
-    public static string Refusal => Without(Encoder);
+    public static string Refusal => Without();
 
-    internal static string Without(string encoder) =>
-        !FfmpegLoader.TryLoad(out _) ? "this node has no FFmpeg 9 libraries that load"
-        : ffmpeg.avcodec_find_encoder_by_name(encoder) is null ? $"this node's FFmpeg has no {encoder}, which makes AV1 files: {ExportFormat.HapQ.Name} needs none"
-        : "";
+    /// <param name="decoder">The AV1 decoder FFmpeg picks; its own, named after the codec, works on a graphics card alone.</param>
+    internal static string Without(string encoder = Encoder, string sound = "aac", Func<string?>? decoder = null)
+    {
+        if (!FfmpegLoader.TryLoad(out _))
+            return "this node has no FFmpeg 9 libraries that load";
+        string? missing = ffmpeg.avcodec_find_encoder_by_name(encoder) is null ? $"{encoder}, which makes AV1 files"
+            : ffmpeg.avcodec_find_encoder_by_name(sound) is null ? $"{sound} encoder, which makes their sound"
+            : (decoder ?? Decoder)() is null or "av1" ? "AV1 decoder of its own, which reads a finished file back"
+            : null;
+        return missing is null ? "" : $"this node's FFmpeg has no {missing}: {ExportFormat.HapQ.Name} needs none";
+    }
+
+    private static string? Decoder()
+    {
+        var found = ffmpeg.avcodec_find_decoder(AVCodecID.AV_CODEC_ID_AV1);
+        return found is null ? null : FfmpegUtil.Text(found->name);
+    }
 
     /// <param name="sound">The run's sound (<see cref="ExportSound"/>); null for a silent file.</param>
     public Av1File(string path, int width, int height, FrameRate rate, long frames, string? sound = null) : this(path, width, height, rate, frames, sound, Crf)
@@ -48,8 +70,10 @@ public sealed unsafe class Av1File : IExportFile
     internal Av1File(string path, int width, int height, FrameRate rate, long frames, string? sound, string crf)
     {
         (_path, _size, _rate, _expected) = (path, (width, height), rate, frames);
+        _wav = sound;
         _samples = new KeptFrames(frames);
-        if (ExportFormat.Av1.Refusal(width, height) is { Length: > 0 } odd)
+        _marks = new PictureMarks(width, height);
+        if (ExportFormat.Av1.Refusal(width, height, rate) is { Length: > 0 } odd)
             throw new NotSupportedException(odd);
         if (Refusal is { Length: > 0 } without)
             throw new NotSupportedException(without);
@@ -86,12 +110,20 @@ public sealed unsafe class Av1File : IExportFile
         _ctx->flags |= ffmpeg.AV_CODEC_FLAG_GLOBAL_HEADER;
         FfmpegUtil.Check(ffmpeg.av_opt_set(_ctx->priv_data, "preset", Preset, 0), "SVT-AV1's preset");
         FfmpegUtil.Check(ffmpeg.av_opt_set(_ctx->priv_data, "crf", crf, 0), "SVT-AV1's quality");
+        if ((long)_size.Width * _size.Height > Large)
+            FfmpegUtil.Check(ffmpeg.av_opt_set(_ctx->priv_data, "svtav1-params", "lp=2", 0), "SVT-AV1's memory");
         FfmpegUtil.Check(ffmpeg.avcodec_open2(_ctx, codec, null), $"SVT-AV1 at {_size.Width} × {_size.Height}");
 
-        _sws = ffmpeg.sws_getContext(_size.Width, _size.Height, AVPixelFormat.AV_PIX_FMT_BGRA, _size.Width, _size.Height, Yuv,
-            (int)SwsFlags.SWS_BICUBIC | (int)SwsFlags.SWS_ACCURATE_RND | (int)SwsFlags.SWS_FULL_CHR_H_INP, null, null, null);
+        _sws = ffmpeg.sws_alloc_context();
         if (_sws is null)
             throw new FfmpegException("no conversion from bgra to 10-bit yuv");
+        // A colour sample sits on the left of its two pixels and between its two rows, as the file says of them.
+        foreach (var (name, value) in ((string, long)[])
+            [("srcw", _size.Width), ("srch", _size.Height), ("src_format", (long)AVPixelFormat.AV_PIX_FMT_BGRA),
+             ("dstw", _size.Width), ("dsth", _size.Height), ("dst_format", (long)Yuv), ("dst_h_chr_pos", 0), ("dst_v_chr_pos", 128),
+             ("sws_flags", (long)SwsFlags.SWS_BICUBIC | (long)SwsFlags.SWS_ACCURATE_RND | (long)SwsFlags.SWS_FULL_CHR_H_INP)])
+            FfmpegUtil.Check(ffmpeg.av_opt_set_int(_sws, name, value, 0), "the conversion's " + name);
+        FfmpegUtil.Check(ffmpeg.sws_init_context(_sws, null, null), "the conversion from bgra to 10-bit yuv");
         var coefficients = ffmpeg.sws_getCoefficients(ffmpeg.SWS_CS_ITU709);
         var table = default(int_array4);
         for (uint i = 0; i < 4; i++)
@@ -142,6 +174,7 @@ public sealed unsafe class Av1File : IExportFile
                 [_frame->data[0], _frame->data[1], _frame->data[2]], [_frame->linesize[0], _frame->linesize[1], _frame->linesize[2]]), "a picture in yuv");
         }
         Pack(_frame, _size, _planes);
+        _marks.Add(_planes);
         _samples.Offer(_frames, _rate.TimeOf(_frames) / Durations.NsPerMs, _planes, MemoryMarshal.Cast<byte, uint>(bgra).ContainsAnyExcept(0xFF000000u, 0u));
         _frame->pts = _frames++;
         _frame->duration = 1;
@@ -166,19 +199,26 @@ public sealed unsafe class Av1File : IExportFile
         }
     }
 
-    public ExportFileResult Finish(CancellationToken ct)
+    /// <summary>How far the furthest mark of the file read back was from the one given.</summary>
+    internal int Furthest { get; private set; }
+
+    /// <summary>What a test does to the written file before it is read back.</summary>
+    internal Action? Written { get; init; }
+
+    public ExportFileResult Finish(Action between, CancellationToken ct)
     {
+        ArgumentNullException.ThrowIfNull(between);
         FfmpegUtil.Check(ffmpeg.avcodec_send_frame(_ctx, null), "SVT-AV1");
         Drain();
         _sound?.Feed(long.MaxValue);
         FfmpegUtil.Check(ffmpeg.av_write_trailer(_out), "the mp4 trailer");
         FfmpegUtil.Check(ffmpeg.avio_closep(&_out->pb), "the output file");
-        var sounds = _sound is not null;
         Dispose();
-        var quality = Verify(ct);
-        if (sounds)
-            SoundTrack.Check(_path, ExportSound.Samples(_rate, _expected), ct);
-        return ExportFileResult.Of(_expected, quality) with { Sound = sounds ? AacTrack.Words : "no audio" };
+        Written?.Invoke();
+        var quality = Verify(between);
+        if (_wav is not null)
+            SoundTrack.Check(_path, _wav, ExportSound.Samples(_rate, _expected), between);
+        return ExportFileResult.Of(_expected, quality) with { Sound = _wav is not null ? AacTrack.Words : "no audio" };
     }
 
     /// <summary>The three planes, rows tight.</summary>
@@ -216,59 +256,45 @@ public sealed unsafe class Av1File : IExportFile
         return worst;
     }
 
-    /// <summary>Reads the written file back: every frame there, at its own instant and in order; then the kept ones decoded, each from the
-    /// key frame before it.</summary>
-    private VersionQuality Verify(CancellationToken ct)
+    /// <summary>Reads the written file back, once from its first frame to its last: tagged as it was made, every frame there at its own instant
+    /// and in order, each the picture given there.</summary>
+    private VersionQuality Verify(Action between)
     {
         using var input = MediaInput.Open(_path);
         var video = input.BestStream(AVMediaType.AVMEDIA_TYPE_VIDEO);
         if (video < 0)
             throw new InvalidDataException("the written file has no video stream");
         input.KeepOnly(video);
-        var tb = input.Stream(video)->time_base;
-        var frameBase = new AVRational { num = _rate.Denominator, den = _rate.Numerator };
+        var par = input.Stream(video)->codecpar;
+        if ((par->color_primaries, par->color_trc, par->color_space, par->color_range, par->chroma_location) !=
+            (AVColorPrimaries.AVCOL_PRI_BT709, AVColorTransferCharacteristic.AVCOL_TRC_BT709, AVColorSpace.AVCOL_SPC_BT709, AVColorRange.AVCOL_RANGE_MPEG, AVChromaLocation.AVCHROMA_LOC_LEFT))
+            throw new InvalidDataException("the written file says another colour than it was made in");
         var packet = ffmpeg.av_packet_alloc();
         var frame = ffmpeg.av_frame_alloc();
         try
         {
-            long counted = 0, key = -1;
-            var wanted = new List<(long Index, long KeyTs)>();
-            while (true)
-            {
-                ct.ThrowIfCancellationRequested();
-                var read = ffmpeg.av_read_frame(input.Format, packet);
-                if (read == ffmpeg.AVERROR_EOF)
-                    break;
-                FfmpegUtil.Check(read, "reading the written file back");
-                // Packets the stream probe buffered before the other streams were discarded.
-                if (packet->stream_index == video)
-                {
-                    if (ffmpeg.av_rescale_q(packet->pts, tb, frameBase) != counted)
-                        throw new InvalidDataException($"the written file has frame {counted} at another instant than its own");
-                    if ((packet->flags & ffmpeg.AV_PKT_FLAG_KEY) != 0)
-                        key = packet->pts;
-                    if (_samples.TryGet(counted, out _, out _))
-                        wanted.Add((counted, key));
-                    counted++;
-                }
-                ffmpeg.av_packet_unref(packet);
-            }
+            var counted = Count(input, video, packet, between);
             if (counted != _expected)
                 throw new InvalidDataException($"the written file holds {counted} frames; {_expected} were encoded");
-            var back = new byte[_planes.Length];
             var results = new List<(double Psnr, long AtMs)>();
-            foreach (var (index, keyTs) in wanted)
+            var back = new byte[_planes.Length];
+            FfmpegUtil.Check(ffmpeg.avformat_seek_file(input.Format, video, long.MinValue, 0, 0, 0), "the written file's first frame");
+            using var decoder = StreamDecoder.Open(input.Stream(video), new DecoderOptions { AllowHardware = false });
+            for (long index = 0; index < _expected; index++)
             {
-                Decode(input, video, keyTs, _rate, index, packet, frame, ct);
+                between();
+                Next(input, video, decoder, index, packet, frame);
                 if ((AVPixelFormat)frame->format != Yuv || (frame->width, frame->height) != _size)
                     throw new InvalidDataException($"frame {index} of the written file is not a 10-bit picture of {_size.Width} × {_size.Height}");
                 Pack(frame, _size, back);
                 ffmpeg.av_frame_unref(frame);
-                _samples.TryGet(index, out var given, out var atMs);
-                results.Add((Worst(back, given, _size.Width * _size.Height), atMs));
+                var atMs = _rate.TimeOf(index) / Durations.NsPerMs;
+                if (_samples.TryGet(index, out var given, out _))
+                    results.Add((Worst(back, given, _size.Width * _size.Height), atMs));
+                Furthest = Math.Max(Furthest, _marks.Off(index, back));
+                if (Furthest > PictureMarks.Most)
+                    throw new InvalidDataException($"the written file is not the picture it was given at {atMs / 60_000}:{atMs / 1000 % 60:00} (frame {index})");
             }
-            if (results.Count == 0)
-                throw new InvalidDataException("no sampled frame decoded back from the written file");
             var worst = results.MinBy(r => r.Psnr);
             return new VersionQuality(Math.Round(results.Average(r => r.Psnr), 2), Math.Round(worst.Psnr, 2), results.Count, worst.AtMs);
         }
@@ -279,32 +305,45 @@ public sealed unsafe class Av1File : IExportFile
         }
     }
 
-    /// <summary>One frame of the file into <paramref name="frame"/>, by its own instant.</summary>
-    private static void Decode(MediaInput input, int video, long keyTs, FrameRate rate, long index, AVPacket* packet, AVFrame* frame, CancellationToken ct)
+    /// <summary>The frames the file's index lists, each at its own instant.</summary>
+    private long Count(MediaInput input, int video, AVPacket* packet, Action between)
     {
-        var stream = input.Stream(video);
-        var frameBase = new AVRational { num = rate.Denominator, den = rate.Numerator };
-        FfmpegUtil.Check(ffmpeg.av_seek_frame(input.Format, video, keyTs, ffmpeg.AVSEEK_FLAG_BACKWARD), "the written file's key frame");
-        using var decoder = StreamDecoder.Open(stream, new DecoderOptions { AllowHardware = false });
-        var ended = false;
+        var tb = input.Stream(video)->time_base;
+        var frameBase = new AVRational { num = _rate.Denominator, den = _rate.Numerator };
+        long counted = 0;
         while (true)
         {
-            ct.ThrowIfCancellationRequested();
-            var got = ffmpeg.avcodec_receive_frame(decoder.Context, frame);
-            if (got == 0)
+            between();
+            var read = ffmpeg.av_read_frame(input.Format, packet);
+            if (read == ffmpeg.AVERROR_EOF)
+                return counted;
+            FfmpegUtil.Check(read, "reading the written file back");
+            // Packets the stream probe buffered before the other streams were discarded.
+            if (packet->stream_index == video)
             {
-                if (ffmpeg.av_rescale_q(frame->best_effort_timestamp, stream->time_base, frameBase) == index)
-                    return;
-                ffmpeg.av_frame_unref(frame);
-                continue;
+                if (ffmpeg.av_rescale_q(packet->pts, tb, frameBase) != counted)
+                    throw new InvalidDataException($"the written file has frame {counted} at another instant than its own");
+                counted++;
             }
-            if (got != FfmpegUtil.ErrorAgain || ended)
+            ffmpeg.av_packet_unref(packet);
+        }
+    }
+
+    /// <summary>The decoder's next picture into <paramref name="frame"/>: the file's frame <paramref name="index"/>.</summary>
+    private void Next(MediaInput input, int video, StreamDecoder decoder, long index, AVPacket* packet, AVFrame* frame)
+    {
+        var frameBase = new AVRational { num = _rate.Denominator, den = _rate.Numerator };
+        while (true)
+        {
+            var got = ffmpeg.avcodec_receive_frame(decoder.Context, frame);
+            if (got == 0 && ffmpeg.av_rescale_q(frame->best_effort_timestamp, input.Stream(video)->time_base, frameBase) == index)
+                return;
+            if (got != FfmpegUtil.ErrorAgain)
                 throw new InvalidDataException($"FFmpeg's AV1 decoder gave no picture for frame {index} of the written file");
             var read = ffmpeg.av_read_frame(input.Format, packet);
             if (read == ffmpeg.AVERROR_EOF)
             {
-                ended = true;
-                ffmpeg.avcodec_send_packet(decoder.Context, null);
+                FfmpegUtil.Check(ffmpeg.avcodec_send_packet(decoder.Context, null), "the written file's end");
                 continue;
             }
             FfmpegUtil.Check(read, "reading the written file back");

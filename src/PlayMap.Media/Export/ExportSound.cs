@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Collections.Immutable;
 using PlayMap.Core.Export;
 using PlayMap.Core.Time;
 using PlayMap.Media.Audio;
@@ -24,15 +25,19 @@ public static class ExportSound
 
     public static long Bytes(FrameRate rate, long frames) => HeaderBytes + Samples(rate, frames) * FrameBytes;
 
-    /// <summary>Writes the file. What it cannot read it names by its file's name alone.</summary>
+    /// <summary>Writes the file. What it cannot read it names by its file's name alone, and it answers what a person is told of the rest
+    /// (<see cref="SoundSurvey"/>), "" for nothing.</summary>
     /// <param name="between">Called before each block: it may wait, and what it throws ends the writing.</param>
-    public static void Write(string path, IEnumerable<RunSound> sounds, long samples, Action between)
+    public static string Write(string path, IEnumerable<RunSound> sounds, long samples, Action between)
     {
         ArgumentNullException.ThrowIfNull(sounds);
         ArgumentNullException.ThrowIfNull(between);
+        ImmutableArray<RunSound> all = [.. sounds];
+        // Before the first byte: what stops the file is said at once.
+        var notes = all.Select(s => Survey(s, between)).Where(n => n.Length > 0).Distinct().ToList();
         using var file = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.Read, 1 << 16);
         file.Write(Header(samples * FrameBytes));
-        var next = new Queue<RunSound>(sounds.OrderBy(s => s.FromNs));
+        var next = new Queue<RunSound>(all.OrderBy(s => s.FromNs));
         var mix = new float[Block * Channels];
         var bytes = new byte[Block * FrameBytes];
         Voice? voice = null;
@@ -63,6 +68,20 @@ public static class ExportSound
         finally
         {
             voice?.Dispose();
+        }
+        return string.Join("; ", notes);
+    }
+
+    private static string Survey(RunSound sound, Action between)
+    {
+        try
+        {
+            return SoundSurvey.Of(sound, between);
+        }
+        catch (Exception ex) when (ex is MediaOpenException or FfmpegException)
+        {
+            // Its own words have the folder in them.
+            throw new InvalidDataException($"{Path.GetFileName(sound.File)} has no sound this node can read", ex);
         }
     }
 

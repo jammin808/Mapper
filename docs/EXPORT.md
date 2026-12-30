@@ -63,7 +63,10 @@ What the air plays of the run: each item's own sound, at its own volume (up to f
 - It is written whole before the first picture, as a WAV file of 48 kHz, 24 bits, two channels in the job's own folder, where it counts
   against the disk the export leaves free: an hour is 1.0 GB. A HAP Q file carries it as it is, an AV1 file as AAC at 256 kbit/s, its start
   and its length to the sample. The WAV is gone when the job ends, however it ends.
-- A sound that cannot be read stops the export and names it. Nothing is silent in its place.
+- Each clip's sound is read through before the first picture, where the run plays it. A clip whose sound cannot be read there, a damaged
+  file for one, stops the export and is named: nothing is silent in its place. What the air plays in the same way is said and kept: a hole in a
+  clip's sound, which the air closes up; sound that begins after its picture, which the air plays early; a sound file that now ends before
+  its item does.
 
 ## The file
 
@@ -71,14 +74,21 @@ What the air plays of the run: each item's own sound, at its own volume (up to f
 |---|---|---|
 | The file | `.mov` | `.mp4` |
 | The picture | eight bits, in blocks compressed one by one | ten bits, 4:2:0, tagged BT.709 in the limited range; a key frame each second |
-| Its size | any | both sides even: an output with an odd one is refused before anything is drawn |
-| Made by | PlayMap's own HAP encoder | SVT-AV1 inside FFmpeg (preset 10, quality 24): a node whose FFmpeg has none refuses it by name |
+| Its size and rate | any | both sides even, at most 16384 × 8704, at most 240 frames a second: any other output is refused before anything is drawn |
+| Made by | PlayMap's own HAP encoder | SVT-AV1 inside FFmpeg (preset 9, quality 24): a node whose FFmpeg has not that encoder, the one for AAC or an AV1 decoder of its own refuses the kind and names what it has not |
+| Memory while it is made | a frame or two | for one output, measured on four cores: 1.0 GB at 1920 × 1080, 2.3 GB at 3840 × 2160, 5.6 GB at 7680 × 4320, 8.3 GB at 8192 × 8192 |
 | Good for | a media server, and a player on a slow disk with a fast machine | a player with an AV1 decoder in its graphics card, and sending: it is a small part of HAP Q's size |
 
-Either is checked before it takes its name: every frame is counted, and sampled pictures are read back and compared with what was given to the
+Preset 9 is the slowest that is worth its time here: on moving test pictures it loses 0.4 to 0.7 dB to preset 8 and takes four fifths of its time,
+where preset 10 loses another 2 dB, and more on its worst frames, to save a quarter. Above 4096 × 2304 the encoder is held to two frames at a time,
+which halves its memory on a large picture, costs a tenth of its speed and changes no byte of the file.
+
+Either is checked before it takes its name: every frame is counted and is the one that was given in its place (HAP Q by its bytes, AV1 decoded, by
+the light of sixty-four parts of its picture), and sampled pictures are read back and compared with what was given to the
 encoder: for HAP Q the picture drawn, for AV1 its luma and its two chroma planes, each on its own, because halving the colour's size is part of the format and
-no fault of the file. Under 20 dB the file fails; under 30 dB it is kept, and the job says where it is soft. An AV1 file's frames are also held to
-their order and its key frames to one a second.
+no fault of the file. Under 20 dB the file fails; under 30 dB it is kept, and the job says where it is soft. An AV1 file's key frames are also held to
+one a second, and its colour tags to the ones it was made in. A file's sound has to begin with its first picture, be as long as the run, and be as loud as what
+was given, side by side, all the way through.
 
 HAP Q is large: up to one byte a pixel, for 1920 × 1080 at 50 frames a second about 104 MB a second at most and a twentieth of that for a
 flat picture. The size cannot be promised, so the desk says a range, and for AV1 the most it can be. A blend that goes dark slowly can show steps in it; AV1's ten bits show fewer.

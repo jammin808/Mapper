@@ -1,6 +1,7 @@
 using FFmpeg.AutoGen;
 using PlayMap.Core.Export;
 using PlayMap.Core.Media.Hap;
+using PlayMap.Core.Numerics;
 using PlayMap.Core.Time;
 using PlayMap.Media.Audio;
 using PlayMap.Media.Export;
@@ -181,7 +182,7 @@ public sealed unsafe class ExportSoundTests : IDisposable
                 picture.AsSpan().Fill(clicks.Contains(k) ? (byte)255 : (byte)40);
                 file.Write(picture);
             }
-            var whole = file.Finish(CancellationToken.None);
+            var whole = file.Finish(() => { }, CancellationToken.None);
             Assert.Equal((Frames, kind == "av1" ? "aac, 256 kbit/s" : "pcm_s24le copied"), (whole.Frames, whole.Sound));
         }
 
@@ -214,6 +215,114 @@ public sealed unsafe class ExportSoundTests : IDisposable
         using IExportFile file = kind == "av1" ? new Av1File(made, 64, 64, FrameRate.Fps25, 25, At("run.wav")) : new ExportFile(made, 64, 64, FrameRate.Fps25, 25, hap.Encode, At("run.wav"));
         for (var k = 0; k < 25; k++)
             file.Write(new byte[64 * 64 * 4]);
-        Assert.Contains("samples of sound; 48000 were given", Assert.Throws<InvalidDataException>(() => file.Finish(CancellationToken.None)).Message, StringComparison.Ordinal);
+        Assert.Contains("samples of sound; 48000 were given", Assert.Throws<InvalidDataException>(() => file.Finish(() => { }, CancellationToken.None)).Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>A file whose sound is late, silent, on the other side or another's is found out.</summary>
+    [Theory]
+    [InlineData("hap-q", "")]
+    [InlineData("av1", "")]
+    [InlineData("hap-q", "late")]
+    [InlineData("av1", "late")]
+    [InlineData("hap-q", "silent")]
+    [InlineData("av1", "silent")]
+    [InlineData("hap-q", "sides")]
+    [InlineData("av1", "sides")]
+    public void AFileOfAnotherSoundIsRefused(string kind, string fault)
+    {
+        const int Frames = 50;
+        var random = new Pcg32(11);
+        // Noise, a sweep to past what anyone hears, and a stretch of silence.
+        double Left(long n) => n < 24_000 ? random.NextUInt() / (double)uint.MaxValue - 0.5
+            : n < 60_000 ? 0.5 * Math.Sin(Math.PI * (n - 24_000.0) * (n - 24_000.0) / 36_000 * 23_000 / ExportSound.Rate) : n < 72_000 ? 0 : 0.3 * Math.Sin(n * 0.05);
+        var wave = Wave("run.wav", 2, Left);
+        using var hap = new PlainHap(HapCodec.HapQ);
+        var ending = ExportFormat.Find(kind)!.Ending;
+        IExportFile Make(string path, string sound, Action? written = null) => kind == "av1" ? new Av1File(path, 64, 64, FrameRate.Fps25, Frames, sound) { Written = written }
+            : new ExportFile(path, 64, 64, FrameRate.Fps25, Frames, hap.Encode, sound) { Written = written };
+        void Fill(IExportFile file)
+        {
+            for (var k = 0; k < Frames; k++)
+                file.Write(new byte[64 * 64 * 4]);
+        }
+        var (made, other) = (At("made" + ending), At("other" + ending));
+        if (fault is "silent" or "sides")
+        {
+            var bytes = File.ReadAllBytes(wave);
+            for (var at = ExportSound.HeaderBytes; at < bytes.Length; at += ExportSound.FrameBytes)
+            {
+                if (fault == "silent")
+                    bytes.AsSpan(at, ExportSound.FrameBytes).Clear();
+                else
+                    (bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3], bytes[at + 4], bytes[at + 5]) = (bytes[at + 3], bytes[at + 4], bytes[at + 5], bytes[at], bytes[at + 1], bytes[at + 2]);
+            }
+            File.WriteAllBytes(At("other.wav"), bytes);
+            using var file = Make(other, At("other.wav"));
+            Fill(file);
+            file.Finish(() => { }, CancellationToken.None);
+        }
+        using var asked = Make(made, wave, () =>
+        {
+            if (fault is "silent" or "sides")
+                File.Move(other, made, overwrite: true);
+            if (fault != "late")
+                return;
+            TestMedia.Run("-i", made, "-itsoffset", "0.5", "-i", made, "-map", "0:v", "-map", "1:a", "-c", "copy", other);
+            File.Move(other, made, overwrite: true);
+        });
+        Fill(asked);
+        if (fault.Length == 0)
+        {
+            Assert.Equal(Frames, asked.Finish(() => { }, CancellationToken.None).Frames);
+            return;
+        }
+        Assert.Contains(fault == "late" ? "sound is at another instant than its pictures" : "is not the sound it was given",
+            Assert.Throws<InvalidDataException>(() => asked.Finish(() => { }, CancellationToken.None)).Message, StringComparison.Ordinal);
+    }
+
+    private string Say(string file, double seconds) =>
+        ExportSound.Write(At("run.wav"), [new("a", At(file), 0, (long)(seconds * Second), 0, 1, 1)], (long)(seconds * ExportSound.Rate), () => { });
+
+    /// <summary>A stretch of a file's bytes gone, as a bad copy leaves it.</summary>
+    private void Spoil(string from, string to, double at, double until)
+    {
+        var bytes = File.ReadAllBytes(At(from));
+        bytes.AsSpan((int)(bytes.Length * at), (int)(bytes.Length * (until - at))).Clear();
+        File.WriteAllBytes(At(to), bytes);
+    }
+
+    [Fact]
+    public void SoundThatCannotBeReadStopsTheFileAndNamesItsClip()
+    {
+        TestMedia.Run("-f", "lavfi", "-i", "sine=440:d=7.2", "-c:a", "aac", At("tone.m4a"));
+        Spoil("tone.m4a", "bad.m4a", 0.4, 0.6);
+        Assert.Equal("", Say("tone.m4a", 7.2));
+        var words = Assert.Throws<InvalidDataException>(() => Say("bad.m4a", 7.2)).Message;
+        Assert.Matches("^bad\\.m4a's sound cannot be read from 0:0[23] on: replace the file, or set its item's volume to 0$", words);
+        Assert.Equal("", Say("bad.m4a", 2));
+    }
+
+    /// <summary>A gap in a file's sound, and sound that begins after its picture, are heard early on the air and in the file: a person is told.</summary>
+    [Fact]
+    public void SoundThatIsNotBesideItsPictureIsSaid()
+    {
+        TestMedia.Run("-f", "lavfi", "-i", "sine=440:d=7.2", "-c:a", "mp2", At("tone.ts"));
+        Spoil("tone.ts", "bad.ts", 0.4, 0.6);
+        Assert.Equal("", Say("tone.ts", 7.2));
+        Assert.Matches("^bad\\.ts's sound has a hole of 1\\.[45] s at 0:02: what follows it is early, as on the air$", Say("bad.ts", 7.2));
+        TestMedia.Run("-f", "lavfi", "-i", "testsrc2=s=64x64:r=25:d=3", "-itsoffset", "0.5", "-f", "lavfi", "-i", "sine=440:d=2", "-c:v", "mpeg4", "-c:a", "aac", At("late.mp4"));
+        Assert.Equal("late.mp4's sound is 0.5 s early, as on the air", Say("late.mp4", 2));
+    }
+
+    /// <summary>A sound alone that is shorter than its item was measured: the file has changed. A film's own sound may end before its picture.</summary>
+    [Fact]
+    public void ASoundThatEndsBeforeItsItemIsSaid()
+    {
+        var bytes = File.ReadAllBytes(Wave("whole.wav", 7.2, _ => 0.5));
+        File.WriteAllBytes(At("cut.wav"), bytes[..(bytes.Length / 4)]);
+        Assert.Equal("", Say("whole.wav", 7.2));
+        Assert.Equal("cut.wav ends at 0:01, before its item does", Say("cut.wav", 7.2));
+        TestMedia.Run("-f", "lavfi", "-i", "testsrc2=s=64x64:r=25:d=3", "-f", "lavfi", "-i", "sine=440:d=1", "-c:v", "mpeg4", "-c:a", "aac", At("film.mp4"));
+        Assert.Equal("", Say("film.mp4", 3));
     }
 }
