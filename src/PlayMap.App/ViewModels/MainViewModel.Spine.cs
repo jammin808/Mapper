@@ -22,6 +22,7 @@ public sealed partial class MainViewModel
         ObjectMenus.EntriesChanged += RefreshEverything;
         modules.Add(ObjectMenus);
         ModuleViews.Register<Export.ExportPanelViewModel>(() => new Export.ExportPanelView());
+        ModuleViews.Register<Export.BackupPanelViewModel>(() => new Export.BackupPanelView());
         modules.Add(new Export.ExportModule(Session, Drawers));
     }
 }

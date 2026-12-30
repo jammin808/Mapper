@@ -1,0 +1,33 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:export="using:PlayMap.App.ViewModels.Export"
+             xmlns:ui="using:PlayMap.App.Controls"
+             x:Class="PlayMap.App.ViewModels.Export.ExportJobsView"
+             x:DataType="export:ExportPanelViewModel">
+  <!-- The files asked for, one card each: how it goes, and what can still be done about it. -->
+  <StackPanel Spacing="6" IsVisible="{Binding HasJobs}" x:Name="ExportJobs">
+    <TextBlock Classes="h2" Text="The files asked for" />
+    <TextBlock Classes="dim" Text="{Binding Waits}" TextWrapping="Wrap" IsVisible="{Binding Waits, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" x:Name="ExportWaits" />
+    <ItemsControl ItemsSource="{Binding Jobs}">
+      <ItemsControl.ItemTemplate>
+        <DataTemplate x:DataType="export:ExportJobRow">
+          <Border Classes="card" Padding="10,6" Margin="0,0,0,4" ui:DeskMenu.Actions="{Binding Actions}">
+            <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8">
+              <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Top" Margin="0,5,0,0"><Ellipse Classes="light" Fill="{Binding Light, Converter={StaticResource LightBrush}}" /><ui:StatusMark Light="{Binding Light}" Compact="True" /></StackPanel>
+              <StackPanel Grid.Column="1">
+                <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                <TextBlock Classes="faint" Text="{Binding Words}" TextWrapping="Wrap" />
+                <TextBlock Classes="faint" Text="{Binding Said}" TextWrapping="Wrap" IsVisible="{Binding HasSaid}" x:Name="ExportSaid" />
+              </StackPanel>
+              <TextBlock Grid.Column="2" Classes="dim" Text="{Binding Value}" VerticalAlignment="Top" FontFeatures="+tnum" />
+              <StackPanel Grid.Column="3" Spacing="4" VerticalAlignment="Top">
+                <ContentControl Content="{Binding Again}" ContentTemplate="{StaticResource ActionText}" IsVisible="{Binding CanRepeat}" />
+                <ContentControl Content="{Binding Stop}" ContentTemplate="{StaticResource ActionText}" IsVisible="{Binding CanStop}" />
+              </StackPanel>
+            </Grid>
+          </Border>
+        </DataTemplate>
+      </ItemsControl.ItemTemplate>
+    </ItemsControl>
+  </StackPanel>
+</UserControl>

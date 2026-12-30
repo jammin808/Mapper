@@ -171,7 +171,6 @@ public sealed class ExportDeskTests
         var panel = await Open(desk, Output(desk, "op_left"));
         Assert.Equal("EXPORT OUTPUT op_left PLAYLIST pl_main FROM it_open", panel.Make.Verb);
         Assert.False(panel.AsksSeconds);
-        Assert.Equal(("EXPORT SHOW pl_main", true), (panel.MakeSet.Verb, panel.MakeSet.IsEnabled));
 
         // A run that plays until told is made of the seconds a person gives.
         panel.Run = panel.Runs[2];
@@ -188,8 +187,8 @@ public sealed class ExportDeskTests
         await Read(desk);
         Assert.Equal("What the output shows now, as it stands", panel.Holds[2].Words);
         Assert.Equal(("60", "", "EXPORT OUTPUT op_left"), (panel.SecondsHint, panel.Seconds, panel.Make.Verb));
-        Assert.False(panel.MakeSet.IsEnabled);
-        Assert.Contains("it is of a playlist: choose one", panel.MakeSet.Tip, StringComparison.Ordinal);
+        // With no playlist chosen the show's first is the one whose backup files the panel's right-click opens.
+        Assert.Equal(("EXPORT SHOW pl_main", true), (panel.Whole.Verb, panel.Whole.IsEnabled));
 
         desk.Link.ClearSent();
         await panel.Make.Command.ExecuteAsync();
@@ -214,9 +213,6 @@ public sealed class ExportDeskTests
         Assert.Equal(("Narrow: AV1 needs even sides, and this picture is 1919 × 1080: make it as HAP Q", false), (panel.Why, panel.Make.IsEnabled));
         panel.Output = panel.Outputs.Single(o => o.Id == "op_tall");
         Assert.Equal(("Tower: AV1 is made of at most 16384 × 8704, and this picture is 1920 × 8706: make it as HAP Q", false), (panel.Why, panel.Make.IsEnabled));
-        // The playlist's backup files are of every output: one that AV1 has no file of is named before the press.
-        Assert.False(panel.MakeSet.IsEnabled);
-        Assert.Contains("Narrow: AV1 needs even sides, and this picture is 1919 × 1080: make it as HAP Q; Tower: AV1 is made of at most 16384 × 8704", panel.MakeSet.Tip, StringComparison.Ordinal);
         panel.Kind = panel.Kinds[0];
         Assert.Equal(("", true), (panel.Why, panel.Make.IsEnabled));
         window.Close();
@@ -331,6 +327,10 @@ public sealed class ExportDeskTests
         Assert.Equal(VerbCatalog.All.Where(v => v.Name.StartsWith("EXPORT ", StringComparison.Ordinal)).Select(v => v.Name).Order(StringComparer.Ordinal), rows);
         Assert.All(offered.Where(a => a.Verb.Length > 0), a => Assert.Null(DeskVerbRuleTests.Fault(a.Verb)));
         Assert.Contains(panel.Make, offered);
+
+        // The whole show's files are one press from there, on the playlist that was chosen.
+        await panel.Whole.Command.ExecuteAsync();
+        Assert.Equal(("outputs", "backup", "pl_main"), (desk.Main.Drawers.Open?.Key, desk.Main.Drawers.Outputs.Selected?.Key, Assert.IsType<BackupPanelViewModel>(desk.Main.Drawers.Outputs.Selected?.Content).List?.Id));
         window.Close();
     }
 
