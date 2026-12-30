@@ -14,7 +14,7 @@ the hot backup (`docs/FLEET.md`) is better in every way: it follows the show liv
   byte the picture the air draws at that instant (before the file's own compression and, in an AV1 file, its change to YUV).
 - Clips, image sequences and stills, canvases with their layers, playlists inside them, generators, particles, ISF effects, projector
   outputs with their surfaces, pins, lattices, masks, blends and measured maps.
-- The run's sound, in the first output's file (below).
+- The run's sound (below).
 - With a word, because it differs from the air: a clip, a generator or an effect whose clock does not start with the item starts with the run;
   a trail starts empty; what reacts to sound is drawn as in silence; an item played at twice its speed or more shows every frame, where the air drops some.
 
@@ -60,9 +60,9 @@ What the air plays of the run: each item's own sound, at its own volume (up to f
   sound track, and so has an output made as it stands.
 - A job's first file carries it. A line makes one output's file, so the files of two outputs made one after the other both sound: let one
   player play it, and mute the others.
-- It is written whole before the first picture, as a WAV file of 48 kHz, 24 bits, two channels in the job's own folder, where it counts against the disk the export leaves free: an hour
-  is 1.0 GB. A HAP Q file carries it as it is, an AV1 file as AAC at 256 kbit/s, its start and its length to the
-  sample. The WAV is gone when the job ends, however it ends.
+- It is written whole before the first picture, as a WAV file of 48 kHz, 24 bits, two channels in the job's own folder, where it counts
+  against the disk the export leaves free: an hour is 1.0 GB. A HAP Q file carries it as it is, an AV1 file as AAC at 256 kbit/s, its start
+  and its length to the sample. The WAV is gone when the job ends, however it ends.
 - A sound that cannot be read stops the export and names it. Nothing is silent in its place.
 
 ## The file
@@ -80,9 +80,8 @@ encoder: for HAP Q the picture drawn, for AV1 its luma and its two chroma planes
 no fault of the file. Under 20 dB the file fails; under 30 dB it is kept, and the job says where it is soft. An AV1 file's frames are also held to
 their order and its key frames to one a second.
 
-HAP Q is large: up to one byte a pixel, for
-1920 × 1080 at 50 frames a second about 104 MB a second at most and a twentieth of that for a flat picture. The size cannot be promised, so the desk says
-a range. A blend that goes dark slowly can show steps in it; AV1's ten bits show fewer.
+HAP Q is large: up to one byte a pixel, for 1920 × 1080 at 50 frames a second about 104 MB a second at most and a twentieth of that for a
+flat picture. The size cannot be promised, so the desk says a range, and for AV1 the most it can be. A blend that goes dark slowly can show steps in it; AV1's ten bits show fewer.
 
 It lands in the folder `exports` beside the show, named by the output, the playlist, the item and the time, never over another file. A show
 that was never saved has no such place and is refused. The content of the show is in the file in clear: it goes nowhere by itself.
@@ -100,7 +99,8 @@ that was never saved has no such place and is refused. The content of the show i
 ## On the desk
 
 *Export to a file…* opens Outputs ▸ Export to a file on what was clicked. Before anything is pressed the panel says what will be in the file and what
-will not, how long it is, how large it can be and where it goes, and under *Kind of file* it is made as HAP Q or AV1, each line with its light: ✓ as on the air, △ with a difference, ○ not in it.
+will not, each line with its light (✓ as on the air, △ with a difference, ○ not in it), how long it is, how large it can be and where it goes.
+*Kind of file* is HAP Q or AV1.
 It is the node's own `EXPORT CHECK`, read while the panel is open and again when the show or the air changes. Where there can be no file, the panel says why and
 the button is grey. While the show is armed the panel asks the node nothing.
 
