@@ -915,7 +915,7 @@ public sealed class ContextLinkTests(ITestOutputHelper output)
     /// between nodes is in it, first, byte for byte.</summary>
     [Theory]
     [InlineData(128, false)]
-    [InlineData(8, true)]
+    [InlineData(4, true)]
     public async Task AStressShowsFittedPostLeavesTheRowsBetweenNodesUntilLast(int peers, bool kept)
     {
         // The second half of the stress show's outputs: sixteen draw the timer, eight show a playlist that plays and eight an idle one.

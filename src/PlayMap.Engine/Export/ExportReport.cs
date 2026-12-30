@@ -9,7 +9,7 @@ namespace PlayMap.Engine.Export;
 
 /// <summary>What a show's outputs would be as files, read from the project alone: EXPORT CHECK's answer on a node and on the desk's demo, and
 /// the rules EXPORT OUTPUT takes its job by.</summary>
-public static class ExportReport
+public static partial class ExportReport
 {
     private const long Second = 1_000_000_000;
 
@@ -92,7 +92,7 @@ public static class ExportReport
                     w.WriteNull("frames");
                 }
                 w.WriteBoolean("sound", run.Items.Any(i => ExportPlan.Heard(p, i.Item) is not null));
-                w.WriteString("ends", run.End switch { RunEnd.Holds => "holds", RunEnd.Black => "black", RunEnd.Loops => "loops", _ => "told" });
+                w.WriteString("ends", EndWord(run.End));
                 if (run.End == RunEnd.UntilTold)
                     w.WriteNumber("lead", Math.Round(run.EndNs / (double)Second, 3));
                 w.WriteString("words", RunWords(run, still));
@@ -155,6 +155,11 @@ public static class ExportReport
                 w.WriteEndObject();
             }
             w.WriteEndArray();
+            if (list is not null)
+            {
+                w.WritePropertyName("set");
+                WriteSet(w, p, Set(p, list, UntilToldSeconds, held), refusal);
+            }
             w.WriteEndObject();
         });
         var length = known.ToString("0.###", CultureInfo.InvariantCulture) + " s" + (untold == 0 ? "" : $" and {untold} until told, which needs SECONDS");
@@ -194,7 +199,10 @@ public static class ExportReport
         return shown.Count > 0 && !shown.Any(o => o.Moves);
     }
 
-    public static string RunWords(ExportRun run, bool still)
+    public static string EndWord(RunEnd end) => end switch { RunEnd.Holds => "holds", RunEnd.Black => "black", RunEnd.Loops => "loops", _ => "told" };
+
+    /// <param name="told">How long an item is made that plays until told; null where the line has to say.</param>
+    public static string RunWords(ExportRun run, bool still, double? told = null)
     {
         var last = run.Items[^1].Item.Label;
         var ends = run.End switch
@@ -202,7 +210,9 @@ public static class ExportReport
             RunEnd.Holds => $"holds {last}'s last picture",
             RunEnd.Black => $"stops after {last}, in one black picture",
             RunEnd.Loops => $"goes back to {run.LoopsTo!.Label}: loop this file",
-            _ => still ? $"{last} plays until told and nothing on it moves: {StillSeconds} s of it" : $"{last} plays until told: say SECONDS",
+            _ => still ? $"{last} plays until told and nothing on it moves: {StillSeconds} s of it"
+                : told is { } seconds ? string.Create(CultureInfo.InvariantCulture, $"{last} plays until told: {seconds:0.###} s of it, and a player that loops it jumps there")
+                : $"{last} plays until told: say SECONDS",
         };
         return run.Items[0].Item is { Transition: not TransitionKind.Cut, TransitionNs: > 0 } first
             ? $"{ends}; it cuts to {first.Label}, for the GO's own fade is in no file"

@@ -12685,7 +12685,7 @@
   {
     "name": "EXPORT OUTPUT",
     "syntax": "EXPORT OUTPUT \u003Coutput\u003E [PLAYLIST \u003Cplaylist\u003E [FROM \u003Citem\u003E]] [SECONDS \u003Cn\u003E] [TO \u003Ckind\u003E]",
-    "words": "One output as a file in the show\u0027s exports folder (hap-q, the one kind made): the run a GO on the playlist\u0027s item plays, or, with no PLAYLIST, the output as it stands for SECONDS (60 when not said); made in the background, held while anything moves in front of people and ended when the show is armed; answers accepted, and STATE\u0027s export says how it goes",
+    "words": "One output as a file in the show\u0027s exports folder (hap-q when TO is not said, or av1): the run a GO on the playlist\u0027s item plays, or, with no PLAYLIST, the output as it stands for SECONDS (60 when not said); made in the background, held while anything moves in front of people and ended when the show is armed; answers accepted, and STATE\u0027s export says how it goes",
     "category": "output",
     "risk": "review",
     "mutates": true,
@@ -12758,6 +12758,65 @@
           "kind": "integer",
           "optional": true,
           "keyword": "SECONDS"
+        },
+        {
+          "name": "to",
+          "kind": "text",
+          "optional": true,
+          "keyword": "TO"
+        }
+      ]
+    ],
+    "press": "instant"
+  },
+  {
+    "name": "EXPORT SHOW",
+    "syntax": "EXPORT SHOW \u003Cplaylist\u003E [UNTIL-TOLD \u003Cseconds\u003E] [TO \u003Ckind\u003E]",
+    "words": "The show\u0027s backup files in one folder (av1 when TO is not said, or hap-q): every output for every run of the playlist, UNTIL-TOLD seconds of an item that plays until told (120 when not said); the set before stays until this one is ready; made as EXPORT OUTPUT\u0027s file is",
+    "category": "output",
+    "risk": "review",
+    "mutates": true,
+    "aliases": [],
+    "show": "heavy",
+    "riskWhen": [],
+    "ephemeral": false,
+    "gesture": false,
+    "pairedOnly": false,
+    "forms": [
+      "EXPORT SHOW \u003Cplaylist\u003E [UNTIL-TOLD \u003Cseconds\u003E] [TO \u003Ckind\u003E]"
+    ],
+    "available": false,
+    "params": [
+      {
+        "name": "playlist",
+        "kind": "entity",
+        "prefix": "pl"
+      },
+      {
+        "name": "until-told",
+        "kind": "number",
+        "optional": true,
+        "keyword": "UNTIL-TOLD"
+      },
+      {
+        "name": "to",
+        "kind": "text",
+        "optional": true,
+        "keyword": "TO"
+      }
+    ],
+    "formParams": [
+      [
+        {
+          "name": "playlist",
+          "kind": "entity",
+          "prefix": "pl"
+        },
+        {
+          "name": "until-told",
+          "kind": "number",
+          "optional": true,
+          "keyword": "UNTIL-TOLD"
         },
         {
           "name": "to",

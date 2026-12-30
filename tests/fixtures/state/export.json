@@ -20,7 +20,10 @@
         "fps": 50,
         "leftS": 1710,
         "file": "",
-        "note": ""
+        "note": "",
+        "files": 1,
+        "made": 0,
+        "said": []
       },
       {
         "id": "ex00000002",
@@ -33,7 +36,10 @@
         "fps": 50,
         "leftS": null,
         "file": "exports/Stage-left-Main-Opening--day-1-20261222-193002.mov",
-        "note": ""
+        "note": "",
+        "files": 1,
+        "made": 1,
+        "said": []
       },
       {
         "id": "ex00000003",
@@ -46,7 +52,23 @@
         "fps": 50,
         "leftS": null,
         "file": "exports/Stage-left-Main-Opening--day-1-20261222-193003.mov",
-        "note": ""
+        "note": "",
+        "files": 1,
+        "made": 1,
+        "said": []
+      }
+    ],
+    "sets": [
+      {
+        "folder": "exports/Day-1-Main-20261222-181500",
+        "playlist": "pl_main",
+        "name": "Main",
+        "state": "stale",
+        "words": "stale: the calibration changed since it was made",
+        "made": 1798049700000,
+        "files": 6,
+        "outputs": 2,
+        "line": "EXPORT SHOW pl_main"
       }
     ]
   }

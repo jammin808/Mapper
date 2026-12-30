@@ -25,6 +25,7 @@ public sealed partial class EngineCore
     {
         routes.OffLane("EXPORT CHECK", c => Task.FromResult(ExportCheck(c)));
         routes.OffLane("EXPORT OUTPUT", c => Task.FromResult(ExportOneOutput(c)));
+        routes.OffLane("EXPORT SHOW", c => Task.FromResult(ExportShow(c)));
         routes.OffLane("EXPORT JOBS", c => Task.FromResult(ExportJobs(c)));
         routes.OffLane("EXPORT CANCEL", ExportCancelAsync);
     }
@@ -78,9 +79,9 @@ public sealed partial class EngineCore
         if (c.Args.Count == 0 || (from is not null && playlist is null))
             return CommandReply.Fail("syntax: " + c.Spec.Syntax);
         if (ExportFormat.Find(to ?? ExportFormat.HapQ.Id) is not { } format)
-            return CommandReply.Fail($"{to} files are not made on this node: TO {string.Join(" or TO ", ExportFormat.All.Select(f => f.Id))}");
+            return CommandReply.Fail(ExportReport.NoFormat(to!));
         var seconds = 0.0;
-        if (told is not null && !(double.TryParse(told, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out seconds) && seconds is >= 0.001 and <= MostSeconds))
+        if (told is not null && !TryExportSeconds(told, out seconds))
             return CommandReply.Fail(string.Create(CultureInfo.InvariantCulture, $"SECONDS is more than 0 and at most {MostSeconds}, not {told}"));
         if (OwnsDraft(c.Session))
             return CommandReply.Fail(ExportReport.OfADraft);
@@ -270,6 +271,28 @@ public sealed partial class EngineCore
             WriteLeft(j);
             w.WriteString("file", j.File);
             w.WriteString("note", j.Note);
+            w.WriteNumber("files", j.Files);
+            w.WriteNumber("made", j.Made);
+            w.WriteStartArray("said");
+            foreach (var words in j.Said)
+                w.WriteStringValue(words);
+            w.WriteEndArray();
+            w.WriteEndObject();
+        }
+        w.WriteEndArray();
+        w.WriteStartArray("sets");
+        foreach (var set in v.Sets)
+        {
+            w.WriteStartObject();
+            w.WriteString("folder", set.Folder);
+            w.WriteString("playlist", set.Playlist);
+            w.WriteString("name", set.Name);
+            w.WriteString("state", set.State);
+            w.WriteString("words", set.Words);
+            w.WriteNumber("made", set.MadeUnixMs);
+            w.WriteNumber("files", set.Files);
+            w.WriteNumber("outputs", set.Outputs);
+            w.WriteString("line", set.Line);
             w.WriteEndObject();
         }
         w.WriteEndArray();
@@ -292,6 +315,8 @@ public sealed partial class EngineCore
             items.Add(new ContextItem("export", "export", "Export", Light.Red, $"{failed.Name}: {failed.Words}"));
         else if (view.Job is { } job)
             items.Add(new ContextItem("export", "export", "Export", Light.Green, $"{job.Name}: {view.Words}"));
+        else if (view.Sets.FirstOrDefault(s => s.Light != Light.Green) is { } set)
+            items.Add(new ContextItem("export", "export", "Export", Light.Amber, $"backup files of {set.Name}: {set.Words}"));
     }
 
     /// <summary>What a person has on the air now over the show, one line each: a file is of the show without it.</summary>

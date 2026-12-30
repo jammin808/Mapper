@@ -61,10 +61,14 @@ public sealed class ExportPanelViewModel : ObservableObject
         Files = DeskAction.Run(session, "export.jobs", "Say how the files are coming", TellAsync, () => "EXPORT JOBS").Look("info");
         StopAll = DeskAction.Send(session, "export.stopAll", "Stop every one of them", () => "EXPORT CANCEL ALL",
             isEnabled: () => _states.Values.Any(s => s == ExportStates.Failed || !ExportStates.IsOver(s)), whyNot: () => "no file is being made").Look("stop");
-        Actions = [Make, Check, Files, StopAll];
+        MakeSet = DeskAction.Send(session, "export.set", "Make the backup files of the whole playlist", SetLine, isEnabled: () => NoSet is null, whyNot: () => NoSet).Look("media");
+        Actions = [Make, MakeSet, Check, Files, StopAll];
     }
 
     public DeskAction Make { get; }
+
+    /// <summary>The files of every output for every GO of the playlist chosen, in one folder.</summary>
+    public DeskAction MakeSet { get; }
 
     public DeskAction Check { get; }
 
@@ -295,6 +299,24 @@ public sealed class ExportPanelViewModel : ObservableObject
             + (list.Length > 0 && from.Length > 0 ? " FROM " + VerbText.Word(from) : "") + (seconds is { } s ? " SECONDS " + VerbText.Num(s) : "") + (kind == ExportFormat.HapQ.Id ? "" : " TO " + kind);
 
     private string Line() => LineOf(_output, _list, _from, AsksSeconds ? Typed : null, _kind);
+
+    private string SetLine() => "EXPORT SHOW " + (_list.Length > 0 ? VerbText.Word(_list) : "<playlist>");
+
+    /// <summary>Why the playlist has no backup files as it stands, as the node's check has it; null when it can have them.</summary>
+    private string? NoSet
+    {
+        get
+        {
+            if (_list.Length == 0)
+                return "it is of a playlist: choose one";
+            if ((Refused ?? Held) is { } shut)
+                return shut;
+            if (_check?.Obj("set") is not { } set)
+                return _failed.Length > 0 ? _failed : "reading what would be in them";
+            return set.Str("refused") is { Length: > 0 } none ? none
+                : set.Arr("formats").Where(f => f.Str("id") == ExportFormat.Av1.Id).Select(f => f.Str("refused")).FirstOrDefault(r => r.Length > 0);
+        }
+    }
 
     private string CheckLine() => "EXPORT CHECK" + (_list.Length > 0 ? " " + VerbText.Word(_list) : "");
 

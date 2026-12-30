@@ -110,9 +110,9 @@ internal sealed class ExportShow : IDisposable
     }
 
     /// <summary>A silent WAV with a knock of 10 ms at a time in seconds.</summary>
-    public string Knock(string name, int seconds, double at)
+    public string Knock(string name, double seconds, double at)
     {
-        var sound = new byte[seconds * ExportSound.Rate * ExportSound.FrameBytes];
+        var sound = new byte[(int)(seconds * ExportSound.Rate) * ExportSound.FrameBytes];
         sound.AsSpan((int)(at * ExportSound.Rate) * ExportSound.FrameBytes, ExportSound.Rate / 100 * ExportSound.FrameBytes).Fill(0x60);
         File.WriteAllBytes(At(name), [.. ExportSound.Header(sound.Length), .. sound]);
         return At(name);

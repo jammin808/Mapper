@@ -66,6 +66,7 @@
                   <StackPanel Grid.Column="1">
                     <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextWrapping="Wrap" />
                     <TextBlock Classes="faint" Text="{Binding Words}" TextWrapping="Wrap" />
+                    <TextBlock Classes="faint" Text="{Binding Said}" TextWrapping="Wrap" IsVisible="{Binding HasSaid}" x:Name="ExportSaid" />
                   </StackPanel>
                   <TextBlock Grid.Column="2" Classes="dim" Text="{Binding Value}" VerticalAlignment="Top" FontFeatures="+tnum" />
                   <StackPanel Grid.Column="3" Spacing="4" VerticalAlignment="Top">

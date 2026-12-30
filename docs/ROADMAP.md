@@ -119,14 +119,17 @@ The lab checks still to do:
 - A right-click on an imported model in MAP's 3D view opens the menu of empty space: the desk's own pick knows the shapes PlayMap makes
   and no file's (`SceneCache.Pick`).
 - `EXPORT CHECK` says nothing of a file that is not there: it reads the project alone, and the export then stops at the first frame that
-  needs the file, by its name (`ExportJudge.cs`, `EngineCore.Export.cs`).
+  needs the file, by its name (`ExportJudge.cs`, `EngineCore.Export.cs`). `EXPORT SHOW` reads every library file first, and names one that is not
+  there before it draws.
+- How large a playlist's backup files will be is not said before they are made, and nothing compares the driver or the PlayMap that made a set with
+  the ones here; `set.json` names both (`ExportSets.cs`).
 - An export's frames are held to the air's on one show and on OpenGL 3.30 only (`ExportEngineTests.cs`). A second small show, with a still, a
   dip, a playlist inside a playlist and a tempo of 90, is not in that proof, and neither is the ES 3.00 leg.
 - **On the air, an image sequence, a GIF, an APNG or an FFV1 clip shown straight on an output can hold its first picture.** Seen on a headless
   node with one such output and nothing else drawn. `GlDevice.BindTextureId` answers for a texture its unit still holds without making that
   unit active, so the next picture is written to another texture. The mend is there: make the unit active before that answer. An export goes
   round it in `RenderHost.StepAsked`, whose line goes with the mend. Nothing reads what the device says of its errors, in a node or an export.
-- An export's file carries no colour tags, so a player chooses its own matrix for it by its size; and the queue of exports is in memory, so
+- An export's HAP Q file carries no colour tags, so a player chooses its own matrix for it by its size; and the queue of exports is in memory, so
   a node that restarts has forgotten it (`ExportService.cs`).
 - An export's worker that hangs, in a driver or on a lost disk, stays "drawing" at its last speed until a person cancels it or the show is
   armed: nothing looks at how long ago it last said something (`ExportService.cs`).

@@ -102,6 +102,7 @@ public static class ExportWorker
                     : new ExportFile(path, output.Width, output.Height, request.Rate, job.Frames, hap.Encode, i == 0 ? sound : null));
             }
             engine = ExportEngine.StartAsync(request, ct).GetAwaiter().GetResult();
+            say(WorkerProtocol.Hello(Environment.ProcessId, engine.Renderer, hap?.Id ?? job.Format));
             var clock = Stopwatch.StartNew();
             long said = 0, at = 0;
             for (long k = 0; k < job.Frames; k++)

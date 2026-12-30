@@ -171,6 +171,7 @@ public sealed class ExportDeskTests
         var panel = await Open(desk, Output(desk, "op_left"));
         Assert.Equal("EXPORT OUTPUT op_left PLAYLIST pl_main FROM it_open", panel.Make.Verb);
         Assert.False(panel.AsksSeconds);
+        Assert.Equal(("EXPORT SHOW pl_main", true), (panel.MakeSet.Verb, panel.MakeSet.IsEnabled));
 
         // A run that plays until told is made of the seconds a person gives.
         panel.Run = panel.Runs[2];
@@ -187,6 +188,8 @@ public sealed class ExportDeskTests
         await Read(desk);
         Assert.Equal("What the output shows now, as it stands", panel.Holds[2].Words);
         Assert.Equal(("60", "", "EXPORT OUTPUT op_left"), (panel.SecondsHint, panel.Seconds, panel.Make.Verb));
+        Assert.False(panel.MakeSet.IsEnabled);
+        Assert.Contains("it is of a playlist: choose one", panel.MakeSet.Tip, StringComparison.Ordinal);
 
         desk.Link.ClearSent();
         await panel.Make.Command.ExecuteAsync();
@@ -211,6 +214,9 @@ public sealed class ExportDeskTests
         Assert.Equal(("Narrow: AV1 needs even sides, and this picture is 1919 × 1080: make it as HAP Q", false), (panel.Why, panel.Make.IsEnabled));
         panel.Output = panel.Outputs.Single(o => o.Id == "op_tall");
         Assert.Equal(("Tower: AV1 is made of at most 16384 × 8704, and this picture is 1920 × 8706: make it as HAP Q", false), (panel.Why, panel.Make.IsEnabled));
+        // The playlist's backup files are of every output: one that AV1 has no file of is named before the press.
+        Assert.False(panel.MakeSet.IsEnabled);
+        Assert.Contains("Narrow: AV1 needs even sides, and this picture is 1919 × 1080: make it as HAP Q; Tower: AV1 is made of at most 16384 × 8704", panel.MakeSet.Tip, StringComparison.Ordinal);
         panel.Kind = panel.Kinds[0];
         Assert.Equal(("", true), (panel.Why, panel.Make.IsEnabled));
         window.Close();
@@ -365,6 +371,14 @@ public sealed class ExportDeskTests
         Assert.Equal("amber", making.Light);
         said = desk.Session.Toasts.Last(t => t.Verb == "EXPORT JOBS");
         Assert.Equal((ToastKind.Info, "Flat wall: soft at 1:12 (27 dB), in exports/Flat-wall.mov"), (said.Kind, said.Text));
+
+        // A playlist's whole set is one card: how many of its files are made, and a line for each that something is said of.
+        TextBlock Lines() => view.GetVisualDescendants().OfType<TextBlock>().First(t => t.Name == "ExportSaid" && t.DataContext == making);
+        Assert.False(Lines().IsVisible);
+        desk.Link.SetSection("export", """{"state":"drawing","words":"","jobs":[{"id":"ex00000001","state":"drawing","words":"run 2 of 3: 00:12 of 01:00","frames":300,"of":1200,"leftS":95,"files":6,"made":2,"said":["01-Opening-Left.mp4: soft at 0:01 (27 dB)","and 3 more"]}]}""");
+        DeskHarness.Pump();
+        Assert.Equal(("run 2 of 3: 00:12 of 01:00", "25 % · 1 min 35 s left · 2 of 6 files"), (making.Words, making.Value));
+        Assert.Equal((true, "01-Opening-Left.mp4: soft at 0:01 (27 dB)\nand 3 more"), (Lines().IsVisible, Lines().Text));
         window.Close();
     }
 

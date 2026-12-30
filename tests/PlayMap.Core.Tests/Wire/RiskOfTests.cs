@@ -60,6 +60,7 @@ public sealed class RiskOfTests
     [InlineData("ASSISTANT SET model x", VerbRisk.Review)]
     [InlineData("PLAYLIST NEW Show", VerbRisk.Low)]
     [InlineData("EXPORT OUTPUT op_1", VerbRisk.Review)]
+    [InlineData("EXPORT SHOW pl_1", VerbRisk.Review)]
     [InlineData("EXPORT CANCEL", VerbRisk.Low)]
     [InlineData("LAUNCH ROCKETS", VerbRisk.High)]
     [InlineData("SHOWTIME", VerbRisk.High)]

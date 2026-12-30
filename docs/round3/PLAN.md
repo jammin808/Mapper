@@ -2308,8 +2308,9 @@ above. Its first part is built: `EXPORT CHECK` says what the show's outputs woul
 and corrected, as a silent HAP Q file beside the show (`docs/EXPORT.md`). A process of its own draws a frozen copy of the show through the
 engine's own render host on a clock set by hand, every frame once; a test draws one show both ways on llvmpipe, and every byte of every frame
 is equal. The engine never waits for it, and the two seams in its live path, a host that draws when it is asked and sources that give the
-frame of that instant or none, are off in a node. A second part would add AV1, sound, a playlist's every run for every output with a sheet
-for the day, and a row that says when they are stale; none of it is here, not even as a word that answers. Not run, for want of the
+frame of that instant or none, are off in a node. Of its second part AV1, sound and `EXPORT SHOW`
+are built: every output for every run of a playlist in one folder that takes its place whole, and preflight's row that says when it is stale. The sheet
+for the day and a button of the set's own on the desk, where it is on the panel's right-click, are not. Not run, for want of the
 hardware: the picture of a real graphics card against the air's; drawing and read-back speed there; dropped frames of a show that plays
 beside a held export (pass mark: none); the files in Patterns and in VLC on Windows; how far two projectors' players drift in an hour.
 

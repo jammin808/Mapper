@@ -84,6 +84,8 @@ PlayMap engine headless     a rack render node driven by Patterns, with no desk 
   is sent, warp, blend, masks and colour in it, for a player on its projector, a check away from the venue or a client. It says first what will be in the
   file and what will not. It is made in the background and pauses while anything moves in front of people, so the show never waits for it. HAP Q or AV1, with the run's sound (Windows' own player plays neither as it comes);
   where there is a second machine, the hot backup is the better spare.
+- **Makes the show's backup files.** `EXPORT SHOW <playlist>`: a file of every output for every cue, in one folder that takes the place of the last one only when it is
+  whole. Preflight says when the calibration, the media or the show has changed since, and names the files that are missing.
 - **Drives LEDs.** Fixtures laid on a canvas, an output, a surface or a source sample its picture in linear light every frame
   and leave as Art-Net 4, sACN or DDP, latched with the projection; patching with an overlap check and a bandwidth guard, test
   patterns and locate, all by verb. The rig follows the air: dark under blackout, black and terminated when the node stops,

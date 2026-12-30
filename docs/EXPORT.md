@@ -4,6 +4,9 @@
 picture. A player that plays the kind of file chosen, HAP Q or AV1, shows on that projector what PlayMap would have shown. On the desk it is
 *Export to a file…* on an output's or a playlist's right-click. The verbs and STATE are in `docs/wire/export.md`.
 
+`EXPORT SHOW` makes the show's backup files: every output, every run of a playlist, in one folder with a list of what is in it
+(below).
+
 It serves three things: a file for one projector on a player, a check of a blend away from the venue, and something to send to a
 client. It is also what stands in when PlayMap itself cannot run and there is no second PlayMap machine. Where there is a second machine,
 the hot backup (`docs/FLEET.md`) is better in every way: it follows the show live, takes over in place and stays in time.
@@ -48,6 +51,58 @@ its last item's end:
 The items come in where the playlist puts them, with their fades and rates. The first one cuts in: a GO's own fade starts from what was on
 the picture before, which is in no file. With no playlist the output is made as it stands, for 60 seconds unless `SECONDS` says other.
 
+## The backup files of a playlist
+
+`EXPORT SHOW <playlist>` is one job that makes a file of every run for every output that is on, in one folder, `exports/<show>-<playlist>-<time>`:
+
+```
+exports/Tour-Main-20261230-140205/
+  01-Opening-Stage-left.mp4       the run, by its number and its first item, and the output
+  01-Opening-Stage-right.mp4
+  02-Interview-Stage-left.mp4
+  …
+  set.json                        what they are, and what they were made of
+```
+
+- The kind is AV1 unless `TO hap-q` is said. An output that the kind has no file of, one with an odd side for AV1, is named before anything is drawn.
+- An item that waits for a person while something moves on it is made 120 seconds long, or as long as `UNTIL-TOLD` says; a player that loops the file jumps
+  at its end. One on which nothing moves is ten seconds.
+- An output that is off, that shows only what is live, or that does not show the playlist has no file. It is named, with the reason, in the answer to the
+  line, in the job's words and in `set.json`; `EXPORT CHECK <playlist>` says the same before the press. A run that no output has a picture of, a cue that is
+  only a sound for one, has no file and keeps its number.
+- The sound of a run is in one file of it: that of the first output, by name, that has one. In every output's it would sound from every player at once.
+- A run is drawn once for all its outputs, so they are of one instant, picture by picture.
+
+**It takes its place whole or not at all.** The files are made in `exports/<job>-<node>.part`. Each is read back, then its hash is taken. When every one is there,
+what the set was drawn from is looked at once more, `set.json` is written, and the folder is renamed to its own name; only then is the set before it
+taken away. A cancel, a failure, a full disk, a node that is killed at any step, or a rename that is refused leaves that one as it was, and the job says so. On Windows a folder does not
+move while anything has a file of it open: PlayMap asks for its place ten times, a second apart, and an older set that somebody has open stays, whole, and is named. Of an older set PlayMap deletes the files its list names and
+nothing else; a copy under another name is a person's and stays.
+
+An arming ends the run that is being drawn and keeps those that are made. After it the set goes on from there, of the show as it was asked for.
+
+**`set.json`** says PlayMap's version, the renderer, when, the show and the playlist, the rate and the kind; each run with its length and how it ends; each file with its size, its SHA-256, its output, run and
+frames, and what is weak in it; every output and thing that is left out; each library file it was drawn from, by name and hash; and the show's own three hashes. No place on a machine is in it.
+
+### Whether they are still the show's
+
+The three hashes are of what the set was made from: **the media** it plays, by content; **the calibration**, which is warp, masks, blend, colour, size, rotation, measured maps, meshes, projectors and stacks; and **the show**, which is
+all the rest. Names, labels, guides, the calibration's history, the fleet, controls, timecode, LEDs and sends are in none of them. A field of the show that nobody has placed counts as picture: a set called stale
+for nothing costs an export, one called current that is not costs the show (`Core/Export/ExportStamp.cs`; a test walks the model's fields).
+
+Preflight's section *export* has a row for each playlist's last set, green or amber and never red, for a show may open without a spare:
+
+| It says | When |
+|---|---|
+| current, made 14:02, 3 outputs, 12 files | the files are there and the show is the one they were made of |
+| stale: the calibration changed since it was made | and which: the media (by name), the calibration, the show |
+| 3 of 12 files are missing | or are not the ones it was made with |
+| not known to be current: Opening.mov was written since and not read yet | a file's size or time is not what it was. A full preflight reads it |
+
+A quick preflight looks at names, sizes and times and reads no file; a full one reads what is not known, off every lane, and one that is not through in eight seconds says so and goes on reading. A
+file that was read once is not read again until its size or time changes. Nothing is read while the show is armed. The fix is the line that makes the set again. PlayMap judges the set beside this show on this machine: a copy on
+a stick or on another laptop is not seen, and the row says that too.
+
 ## Its sound
 
 What the air plays of the run: each item's own sound, at its own volume (up to four times), its rate and its in and out points.
@@ -60,6 +115,7 @@ What the air plays of the run: each item's own sound, at its own volume (up to f
   sound track, and so has an output made as it stands.
 - A job's first file carries it. A line makes one output's file, so the files of two outputs made one after the other both sound: let one
   player play it, and mute the others.
+- Of the show's backup files each run's first has it (above).
 - It is written whole before the first picture, as a WAV file of 48 kHz, 24 bits, two channels in the job's own folder, where it counts
   against the disk the export leaves free: an hour is 1.0 GB. A HAP Q file carries it as it is, an AV1 file as AAC at 256 kbit/s, its start
   and its length to the sample. The WAV is gone when the job ends, however it ends.
@@ -102,7 +158,8 @@ that was never saved has no such place and is refused. The content of the show i
   port. If it crashes, the show does not notice; it is started again, three times in all.
 - It pauses between two frames while a playlist plays; while an open window, an NDI output, a send or the LEDs show something that moves
   and the air is not blacked out; while a version of a clip is made; and for a minute after the node drops a frame.
-- It ends when the show is armed. Its job stays first in the queue and starts over once the show is not. No new one is taken while armed.
+- It ends when the show is armed. Its job stays first in the queue and starts over once the show is not, the backup files of a playlist from the
+  first run that is not made. No new one is taken while armed.
 - One job at a time, and fifty in the queue at most. The queue is in memory: a node that restarts has forgotten it, and removes what was unfinished.
 - It leaves the disk 10 GB. At that the job fails and says how much there is, and nothing of it is left.
 
@@ -114,8 +171,9 @@ will not, each line with its light (✓ as on the air, △ with a difference, �
 It is the node's own `EXPORT CHECK`, read while the panel is open and again when the show or the air changes. Where there can be no file, the panel says why and
 the button is grey. While the show is armed the panel asks the node nothing.
 
-Under it is a card for each file asked for: how far it is, what it waits for, **Stop this one**, and **Make it again** for a failed one. A file
+Under it is a card for each file asked for, and one for the backup files of a playlist, over all of them, with a line for each that something is said of: how far it is, what it waits for, **Stop this one**, and **Make it again** for a failed one. A file
 that ends is said once in a toast. The right-click of the panel has the same lines.
+The backup files of a playlist are on that right-click too, *Make the backup files of the whole playlist*, grey with the reason while they cannot be made; `UNTIL-TOLD` and `TO hap-q` are typed in the console.
 
 ## Playing it
 
@@ -135,6 +193,8 @@ that ends is said once in a toast. The right-click of the panel has the same lin
 - HAP Q and AV1 only. H.264 is not offered. An AV1 file takes the processor longer to make than a HAP Q one.
 - A HAP Q file carries no colour tags; a player takes it as it takes any untagged one.
 - `EXPORT CHECK` reads the show alone: a media file that is not on the disk is found when the export comes to it.
+- The disk is looked at as each run starts and while it is drawn: how large a set will be is not said before it is asked for. The set before it stays until the end, so both have to fit.
+- An effect that is changed on this node alone, a driver and a PlayMap of another version are not in the three hashes: `set.json` names the version and the renderer, and nothing compares them.
 - Up to a second passes between arming and the export's end.
 - Not run, for want of the hardware: a real graphics card's picture against the air's, the speed there, dropped frames of a show that plays
   beside a paused export, the files in Patterns and VLC on Windows, and how far two projectors' players drift.

@@ -640,7 +640,7 @@ public sealed class ExportOutputTests : IAsyncLifetime, IAsyncDisposable
     public async Task ACoreWithoutThePartSaysSo()
     {
         await using var rig = new ShowRig(Show());
-        foreach (var line in (string[])["EXPORT OUTPUT op_flat", "EXPORT JOBS", "EXPORT CANCEL"])
+        foreach (var line in (string[])["EXPORT OUTPUT op_flat", "EXPORT SHOW pl_main", "EXPORT JOBS", "EXPORT CANCEL"])
             Assert.Equal("exports are not made on this node", await rig.Refused(line));
         Assert.False(rig.State().TryGetProperty("export", out _));
     }
@@ -668,6 +668,12 @@ public sealed class ExportOutputTests : IAsyncLifetime, IAsyncDisposable
             Assert.True(job["leftS"]!.GetValue<double>() > 0);
             (job["frames"], job["leftS"], job["words"]) = (4500, 1710, "4500 of 90000 frames");
         }
+        // A set as ExportSetTests has them made, said of a show that was changed since.
+        export["sets"]!.AsArray().Add(new JsonObject
+        {
+            ["folder"] = "exports/Day-1-Main-20261222-181500", ["playlist"] = "pl_main", ["name"] = "Main", ["state"] = "stale",
+            ["words"] = "stale: the calibration changed since it was made", ["made"] = 1_798_049_700_000, ["files"] = 6, ["outputs"] = 2, ["line"] = "EXPORT SHOW pl_main",
+        });
         var fixture = new JsonObject { ["export"] = export }.ToJsonString(FixtureJson.Indented) + "\n";
         var cards = JsonNode.Parse(Cards)!.ToJsonString(FixtureJson.Indented) + "\n";
         string At(string name) => Path.Combine(NodeExe.RepoRoot(), "tests", "fixtures", "state", name);
@@ -711,9 +717,27 @@ public sealed class ExportOutputTests : IAsyncLifetime, IAsyncDisposable
               { "label": "State", "path": "state" },
               { "label": "Frames", "path": "frames" },
               { "label": "Of", "path": "of" },
-              { "label": "File", "path": "file" }
+              { "label": "File", "path": "file" },
+              { "label": "Files made", "path": "made" },
+              { "label": "Of files", "path": "files" }
             ],
             "actions": [ "EXPORT CANCEL {id}" ]
+          },
+          {
+            "id": "export.set",
+            "title": "Backup files",
+            "path": "export.sets[]",
+            "key": "folder",
+            "light": { "path": "state", "amber": [ "stale", "missing", "changed", "unknown", "unreadable" ], "green": [ "current" ] },
+            "words": "words",
+            "fields": [
+              { "label": "Playlist", "path": "name" },
+              { "label": "State", "path": "state" },
+              { "label": "Files", "path": "files" },
+              { "label": "Outputs", "path": "outputs" },
+              { "label": "Folder", "path": "folder" }
+            ],
+            "actions": [ "EXPORT SHOW {playlist}" ]
           }
         ]
         """;
