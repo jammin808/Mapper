@@ -28,12 +28,18 @@ internal sealed class LineSessions : IAsyncDisposable
     private readonly TrailingThrottle _stateThrottle;
     private readonly TrailingThrottle _projectThrottle;
     private readonly Func<bool> _isAnimating;
-    private readonly Lock _pushGate = new();
+
+    /// <summary>One gate for each kind of push, held while a session's start of that kind or a push of it reads what it says and says it: a
+    /// read that is slow holds up its own kind alone, never another client's start of another kind.</summary>
+    private readonly Lock _stateGate = new();
+    private readonly Lock _contextGate = new();
+    private readonly Lock _projectGate = new();
     private readonly FaultLog _stateFaults;
     private readonly FaultLog _contextFaults;
 
-    /// <summary>A listener waits for a STATE or a context that faulted (written under the push gate).</summary>
-    private volatile bool _owed;
+    /// <summary>A listener waits for a STATE, or a context, that faulted (each written under its own gate).</summary>
+    private volatile bool _stateOwed;
+    private volatile bool _contextOwed;
     private Task? _animateLoop;
     private string _lastState = "";
     private string _lastContext = "";
@@ -133,7 +139,7 @@ internal sealed class LineSessions : IAsyncDisposable
         {
             try
             {
-                if ((_owed || _isAnimating()) && HasListeners())
+                if ((_stateOwed || _contextOwed || _isAnimating()) && HasListeners())
                     _stateThrottle.Arm();
             }
             catch (Exception ex)
@@ -153,40 +159,41 @@ internal sealed class LineSessions : IAsyncDisposable
     }
 
     /// <summary>Runs a session's start of a push — its first line read, what it wants set, its answer and the first line said — with no
-    /// push of the door's under way: nothing of the kind is pushed before the answer, and no change between the first line and the pushes
+    /// push of its kind under way: nothing of the kind is pushed before the answer, and no change between the first line and the pushes
     /// is lost.</summary>
-    public void Open(Action start)
+    public void Open(PushKind kind, Action start)
     {
-        lock (_pushGate)
+        lock (GateOf(kind))
             start();
     }
+
+    private Lock GateOf(PushKind kind) => kind switch
+    {
+        PushKind.State => _stateGate,
+        PushKind.Context => _contextGate,
+        PushKind.Project => _projectGate,
+        _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "a push of the door's own"),
+    };
 
     /// <summary>A session is a listener of STATE and has none, since it faulted as it was read: the next push says it, though it be what the
     /// last one said to the others (a connection never writes the same push twice).</summary>
     public void OweState()
     {
-        lock (_pushGate)
+        lock (_stateGate)
         {
             _lastState = "";
-            _owed = true;
+            _stateOwed = true;
         }
         _stateThrottle.Arm();
     }
 
     private void PushState()
     {
-        lock (_pushGate)
+        lock (_stateGate)
         {
-            var wantsState = false;
-            var wantsContext = false;
-            foreach (var s in _sessions.Keys)
-            {
-                wantsState |= s.WantsState;
-                wantsContext |= s.WantsContext;
-            }
-            var state = wantsState ? ReadOrNull(() => _endpoint.State().Json, _stateFaults, "STATE") : null;
-            var context = wantsContext ? ReadOrNull(_endpoint.Context, _contextFaults, "The context") : null;
-            _owed = (wantsState && state is null) || (wantsContext && context is null);
+            var wanted = _sessions.Keys.Any(s => s.WantsState);
+            var state = wanted ? ReadOrNull(() => _endpoint.State().Json, _stateFaults, "STATE") : null;
+            _stateOwed = wanted && state is null;
             if (string.Equals(state, _lastState, StringComparison.Ordinal))
             {
                 Interlocked.Increment(ref _skipped);
@@ -199,6 +206,12 @@ internal sealed class LineSessions : IAsyncDisposable
                         s.Writer.Push(PushKind.State, line);
                 _lastState = state;
             }
+        }
+        lock (_contextGate)
+        {
+            var wanted = _sessions.Keys.Any(s => s.WantsContext);
+            var context = wanted ? ReadOrNull(_endpoint.Context, _contextFaults, "The context") : null;
+            _contextOwed = wanted && context is null;
             if (context is not null && !string.Equals(context, _lastContext, StringComparison.Ordinal))
             {
                 var line = "CONTEXT " + context;
@@ -226,7 +239,7 @@ internal sealed class LineSessions : IAsyncDisposable
 
     private void PushProject()
     {
-        lock (_pushGate)
+        lock (_projectGate)
         {
             var any = false;
             foreach (var s in _sessions.Keys)

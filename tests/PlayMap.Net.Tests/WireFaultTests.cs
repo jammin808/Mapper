@@ -130,6 +130,47 @@ public sealed class WireFaultTests
         await published;
     }
 
+    /// <summary>A STATE that is long in the writing holds up who asks for STATE, and nobody else: another client's subscriptions of the other
+    /// kinds are answered, their pushes come, and its PING is.</summary>
+    [Fact]
+    public async Task ASlowGreetingHoldsUpNobodysOtherSubscription()
+    {
+        var endpoint = new FakeEndpoint();
+        await using var server = Start(endpoint, options: Remote with { PushThrottle = TimeSpan.FromMilliseconds(1) });
+        await using var slow = await LineClient.ConnectAsync(server.Port);
+        await using var other = await LineClient.ConnectAsync(server.Port);
+        using var reading = new ManualResetEventSlim();
+        using var go = new ManualResetEventSlim();
+        endpoint.DuringState = () =>
+        {
+            reading.Set();
+            go.Wait(TimeSpan.FromSeconds(30));
+        };
+        try
+        {
+            await slow.SendAsync("@h HELLO Lines");
+            Assert.Equal("OK @h", await slow.ReadAsync());
+            Assert.True(reading.Wait(TimeSpan.FromSeconds(10)), "the greeting reads no STATE");
+
+            await other.SendAsync("@p SUBSCRIBE PROJECT\n@c SUBSCRIBE CONTEXT\n@g PING");
+            Assert.Equal("OK @p subscribed project", await other.ReplyAsync());
+            Assert.Equal("OK @c subscribed context", await other.ReplyAsync());
+            Assert.Equal("OK @g PONG", await other.ReplyAsync());
+            endpoint.RenameProject("Show 2");
+            await other.SendAsync("@i PING");
+            while (!other.Pushes.Any(p => p.Contains("Show 2", StringComparison.Ordinal)))
+            {
+                if (await other.ReadAsync() is { } line)
+                    other.Pushes.Add(line);
+            }
+        }
+        finally
+        {
+            go.Set();
+        }
+        AssertState(1, await slow.ReadAsync());
+    }
+
     /// <summary>A listener of both, its pushes on a clock the test moves; what it heard as it subscribed is behind it.</summary>
     private static async Task<LineClient> ListenerAsync(WireServer server)
     {

@@ -468,7 +468,7 @@ internal sealed class WireSession : IAsyncDisposable
             return;
         }
         _greeting = Greeting.Said;
-        _server.Open(() =>
+        _server.Open(PushKind.State, () =>
         {
             string? state = null;
             try
@@ -498,7 +498,7 @@ internal sealed class WireSession : IAsyncDisposable
 
     /// <summary>A subscription begun: what it pushes is read before its OK, so one that faults has said nothing and changed nothing, and its
     /// one answer is the fault; then it is wanted, and the OK and the first push are said with none between them.</summary>
-    private void Begin(string? id, string words, PushKind kind, Func<string> first, Action want) => _server.Open(() =>
+    private void Begin(string? id, string words, PushKind kind, Func<string> first, Action want) => _server.Open(kind, () =>
     {
         var line = first();
         want();
