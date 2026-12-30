@@ -47,7 +47,7 @@ internal sealed class ExportSets(ExportHashes hashes, ILogger log)
     private readonly Dictionary<string, ExportSet> _known = new(StringComparer.Ordinal);
     private ImmutableArray<Found> _found = [];
     private Project? _project;
-    private string? _folder;
+    private string? _folder, _path;
     private long _looked;
     private volatile Published _view = new([]);
 
@@ -64,22 +64,22 @@ internal sealed class ExportSets(ExportHashes hashes, ILogger log)
     public async Task<bool> StepAsync(EngineCore engine, bool look, bool armed)
     {
         ArgumentNullException.ThrowIfNull(engine);
-        var (project, folder, now) = (engine.Store.Project, engine.ProjectFolderForFiles, engine.Services.Mono.NowNs);
-        look |= folder != _folder || (!armed && !_found.IsEmpty && now - _looked > EveryNs);
+        var (project, folder, path, now) = (engine.Store.Project, engine.ProjectFolderForFiles, engine.ProjectPath, engine.Services.Mono.NowNs);
+        look |= folder != _folder || path != _path || (!armed && !_found.IsEmpty && now - _looked > EveryNs);
         if (!look && (ReferenceEquals(project, _project) || _found.IsEmpty))
             return false;
         if (look)
         {
-            if (folder != _folder)
+            if (folder != _folder || path != _path)
             {
                 _known.Clear();
                 _found = [];
             }
-            _found = folder is null ? [] : Find(folder, project.Id, [.. _found.Where(f => f.Known is { } was && project.FindPlaylist(was.Playlist) is not null)]);
+            _found = folder is null ? [] : Find(folder, project.Id, Path.GetFileName(path) ?? "", [.. _found.Where(f => f.Known is { } was && project.FindPlaylist(was.Playlist) is not null)]);
             _seen.Clear();
             _looked = now;
         }
-        (_project, _folder) = (project, folder);
+        (_project, _folder, _path) = (project, folder, path);
         var unread = new List<(string, bool)>();
         var views = ImmutableArray.CreateBuilder<ExportSetView>();
         foreach (var found in _found)
@@ -90,17 +90,18 @@ internal sealed class ExportSets(ExportHashes hashes, ILogger log)
         return changed;
     }
 
-    /// <summary>The set last made of each playlist of the show. One that was here in this session and is gone is still spoken of.</summary>
-    private ImmutableArray<Found> Find(string folder, string show, ImmutableArray<Found> before)
+    /// <summary>The set last made of each playlist of the show whose file is called this. One that was here in this session and is gone is still spoken
+    /// of.</summary>
+    private ImmutableArray<Found> Find(string folder, string show, string file, ImmutableArray<Found> before)
     {
         var there = All(folder);
         foreach (var found in there.Where(f => f.Set is not null))
             _known[found.Folder] = found.Set!;
-        var sets = there.Select(f => f.Set is null && _known.TryGetValue(f.Folder, out var was) ? f with { Was = was } : f).Where(f => f.Known is null || f.Known.Show == show).ToList();
+        var sets = there.Select(f => f.Set is null && _known.TryGetValue(f.Folder, out var was) ? f with { Was = was } : f).Where(f => f.Known is null || f.Known.IsOf(folder, show, file)).ToList();
         return
         [
             // One whose folder is there is what the folder says now: only one that is gone is spoken of from before.
-            .. sets.Concat(before.Where(b => there.All(f => f.Folder != b.Folder) && sets.All(f => f.Known?.Playlist != b.Known!.Playlist)))
+            .. sets.Concat(before.Where(b => there.All(f => f.Folder != b.Folder) && sets.All(f => f.Known?.Playlist != b.Known!.Playlist)).Select(b => new Found(b.Folder, b.Known, "")))
                 .GroupBy(f => f.Known?.Playlist ?? f.Folder, StringComparer.Ordinal)
                 // A copy is as old as what it is a copy of: the folder that has the name it was given comes first.
                 .Select(g => g.OrderByDescending(f => f.Known?.Folder == f.Folder).ThenByDescending(f => f.Known?.MadeUnixMs ?? 0).ThenBy(f => f.Folder, StringComparer.Ordinal).First())
@@ -146,7 +147,7 @@ internal sealed class ExportSets(ExportHashes hashes, ILogger log)
         return sets;
     }
 
-    /// <summary>Takes away every set of a playlist but the one that has just landed, in the folder this node gave it: its own files, its sheet and its set.json
+    /// <summary>Takes away every set of a show file's playlist but the one that has just landed, in the folder this node gave it: its own files, its sheet and its set.json
     /// last, and the folder with them when nothing else is in it. A copy under another name is a person's, and stays. Answers the folders that are in
     /// use, each whole.</summary>
     public ImmutableArray<string> Replace(string folder, ExportSet landed)
@@ -160,7 +161,7 @@ internal sealed class ExportSets(ExportHashes hashes, ILogger log)
             var going = place;
             try
             {
-                if (ExportSet.Read(place) is not { } set || set.Show != landed.Show || set.Playlist != landed.Playlist || (name != set.Folder && name != set.Folder + OldEnding))
+                if (ExportSet.Read(place) is not { } set || !set.IsOf(folder, landed.Show, landed.ShowFile) || set.Playlist != landed.Playlist || (name != set.Folder && name != set.Folder + OldEnding))
                     continue;
                 // Renamed first: a folder with a file that is open keeps its name on Windows, and then none of its files goes.
                 if (!name.EndsWith(OldEnding, StringComparison.OrdinalIgnoreCase))

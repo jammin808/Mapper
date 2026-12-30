@@ -88,7 +88,7 @@ public sealed partial class EngineCore
                 run.Frames, mine.ToImmutable()));
         }
         var set = new ExportSetAsk(p, plan, parts.ToImmutable(), files.ToImmutable(),
-            ExportInputs(p, plan.Used, folder), rate.ToString(), seconds, [.. ExportJudge.NotInFiles(p, [list])]);
+            ExportInputs(p, plan.Used, folder), rate.ToString(), seconds, [.. ExportJudge.NotInFiles(p, [list])], Path.GetFileName(ProjectPath) ?? "");
         var line = ExportReport.ShowLine(list.Id, seconds, format.Id);
         var id = service.Add(new ExportAsk(set.Parts[0].Request, set.Parts.Sum(x => x.Frames), $"backup files of {list.Name}", line, folder,
             string.Join('-', new[] { p.Name, list.Name }.Select(FileWord))) { Format = format, Set = set });

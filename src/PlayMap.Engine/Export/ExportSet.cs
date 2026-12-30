@@ -27,15 +27,23 @@ public sealed record ExportSetInput(string Id, string Name, string Sha256);
 /// <summary>set.json, in a set's folder: all that is known of the files beside it. No place on a machine is in it, so it is as true of a copy
 /// on another.</summary>
 /// <param name="Folder">The name its folder was given: one that is called otherwise is somebody's copy.</param>
+/// <param name="ShowFile">What the show's file was called, for a show saved under another name keeps its id; "" when it had none.</param>
 public sealed record ExportSet(int Version, string PlayMap, string Renderer, string Folder, string Show, string ShowName, string Playlist, string PlaylistName, long MadeUnixMs,
     string Rate, string Format, double UntilToldSeconds, ImmutableArray<ExportSetRun> Runs, ImmutableArray<ExportSetFile> Files, ImmutableArray<ExportSetNote> Without,
-    ImmutableArray<string> NotInFiles, ImmutableArray<ExportSetInput> Inputs, ExportStamp Stamp)
+    ImmutableArray<string> NotInFiles, ImmutableArray<ExportSetInput> Inputs, ExportStamp Stamp, string ShowFile = "")
 {
     public const string FileName = "set.json";
     public const int Current = 1;
 
     /// <summary>The largest one that is read: a show of a thousand cues on eight outputs is a tenth of it.</summary>
     private const long MostBytes = 32 << 20;
+
+    /// <summary>Whether this is a set of the show that is open: of its id, and of its file. One whose file is not beside it any more is of the file that
+    /// was renamed, and one that names none is of whichever is open.</summary>
+    /// <param name="folder">The show's folder.</param>
+    /// <param name="file">What the show's file is called.</param>
+    public bool IsOf(string folder, string show, string file) => Show == show
+        && (ShowFile.Length == 0 || string.Equals(ShowFile, file, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal) || !File.Exists(Path.Combine(folder, ShowFile)));
 
     public string Json() => ProjectJson.SerializeEntity(this, indented: true);
 
@@ -60,9 +68,11 @@ public sealed record ExportSet(int Version, string PlayMap, string Renderer, str
         }
         return set is { Version: Current, Folder: not null, Show.Length: > 0, PlaylistName: not null, Playlist.Length: > 0, Stamp: { Media.Length: > 0, Calibration.Length: > 0, Show.Length: > 0 } }
             && ExportFormat.Find(set.Format ?? "") is not null && !set.Files.IsDefaultOrEmpty && !set.Inputs.IsDefault && !set.Runs.IsDefault
-            && set.Files.All(f => f is { Name.Length: > 0, Output: not null } && f.Name.IndexOfAny(['/', '\\', ':']) < 0 && f.Name is not ("." or ".."))
+            && set.ShowFile is not null && Bare(set.ShowFile) && set.Files.All(f => f is { Name.Length: > 0, Output: not null } && Bare(f.Name))
             && set.Inputs.All(i => i is { Id.Length: > 0, Sha256: not null }) && set.Inputs.DistinctBy(i => i.Id).Count() == set.Inputs.Length
             ? set : throw new InvalidDataException("its set.json is not one this node reads");
+
+        static bool Bare(string name) => name.IndexOfAny(['/', '\\', ':']) < 0 && name is not ("." or "..");
     }
 }
 

@@ -86,8 +86,9 @@ public sealed record ExportPart(ExportRequest Request, long Frames, ImmutableArr
 /// <param name="Project">The show as it was asked for, which the stamp is of.</param>
 /// <param name="Files">Every part's files, in their order, their sizes and hashes still to come.</param>
 /// <param name="Inputs">The files it is drawn from.</param>
+/// <param name="ShowFile">What the show's file is called; "" when it has none.</param>
 public sealed record ExportSetAsk(Project Project, ExportSetPlan Plan, ImmutableArray<ExportPart> Parts, ImmutableArray<ExportSetFile> Files,
-    ImmutableArray<ExportInput> Inputs, string Rate, double UntilToldSeconds, ImmutableArray<string> NotInFiles);
+    ImmutableArray<ExportInput> Inputs, string Rate, double UntilToldSeconds, ImmutableArray<string> NotInFiles, string ShowFile);
 
 /// <summary>A file asked for, or a playlist's whole set of them.</summary>
 /// <param name="Request">What the file is drawn from; of a set, its first run's.</param>
@@ -661,7 +662,7 @@ public sealed class ExportService(ILogger log, ExportOptions? options = null, st
             wall, set.Rate, job.Ask.Format.Id, set.UntilToldSeconds,
             [.. set.Plan.Runs.Zip(set.Parts, (r, part) => new ExportSetRun(r.Number, r.Of.Items[0].Item.Id, r.Of.Items[0].Item.Label,
                 Math.Round(part.Request.Rate.TimeOf(part.Frames) / 1e9, 3), part.Frames, ExportReport.EndWord(r.Of.End), r.Words))],
-            [.. job.Made], set.Plan.Without, set.NotInFiles, drawnFrom, stamp);
+            [.. job.Made], set.Plan.Without, set.NotInFiles, drawnFrom, stamp, set.ShowFile);
         await File.WriteAllTextAsync(Path.Combine(job.Folder, ExportSet.FileName), made.Json(), ct);
         var sheet = ExportSheets.Of(made, set.Plan, set.Project, _engine.Services.Outputs, _options.Supervised()).Text();
         await File.WriteAllTextAsync(Path.Combine(job.Folder, ExportSheet.FileName), sheet, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true), ct);

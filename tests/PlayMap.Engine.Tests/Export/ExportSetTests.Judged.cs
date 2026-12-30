@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using PlayMap.Core.Export;
 using PlayMap.Core.Media.Optimise;
@@ -43,6 +44,40 @@ public sealed partial class ExportSetTests
             var row = await Preflight(depth);
             return (row.Light, row.Value, row.Fix);
         }
+    }
+
+    /// <summary>A show saved under another name is another show to the person who has both files: neither takes the other's set away, nor speaks of it.</summary>
+    [Host.FfmpegFact]
+    public async Task TwoShowFilesInOneFolderHaveASetEach()
+    {
+        await Start();
+        await Rig.Ok("PROJECT SAVE " + _folder.At("Friday.playmap"));
+        var friday = await Made();
+        await Rig.Ok("PROJECT SAVE " + _folder.At("Saturday.playmap"));
+        await Look();
+        Assert.Empty(View.Sets);
+        await Rig.Ok("SET op_left rotation 90");
+        var saturday = await Made();
+        Assert.Equal([friday, saturday], Folders);
+        Assert.Equal(("current", "exports/" + saturday), (Set.State, Set.Folder));
+        await Rig.Ok("PROJECT SAVE");
+        await Rig.Ok("PROJECT OPEN " + _folder.At("Friday.playmap"));
+        await Look();
+        Assert.Equal(("current", "exports/" + friday), (Set.State, Set.Folder));
+
+        // A file that is called something else now is still the show its set was made of, and so is one made before sets said whose they are.
+        File.Move(_folder.At("Friday.playmap"), _folder.At("Late.playmap"));
+        await Rig.Ok("PROJECT OPEN " + _folder.At("Late.playmap"));
+        await Look();
+        Assert.Equal(("current", "exports/" + friday), (Set.State, Set.Folder));
+        var late = await Made();
+        Assert.Equal([saturday, late], Folders);
+        var list = Path.Combine(Exports, late, ExportSet.FileName);
+        var bare = JsonNode.Parse(await File.ReadAllTextAsync(list))!.AsObject();
+        bare.Remove("showFile");
+        await File.WriteAllTextAsync(list, bare.ToJsonString());
+        await Look();
+        Assert.Equal(("current", "exports/" + late), (Set.State, Set.Folder));
     }
 
     /// <summary>A name that a picture has in it is part of the picture; any other is only a name.</summary>
