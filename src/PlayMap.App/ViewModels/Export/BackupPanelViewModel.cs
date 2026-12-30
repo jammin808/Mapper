@@ -23,6 +23,9 @@ public sealed class BackupPanelViewModel : ExportCheckPanel
     private IReadOnlyList<ExportChoice> _lists = [];
     private string? _cannot;
 
+    /// <summary>What a second press is told of each set that is asked for or made, by its line.</summary>
+    private Dictionary<string, string> _open = [];
+
     /// <param name="files">The other panel, which has the files asked for, whoever asked.</param>
     public BackupPanelViewModel(DeskSession session, ExportPanelViewModel files) : base(session)
     {
@@ -106,6 +109,8 @@ public sealed class BackupPanelViewModel : ExportCheckPanel
 
     protected override void ReadBlock(JsonElement? export)
     {
+        _open = export is { } e ? e.Arr("jobs").Where(j => !ExportStates.IsOver(j.Str("state"))).GroupBy(j => j.Str("line"), StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => ExportService.Asked(g.First().Str("name"), g.First().Str("id"), g.First().Str("state"), g.First().Long("frames"), g.First().Long("of")), StringComparer.Ordinal) : [];
         IReadOnlyList<JsonElement> sets = export is { } x ? [.. x.Arr("sets")] : [];
         for (var i = 0; i < sets.Count; i++)
         {
@@ -117,7 +122,7 @@ public sealed class BackupPanelViewModel : ExportCheckPanel
                 Sets.Remove(card);
                 Sets.Insert(Math.Min(i, Sets.Count), card);
             }
-            card.Read(sets[i]);
+            card.Read(sets[i], _open.GetValueOrDefault(sets[i].Str("line"), ""));
         }
         while (Sets.Count > sets.Count)
             Sets.RemoveAt(Sets.Count - 1);
@@ -137,7 +142,7 @@ public sealed class BackupPanelViewModel : ExportCheckPanel
             : Failed.Length > 0 ? new Said(Failed)
             : Answer is { } check && check.Obj("set") is { } set && _project is { } p ? Say(check, set, p)
             : new Said("reading what would be in the files");
-        _cannot = said.Cannot ?? Held;
+        _cannot = said.Cannot ?? Held ?? _open.GetValueOrDefault(Line());
         (Why, AsksSeconds, SecondsHint) = (Refused ?? _cannot ?? "", said.AsksSeconds, said.AsksSeconds ? VerbText.Num(ExportReport.UntilToldSeconds) : "");
         (Holds, Leaves, Goes) = (said.Holds, said.Leaves, said.Goes);
         Actions.RefreshAll();
@@ -175,26 +180,26 @@ public sealed class BackupPanelViewModel : ExportCheckPanel
             sound += cue.Str("sound").Length > 0 ? ExportSound.Bytes(rate, frames) : 0;
         }
         var files = set.Long("files");
-        List<ExportLine> holds = [new ExportLine("green", $"{Of(set.Long("runs"), "cue")} on {Of(set.Long("outputs"), "screen")}: {Of(files, "file")}, {Length(seconds)} on each screen")];
+        List<ExportLine> holds = [new ExportLine("green", $"{Of(set.Long("runs"), "cue")} on {Of(set.Long("outputs"), "screen")}: {Of(files, "file")}, {Length(seconds)} of show")];
         var heard = cues.Select(c => c.Str("sound")).Where(o => o.Length > 0).Distinct().Select(o => p.FindOutput(o)?.Name ?? o).ToList();
         holds.Add(heard.Count == 0 ? new ExportLine("grey", "No sound: nothing in them has any")
             : new ExportLine("green", $"The sound, in the files of {string.Join(" and of ", heard)} alone, or every player would sound at once"));
         if (waits.Count > 0)
             holds.Add(new ExportLine("amber", $"{string.Join(", ", waits.Select(c => Label(c.Str("from"))))}: {(waits.Count == 1 ? "it waits" : "they wait")} for a person in the show; a file has {Length(told)} of it, and jumps where a player loops it"));
         if (cues.Count > 1)
-            holds.Add(new ExportLine("amber", "Each cue cuts in: a fade from one to the next is in no file"));
+            holds.Add(new ExportLine("amber", ExportSheet.Fades));
         holds.AddRange(Notes(set, false, "amber"));
         var goes = (kind == ExportFormat.Av1 ? $"{Of(files, "video file")} (AV1, .mp4), at most about {Bytes(most * Av1Most + sound * Av1Sound)} together and most often far less"
                 : $"{Of(files, "video file")} (HAP Q, .mov), {Bytes(most * HapLeast + sound)} to {Bytes(most + sound)} together by how much is in the pictures")
-            + $", in a folder of their own in {Beside}, with {ExportSheet.FileName}: how to play them in Patterns or VLC. Files made of this playlist before are taken away once these are whole.";
+            + $", in a folder of their own in {Beside}, with {ExportSheet.FileName}: how to play them in Patterns or VLC. Files made of this playlist before are taken away once these are whole: a player made ready on them has to be made ready again.";
         return new Said(cannot) { AsksSeconds = waits.Count > 0, Holds = holds, Leaves = leaves, Goes = goes };
     }
 
     /// <summary>What the judge says of the set, each of its words once with the screens and the cues it is of.</summary>
     private static IEnumerable<ExportLine> Notes(JsonElement set, bool isOut, string light) =>
         set.Arr("without").Where(n => n.Bool("out") == isOut)
-            .GroupBy(n => (Words: n.Str("words"), Cues: string.Join(", ", n.Arr("runs").Select(r => r.GetInt32().ToString(CultureInfo.InvariantCulture)))))
-            .Select(g => new ExportLine(light, $"{string.Join(", ", g.Select(n => n.Str("name")).Distinct())}{(g.Key.Cues.Length == 0 ? "" : $", cue {g.Key.Cues}")}: {g.Key.Words}"));
+            .GroupBy(n => (Words: n.Str("words"), Cues: ExportSheet.OfCues([.. n.Arr("runs").Select(r => r.GetInt32())])))
+            .Select(g => new ExportLine(light, $"{string.Join(", ", g.Select(n => n.Str("name")).Distinct())}{g.Key.Cues}: {g.Key.Words}"));
 
     private string Label(string item) => _project?.FindPlaylist(_list)?.Items.FirstOrDefault(i => i.Id == item)?.Label ?? item;
 

@@ -96,10 +96,10 @@ public sealed class BackupDeskTests
         Assert.Equal(["EXPORT CHECK pl_main"], Exports(desk));
         Assert.Equal(
         [
-            "green 2 cues on 2 screens: 4 files, 2 min 10 s on each screen",
+            "green 2 cues on 2 screens: 4 files, 2 min 10 s of show",
             "green The sound, in the files of Stage left alone, or every player would sound at once",
             "amber Walk-in: it waits for a person in the show; a file has 2 min of it, and jumps where a player loops it",
-            "amber Each cue cuts in: a fade from one to the next is in no file",
+            "amber The fades of the show between cues are in no file: Patterns fades its own 0.4 s, VLC cuts",
         ], Said(panel.Holds));
         Assert.Equal(
         [
@@ -108,7 +108,7 @@ public sealed class BackupDeskTests
             "grey " + ExportJudge.OwnLevels,
         ], Said(panel.Leaves));
         Assert.Equal("4 video files (AV1, .mp4), at most about 10.1 GB together and most often far less, in a folder of their own in exports beside the show, with READ ME FIRST.txt: how to play them in Patterns or VLC. "
-            + "Files made of this playlist before are taken away once these are whole.", panel.Goes);
+            + "Files made of this playlist before are taken away once these are whole: a player made ready on them has to be made ready again.", panel.Goes);
         Assert.Equal(("", "EXPORT SHOW pl_main", true), (panel.Why, panel.Make.Verb, panel.Make.IsEnabled));
 
         // All of it is on the panel, each line's light with its shape.
@@ -136,7 +136,7 @@ public sealed class BackupDeskTests
         Assert.Equal(("the seconds are more than 0 and at most 86400", false), (panel.Why, panel.Make.IsEnabled));
         panel.Seconds = "2.5";
         Assert.Equal(("", "EXPORT SHOW pl_main UNTIL-TOLD 2.5"), (panel.Why, panel.Make.Verb));
-        Assert.Equal("green 2 cues on 2 screens: 4 files, 12.5 s on each screen", Said(panel.Holds)[0]);
+        Assert.Equal("green 2 cues on 2 screens: 4 files, 12.5 s of show", Said(panel.Holds)[0]);
         Assert.Contains("a file has 2.5 s of it", panel.Holds[2].Words, StringComparison.Ordinal);
         panel.Kind = panel.Kinds.Single(k => k.Id == "hap-q");
         Assert.Equal("EXPORT SHOW pl_main UNTIL-TOLD 2.5 TO hap-q", panel.Make.Verb);
@@ -248,6 +248,48 @@ public sealed class BackupDeskTests
         DeskHarness.Pump();
         Assert.False(panel.HasSets);
         window.Close();
+    }
+
+    /// <summary>What is being made already is not asked for twice: its button and its card say so, in the node's own words, until it is over.</summary>
+    [AvaloniaFact]
+    public async Task ASecondPressIsGreyedWhileTheFirstIsMade()
+    {
+        await using var desk = Desk();
+        var window = MainWindowTests.Open(desk);
+        var panel = await Open(desk);
+        void Say(string state, string line, int frames) => desk.Link.SetSection("export",
+            $$"""{"state":"{{state}}","words":"","jobs":[{"id":"ex1","name":"backup files of Main","line":"{{line}}","state":"{{state}}","words":"","frames":{{frames}},"of":176}],"sets":[{"folder":"exports/Tour-Main-2","playlist":"pl_main","name":"Main","state":"stale","words":"stale","made":1798049700000,"files":6,"outputs":2,"line":"EXPORT SHOW pl_main"}]}""");
+        foreach (var (state, words) in new[]
+        {
+            ("queued", "the backup files of Main are asked for already. EXPORT CANCEL ex1 first, to make them of the show as it is now"),
+            ("drawing", "the backup files of Main are being made: 40 of 176 frames. EXPORT CANCEL ex1 first, to make them of the show as it is now"),
+        })
+        {
+            Say(state, "EXPORT SHOW pl_main", 40);
+            DeskHarness.Pump();
+            Assert.Equal((words, false, false), (panel.Why, panel.Make.IsEnabled, panel.Sets[0].Again.IsEnabled));
+            Assert.Contains(words, panel.Sets[0].Again.Tip, StringComparison.Ordinal);
+        }
+        // Files of another kind are others, and over is over.
+        Say("drawing", "EXPORT SHOW pl_main TO hap-q", 40);
+        DeskHarness.Pump();
+        Assert.Equal(("", true, true), (panel.Why, panel.Make.IsEnabled, panel.Sets[0].Again.IsEnabled));
+        Say("done", "EXPORT SHOW pl_main", 176);
+        DeskHarness.Pump();
+        Assert.Equal(("", true, true), (panel.Why, panel.Make.IsEnabled, panel.Sets[0].Again.IsEnabled));
+        window.Close();
+    }
+
+    /// <summary>Two numbers are cues, as on the sheet.</summary>
+    [AvaloniaFact]
+    public async Task WhatIsOfSeveralCuesSaysSo()
+    {
+        var show = Show();
+        var list = show.Playlists[0];
+        var live = PlaylistItem.For("it_live", SourceRef.Media("cam"), "Host") with { DurationNs = Second, End = EndAction.Hold };
+        await using var desk = Desk(show with { Playlists = [list with { Items = [live, live with { Id = "it_again" }, .. list.Items] }] });
+        var panel = await Open(desk);
+        Assert.Contains("grey Stage left, Stage right, cues 1, 2: all it shows is left out: Camera 1 is live", Said(panel.Leaves));
     }
 
     [AvaloniaFact]

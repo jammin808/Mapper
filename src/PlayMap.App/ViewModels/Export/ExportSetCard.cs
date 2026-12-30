@@ -10,13 +10,13 @@ namespace PlayMap.App.ViewModels.Export;
 /// <summary>A playlist's backup files as STATE says them: whether they are the show's as it is, and the press that makes them again.</summary>
 public sealed class ExportSetCard : ObservableObject, IMenuTarget
 {
-    private string _state = "", _line = "", _title = "", _words = "", _place = "";
+    private string _state = "", _line = "", _title = "", _words = "", _place = "", _open = "";
 
     public ExportSetCard(DeskSession session, string id)
     {
         Id = id;
-        Again = DeskAction.Send(session, "export.setAgain", "Make them again", () => _line.Length > 0 ? _line : null, isEnabled: () => _line.Length > 0,
-            whyNot: () => "the playlist they were made of is not in the show").Look("redo");
+        Again = DeskAction.Send(session, "export.setAgain", "Make them again", () => _line.Length > 0 ? _line : null, isEnabled: () => _line.Length > 0 && _open.Length == 0,
+            whyNot: () => _open.Length > 0 ? _open : "the playlist they were made of is not in the show").Look("redo");
         Actions = [Again];
     }
 
@@ -66,8 +66,10 @@ public sealed class ExportSetCard : ObservableObject, IMenuTarget
         private set => Set(ref _place, value);
     }
 
-    public void Read(JsonElement set)
+    /// <param name="open">Why its line makes nothing just now: it is asked for already; "" when it is not.</param>
+    public void Read(JsonElement set, string open)
     {
+        _open = open;
         _line = set.Str("line");
         State = set.Str("state");
         Title = set.Str("name");
