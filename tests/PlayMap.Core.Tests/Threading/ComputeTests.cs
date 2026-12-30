@@ -172,6 +172,7 @@ public sealed partial class ComputeTests
         ["PlayMap.Engine/EngineCore.Optimise.cs"] = 1, // probes read
         ["PlayMap.Engine/EngineCore.Router.cs"] = 1, // a network verb's end journalled
         ["PlayMap.Engine/EngineCore.Sync.cs"] = 1, // a clock step's fault journalled
+        ["PlayMap.Engine/Export/ExportService.cs"] = 3, // folders deleted; a set's files read, hashed block by block as the library's are, and moved; the reading of what a look did not know
         ["PlayMap.Engine/Fleet/BackupNode.cs"] = 4, // takeover steps, a fault logged, the stop's wait for its work
         ["PlayMap.Engine/Fleet/FleetParts.cs"] = 1, // a health record handed on
         ["PlayMap.Engine/Host/EngineEntry.cs"] = 1, // a wait

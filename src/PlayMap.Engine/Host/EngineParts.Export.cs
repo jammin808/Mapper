@@ -8,7 +8,7 @@ namespace PlayMap.Engine.Host;
 public sealed partial record EngineParts
 {
     static partial void AddExportParts(List<EngineExtensionFactory> extensions) =>
-        extensions.Add(setup => new ExportExtension(new ExportService(setup.Logs.CreateLogger("export"))));
+        extensions.Add(setup => new ExportExtension(new ExportService(setup.Logs.CreateLogger("export"), home: setup.Home.Folder)));
 }
 
 /// <summary>The export part of a node: attached once the engine runs, its worker ended with the node.</summary>

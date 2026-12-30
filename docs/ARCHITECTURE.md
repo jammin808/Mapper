@@ -47,9 +47,9 @@ PlayMap.exe shader-worker   the compilers' process: a user's ISF effect to valid
                             with the first source and watches it; it runs below normal priority, loads the pinned
                             compilers the engine never loads, speaks one JSON object a line and ends when its input
                             closes.
-PlayMap.exe export-worker   one output's file: draws a frozen copy of the show frame by frame through the engine's own
-                            render host on a clock set by hand, and writes, reads back and checks one HAP Q file
-                            (docs/EXPORT.md). The engine starts one a job, holds it while anything moves in front of
+PlayMap.exe export-worker   an output's file, or every output's of a run: draws a frozen copy of the show frame by
+                            frame through the engine's own render host on a clock set by hand, and writes, reads back
+                            and checks each HAP Q or AV1 file (docs/EXPORT.md). The engine starts one a job, holds it while anything moves in front of
                             people and ends it when the show is armed; it runs below normal priority and opens no port.
 ```
 

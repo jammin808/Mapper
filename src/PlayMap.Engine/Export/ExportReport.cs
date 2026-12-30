@@ -9,7 +9,7 @@ namespace PlayMap.Engine.Export;
 
 /// <summary>What a show's outputs would be as files, read from the project alone: EXPORT CHECK's answer on a node and on the desk's demo, and
 /// the rules EXPORT OUTPUT takes its job by.</summary>
-public static class ExportReport
+public static partial class ExportReport
 {
     private const long Second = 1_000_000_000;
 
@@ -23,12 +23,13 @@ public static class ExportReport
     /// <summary>The answer as JSON, and as words: the list's runs, or the outputs as they stand with none.</summary>
     /// <param name="held">The effects this node keeps off the air, by the hash of their source.</param>
     /// <param name="onTheAir">What a person has on the air now over the show.</param>
-    public static (string Json, string Words) Check(Project p, Playlist? list, IReadOnlySet<string> held, IEnumerable<string> onTheAir)
+    /// <param name="refusal">Why this node makes no file of a kind; null, or "", where it does.</param>
+    public static (string Json, string Words) Check(Project p, Playlist? list, IReadOnlySet<string> held, IEnumerable<string> onTheAir, Func<ExportFormat, string>? refusal = null)
     {
         ArgumentNullException.ThrowIfNull(p);
         var rate = RateOf(p);
         long Length(string mediaId) => p.FindMedia(mediaId)?.Info.DurationNs ?? 0;
-        ImmutableArray<ExportRun> runs = list is null ? [] : ExportPlan.Runs(list, Length);
+        ImmutableArray<ExportRun> runs = list is null ? [] : ExportPlan.Runs(list, rate, Length);
         // What each run's file has of each output, both in their own order.
         var each = runs.Select(r => Playing([r])).Select(items => p.Outputs.Select(o => Judge(p, o, items, held)).ToList()).ToList();
         // Every item that plays in any of the runs.
@@ -59,6 +60,7 @@ public static class ExportReport
                 w.WriteStartObject();
                 w.WriteNumber("seconds", AsItStandsSeconds);
                 w.WriteNumber("frames", ExportPlan.Frames(rate, AsItStandsSeconds * Second));
+                w.WriteBoolean("sound", false);
                 w.WriteString("ends", "told");
                 w.WriteNumber("lead", 0);
                 w.WriteString("words", $"each output as it stands, {AsItStandsSeconds} s unless SECONDS says other");
@@ -89,7 +91,8 @@ public static class ExportReport
                     w.WriteNull("seconds");
                     w.WriteNull("frames");
                 }
-                w.WriteString("ends", run.End switch { RunEnd.Holds => "holds", RunEnd.Black => "black", RunEnd.Loops => "loops", _ => "told" });
+                w.WriteBoolean("sound", run.Items.Any(i => ExportPlan.Heard(p, i.Item) is not null));
+                w.WriteString("ends", EndWord(run.End));
                 if (run.End == RunEnd.UntilTold)
                     w.WriteNumber("lead", Math.Round(run.EndNs / (double)Second, 3));
                 w.WriteString("words", RunWords(run, still));
@@ -127,6 +130,15 @@ public static class ExportReport
                     w.WriteEndObject();
                 }
                 w.WriteEndArray();
+                w.WriteStartArray("formats");
+                foreach (var (format, words) in ExportFormat.All.Select(f => (f, f.Refusal(o.Judged.Output.Width, o.Judged.Output.Height, rate))).Where(f => f.Item2.Length > 0))
+                {
+                    w.WriteStartObject();
+                    w.WriteString("id", format.Id);
+                    w.WriteString("refused", words);
+                    w.WriteEndObject();
+                }
+                w.WriteEndArray();
                 w.WriteEndObject();
             }
             w.WriteEndArray();
@@ -134,6 +146,20 @@ public static class ExportReport
             foreach (var line in ExportJudge.NotInFiles(p, list is null ? [] : [list]).Concat(onTheAir))
                 w.WriteStringValue(line);
             w.WriteEndArray();
+            w.WriteStartArray("formats");
+            foreach (var format in ExportFormat.All)
+            {
+                w.WriteStartObject();
+                w.WriteString("id", format.Id);
+                w.WriteString("refused", refusal?.Invoke(format) ?? "");
+                w.WriteEndObject();
+            }
+            w.WriteEndArray();
+            if (list is not null)
+            {
+                w.WritePropertyName("set");
+                WriteSet(w, p, Set(p, list, UntilToldSeconds, held), refusal);
+            }
             w.WriteEndObject();
         });
         var length = known.ToString("0.###", CultureInfo.InvariantCulture) + " s" + (untold == 0 ? "" : $" and {untold} until told, which needs SECONDS");
@@ -173,7 +199,10 @@ public static class ExportReport
         return shown.Count > 0 && !shown.Any(o => o.Moves);
     }
 
-    public static string RunWords(ExportRun run, bool still)
+    public static string EndWord(RunEnd end) => end switch { RunEnd.Holds => "holds", RunEnd.Black => "black", RunEnd.Loops => "loops", _ => "told" };
+
+    /// <param name="told">How long an item is made that plays until told; null where the line has to say.</param>
+    public static string RunWords(ExportRun run, bool still, double? told = null)
     {
         var last = run.Items[^1].Item.Label;
         var ends = run.End switch
@@ -181,7 +210,9 @@ public static class ExportReport
             RunEnd.Holds => $"holds {last}'s last picture",
             RunEnd.Black => $"stops after {last}, in one black picture",
             RunEnd.Loops => $"goes back to {run.LoopsTo!.Label}: loop this file",
-            _ => still ? $"{last} plays until told and nothing on it moves: {StillSeconds} s of it" : $"{last} plays until told: say SECONDS",
+            _ => still ? $"{last} plays until told and nothing on it moves: {StillSeconds} s of it"
+                : told is { } seconds ? string.Create(CultureInfo.InvariantCulture, $"{last} plays until told: {seconds:0.###} s of it, and a player that loops it jumps there")
+                : $"{last} plays until told: say SECONDS",
         };
         return run.Items[0].Item is { Transition: not TransitionKind.Cut, TransitionNs: > 0 } first
             ? $"{ends}; it cuts to {first.Label}, for the GO's own fade is in no file"

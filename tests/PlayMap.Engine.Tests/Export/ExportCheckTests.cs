@@ -1,9 +1,14 @@
 using System.Collections.Immutable;
+using System.Globalization;
 using System.Text.Json;
+using Microsoft.Extensions.Logging.Abstractions;
 using PlayMap.Core.Effects;
 using PlayMap.Core.Export;
 using PlayMap.Core.Model;
+using PlayMap.Core.Numerics;
 using PlayMap.Core.Playback;
+using PlayMap.Core.Time;
+using PlayMap.Engine.Export;
 using PlayMap.Engine.Playback;
 using PlayMap.Engine.Tests.Show;
 using PlayMap.Render.Effects;
@@ -164,6 +169,29 @@ public sealed class ExportCheckTests
         Assert.True(notes[0].GetProperty("out").GetBoolean());
     }
 
+    /// <summary>Which of a playlist's runs has a sound is said, and what of the air's sound no file has.</summary>
+    [Fact]
+    public async Task ARunsSoundIsSaidWithWhatNoFileHasOfIt()
+    {
+        var p = Show();
+        await using var rig = new ShowRig(p with { Media = p.Media.SetItem(0, p.Media[0] with { Info = p.Media[0].Info with { AudioChannels = 2, AudioCodec = "aac" } }) });
+        var check = await Check(rig, "EXPORT CHECK pl_main");
+        Assert.Equal([true, false], check.GetProperty("runs").EnumerateArray().Select(r => r.GetProperty("sound").GetBoolean()));
+        Assert.Equal(["the grand master on sound: a file has each item at its own volume"], Words(check.GetProperty("notInFiles")));
+        check = await Check(rig, "EXPORT CHECK");
+        Assert.False(check.GetProperty("runs")[0].GetProperty("sound").GetBoolean());
+        Assert.Empty(Words(check.GetProperty("notInFiles")));
+    }
+
+    /// <summary>The kinds of file a line can ask for, each with what this node lacks for it.</summary>
+    [Fact]
+    public void TheKindsOfFileAreSaidWithWhatTheNodeLacksForThem()
+    {
+        using var doc = JsonDocument.Parse(ExportReport.Check(Show(), null, ImmutableHashSet<string>.Empty, [], f => f == ExportFormat.Av1 ? "no encoder" : "").Json);
+        Assert.Equal([("hap-q", ""), ("av1", "no encoder")],
+            doc.RootElement.GetProperty("formats").EnumerateArray().Select(f => (f.GetProperty("id").GetString()!, f.GetProperty("refused").GetString()!)));
+    }
+
     [Fact]
     public async Task WhatIsOnTheAirOverTheShowIsSaidWhileItIs()
     {
@@ -200,6 +228,61 @@ public sealed class ExportCheckTests
         Assert.Equal("", (await Check(rig, "EXPORT CHECK Main")).GetProperty("outputs")[0].GetProperty("refused").GetString());
     }
 
+    /// <summary>At every frame of a file the item heard is the one the lanes, moved on once a frame as the file's are, show: the next one from its
+    /// transition's opening, whatever its length and those around it. A run ends where the lanes wait, turn black or begin again.</summary>
+    [Fact]
+    public void WhatIsHeardAtEveryFrameIsWhatTheLanesShow()
+    {
+        var random = new Pcg32(20);
+        var ends = new Dictionary<RunEnd, int>();
+        var overlapped = 0;
+        for (var round = 0; round < 500; round++)
+        {
+            long[] lengths = [.. Enumerable.Range(0, 2 + (int)(random.NextUInt() % 5)).Select(_ => 5_000_000L * (1 + random.NextUInt() % (random.NextUInt() % 3 == 0 ? 20 : 400)))];
+            var rate = new[] { FrameRate.Fps25, FrameRate.Fps5994, FrameRate.Fps24 }[random.NextUInt() % 3];
+            PlaylistItem Item(int i) => PlaylistItem.For($"i{i}", SourceRef.Media($"md_{i}"), $"i{i}") with
+            {
+                Transition = (TransitionKind)(random.NextUInt() % 3), TransitionNs = 10_000_000L * (random.NextUInt() % 300),
+                Rate = new[] { 1, 0.5, 2 }[random.NextUInt() % 3],
+                End = i == lengths.Length - 1 ? new[] { EndAction.Hold, EndAction.Stop, EndAction.Next }[random.NextUInt() % 3] : EndAction.Next,
+            };
+            var list = new Playlist("pl_1", "Main", [.. lengths.Select((_, i) => Item(i))], random.NextUInt() % 2 == 0, null);
+            long Length(string id) => lengths[int.Parse(id.AsSpan(3), CultureInfo.InvariantCulture)];
+            var project = Project.CreateDefault("p") with
+            {
+                Playlists = [list],
+                Media = [.. lengths.Select((length, i) => new MediaItem($"md_{i}", $"i{i}", MediaKind.Video, $"i{i}", "", 0, MediaInfo.Unknown with { DurationNs = length, AudioChannels = 2 }, []))],
+            };
+            var run = ExportPlan.Run(list, 0, rate, Length);
+            ends[run.End] = ends.GetValueOrDefault(run.End) + 1;
+            overlapped += run.Items.Zip(run.Items.Skip(1)).Any(p => p.Second.ShowsNs <= p.First.FromNs && p.First.FromNs > 0) ? 1 : 0;
+            var frames = ExportPlan.Frames(run, rate, 0);
+            var sounds = ExportPlan.Sound(project, run, rate.TimeOf(frames), m => m.Name);
+            var lanes = new PlaybackLanes(Length);
+            lanes.Reconcile(project);
+            lanes.Cue(list, 0, 0);
+            Assert.True(lanes.Go(list, 0, 0).Ok);
+            string At(long k)
+            {
+                var (now, lane) = (rate.TimeOf(k), lanes.Lane(list.Id)!);
+                var (shown, clip) = lane.NextItemId is not null && now >= lane.NextShowsAtNs ? (lane.NextItemId, lane.NextClip) : (lane.ItemId, lane.Clip);
+                // Black before it plays, and its last picture once it is over.
+                return shown is not null && clip.State == TransportState.Playing && now >= clip.Anchor.LeaderNs && now < clip.Anchor.LeaderAt(clip.OutNs) ? shown : "";
+            }
+            for (long k = 0; k < frames; k++)
+            {
+                if (k > 0)
+                    lanes.Tick(project, rate.TimeOf(k));
+                var now = rate.TimeOf(k);
+                var heard = string.Concat(sounds.Where(s => s.FromNs <= now && now < s.UntilNs).Select(s => s.File));
+                Assert.True(heard == At(k), $"round {round}, frame {k} of {frames} at {rate}: '{heard}' is heard and '{At(k)}' shows");
+            }
+            var last = lanes.Lane(list.Id)!;
+            Assert.Equal(run.End == RunEnd.Black, last.IsIdle);
+        }
+        Assert.True(ends.Count == 3 && ends.Values.All(n => n > 30) && overlapped > 10, $"{string.Join(", ", ends)}; {overlapped} short");
+    }
+
     /// <summary>A run's items start where the playlist's own lanes put them, through cuts, fades, a goto, a rate and a loop.</summary>
     [Fact]
     public void ARunIsWhatTheLanesPlay()
@@ -212,7 +295,7 @@ public sealed class ExportCheckTests
             Clip("e", TransitionKind.Fade) with { InNs = Second, OutNs = 3 * Second }, Clip("f", TransitionKind.Dip, 0.5),
         ], true, null);
         static long Length(string id) => 4 * Second;
-        var run = ExportPlan.Run(list, 0, Length);
+        var run = ExportPlan.Run(list, 0, FrameRate.Fps60, Length);
         Assert.Equal(["a", "b", "c", "e", "f"], run.Items.Select(i => i.Item.Id));
 
         const long go = 7 * Second;
@@ -229,5 +312,39 @@ public sealed class ExportCheckTests
             lanes.Tick(project, lane.SwitchAtLeaderNs);
         }
         Assert.Equal((RunEnd.Loops, "a", "a"), (run.End, run.LoopsTo!.Id, lanes.Lane(list.Id)!.ItemId));
+    }
+
+    /// <summary>What no worker could make is said of the output before anybody presses, and refused in the same words.</summary>
+    [Theory]
+    [InlineData(1920, 1081, "25", "AV1 needs even sides, and this picture is 1920 × 1081: make it as HAP Q")]
+    [InlineData(1920, 8706, "25", "AV1 is made of at most 16384 × 8704, and this picture is 1920 × 8706: make it as HAP Q")]
+    [InlineData(16386, 1080, "25", "AV1 is made of at most 16384 × 8704, and this picture is 16386 × 1080: make it as HAP Q")]
+    [InlineData(1920, 1080, "300", "AV1 is made at up to 240 frames a second, and the outputs run at 300: make it as HAP Q")]
+    [InlineData(16384, 8704, "240", "")]
+    [InlineData(64, 48, "25", "")]
+    public async Task AnOutputNamesTheKindItHasNoFileOf(int width, int height, string rate, string why)
+    {
+        var p = Show();
+        p = p with { Settings = p.Settings with { FrameRate = rate }, Outputs = [p.Outputs[0] with { Width = width, Height = height }] };
+        var folder = Directory.CreateTempSubdirectory("playmap-check-");
+        try
+        {
+            await using var service = new ExportService(NullLogger.Instance, new ExportOptions { NoAv1 = () => "" });
+            await using var rig = new ShowRig(p, s => s with { Export = service, ProjectFolder = folder.FullName });
+            var output = (await Check(rig, "EXPORT CHECK pl_main")).GetProperty("outputs")[0];
+            Assert.Equal(why.Length == 0 ? [] : [("av1", why)],
+                output.GetProperty("formats").EnumerateArray().Select(f => (f.GetProperty("id").GetString()!, f.GetProperty("refused").GetString()!)));
+            // The file as HAP Q is refused nothing for its size.
+            Assert.Equal("", output.GetProperty("refused").GetString());
+            const string Line = "EXPORT OUTPUT op_left PLAYLIST pl_main TO av1";
+            if (why.Length > 0)
+                Assert.Equal("Stage left: " + why, await rig.Refused(Line));
+            else
+                Assert.True((await rig.Run(Line)).Ok);
+        }
+        finally
+        {
+            folder.Delete(recursive: true);
+        }
     }
 }
