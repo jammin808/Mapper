@@ -78,7 +78,7 @@ Set-StrictMode -Version Latest
 # Each project's deadline: three times its longest normal run on windows-2025 (runs 478 and 479's second attempt: App 1 min 46 s at
 # most; Core, Render and Net under 1 min 35 s; the rest under 30 s), rounded up to five minutes, and never under the floor: the blame
 # collector's 5-minute hang timeout, then 5 minutes for its dump and the host's end, so blame always has its turn first. A project
-# named nowhere here has the floor. Engine has twice its longest and a little over (runs 551 to 557: 20 min 17 s to 27 min 47 s; run
+# named nowhere here has the floor. Engine has twice its longest and a little over (runs 551 to 560: 20 min 17 s to 28 min 57 s; run
 # 555, on a slower runner, was still at work at 30 min): blame ends a test that hangs long before, so this is for what blame cannot end.
 $TestDeadlineFloor = [TimeSpan]::FromMinutes(10)
 $TestDeadlines = @{

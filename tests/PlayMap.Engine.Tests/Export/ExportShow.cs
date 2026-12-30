@@ -88,6 +88,13 @@ internal sealed class ExportShow : IDisposable
         return At(name);
     }
 
+    /// <summary>One file of a folder's numbered pictures at 25 a second, coded as the arguments say.</summary>
+    public string FromNumbered(string folder, string name, string codec)
+    {
+        Ffmpeg($"-framerate 25 -start_number 1 -i \"{Path.Combine(folder, "p%04d.png")}\" {codec}", At(name));
+        return At(name);
+    }
+
     /// <summary>A file of this show's folder made by FFmpeg: H.264 and VP8 as the container has them, but for what the arguments say.</summary>
     public string Encoded(string name, string args)
     {

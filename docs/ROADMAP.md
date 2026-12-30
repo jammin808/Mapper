@@ -122,10 +122,24 @@ The lab checks still to do:
   needs the file, by its name (`ExportJudge.cs`, `EngineCore.Export.cs`).
 - An export's frames are held to the air's on one show and on OpenGL 3.30 only (`ExportEngineTests.cs`). A second small show, with a still, a
   dip, a playlist inside a playlist and a tempo of 90, is not in that proof, and neither is the ES 3.00 leg.
-- **On the air, an image sequence, a GIF, an APNG or an FFV1 clip shown straight on an output can hold its first picture.** Seen on a headless
-  node with one such output and nothing else drawn. `GlDevice.BindTextureId` answers for a texture its unit still holds without making that
-  unit active, so the next picture is written to another texture. The mend is there: make the unit active before that answer. An export goes
-  round it in `RenderHost.StepAsked`, whose line goes with the mend. Nothing reads what the device says of its errors, in a node or an export.
+- **Nothing reads what the graphics device says of its errors**, in a node or an export: a call the driver refuses leaves an old or a wrong
+  picture with no row in the journal (`GlDevice.TakeErrors` has one reader, the HAP encoder). That hid a fault, now mended in
+  `GlDevice.BindTextureId`, which left another unit active when the unit asked for held its texture already: a picture that went up again
+  into its own texture was written to the one bound last, a mask, a lens or a blend. It took the pictures that are drawn from the very
+  texture they go up to, RGB and grey ones: seen with image sequences, GIF, APNG, FFV1, and PNG and RLE in a MOV; by the code also with
+  the timer, a live input that comes as RGB, and HAP on a card without its blocks. The output held an old picture, from the moment a mask
+  landed on it, or from its first picture on where two outputs of the same file had a mask each; an export held its first frame. A picture
+  no larger than that mask was written into it, so that the mask's output showed its old picture cut and shaded by the new ones; a larger
+  one the driver refused. Any other texture filled again could meet it (a drawn pattern, the identify card, an LED map's tables).
+  `GlTextureUnitTests.cs` and `StraightPicturesTests.cs` hold the mend; an export needs no way round it any more.
+- **A copy of a texture leaves its swizzle behind** (`GlDevice.CopyTexture`): on ES 3.00 a copy of one filled from BGRA shows red and blue
+  swapped, and a copy of a grey one shows red. Nothing in the engine copies a texture yet; the swizzle goes with the copy before anything does.
+- An export asked for a sequence's frame that it jumped over, up to a tenth of a second before the one it has just drawn, says that frame is
+  missing: the sequence's decoder skipped it and, playing, does not go back so short a way (`FrameQueue.SteppedIntoGap`, asked by
+  `EngineSources.Await`). The export's worker asks for the frames in order and never meets it.
+- **An APNG shown from the library stands at its first picture.** The file states no length, and an output that shows a library item of no
+  length asks for its start at every instant (`EngineSources.MediaAt`), so the decoder never reaches the end that would give the length.
+  From a playlist it plays.
 - An export's file carries no colour tags, so a player chooses its own matrix for it by its size; and the queue of exports is in memory, so
   a node that restarts has forgotten it (`ExportService.cs`).
 - An export's worker that hangs, in a driver or on a lost disk, stays "drawing" at its last speed until a person cancels it or the show is
