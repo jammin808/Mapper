@@ -121,8 +121,11 @@ The lab checks still to do:
 - `EXPORT CHECK` says nothing of a file that is not there: it reads the project alone, and the export then stops at the first frame that
   needs the file, by its name (`ExportJudge.cs`, `EngineCore.Export.cs`). `EXPORT SHOW` reads every library file first, and names one that is not
   there before it draws.
-- How large a playlist's backup files will be is not said before they are made, and nothing compares the driver or the PlayMap that made a set with
-  the ones here; `set.json` names both (`ExportSets.cs`).
+- Nothing compares the driver or the PlayMap that made a playlist's backup files with the ones here; `set.json` names both (`ExportSets.cs`).
+- The room on the disk is not compared with the most a playlist's backup files can take before they are asked for: the desk says that size, and a job
+  stops when the disk has 10 GB left (`BackupPanelViewModel.cs`, `ExportService.cs`).
+- The sheet beside the backup files names each step as Patterns' desk and VLC 3 call it. Neither was walked with a set, and nothing here notices when
+  Patterns renames one (`ExportSheet.cs`).
 - An export's frames are held to the air's on one show and on OpenGL 3.30 only (`ExportEngineTests.cs`). A second small show, with a still, a
   dip, a playlist inside a playlist and a tempo of 90, is not in that proof, and neither is the ES 3.00 leg.
 - **On the air, an image sequence, a GIF, an APNG or an FFV1 clip shown straight on an output can hold its first picture.** Seen on a headless
@@ -870,7 +873,7 @@ Decisions where the lenses disagreed are in docs/COMPETITIVE.md §8. In short: f
 | M6 | Audio analysis (FFT, onset, BPM) as a modulation source broadcast with show time; Ableton Link; launch quantisation. **Built:** analysis, onsets, tempo detection, the beat clock and the modulation bus on one node (docs/AUDIO.md); not the broadcast, Link or quantisation | Parity (VJ) | ★★ | M | R4.4 |
 | M7 | ISF 2.0 loader as generator and filter; per-surface effect stack; a curated shader library. **Built:** ISF filters in chains on outputs, layers, surfaces and playlist items, ten built in (docs/EFFECTS.md); not ISF generators | Parity (VJ) | ★★ | L | R3.1 |
 | M8 | Geometry-aware effects as live instruments (outline chase, relight, sweep driven by beat and MIDI) | Differentiator | ★★ | M | M6, M7 |
-| M9 | Export: mesh, UVs and projector cameras to glTF/FBX/USD; UV-stable re-import; finished MPCDI; deterministic `EXPORT OUTPUT`. **Built in part:** `EXPORT CHECK` and `EXPORT OUTPUT` (docs/EXPORT.md): one output as a HAP Q or AV1 file with the run's sound, each frame the air's to the byte before it is compressed; not a whole show's files at once or their staleness, nor the rest of this row. **Lab only:** a real card's picture and speed, and the files in real players | Parity (3D artists) | ★★★ | M | R4.7 |
+| M9 | Export: mesh, UVs and projector cameras to glTF/FBX/USD; UV-stable re-import; finished MPCDI; deterministic `EXPORT OUTPUT`. **Built in part:** `EXPORT CHECK`, `EXPORT OUTPUT` and `EXPORT SHOW` (docs/EXPORT.md): one output, or every output for every GO of a playlist with the sheet that says how to play them, as HAP Q or AV1 files with the run's sound, each frame the air's to the byte before it is compressed, and whether they are still the show's; not the rest of this row. **Lab only:** a real card's picture and speed, and the files in real players | Parity (3D artists) | ★★★ | M | R4.7 |
 | M10 | Quest 3/3S client (Passthrough Camera API), posed headset scan for scale; then Galaxy XR with gaze hover and pinch-the-dots | Differentiator | ★★★ | L | R3.9 |
 | M11 | Spatial show-health overlay anchored to surfaces (observer mode, safe while armed) | Differentiator | ★★ | M | M10 |
 | M12 | Voice input with deixis bound to the highlighted surface | Differentiator | ★★ | M | R3.9 |

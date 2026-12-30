@@ -2309,10 +2309,18 @@ and corrected, as a silent HAP Q file beside the show (`docs/EXPORT.md`). A proc
 engine's own render host on a clock set by hand, every frame once; a test draws one show both ways on llvmpipe, and every byte of every frame
 is equal. The engine never waits for it, and the two seams in its live path, a host that draws when it is asked and sources that give the
 frame of that instant or none, are off in a node. Of its second part AV1, sound and `EXPORT SHOW`
-are built: every output for every run of a playlist in one folder that takes its place whole, and preflight's row that says when it is stale. The sheet
-for the day and a button of the set's own on the desk, where it is on the panel's right-click, are not. Not run, for want of the
-hardware: the picture of a real graphics card against the air's; drawing and read-back speed there; dropped frames of a show that plays
-beside a held export (pass mark: none); the files in Patterns and in VLC on Windows; how far two projectors' players drift in an hour.
+are built: every output for every run of a playlist in one folder that takes its place whole; preflight's row that says when it is stale; the
+sheet in that folder that says how to play the files when PlayMap cannot; and the desk's panel for them, with a card for each set. With them
+each unit of the design is built. Its lab lines, each reported "not run":
+
+| Lab line | Pass mark | Result |
+|---|---|---|
+| A real graphics card's picture against the air's, the same show both ways | no byte apart; else the largest difference, by GPU | not run |
+| Drawing, reading back and encoding, 1920 × 1080 and 3840 × 2160, HAP Q and AV1 | none: the numbers are recorded | not run |
+| Dropped frames of a show that plays beside a held export, ten minutes | none | not run |
+| A set's files in Patterns' full build and in VLC 3 on Windows, each kind | each plays, fills its screen 1:1, and holds or loops as the sheet says | not run |
+| The sheet, walked by somebody who has not seen it, on an installed and on a portable machine, PlayMap running at the start | every screen has its first cue, no PlayMap window over it, and nobody asked for help | not run |
+| How far two projectors' players drift in an hour | none: the number is recorded | not run |
 
 ---
 

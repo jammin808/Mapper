@@ -84,8 +84,9 @@ PlayMap engine headless     a rack render node driven by Patterns, with no desk 
   is sent, warp, blend, masks and colour in it, for a player on its projector, a check away from the venue or a client. It says first what will be in the
   file and what will not. It is made in the background and pauses while anything moves in front of people, so the show never waits for it. HAP Q or AV1, with the run's sound (Windows' own player plays neither as it comes);
   where there is a second machine, the hot backup is the better spare.
-- **Makes the show's backup files.** `EXPORT SHOW <playlist>`: a file of every output for every cue, in one folder that takes the place of the last one only when it is
-  whole. Preflight says when the calibration, the media or the show has changed since, and names the files that are missing.
+- **Makes the show's backup files.** *Make backup files…* on a playlist's right-click, or `EXPORT SHOW <playlist>`: a file of every output for every cue, in one folder
+  that takes the place of the last one only when it is whole, with `READ ME FIRST.txt`: how to stop PlayMap, which file goes on which screen, how to play them in
+  Patterns or VLC, and what will be different. The panel says how many, how long and how large before the press. Preflight and the set's own card say when the calibration, the media or the show has changed since, and names the files that are missing.
 - **Drives LEDs.** Fixtures laid on a canvas, an output, a surface or a source sample its picture in linear light every frame
   and leave as Art-Net 4, sACN or DDP, latched with the projection; patching with an overlap check and a bandwidth guard, test
   patterns and locate, all by verb. The rig follows the air: dark under blackout, black and terminated when the node stops,
@@ -257,7 +258,7 @@ tests (`docs/FLEET.md`); until then it draws PlayMap as a grey app heard on the 
 - `docs/FACADE.md` — buildings: the site frame, survey import, control points, long-throw solves, geodesy, stacks, the light
   plan and the facade guide
 - `docs/DRAWING.md` — a stage taken in from a drawing (MVR): what is read, where it stands, a later drawing, the refusals
-- `docs/EXPORT.md` — an output as a video file: what is in it, what is not, one GO one file, playing it
+- `docs/EXPORT.md` — an output as a video file: what is in it, what is not, one GO one file; a playlist's backup files, their sheet, and playing them
 - `docs/PACKAGES.md` — titles from Patterns, taken in as a delivery package: the workflow, a new release, a second machine, who sees the names
 - `docs/ALIGN.md` — camera auto-align of flat screens: warp, blend, white, rescanning one output, the verify pass and the score
 - `docs/PHONESCAN.md` — the phone as a scan camera, fully local

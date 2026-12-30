@@ -2,7 +2,7 @@
 
 `EXPORT OUTPUT` makes a video file of exactly what one output is sent: its warp, blend, masks, colour, rotation and effects are in the
 picture. A player that plays the kind of file chosen, HAP Q or AV1, shows on that projector what PlayMap would have shown. On the desk it is
-*Export to a file…* on an output's or a playlist's right-click. The verbs and STATE are in `docs/wire/export.md`.
+*Export to a file…* on an output's or a playlist's right-click, and *Make backup files…* on a playlist's. The verbs and STATE are in `docs/wire/export.md`.
 
 `EXPORT SHOW` makes the show's backup files: every output, every run of a playlist, in one folder with a list of what is in it
 (below).
@@ -62,6 +62,7 @@ exports/Tour-Main-20261230-140205/
   02-Interview-Stage-left.mp4
   …
   set.json                        what they are, and what they were made of
+  READ ME FIRST.txt               how to play them, for the person who has to
 ```
 
 - The kind is AV1 unless `TO hap-q` is said. An output that the kind has no file of, one with an odd side for AV1, is named before anything is drawn.
@@ -74,7 +75,7 @@ exports/Tour-Main-20261230-140205/
 - A run is drawn once for all its outputs, so they are of one instant, picture by picture.
 
 **It takes its place whole or not at all.** The files are made in `exports/<job>-<node>.part`. Each is read back, then its hash is taken. When every one is there,
-what the set was drawn from is looked at once more, `set.json` is written, and the folder is renamed to its own name; only then is the set before it
+what the set was drawn from is looked at once more, `set.json` and the sheet are written, and the folder is renamed to its own name; only then is the set before it
 taken away. A cancel, a failure, a full disk, a node that is killed at any step, or a rename that is refused leaves that one as it was, and the job says so. On Windows a folder does not
 move while anything has a file of it open: PlayMap asks for its place ten times, a second apart, and an older set that somebody has open stays, whole, and is named. Of an older set PlayMap deletes the files its list names and
 nothing else; a copy under another name is a person's and stays.
@@ -83,6 +84,25 @@ An arming ends the run that is being drawn and keeps those that are made. After 
 
 **`set.json`** says PlayMap's version, the renderer, when, the show and the playlist, the rate and the kind; each run with its length and how it ends; each file with its size, its SHA-256, its output, run and
 frames, and what is weak in it; every output and thing that is left out; each library file it was drawn from, by name and hash; and the show's own three hashes. No place on a machine is in it.
+
+### The sheet
+
+`READ ME FIRST.txt` is for whoever stands there when PlayMap cannot play the show: plain text that Notepad opens, a page and a half, then the list of
+files. It is written with the set, of that show and that machine (`Core/Export/ExportSheet.cs`), and says in this order:
+
+1. Whether there is a second PlayMap machine: use that one instead.
+2. How to stop PlayMap here, or its windows cover the player. On an installed node the supervisor starts a PlayMap that was only closed, so the sheet gives
+   its `stop` line for an administrator's Command Prompt; on a portable one, close it. Both say how to see that no PlayMap is left.
+3. The screens: each output with its size, the display it was on by the name Windows gives it, and where that stands from the main display.
+4. How to play the files in Patterns' full build, by the names on its desk (EDIT SAFE off, the screen's warp reset and its edge blend at 0, the file as that
+   screen's OWN media, a Look on a key for each cue), or in VLC 3. The files are warped and blended already.
+5. What will be different: the one screen whose files have the sound, and that PlayMap's master volume is not in it; cues cut in; screens drift, so a moving
+   picture doubles in a blend; the time after which a change is not in them; what was left out and what is in them with a difference, in the words
+   `EXPORT CHECK` has for it; how many files are soft somewhere.
+6. Going back.
+
+Then every file, cue by cue, by its screen: which one has the SOUND, where it is soft, and whether the player holds it, loops it or lets it end. A cue that is in
+no file keeps its number and says so. No place on the machine, address or key is in it. It is not judged later: a set without one still counts as current.
 
 ### Whether they are still the show's
 
@@ -173,7 +193,11 @@ the button is grey. While the show is armed the panel asks the node nothing.
 
 Under it is a card for each file asked for, and one for the backup files of a playlist, over all of them, with a line for each that something is said of: how far it is, what it waits for, **Stop this one**, and **Make it again** for a failed one. A file
 that ends is said once in a toast. The right-click of the panel has the same lines.
-The backup files of a playlist are on that right-click too, *Make the backup files of the whole playlist*, grey with the reason while they cannot be made; `UNTIL-TOLD` and `TO hap-q` are typed in the console.
+
+*Make backup files…* on a playlist's right-click, and on that panel's, opens Outputs ▸ Backup files on it. At the top is a card for each playlist's set, green ✓ when it is
+current, else amber △ with what is wrong with it in preflight's words, its folder, and *Make them again*. Then what the next one would be: how many cues, screens and files and how long; which
+screen has the sound; what waits for a person and how many seconds of it a file has, with a field to say other; everything that is left out or different; and the most and the least
+the files can take together, for AV1 or HAP Q. The seconds and the kind change those at once and ask the node nothing. While the show is armed no line is sent from there either.
 
 ## Playing it
 
@@ -184,7 +208,8 @@ The backup files of a playlist are on that right-click too, *Make the backup fil
   of the file, full screen.
 - Files on several players keep no common time. Two projectors that share a blend drift apart, by as much as their players do.
 - On an installed node the supervisor starts a stopped PlayMap again, over the player: `PlayMap.Supervisor.exe stop` first
-  (`docs/INSTALL.md`).
+  (`docs/INSTALL.md`). It holds until `resume`, or until Windows is started again.
+- The sheet in a set's folder says all of this step by step, for that show.
 
 ## Limits, and what was not run
 
@@ -193,8 +218,9 @@ The backup files of a playlist are on that right-click too, *Make the backup fil
 - HAP Q and AV1 only. H.264 is not offered. An AV1 file takes the processor longer to make than a HAP Q one.
 - A HAP Q file carries no colour tags; a player takes it as it takes any untagged one.
 - `EXPORT CHECK` reads the show alone: a media file that is not on the disk is found when the export comes to it.
-- The disk is looked at as each run starts and while it is drawn: how large a set will be is not said before it is asked for. The set before it stays until the end, so both have to fit.
+- The disk is looked at as each run starts and while it is drawn. The desk says how large a set can be before it is asked for, and does not compare that with the room there is. The set
+  before it stays until the end, so both have to fit.
 - An effect that is changed on this node alone, a driver and a PlayMap of another version are not in the three hashes: `set.json` names the version and the renderer, and nothing compares them.
 - Up to a second passes between arming and the export's end.
 - Not run, for want of the hardware: a real graphics card's picture against the air's, the speed there, dropped frames of a show that plays
-  beside a paused export, the files in Patterns and VLC on Windows, and how far two projectors' players drift.
+  beside a paused export, the files in Patterns and VLC on Windows, the sheet's steps by somebody who had not seen them, and how far two projectors' players drift.
