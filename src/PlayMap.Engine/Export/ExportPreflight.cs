@@ -13,6 +13,9 @@ public sealed class ExportPreflight : IPreflightCheck
 {
     private const string OnThisMachine = "A copy on another machine or a stick is not seen from here";
 
+    /// <summary>What a green rests on: a file is read once, and again when either of the two is another.</summary>
+    private const string GoesBy = "Its files are known by their sizes and times: one whose bytes changed under both is not seen. ";
+
     public string Section => "export";
 
     public PreflightDepth MinDepth => PreflightDepth.Quick;
@@ -45,7 +48,7 @@ public sealed class ExportPreflight : IPreflightCheck
         [
             .. view.Failures.Select(j => new PreflightRow("export.failed:" + j.Id, node, Section, j.Name, Light.Amber, "not exported", $"{j.Name}: {j.Words}", j.Line)),
             .. view.Sets.Select(s => new PreflightRow("export.set:" + s.Folder, node, Section, s.Name, s.Light, s.State,
-                $"backup files of {s.Name}: {s.Words}. {(read || s.State != "unknown" ? "" : "They are still being read: run it again in a while. ")}{OnThisMachine}", s.Light == Light.Green ? "" : s.Line)),
+                $"backup files of {s.Name}: {s.Words}. {(read || s.State != "unknown" ? "" : "They are still being read: run it again in a while. ")}{(s.Light == Light.Green ? GoesBy : "")}{OnThisMachine}", s.Light == Light.Green ? "" : s.Line)),
         ];
     }
 }

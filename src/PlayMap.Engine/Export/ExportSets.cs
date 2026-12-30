@@ -30,13 +30,21 @@ internal sealed class ExportSets(ExportHashes hashes, ILogger log)
     /// <summary>How often the files are looked at with nothing said of them; an edit of the show is judged at once, by what the last look saw.</summary>
     private const long EveryNs = 60_000_000_000;
 
-    /// <summary>A set found: <paramref name="Set"/> is null for a set.json that is not whole, and <paramref name="Fault"/> its words.</summary>
-    private sealed record Found(string Folder, ExportSet? Set, string Fault);
+    /// <summary>A set found: <paramref name="Set"/> is null for a set.json that does not read, <paramref name="Fault"/> its words, and <paramref name="Was"/>
+    /// what it said while it did.</summary>
+    private sealed record Found(string Folder, ExportSet? Set, string Fault, ExportSet? Was = null)
+    {
+        /// <summary>What is known of it, for its playlist and its line; never for what it is worth.</summary>
+        public ExportSet? Known => Set ?? Was;
+    }
 
     /// <summary>A file as it was last seen: its size, -1 when it is not there, and the hash of its bytes, null when nobody has read them.</summary>
     private readonly record struct Seen(long Size, string? Hash);
 
     private readonly Dictionary<string, Seen> _seen = new(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+
+    /// <summary>Every set read beside this show, by its folder: whose it is stays known when its set.json does not read any more.</summary>
+    private readonly Dictionary<string, ExportSet> _known = new(StringComparer.Ordinal);
     private ImmutableArray<Found> _found = [];
     private Project? _project;
     private string? _folder;
@@ -62,7 +70,12 @@ internal sealed class ExportSets(ExportHashes hashes, ILogger log)
             return false;
         if (look)
         {
-            _found = folder is null ? [] : Find(folder, project.Id, folder == _folder ? [.. _found.Where(f => f.Set is { } was && project.FindPlaylist(was.Playlist) is not null)] : []);
+            if (folder != _folder)
+            {
+                _known.Clear();
+                _found = [];
+            }
+            _found = folder is null ? [] : Find(folder, project.Id, [.. _found.Where(f => f.Known is { } was && project.FindPlaylist(was.Playlist) is not null)]);
             _seen.Clear();
             _looked = now;
         }
@@ -80,12 +93,18 @@ internal sealed class ExportSets(ExportHashes hashes, ILogger log)
     /// <summary>The set last made of each playlist of the show. One that was here in this session and is gone is still spoken of.</summary>
     private ImmutableArray<Found> Find(string folder, string show, ImmutableArray<Found> before)
     {
-        var sets = All(folder).Where(f => f.Set is null || f.Set.Show == show).ToList();
+        var there = All(folder);
+        foreach (var found in there.Where(f => f.Set is not null))
+            _known[found.Folder] = found.Set!;
+        var sets = there.Select(f => f.Set is null && _known.TryGetValue(f.Folder, out var was) ? f with { Was = was } : f).Where(f => f.Known is null || f.Known.Show == show).ToList();
         return
         [
-            .. sets.Concat(before.Where(b => sets.All(s => s.Set?.Playlist != b.Set!.Playlist)))
-                .GroupBy(f => f.Set?.Playlist ?? f.Folder, StringComparer.Ordinal).Select(g => g.MaxBy(f => f.Set?.MadeUnixMs ?? 0)!)
-                .OrderBy(f => f.Set?.PlaylistName ?? f.Folder, StringComparer.OrdinalIgnoreCase),
+            // One whose folder is there is what the folder says now: only one that is gone is spoken of from before.
+            .. sets.Concat(before.Where(b => there.All(f => f.Folder != b.Folder) && sets.All(f => f.Known?.Playlist != b.Known!.Playlist)))
+                .GroupBy(f => f.Known?.Playlist ?? f.Folder, StringComparer.Ordinal)
+                // A copy is as old as what it is a copy of: the folder that has the name it was given comes first.
+                .Select(g => g.OrderByDescending(f => f.Known?.Folder == f.Folder).ThenByDescending(f => f.Known?.MadeUnixMs ?? 0).ThenBy(f => f.Folder, StringComparer.Ordinal).First())
+                .OrderBy(f => f.Known?.PlaylistName ?? f.Folder, StringComparer.OrdinalIgnoreCase),
         ];
     }
 
@@ -115,6 +134,8 @@ internal sealed class ExportSets(ExportHashes hashes, ILogger log)
             {
                 if (ExportSet.Read(place) is { } set)
                     sets.Add(new Found(name, set, ""));
+                else if (_known.ContainsKey(name))
+                    sets.Add(new Found(name, null, "its set.json is missing"));
             }
             catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException)
             {
@@ -171,9 +192,12 @@ internal sealed class ExportSets(ExportHashes hashes, ILogger log)
     {
         var place = $"{ExportService.FolderName}/{found.Folder}";
         if (found.Set is not { } set)
-            return new ExportSetView(place, "", found.Folder, 0, 0, 0, "unreadable", found.Fault, "");
+        {
+            return found.Was is not { } was ? new ExportSetView(place, "", found.Folder, 0, 0, 0, "unreadable", found.Fault, "")
+                : new ExportSetView(place, was.Playlist, Name(was), was.MadeUnixMs, was.Files.Length, Outputs(was), "unreadable", found.Fault, LineOf(was));
+        }
         var words = new List<string>();
-        int gone = 0, other = 0;
+        int gone = 0, other = 0, since = 0;
         foreach (var file in set.Files)
         {
             var path = Path.Combine(folder, ExportService.FolderName, found.Folder, file.Name);
@@ -183,31 +207,67 @@ internal sealed class ExportSets(ExportHashes hashes, ILogger log)
             else if (seen.Size != file.Size || (seen.Hash is not null && seen.Hash != file.Sha256))
                 other++;
             else if (seen.Hash is null)
+            {
+                since++;
                 unread.Add((path, false));
+            }
         }
         if (gone > 0)
             words.Add(string.Create(CultureInfo.InvariantCulture, $"{gone} of {set.Files.Length} files {(gone == 1 ? "is" : "are")} missing"));
         if (other > 0)
             words.Add(string.Create(CultureInfo.InvariantCulture, $"{other} of {set.Files.Length} files {(other == 1 ? "is not the one" : "are not the ones")} it was made with"));
-        var (state, why) = await StaleAsync(engine, project, folder, set, unread);
+        var (state, why, plan) = await StaleAsync(engine, project, folder, set, unread);
+        if (since > 0 && gone == 0 && other == 0 && state != "stale")
+        {
+            state = "unknown";
+            words.Add(string.Create(CultureInfo.InvariantCulture,
+                $"{since} of {set.Files.Length} files {(since == 1 ? "was" : "were")} written since and not read yet. A full preflight reads {(since == 1 ? "it" : "them")}"));
+        }
         if (why.Length > 0)
             words.Add(why);
         state = gone > 0 ? "missing" : other > 0 ? "changed" : state;
-        var outputs = set.Files.Select(f => f.Output).Distinct(StringComparer.Ordinal).Count();
+        var outputs = Outputs(set);
         if (words.Count == 0)
         {
             words.Add(string.Create(CultureInfo.InvariantCulture,
                 $"current, made {Made(engine, set.MadeUnixMs)}, {outputs} output{(outputs == 1 ? "" : "s")}, {set.Files.Length} file{(set.Files.Length == 1 ? "" : "s")}"));
+            words.AddRange(Renamed(project, set, plan!));
         }
-        return new ExportSetView(place, set.Playlist, project.FindPlaylist(set.Playlist)?.Name ?? set.PlaylistName, set.MadeUnixMs, set.Files.Length, outputs, state,
-            string.Join("; ", words), project.FindPlaylist(set.Playlist) is null ? "" : ExportReport.ShowLine(set.Playlist, set.UntilToldSeconds, set.Format));
+        return new ExportSetView(place, set.Playlist, Name(set), set.MadeUnixMs, set.Files.Length, outputs, state, string.Join("; ", words), LineOf(set));
+
+        string Name(ExportSet of) => project.FindPlaylist(of.Playlist)?.Name ?? of.PlaylistName;
+        string LineOf(ExportSet of) => project.FindPlaylist(of.Playlist) is null ? "" : ExportReport.ShowLine(of.Playlist, of.UntilToldSeconds, of.Format);
+        static int Outputs(ExportSet of) => of.Files.Select(f => f.Output).Distinct(StringComparer.Ordinal).Count();
     }
 
-    /// <summary>Whether the set is the show's as it is, and why it is not, or is not known to be.</summary>
-    private async Task<(string State, string Words)> StaleAsync(EngineCore engine, Project project, string folder, ExportSet set, List<(string, bool)> unread)
+    /// <summary>What the pictures do not show and a person with the sheet in the hand would trip over: names that are others now, and the sound in the files of
+    /// another screen than the one a set made now would have it in.</summary>
+    private static IEnumerable<string> Renamed(Project project, ExportSet set, ExportSetPlan plan)
+    {
+        var items = plan.List.Items.ToLookup(i => i.Id, i => i.Label, StringComparer.Ordinal);
+        List<string> names =
+        [
+            .. new[] { (Was: set.PlaylistName, Now: plan.List.Name) }
+                .Concat(set.Files.DistinctBy(f => f.Output).Select(f => (Was: f.OutputName, Now: project.FindOutput(f.Output)?.Name ?? f.OutputName)))
+                .Concat(set.Runs.Select(r => (Was: r.Name, Now: items[r.From].FirstOrDefault() ?? r.Name)))
+                .Where(n => n.Was != n.Now).Select(n => $"{n.Was}, now {n.Now}").Distinct(),
+        ];
+        if (names.Count > 0)
+            yield return "its sheet says " + Some(names, "; ");
+        var moved = set.Files.Where(f => f.Sound).Select(f => (Was: f, Now: plan.Runs.FirstOrDefault(r => r.Number == f.Run)?.Outputs[0])).Where(f => f.Now is not null && f.Now.Id != f.Was.Output).ToList();
+        if (moved.Count > 0)
+        {
+            yield return $"its sound is in the files of {Some([.. moved.Select(f => f.Was.OutputName).Distinct()])}; made now it would be in those of "
+                + Some([.. moved.Select(f => f.Now!.Name).Distinct()]);
+        }
+    }
+
+    /// <summary>Whether the set is the show's as it is, and why it is not, or is not known to be; and what a set made now would be, where its playlist is in the
+    /// show.</summary>
+    private async Task<(string State, string Words, ExportSetPlan? Plan)> StaleAsync(EngineCore engine, Project project, string folder, ExportSet set, List<(string, bool)> unread)
     {
         if (project.FindPlaylist(set.Playlist) is not { Items.IsEmpty: false } list)
-            return ("stale", $"stale: {set.PlaylistName} is not in the show any more");
+            return ("stale", $"stale: {set.PlaylistName} is not in the show any more", null);
         var plan = ExportReport.Set(project, list, set.UntilToldSeconds, engine.Services.Quarantine.Hashes);
         var made = set.Inputs.ToDictionary(i => i.Id, i => i.Sha256, StringComparer.Ordinal);
         var files = new List<StampFile>();
@@ -233,11 +293,11 @@ internal sealed class ExportSets(ExportHashes hashes, ILogger log)
                 changed.Add(input.Name);
         }
         if (set.Stamp.Changed(ExportStamp.Of(project, plan.Used, files, plan.Judged)) is { Length: > 0 } parts)
-            return ("stale", $"stale: {parts} changed since it was made" + (changed.Count == 0 ? "" : $" ({Some(changed)})"));
+            return ("stale", $"stale: {parts} changed since it was made" + (changed.Count == 0 ? "" : $" ({Some(changed)})"), plan);
         if (away.Count > 0)
-            return ("unknown", $"not known to be current: {Some(away)} {(away.Count == 1 ? "is" : "are")} not on this machine");
-        return unknown.Count == 0 ? ("current", "")
-            : ("unknown", $"not known to be current: {Some(unknown)} {(unknown.Count == 1 ? "was" : "were")} written since and not read yet. A full preflight reads {(unknown.Count == 1 ? "it" : "them")}");
+            return ("unknown", $"not known to be current: {Some(away)} {(away.Count == 1 ? "is" : "are")} not on this machine", plan);
+        return unknown.Count == 0 ? ("current", "", plan)
+            : ("unknown", $"not known to be current: {Some(unknown)} {(unknown.Count == 1 ? "was" : "were")} written since and not read yet. A full preflight reads {(unknown.Count == 1 ? "it" : "them")}", plan);
     }
 
     private async Task<Seen> SeeAsync(string path, bool sequence)
@@ -267,8 +327,8 @@ internal sealed class ExportSets(ExportHashes hashes, ILogger log)
         return _seen[path] = seen;
     }
 
-    private static string Some(List<string> names) => names.Count <= 3 ? string.Join(", ", names)
-        : string.Join(", ", names.Take(3)) + string.Create(CultureInfo.InvariantCulture, $" and {names.Count - 3} more");
+    private static string Some(List<string> names, string between = ", ") => names.Count <= 3 ? string.Join(between, names)
+        : string.Join(between, names.Take(3)) + string.Create(CultureInfo.InvariantCulture, $" and {names.Count - 3} more");
 
     /// <summary>The time a set was made, on this machine's clock; its day too, unless that is today.</summary>
     private static string Made(EngineCore engine, long unixMs)

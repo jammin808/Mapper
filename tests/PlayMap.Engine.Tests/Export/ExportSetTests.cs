@@ -23,7 +23,7 @@ namespace PlayMap.Engine.Tests.Export;
 /// <summary>EXPORT SHOW on a node: every run on every output in one folder that takes its place whole, the set before it untouched until then
 /// however this one ends, and what is said of a set once the show has changed.</summary>
 [Collection("render host")]
-public sealed class ExportSetTests : IAsyncLifetime, IAsyncDisposable
+public sealed partial class ExportSetTests : IAsyncLifetime, IAsyncDisposable
 {
     private const long Second = 1_000_000_000;
     private const string Line = "EXPORT SHOW pl_main";
