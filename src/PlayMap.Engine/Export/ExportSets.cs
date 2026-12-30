@@ -27,8 +27,16 @@ internal sealed class ExportSets(ExportHashes hashes, ILogger log)
     /// <summary>What an older set is called while it is deleted: no set, and gone by the next export of its playlist.</summary>
     public const string OldEnding = ".old";
 
-    /// <summary>How often the files are looked at with nothing said of them; an edit of the show is judged at once, by what the last look saw.</summary>
+    /// <summary>How often the files are looked at with nothing said of them.</summary>
     private const long EveryNs = 60_000_000_000;
+
+    /// <summary>An edit is judged, by what the last look saw, once no other has come for this long: to judge one is to write the whole show out.</summary>
+    private const long StillNs = 1_500_000_000;
+
+    /// <summary>One edit after another is judged this often all the same.</summary>
+    private const long MostStillNs = 15_000_000_000;
+
+    private const string EditedArmed = "not known to be current: the show was edited while armed, and is looked at again once it is not";
 
     /// <summary>A set found: <paramref name="Set"/> is null for a set.json that does not read, <paramref name="Fault"/> its words, and <paramref name="Was"/>
     /// what it said while it did.</summary>
@@ -46,7 +54,19 @@ internal sealed class ExportSets(ExportHashes hashes, ILogger log)
     /// <summary>Every set read beside this show, by its folder: whose it is stays known when its set.json does not read any more.</summary>
     private readonly Dictionary<string, ExportSet> _known = new(StringComparer.Ordinal);
     private ImmutableArray<Found> _found = [];
+
+    /// <summary>The show the sets were last judged by, and what was said of them then.</summary>
     private Project? _project;
+    private ImmutableArray<ExportSetView> _judged = [];
+
+    /// <summary>The same of an armed show that was edited since; default while it was not.</summary>
+    private ImmutableArray<ExportSetView> _unjudged;
+
+    /// <summary>An edit that waits to be judged, when it was seen, and when the first of those that wait was.</summary>
+    private (Project Project, long SeenNs, long FirstNs)? _edited;
+
+    /// <summary>The show as the stamps read it, once for all its sets.</summary>
+    private (Project Project, ExportStampShow Show)? _read;
     private string? _folder, _path;
     private long _looked;
     private volatile Published _view = new([]);
@@ -60,14 +80,30 @@ internal sealed class ExportSets(ExportHashes hashes, ILogger log)
 
     /// <summary>Looks again, and answers whether what is said of the sets changed.</summary>
     /// <param name="look">Somebody asked, or a set has just landed.</param>
-    /// <param name="armed">Nothing is looked for by itself while the show is armed.</param>
+    /// <param name="armed">While the show is armed nothing is looked for, and no edit judged, but for somebody who asked.</param>
     public async Task<bool> StepAsync(EngineCore engine, bool look, bool armed)
     {
         ArgumentNullException.ThrowIfNull(engine);
         var (project, folder, path, now) = (engine.Store.Project, engine.ProjectFolderForFiles, engine.ProjectPath, engine.Services.Mono.NowNs);
         look |= folder != _folder || path != _path || (!armed && !_found.IsEmpty && now - _looked > EveryNs);
-        if (!look && (ReferenceEquals(project, _project) || _found.IsEmpty))
-            return false;
+        if (!look)
+        {
+            if (_found.IsEmpty || ReferenceEquals(project, _project))
+            {
+                _edited = null;
+                return Publish(_judged);
+            }
+            if (armed)
+            {
+                if (_unjudged.IsDefault)
+                    _unjudged = [.. _judged.Select(v => v.State == "current" ? v with { State = "unknown", Words = EditedArmed } : v)];
+                return Publish(_unjudged);
+            }
+            if (_edited is not { } edited || !ReferenceEquals(edited.Project, project))
+                _edited = edited = (project, now, _edited?.FirstNs ?? now);
+            if (_unjudged.IsDefault && now - edited.SeenNs < StillNs && now - edited.FirstNs < MostStillNs)
+                return false;
+        }
         if (look)
         {
             if (folder != _folder || path != _path)
@@ -79,15 +115,23 @@ internal sealed class ExportSets(ExportHashes hashes, ILogger log)
             _seen.Clear();
             _looked = now;
         }
-        (_project, _folder, _path) = (project, folder, path);
+        (_project, _folder, _path, _edited, _unjudged) = (project, folder, path, null, default);
         var unread = new List<(string, bool)>();
         var views = ImmutableArray.CreateBuilder<ExportSetView>();
         foreach (var found in _found)
             views.Add(await JudgeAsync(engine, project, folder!, found, unread));
         Unread = [.. unread.Distinct()];
-        var changed = !views.SequenceEqual(_view.Sets);
-        _view = new Published(views.ToImmutable());
-        return changed;
+        _judged = views.ToImmutable();
+        return Publish(_judged);
+    }
+
+    /// <summary>Answers whether that is something new.</summary>
+    private bool Publish(ImmutableArray<ExportSetView> sets)
+    {
+        if (sets == _view.Sets || sets.SequenceEqual(_view.Sets))
+            return false;
+        _view = new Published(sets);
+        return true;
     }
 
     /// <summary>The set last made of each playlist of the show whose file is called this. One that was here in this session and is gone is still spoken
@@ -295,7 +339,9 @@ internal sealed class ExportSets(ExportHashes hashes, ILogger log)
             else if (seen.Hash != was && was.Length > 0)
                 changed.Add(input.Name);
         }
-        if (set.Stamp.Changed(ExportStamp.Of(project, plan.Used, files, plan.Judged)) is { Length: > 0 } parts)
+        if (_read is not { } read || !ReferenceEquals(read.Project, project))
+            _read = read = (project, ExportStampShow.Of(project));
+        if (set.Stamp.Changed(read.Show.Stamp(plan.Used, files, plan.Judged)) is { Length: > 0 } parts)
             return ("stale", $"stale: {parts} changed since it was made" + (changed.Count == 0 ? "" : $" ({Some(changed)})"), plan);
         if (away.Count > 0)
             return ("unknown", $"not known to be current: {Some(away)} {(away.Count == 1 ? "is" : "are")} not on this machine", plan);

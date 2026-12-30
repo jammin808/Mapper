@@ -159,6 +159,38 @@ public sealed partial class ExportSetTests
         Assert.Equal("stale", (await Preflight(PreflightDepth.Full)).Value);
     }
 
+    /// <summary>Armed, an edit costs the node nothing here: the set is said to be unknown once, and is judged when the show is not armed any more.</summary>
+    [Host.FfmpegFact]
+    public async Task AnEditWhileArmedIsJudgedOnceItIsNot()
+    {
+        await Start();
+        await Made();
+        await Rig.Ok("SHOW ARM");
+        await Look();
+        Assert.Equal("current", Set.State);
+        await Rig.Ok("SET gn_flat params.values.color \"#00FF00\"");
+        await Until(() => Set.State != "current", "the word of the edit");
+        Assert.Equal(("unknown", "not known to be current: the show was edited while armed, and is looked at again once it is not"), (Set.State, Set.Words));
+        // Another edit says nothing new, and holds nothing.
+        using var hashes = new ExportHashes(null);
+        var sets = new ExportSets(hashes, _log);
+        await sets.StepAsync(Rig.Engine, true, true);
+        for (var i = 0; i < 100; i++)
+        {
+            Rig.Engine.Store.Replace(Rig.Engine.Store.Project with { Name = "Tour" }, "an edit");
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            var step = sets.StepAsync(Rig.Engine, false, true);
+            var took = GC.GetAllocatedBytesForCurrentThread() - before;
+            Assert.True(step.IsCompleted && (i < 3 || took < 4096), $"{took} bytes for an edit");
+            await step;
+        }
+        // Who asks is told: one that was looked at since the edit is known to be another.
+        Assert.Equal("stale", Assert.Single(sets.View).State);
+        await Rig.Ok("SHOW DISARM");
+        await Until(() => Set.State == "stale", "the judgement");
+        Assert.StartsWith("stale: the show changed since it was made", Set.Words, StringComparison.Ordinal);
+    }
+
     /// <summary>A set whose list does not read any more is one row, with the playlist it was of and the line that makes it again.</summary>
     [Host.FfmpegFact]
     public async Task ASetsListThatDoesNotReadIsOneRowOfItsPlaylist()
