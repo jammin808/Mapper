@@ -20,7 +20,12 @@ public sealed record ExportLeaf(string Id, string Name, bool Picture, ExportVerd
 /// <param name="Refused">Why there is no file at all; "" when there is one.</param>
 /// <param name="Plays">It shows a playlist of the run.</param>
 /// <param name="Moves">Something in the file is another picture from one frame to the next.</param>
-public sealed record ExportOutput(Output Output, string Refused, ImmutableArray<ExportLeaf> Leaves, bool Plays, bool Moves);
+public sealed record ExportOutput(Output Output, string Refused, ImmutableArray<ExportLeaf> Leaves, bool Plays, bool Moves)
+{
+    /// <summary>What its picture has written in it that is only a name or a mark to all else: the name of the output or the canvas a test card is on, a
+    /// projector's colour.</summary>
+    public ImmutableArray<string> Written { get; init; } = [];
+}
 
 /// <summary>What of an output can be exported, read from the project alone. It walks what the render draws, and fails closed: a kind it does
 /// not know is out, by name.</summary>
@@ -56,7 +61,7 @@ public static class ExportJudge
         var refused = pictures.Count == 0 ? "it shows nothing"
             : pictures.All(l => l.Verdict == ExportVerdict.Out) ? "all it shows is left out: " + string.Join("; ", pictures.Select(l => $"{l.Name} {l.Words}"))
             : "";
-        return new ExportOutput(output, refused, [.. walk.Leaves], walk.Plays, walk.Moves);
+        return new ExportOutput(output, refused, [.. walk.Leaves], walk.Plays, walk.Moves) { Written = [.. walk.Written.Order(StringComparer.Ordinal)] };
     }
 
     /// <summary>What the show does that no file of it holds, one line each.</summary>
@@ -107,15 +112,21 @@ public static class ExportJudge
         Func<string, bool> quarantined)
     {
         // What was met already, and how: pictures may show one another in a circle.
-        private readonly HashSet<(SourceRef Source, bool Picture, bool OfItem)> _met = [];
+        private readonly HashSet<(SourceRef Source, bool Picture, bool OfItem, string? Canvas)> _met = [];
+
+        // Whose name and colour a pattern that writes them has: the output's, or, on a canvas, the canvas's own, whoever shows it.
+        private string _name = "", _color = "";
+        private string? _canvas;
 
         /// <summary>Each once, in the order met: one that is seen and read is a picture.</summary>
         public List<ExportLeaf> Leaves { get; } = [];
+        public HashSet<string> Written { get; } = new(StringComparer.Ordinal);
         public bool Plays { get; private set; }
         public bool Moves { get; private set; }
 
         public void Output(Output o)
         {
+            (_name, _color) = (o.Name, project.FindProjector(o.ProjectorId)?.Color ?? "");
             Effects(o.Fx);
             switch (o.Mode)
             {
@@ -154,7 +165,7 @@ public static class ExportJudge
         /// <param name="ofItem">A playlist's own item, whose clock starts with the item on the air too.</param>
         private void Source(SourceRef source, bool picture = true, bool ofItem = false)
         {
-            if (source.IsNone || !_met.Add((source, picture, ofItem)))
+            if (source.IsNone || !_met.Add((source, picture, ofItem, _canvas)))
                 return;
             void Leaf(string name, ExportVerdict verdict, string words) => Add(source.Id, name, picture, verdict, words);
             void Gone() => Leaf(source.ToString(), ExportVerdict.Out, "is not in the show");
@@ -170,6 +181,8 @@ public static class ExportJudge
                     Generator(generator, ofItem, Leaf);
                     break;
                 case SourceKind.Canvas when project.FindCanvas(source.Id) is { } canvas:
+                    var over = (_name, _color, _canvas);
+                    (_name, _color, _canvas) = (canvas.Name, "", canvas.Id);
                     foreach (var layer in canvas.Layers)
                     {
                         if (!layer.Visible || layer.Opacity <= 0 || layer.Rect.IsEmpty)
@@ -178,6 +191,7 @@ public static class ExportJudge
                         Bound(layer.Id, layer.Name, layer.Bindings);
                         Source(layer.Source, picture);
                     }
+                    (_name, _color, _canvas) = over;
                     break;
                 case SourceKind.Playlist when project.FindPlaylist(source.Id) is { } list:
                     if (playing.TryGetValue(list.Id, out var items))
@@ -250,6 +264,7 @@ public static class ExportJudge
                 leaf(name, ExportVerdict.Out, $"is a {g.Kind}, which no file is known to hold as the air shows it");
                 return;
             }
+            Write(kind, g);
             var traits = GeneratorTraits.Of(g.Kind);
             var words = new List<string>();
             switch (TimeOf(g, traits, Listens(g, traits)))
@@ -273,6 +288,17 @@ public static class ExportJudge
             leaf(name, words.Count == 0 ? ExportVerdict.In : ExportVerdict.Word, string.Join("; ", words));
             foreach (var input in g.Inputs.Values)
                 Source(input, picture: false);
+        }
+
+        /// <summary>The patterns that say who they are on.</summary>
+        private void Write(GeneratorKind kind, Generator g)
+        {
+            var identify = kind.Id == "pattern.identify";
+            if (!identify && (kind.Id != "pattern.testcard" || kind.Value(g.Params, "identity") != "true"))
+                return;
+            Written.Add("the name " + _name);
+            if (identify && _color.Length > 0)
+                Written.Add("the colour " + _color);
         }
 
         private void Effects(FxChain chain, bool ofItem = false)

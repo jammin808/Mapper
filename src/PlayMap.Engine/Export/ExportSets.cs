@@ -271,8 +271,10 @@ internal sealed class ExportSets(ExportHashes hashes, ILogger log)
         var plan = ExportReport.Set(project, list, set.UntilToldSeconds, engine.Services.Quarantine.Hashes);
         var made = set.Inputs.ToDictionary(i => i.Id, i => i.Sha256, StringComparer.Ordinal);
         var files = new List<StampFile>();
-        List<string> changed = [], unknown = [], away = [];
-        foreach (var input in engine.ExportInputs(project, plan.Used, folder))
+        var inputs = engine.ExportInputs(project, plan.Used, folder);
+        // One that is drawn from no more, or for the first time, is another picture whatever is in it.
+        List<string> changed = [.. set.Inputs.Where(i => inputs.All(n => n.Id != i.Id)).Select(i => i.Name), .. inputs.Where(i => !made.ContainsKey(i.Id)).Select(i => i.Name)], unknown = [], away = [];
+        foreach (var input in inputs)
         {
             var seen = await SeeAsync(input.Path, input.Sequence);
             // What is not known stands as it was, so what else changed is still said.

@@ -119,21 +119,37 @@ public sealed partial class EngineCore
     private static bool TryExportSeconds(string said, out double seconds) =>
         double.TryParse(said, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out seconds) && seconds is >= 0.001 and <= MostSeconds;
 
-    /// <summary>The files a set is drawn from, each where this node has it: the library's, the meshes its surfaces are on, and its outputs' measured
-    /// maps.</summary>
+    /// <summary>The files a set is drawn from, each where this node has it: the library's, and beside each the version that plays in its place, where one does,
+    /// for its sound is the first one's and its picture the other's; the meshes its surfaces are on; and its outputs' measured maps.</summary>
     internal ImmutableArray<ExportInput> ExportInputs(Project p, ImmutableHashSet<string> used, string folder)
     {
         string At(string path) => Path.IsPathRooted(path) ? path : Path.GetFullPath(Path.Combine(folder, path));
+        IEnumerable<ExportInput> Of(MediaItem m)
+        {
+            yield return new ExportInput(m.Id, BareName(m.Location), LibraryFile(m, folder), StampPart.Media, m.Kind == MediaKind.ImageSequence);
+            if (PlayedVersion(m) is { } version)
+                yield return new ExportInput(m.Id + " version", BareName(m.Location) + "'s version", version, StampPart.Media);
+        }
         return
         [
-            .. p.Media.Where(m => m.IsFile && used.Contains(m.Id))
-                .Select(m => new ExportInput(m.Id, BareName(m.Location), LibraryFile(m, folder), StampPart.Media, m.Kind == MediaKind.ImageSequence)),
+            .. p.Media.Where(m => m.IsFile && used.Contains(m.Id)).SelectMany(Of),
             .. p.Stage.Meshes.Where(m => m.Origin != MeshOrigin.Primitive && m.Path.Length > 0 && p.Stage.Surfaces.Any(s => s.Visible && s.MeshId == m.Id))
                 .Select(m => new ExportInput(m.Id, BareName(m.Path), At(m.Path), StampPart.Calibration)),
             .. p.Outputs.Where(o => o.Enabled && o.Measured is not null)
                 .SelectMany(o => new[] { (Id: o.Id + " warp", o.Measured!.Warp?.File), (Id: o.Id + " blend", o.Measured.Blend?.File) })
                 .Where(f => f.File is { Length: > 0 }).Select(f => new ExportInput(f.Id, BareName(f.File!), At(f.File!), StampPart.Calibration)),
         ];
+    }
+
+    /// <summary>The file of the version this node draws an item from, by the rule <see cref="ExportFiles"/> gives a worker its files by; null where the source
+    /// plays.</summary>
+    private string? PlayedVersion(MediaItem media)
+    {
+        if (media.Kind is not (MediaKind.Video or MediaKind.Image or MediaKind.ImageSequence))
+            return null;
+        var formats = (Services.Media as MediaBackend)?.Formats ?? BlockFormats.Bc1 | BlockFormats.Bc3 | BlockFormats.Bc4;
+        var played = VersionChoice.Played(media, formats, h => Services.Media?.PathForHash(h) is not null);
+        return ReferenceEquals(played, media) ? null : Services.Media?.PathForHash(played.ContentHash);
     }
 
     /// <summary>A place's last name, whichever system's it is: a show may come from the other.</summary>

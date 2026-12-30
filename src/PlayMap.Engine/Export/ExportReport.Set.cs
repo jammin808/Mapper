@@ -55,6 +55,7 @@ public static partial class ExportReport
                     continue;
                 }
                 notes.AddRange(o.Leaves.Where(l => l.Verdict != ExportVerdict.In).Select(l => (output, $"{l.Name} {l.Words}", l.Verdict == ExportVerdict.Out, number)));
+                judged.AddRange(o.Written.Select(w => string.Create(CultureInfo.InvariantCulture, $"{number} {output.Id} has {w} in it")));
                 moves |= Judge(p, output, last, held).Moves;
                 made.Add(output);
             }

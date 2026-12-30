@@ -36,6 +36,7 @@ public sealed partial class ExportSetTests : IAsyncLifetime, IAsyncDisposable
     private ExportOptions _options;
     private bool _supervised;
     private long _free = 100_000_000_000;
+    private IMediaBackend? _media;
     private ExportService? _service;
     private ExportExtension? _part;
     private ShowRig? _rig;
@@ -121,7 +122,7 @@ public sealed partial class ExportSetTests : IAsyncLifetime, IAsyncDisposable
             _folder.Knock("voice.wav", 0.6, 0.1);
         _service = new ExportService(_log, _options);
         _part = new ExportExtension(_service);
-        _rig = new ShowRig(show ?? Show(), s => _part.Configure(s with { Outputs = _windows, ProjectFolder = saved ? folder ?? _folder.Folder.FullName : null }));
+        _rig = new ShowRig(show ?? Show(), s => _part.Configure(s with { Outputs = _windows, Media = _media ?? s.Media, ProjectFolder = saved ? folder ?? _folder.Folder.FullName : null }));
         await _part.StartAsync(_rig.Engine, CancellationToken.None);
     }
 

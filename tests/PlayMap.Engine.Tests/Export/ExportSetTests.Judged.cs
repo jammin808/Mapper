@@ -1,5 +1,10 @@
+using System.Text.RegularExpressions;
+using PlayMap.Core.Export;
+using PlayMap.Core.Media.Optimise;
+using PlayMap.Core.Model;
 using PlayMap.Core.Preflight;
 using PlayMap.Engine.Export;
+using PlayMap.Engine.Tests.Show;
 
 namespace PlayMap.Engine.Tests.Export;
 
@@ -38,6 +43,85 @@ public sealed partial class ExportSetTests
             var row = await Preflight(depth);
             return (row.Light, row.Value, row.Fix);
         }
+    }
+
+    /// <summary>A name that a picture has in it is part of the picture; any other is only a name.</summary>
+    [Theory]
+    [InlineData("pattern.testcard", true)]
+    [InlineData("pattern.identify", true)]
+    [InlineData("pattern.flat", false)]
+    public void ANameThatIsDrawnCountsAsPicture(string kind, bool drawn)
+    {
+        var show = Show();
+        var wall = Project.CreateDefault("One").Canvases[0];
+        show = show with
+        {
+            Generators = [new("gn_flat", "Flat", kind, ParamSet.Empty)],
+            Canvases = [wall with { Id = "cv_wall", Name = "Wall", Layers = [wall.Layers[0] with { Source = SourceRef.Generator("gn_flat") }] }],
+            Playlists = [show.Playlists[0] with { Items = [show.Playlists[0].Items[0], show.Playlists[0].Items[0] with { Id = "it_wall", Source = SourceRef.Canvas("cv_wall") }] }],
+        };
+        var was = Of(show);
+        Assert.Equal(drawn ? "the show" : "", was.Changed(Of(show with { Canvases = [show.Canvases[0] with { Name = "Back wall" }] })));
+        Assert.Equal(drawn ? "the show" : "", was.Changed(Of(show with { Outputs = [show.Outputs[0] with { Name = "Left" }, .. show.Outputs[1..]] })));
+        // One that has no file of the playlist is on none of its pictures.
+        Assert.Equal("", was.Changed(Of(show with { Outputs = [.. show.Outputs[..2], show.Outputs[2] with { Name = "Camera" }, show.Outputs[3]] })));
+        // The card without its line of who it is draws no name.
+        var plain = show with { Generators = [show.Generators[0] with { Params = ParamSet.Empty.With("identity", "false") }] };
+        Assert.Equal(kind == "pattern.identify" ? "the show" : "", Of(plain).Changed(Of(plain with { Canvases = [plain.Canvases[0] with { Name = "Back wall" }] })));
+
+        static ExportStamp Of(Project p)
+        {
+            var plan = ExportReport.Set(p, p.Playlists[0], 120, new HashSet<string>());
+            Assert.Equal("", plan.Refused);
+            return ExportStamp.Of(p, plan.Used, [], plan.Judged);
+        }
+    }
+
+    /// <summary>What is drawn of a clip is the file this node plays of it: another version, or another's bytes, is another picture.</summary>
+    [Host.FfmpegFact]
+    public async Task TheVersionThatPlaysIsWhatTheSetIsOf()
+    {
+        const string Kept = "sha256:kept";
+        var source = _folder.Moving("clip.mp4", 0.4);
+        var version = _folder.Hap("version.mov", 0.4);
+        var recipe = Recipe.For("hap", EncodeQuality.Show);
+        var clip = ExportShow.Clip("md_clip", "clip.mp4", 0.4) with { ContentHash = "sha256:clip" };
+        clip = clip with
+        {
+            Versions = [new MediaVersion("mv_1", "hap", recipe.Canonical(), recipe.KeyFor(clip), Kept, new FileInfo(version).Length, clip.Info with { VideoCodec = "hap" }, new VersionQuality(40, 39, 3, 0), "e", "n", 1)],
+        };
+        var show = Show();
+        show = show with
+        {
+            Media = [clip],
+            Playlists = [show.Playlists[0] with { Items = [PlaylistItem.For("it_clip", SourceRef.Media("md_clip"), "Clip") with { End = EndAction.Hold }] }],
+        };
+        _media = new StoreOnly(Kept, version);
+        await Start(show);
+        await Made();
+        Assert.Equal("current", Set.State);
+        await Rig.Ok("MEDIA USE md_clip SOURCE");
+        await Look();
+        Assert.Equal(("stale", "stale: the media changed since it was made"), (Set.State, Regex.Replace(Set.Words, @" \(.*", "")));
+        await Rig.Ok("MEDIA USE md_clip AUTO");
+        await Look();
+        Assert.Equal("current", Set.State);
+        var bytes = await File.ReadAllBytesAsync(version);
+        await File.WriteAllBytesAsync(version, bytes);
+        await Look();
+        Assert.Equal("unknown", Set.State);
+        Assert.Equal("current", (await Preflight(PreflightDepth.Full)).Value);
+        bytes[^1] ^= 1;
+        await File.WriteAllBytesAsync(version, bytes);
+        Assert.StartsWith("backup files of Main: stale: the media changed since it was made (clip.mp4", (await Preflight(PreflightDepth.Full)).Note, StringComparison.Ordinal);
+        // The source is where its sound comes from: it counts as it did.
+        bytes[^1] ^= 1;
+        await File.WriteAllBytesAsync(version, bytes);
+        Assert.Equal("current", (await Preflight(PreflightDepth.Full)).Value);
+        bytes = await File.ReadAllBytesAsync(source);
+        bytes[^1] ^= 1;
+        await File.WriteAllBytesAsync(source, bytes);
+        Assert.Equal("stale", (await Preflight(PreflightDepth.Full)).Value);
     }
 
     /// <summary>A set whose list does not read any more is one row, with the playlist it was of and the line that makes it again.</summary>
