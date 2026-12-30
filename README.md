@@ -82,7 +82,7 @@ PlayMap engine headless     a rack render node driven by Patterns, with no desk 
   floor under a plain light, the towers and trusses whole. They show where things are and what is on them, not how bright it is, the blend or shadows. Refused while armed; what a set had to leave out is named.
 - **Makes a file of an output.** *Export to a file…* on an output's right-click, or `EXPORT OUTPUT`: a video file of exactly what that projector
   is sent, warp, blend, masks and colour in it, for a player on its projector, a check away from the venue or a client. It says first what will be in the
-  file and what will not. It is made in the background and pauses while anything moves in front of people, so the show never waits for it. HAP Q or AV1, with the run's sound (Windows' own player plays neither as it comes);
+  file and what will not. It is made in the background and pauses while anything moves in front of people, so the show never waits for it. HAP Q or AV1, with the run's sound (Windows' own player may not play them as it comes);
   where there is a second machine, the hot backup is the better spare.
 - **Makes the show's backup files.** *Make backup files…* on a playlist's right-click, or `EXPORT SHOW <playlist>`: a file of every output for every cue, in one folder
   that takes the place of the last one only when it is whole, with `READ ME FIRST.txt`: how to stop PlayMap, which file goes on which screen, how to play them in

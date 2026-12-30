@@ -70,7 +70,10 @@ exports/Tour-Main-20261230-140205/
   at its end. One on which nothing moves is ten seconds.
 - An output that is off, that shows only what is live, or that does not show the playlist has no file. It is named, with the reason, in the answer to the
   line, in the job's words and in `set.json`; `EXPORT CHECK <playlist>` says the same before the press. A run that no output has a picture of, a cue that is
-  only a sound for one, has no file and keeps its number.
+  only a sound for one, has no file and keeps its number; `set.json` and the sheet name it.
+- A long name is cut in the names of the files, so that one is at most 130 characters from the show's folder: a player on Windows takes 259 for a whole path. Where the folder
+  itself is very deep, copy the set somewhere shorter.
+- A set that is asked for, or being made, is not asked for twice: the second press is refused, and named with it is the line that ends the first.
 - The sound of a run is in one file of it: that of the first output, by name, that has one. In every output's it would sound from every player at once.
 - A run is drawn once for all its outputs, so they are of one instant, picture by picture.
 
@@ -78,12 +81,16 @@ exports/Tour-Main-20261230-140205/
 what the set was drawn from is looked at once more, `set.json` and the sheet are written, and the folder is renamed to its own name; only then is the set before it
 taken away. A cancel, a failure, a full disk, a node that is killed at any step, or a rename that is refused leaves that one as it was, and the job says so. On Windows a folder does not
 move while anything has a file of it open: PlayMap asks for its place ten times, a second apart, and an older set that somebody has open stays, whole, and is named. Of an older set PlayMap deletes the files its list names and
-nothing else; a copy under another name is a person's and stays.
+nothing else; a copy under another name is a person's and stays. A set is of one show file: another in the same folder, a show saved under a new name for one, has sets of its own,
+though the two have one id. After the file itself is renamed its sets are still its own.
+
+**A player that was made ready on a set has lost its files when the next set takes its place.** Make it ready from a copy of the folder, or again after each new set. The panel says so before
+the press, and the sheet in its fourth step.
 
 An arming ends the run that is being drawn and keeps those that are made. After it the set goes on from there, of the show as it was asked for.
 
 **`set.json`** says PlayMap's version, the renderer, when, the show and the playlist, the rate and the kind; each run with its length and how it ends; each file with its size, its SHA-256, its output, run and
-frames, and what is weak in it; every output and thing that is left out; each library file it was drawn from, by name and hash; and the show's own three hashes. No place on a machine is in it.
+frames, and what is weak in it; every output, run and thing that is left out; each library file it was drawn from, by name and hash; and the show's own three hashes. No place on a machine is in it.
 
 ### The sheet
 
@@ -95,19 +102,23 @@ files. It is written with the set, of that show and that machine (`Core/Export/E
    its `stop` line for an administrator's Command Prompt; on a portable one, close it. Both say how to see that no PlayMap is left.
 3. The screens: each output with its size, the display it was on by the name Windows gives it, and where that stands from the main display.
 4. How to play the files in Patterns' full build, by the names on its desk (EDIT SAFE off, the screen's warp reset and its edge blend at 0, the file as that
-   screen's OWN media, a Look on a key for each cue), or in VLC 3. The files are warped and blended already.
-5. What will be different: the one screen whose files have the sound, and that PlayMap's master volume is not in it; cues cut in; screens drift, so a moving
+   screen's OWN media with Loop unticked where the file does not loop, a Look on a key for each cue: F1 to F11 by the cue's own number, a black one on F12), or in VLC 3. The files are warped and
+   blended already. The screens are black until the first cue, and a cue plays from its start by F12, then its key.
+5. What will be different: the one screen whose files have the sound, and that PlayMap's master volume is not in it; the show's fades between cues are in no file, Patterns
+   fades its own 0.4 s and VLC cuts; screens drift, so a moving
    picture doubles in a blend; the time after which a change is not in them; what was left out and what is in them with a difference, in the words
    `EXPORT CHECK` has for it; how many files are soft somewhere.
 6. Going back.
 
-Then every file, cue by cue, by its screen: which one has the SOUND, where it is soft, and whether the player holds it, loops it or lets it end. A cue that is in
-no file keeps its number and says so. No place on the machine, address or key is in it. It is not judged later: a set without one still counts as current.
+Then every file, cue by cue, by its screen: the cue's key, which one has the SOUND, where it is soft, and whether the player holds it, loops it or lets it end. A cue that is in
+no file keeps its number and its place there, with its name, the reason and what to do instead. No place on the machine, address or key is in it. It is not judged later: a set without one still counts as current.
 
 ### Whether they are still the show's
 
-The three hashes are of what the set was made from: **the media** it plays, by content; **the calibration**, which is warp, masks, blend, colour, size, rotation, measured maps, meshes, projectors and stacks; and **the show**, which is
-all the rest. Names, labels, guides, the calibration's history, the fleet, controls, timecode, LEDs and sends are in none of them. A field of the show that nobody has placed counts as picture: a set called stale
+The three hashes are of what the set was made from: **the media** it plays, by content, and of an item that an optimised version plays for the version's too, for the picture is from that one and the sound from the first; **the calibration**, which is warp, masks, blend, colour, size, rotation, measured maps, meshes, projectors and stacks; and **the show**, which is
+all the rest. Labels, guides, the calibration's history, the fleet, controls, timecode, LEDs and sends are in none of them, and a name only where a picture has it written in it: a test card
+with its name on, and the identify pattern with the projector's colour. After any other rename the files are still the show's, and the row and the card say which of their names are old, and where the sound of a set made now would
+be in another screen's files. A field of the show that nobody has placed counts as picture: a set called stale
 for nothing costs an export, one called current that is not costs the show (`Core/Export/ExportStamp.cs`; a test walks the model's fields).
 
 Preflight's section *export* has a row for each playlist's last set, green or amber and never red, for a show may open without a spare:
@@ -117,11 +128,14 @@ Preflight's section *export* has a row for each playlist's last set, green or am
 | current, made 14:02, 3 outputs, 12 files | the files are there and the show is the one they were made of |
 | stale: the calibration changed since it was made | and which: the media (by name), the calibration, the show |
 | 3 of 12 files are missing | or are not the ones it was made with |
+| 1 of 12 files was written since and not read yet | one of the set's own has another time and the size it had. A full preflight reads it |
+| not known to be current: the show was edited while armed | and is looked at again once it is not |
 | not known to be current: Opening.mov was written since and not read yet | a file's size or time is not what it was. A full preflight reads it |
 
 A quick preflight looks at names, sizes and times and reads no file; a full one reads what is not known, off every lane, and one that is not through in eight seconds says so and goes on reading. A
-file that was read once is not read again until its size or time changes. Nothing is read while the show is armed. The fix is the line that makes the set again. PlayMap judges the set beside this show on this machine: a copy on
-a stick or on another laptop is not seen, and the row says that too.
+file that was read once is not read again until its size or time changes, in a full one either: bytes that changed under both are not seen, and a green row says that it goes by those two. An edit
+is judged once no other has come for a second and a half, or every fifteen seconds of steady editing, for to judge one is to write the whole show out; an edit while the show is armed is not judged until it is disarmed or somebody looks. Nothing is read while the show is armed. The fix is the line that makes the set again. PlayMap judges the set beside this show on this machine: a copy on
+a stick or on another laptop is not seen, and the row says that too. A set whose `set.json` does not read any more is said to be so, amber, never what it was before.
 
 ## Its sound
 
@@ -195,20 +209,21 @@ Under it is a card for each file asked for, and one for the backup files of a pl
 that ends is said once in a toast. The right-click of the panel has the same lines.
 
 *Make backup files…* on a playlist's right-click, and on that panel's, opens Outputs ▸ Backup files on it. At the top is a card for each playlist's set, green ✓ when it is
-current, else amber △ with what is wrong with it in preflight's words, its folder, and *Make them again*. Then what the next one would be: how many cues, screens and files and how long; which
+current, else amber △ with what is wrong with it in preflight's words, its folder, and *Make them again*, grey while that is asked for already. Then what the next one would be: how many cues, screens and files and how long; which
 screen has the sound; what waits for a person and how many seconds of it a file has, with a field to say other; everything that is left out or different; and the most and the least
 the files can take together, for AV1 or HAP Q. The seconds and the kind change those at once and ask the node nothing. While the show is armed no line is sent from there either.
 
 ## Playing it
 
 - Use Patterns' full build first and VLC second. Both play through the same library, whose Windows package carries decoders for HAP Q and for
-  AV1. Neither was run with a file of PlayMap's, so try the file on the player before the show. Windows' own player does not play HAP, and AV1
-  only with an extension from its store.
+  AV1. Neither was run with a file of PlayMap's, so try the file on the player before the show. Windows' own player may not play them as it comes: HAP is not among its formats, and AV1 can
+  need an extension from its store.
 - The file is warped already. Any warp in the player or in the projector would warp it twice: set both to none, and the player's output to the size
   of the file, full screen.
 - Files on several players keep no common time. Two projectors that share a blend drift apart, by as much as their players do.
 - On an installed node the supervisor starts a stopped PlayMap again, over the player: `PlayMap.Supervisor.exe stop` first
   (`docs/INSTALL.md`). It holds until `resume`, or until Windows is started again.
+- Patterns loops a video it is given until Loop is unticked, and VLC writes a file's title over its first seconds until that is switched off: the sheet has a step for both.
 - The sheet in a set's folder says all of this step by step, for that show.
 
 ## Limits, and what was not run

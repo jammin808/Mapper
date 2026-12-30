@@ -125,7 +125,9 @@ The lab checks still to do:
 - The room on the disk is not compared with the most a playlist's backup files can take before they are asked for: the desk says that size, and a job
   stops when the disk has 10 GB left (`BackupPanelViewModel.cs`, `ExportService.cs`).
 - The sheet beside the backup files names each step as Patterns' desk and VLC 3 call it. Neither was walked with a set, and nothing here notices when
-  Patterns renames one (`ExportSheet.cs`).
+  Patterns renames one (`ExportSheet.cs`). VLC's are from general knowledge; what is still to be walked in Patterns: the black look on F12, a cue played from its start by F12 and its key, Loop ticked when a
+  video is taken, and its fade of 0.4 s.
+- A full preflight does not read a backup file again whose size and time are what they were when it was read: its green row says so (`ExportHashes.cs`).
 - An export's frames are held to the air's on one show and on OpenGL 3.30 only (`ExportEngineTests.cs`). A second small show, with a still, a
   dip, a playlist inside a playlist and a tempo of 90, is not in that proof, and neither is the ES 3.00 leg.
 - **On the air, an image sequence, a GIF, an APNG or an FFV1 clip shown straight on an output can hold its first picture.** Seen on a headless

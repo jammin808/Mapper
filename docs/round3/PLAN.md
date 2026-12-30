@@ -2319,6 +2319,8 @@ each unit of the design is built. Its lab lines, each reported "not run":
 | Drawing, reading back and encoding, 1920 × 1080 and 3840 × 2160, HAP Q and AV1 | none: the numbers are recorded | not run |
 | Dropped frames of a show that plays beside a held export, ten minutes | none | not run |
 | A set's files in Patterns' full build and in VLC 3 on Windows, each kind | each plays, fills its screen 1:1, and holds or loops as the sheet says | not run |
+| The sheet's steps in Patterns: F12 is black, a cue starts at its beginning by F12 and its key, Loop is off where the list has no LOOP, how a cue comes in | as the sheet says; the fade between two looks is timed | not run |
+| The sheet's steps in VLC 3: no title over the first picture, the last picture kept, the next cue opened in each window | as the sheet says | not run |
 | The sheet, walked by somebody who has not seen it, on an installed and on a portable machine, PlayMap running at the start | every screen has its first cue, no PlayMap window over it, and nobody asked for help | not run |
 | How far two projectors' players drift in an hour | none: the number is recorded | not run |
 

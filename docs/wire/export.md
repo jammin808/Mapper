@@ -29,9 +29,11 @@ HAP Q needs none"), no AAC encoder or no AV1 decoder of its own, for an output w
 it as HAP Q") or larger than 16384 × 8704, or for a show above 240 frames a second; a fifty-first export while fifty are open.
 
 `EXPORT SHOW` is refused in the same words for the same things, with every output that the kind has no file of named in one answer; and when no output has a
-file of the playlist, each with why. It ends as failed, with the set before it as it was, for: a file of the library that is not there ("Opening.mov is not on this machine, or
+file of the playlist, each with why; and while the same line of this show is open, whatever was edited since ("the backup files of Main are being made: 4500 of 90000 frames. EXPORT CANCEL ex5c0e91ab first, to make them of the show as
+it is now"). It ends as failed, with the set before it as it was, for: a file of the library that is not there ("Opening.mov is not on this machine, or
 could not be read", before anything is drawn); one that was written while the set was made ("Opening.mov was changed while its files were made"); a full disk; a place
-that is refused ("its finished folder could not be moved into the show's exports folder: something has it open. The set before it is as it was").
+that is refused ("its finished folder could not be moved into the show's exports folder: something has it open. The set before it is as it was"); and anything nobody foresaw, with that said and the
+fault in the node's log, after which the queue goes on.
 
 ## EXPORT CHECK's answer
 
@@ -89,8 +91,9 @@ A job of `EXPORT SHOW` counts `frames`, `of` and `leftS` over the whole of it; `
 ("run 2 of 6: 00:12 of 01:00"), and `said` has a line for each file that something is said of, by its name, twelve at most. `file` is then its folder.
 
 `sets` are the backup files beside the show, the last of each playlist. `state` is `current` only when every file is there and the show is the one it was made of; `unknown` when a file was
-written since anybody read it, or is not on this machine; `unreadable` for a `set.json` that is not one. `made` is in Unix milliseconds. An edit of the show is judged at once; the files are looked at when the show is opened, when a
-set lands, on a preflight, and once a minute while the show is not armed.
+written since anybody read it, one of the set's own or of the library's, or is not on this machine, and after an edit made while armed; `unreadable` for a `set.json` that is not one, or is one no more. `made` is in Unix milliseconds. An
+edit of the show is judged once no other has come for 1.5 seconds, and at least every 15; while the show is armed none is, but for somebody who looks: a set that was `current` is `unknown` from the edit until the show is disarmed. The files are
+looked at when the show is opened, when a set lands, on a preflight, and once a minute while the show is not armed. `words` of a `current` set name what was only renamed since. The sets are those of the open show's file, by its id and its name.
 
 `tests/fixtures/state/export.json` is the block, with its cards beside it.
 
@@ -98,7 +101,7 @@ set lands, on a preflight, and once a minute while the show is not armed.
 
 - **Context:** one item, kind `export`: green with the job and its words while one is open, red for the latest failure until its line is made or it is let go; with neither, amber for a set that is not `current`, with its words.
 - **Preflight:** an amber row for each such failure (`export.failed:<job>`); its fix is the line again. A row for each set (`export.set:<folder>`): green when it is `current`, else amber with its state and
-  words, its fix the line that makes it again; never red. `QUICK` reads names, sizes and times; `FULL` has every file read that is not known, off every lane, and says when that is not through.
+  words, its fix the line that makes it again; never red. A green one says that it goes by the files' sizes and times. `QUICK` reads names, sizes and times; `FULL` has every file read that is not known, off every lane, and says when that is not through.
 - **Journal:** the lines as sent, and held, goes on, ended by arming, done and failed, each with its reason; of a set also each file that something is said of.
 
 ## READ ME FIRST.txt
@@ -107,7 +110,7 @@ Beside `set.json`, UTF-8 with its mark, each line ended by CR LF: for a person, 
 
 ## set.json
 
-`{version: 1, playMap, renderer, folder, show, showName, playlist, playlistName, madeUnixMs, rate, format, untilToldSeconds, runs: [{number, from, name, seconds, frames, ends, words}],
+`{version: 1, playMap, renderer, folder, show, showFile, showName, playlist, playlistName, madeUnixMs, rate, format, untilToldSeconds, runs: [{number, from, name, seconds, frames, ends, words}], skipped: [{number, from, name}],
 files: [{name, output, outputName, run, frames, sound, size, sha256, note}], without: [{output, outputName, words, out, runs}], notInFiles: ["…"], inputs: [{id, name, sha256}],
-stamp: {media, calibration, show}}`. `inputs` are the library's files, meshes and maps it was drawn from, `sha256` empty for a mesh or a map that was not there. A
+stamp: {media, calibration, show}}`. `showFile` is what the show's file was called, by its bare name; a list without one is of whichever file with that id is open. `skipped` are the runs that no output has a file of. `inputs` are the library's files, meshes and maps it was drawn from, an item that a version plays for twice, `<id>` its source and `<id> version` the version; `sha256` empty for a mesh or a map that was not there. A
 name in `files` is a bare name: one with a folder in it makes the whole list unreadable. No place on a machine is in it.
