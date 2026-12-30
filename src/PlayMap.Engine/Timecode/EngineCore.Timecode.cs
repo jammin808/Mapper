@@ -130,7 +130,9 @@ public sealed partial class EngineCore
 
     /// <summary>A source's or a chase's state, format or words changed: STATE's revision moves. A source's frame or a chase's code
     /// moved: STATE is written afresh on its next read (<see cref="Moved"/>) with its revision where it is, so STATE says the code as
-    /// it is whether or not anything plays, and its pushes do not rise to the frame rate.</summary>
+    /// it is whether or not anything plays, and its pushes do not rise to the frame rate. A chase's words name its playlist and its
+    /// source, so a new name moves STATE's revision as the lane says it; while it freewheels they count the milliseconds left and name
+    /// neither, so there they move nothing.</summary>
     private void PublishTimecodeFacts(Project p, long mono)
     {
         if (p.Timecode.Sources.IsEmpty && _chaseViews.IsEmpty && _timecodeFacts == 0)
@@ -153,7 +155,10 @@ public sealed partial class EngineCore
             facts.Add(v.Engaged);
             facts.Add(v.Active);
             facts.Add(v.ItemId);
+            if (v.State != ChaseState.Freewheel)
+                facts.Add(v.Words);
             shown.Add(v.Text);
+            shown.Add(v.LastJump);
         }
         var frames = shown.ToHashCode();
         if (frames != _timecodeShown)
