@@ -16,9 +16,9 @@
   <ScrollViewer Padding="12,6,12,12">
     <StackPanel Spacing="10" ui:DeskMenu.Actions="{Binding Actions}" Background="Transparent">
       <TextBlock TextWrapping="Wrap" x:Name="ExportIntro"
-                 Text="Makes a video file of what one output is sent, for a player to show when this machine cannot. The player has to play HAP Q, which Windows' own does not: try the file on it before the show. The show goes on meanwhile and never waits for it: the making pauses while anything moves in front of people, and stops when the show is armed and starts over once it is not." />
+                 Text="Makes a video file of what one output is sent, for a player to show when this machine cannot. The player has to play the kind of file chosen, HAP Q or AV1, and Windows' own plays neither as it comes: try the file on it before the show. The show goes on meanwhile and never waits for it: the making pauses while anything moves in front of people, and stops when the show is armed and starts over once it is not." />
 
-      <Grid ColumnDefinitions="110,*" RowDefinitions="Auto,Auto,Auto,Auto" ColumnSpacing="8" RowSpacing="6">
+      <Grid ColumnDefinitions="110,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto" ColumnSpacing="8" RowSpacing="6">
         <TextBlock Text="The output" VerticalAlignment="Center" />
         <ComboBox Grid.Column="1" ItemsSource="{Binding Outputs}" SelectedItem="{Binding Output}" HorizontalAlignment="Stretch" x:Name="ExportOutput" AutomationProperties.Name="The output" />
         <TextBlock Grid.Row="1" Text="What plays" VerticalAlignment="Center" />
@@ -27,6 +27,8 @@
         <ComboBox Grid.Row="2" Grid.Column="1" ItemsSource="{Binding Runs}" SelectedItem="{Binding Run}" HorizontalAlignment="Stretch" IsVisible="{Binding HasRuns}" x:Name="ExportRun" AutomationProperties.Name="From one GO" />
         <TextBlock Grid.Row="3" Text="Seconds of it" VerticalAlignment="Center" IsVisible="{Binding AsksSeconds}" />
         <TextBox Grid.Row="3" Grid.Column="1" Text="{Binding Seconds}" PlaceholderText="{Binding SecondsHint}" IsVisible="{Binding AsksSeconds}" x:Name="ExportSeconds" AutomationProperties.Name="Seconds" />
+        <TextBlock Grid.Row="4" Text="Kind of file" VerticalAlignment="Center" ToolTip.Tip="HAP Q is large and light to play; AV1 is small and asks more of the machine that plays it" />
+        <ComboBox Grid.Row="4" Grid.Column="1" ItemsSource="{Binding Kinds}" SelectedItem="{Binding Kind}" HorizontalAlignment="Stretch" x:Name="ExportKind" AutomationProperties.Name="Kind of file" />
       </Grid>
 
       <Border Classes="card" Padding="10,8" IsVisible="{Binding HasWhy}" x:Name="ExportWhy">

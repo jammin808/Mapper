@@ -125,8 +125,8 @@ public sealed class ExportDeskTests
             "amber Opening.mov starts its clock with the run; in the show it runs on",
         ], Said(panel.Holds));
         Assert.Equal(["grey Sound: the file is silent"], Said(panel.Leaves));
-        // Few players play HAP Q: said before the press, first and where the file is named.
-        Assert.Contains("The player has to play HAP Q, which Windows' own does not", MainWindowTests.Find<TextBlock>(window, "ExportIntro").Text, StringComparison.Ordinal);
+        // Few players play either kind: said before the press, first and where the file is named.
+        Assert.Contains("The player has to play the kind of file chosen, HAP Q or AV1, and Windows' own plays neither as it comes", MainWindowTests.Find<TextBlock>(window, "ExportIntro").Text, StringComparison.Ordinal);
         Assert.Equal("One video file (HAP Q, .mov, which Windows' own player does not play), 39 MB to 778 MB by how much is in the picture, in the folder exports beside the show.", panel.Goes);
         Assert.Equal("", panel.Why);
 
@@ -191,6 +191,27 @@ public sealed class ExportDeskTests
         desk.Link.ClearSent();
         await panel.Make.Command.ExecuteAsync();
         Assert.Equal(["EXPORT OUTPUT op_left"], Exports(desk));
+    }
+
+    [AvaloniaFact]
+    public async Task TheOtherKindOfFileIsChosenAndWhatItCannotHoldIsSaidBeforeThePress()
+    {
+        var show = Show();
+        await using var desk = Desk(_ => { }, show with { Outputs = [show.Outputs[0], show.Outputs[0] with { Id = "op_odd", Name = "Narrow", Width = 1919 }] });
+        var window = MainWindowTests.Open(desk);
+        var panel = await Open(desk, Output(desk, "op_left"));
+        Assert.Equal(["HAP Q (.mov)", "AV1 (.mp4)"], panel.Kinds.Select(k => k.Label));
+        Assert.Same(panel.Kinds[0], panel.Kind);
+        panel.Kind = panel.Kinds[1];
+        Assert.Equal(("", "EXPORT OUTPUT op_left PLAYLIST pl_main FROM it_open TO av1"), (panel.Why, panel.Make.Verb));
+        Assert.Equal("One video file (AV1, .mp4, which Windows' own player plays only with an extension from its store), at most about 583 MB and most often far less, in the folder exports beside the show.", panel.Goes);
+        Assert.Same(panel.Kind, MainWindowTests.Find<ComboBox>(window, "ExportKind").SelectedItem);
+
+        panel.Output = panel.Outputs.Single(o => o.Id == "op_odd");
+        Assert.Equal(("Narrow: AV1 needs even sides, and this picture is 1919 × 1080: make it as HAP Q", false), (panel.Why, panel.Make.IsEnabled));
+        panel.Kind = panel.Kinds[0];
+        Assert.Equal(("", true), (panel.Why, panel.Make.IsEnabled));
+        window.Close();
     }
 
     /// <summary>What the node would refuse is said before the press, in the node's words, beside what the file would hold.</summary>

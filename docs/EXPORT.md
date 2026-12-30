@@ -100,7 +100,7 @@ that was never saved has no such place and is refused. The content of the show i
 ## On the desk
 
 *Export to a file…* opens Outputs ▸ Export to a file on what was clicked. Before anything is pressed the panel says what will be in the file and what
-will not, how long it is, how large it can be and where it goes, each line with its light: ✓ as on the air, △ with a difference, ○ not in it.
+will not, how long it is, how large it can be and where it goes, and under *Kind of file* it is made as HAP Q or AV1, each line with its light: ✓ as on the air, △ with a difference, ○ not in it.
 It is the node's own `EXPORT CHECK`, read while the panel is open and again when the show or the air changes. Where there can be no file, the panel says why and
 the button is grey. While the show is armed the panel asks the node nothing.
 

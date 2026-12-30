@@ -38,7 +38,7 @@ public sealed class ExportPanelViewModel : ObservableObject
     private Project? _project;
     private JsonElement? _check;
     private string _failed = "", _checked = "", _seconds = "", _why = "", _goes = "", _hint = "", _waits = "";
-    private string _output = "", _list = "", _from = "";
+    private string _output = "", _list = "", _from = "", _kind = ExportFormat.HapQ.Id;
     private bool _isShown, _again, _asksSeconds;
     private IReadOnlyList<ExportChoice> _outputs = [], _shows = [], _runs = [];
     private IReadOnlyList<ExportLine> _holds = [], _leaves = [];
@@ -163,6 +163,22 @@ public sealed class ExportPanelViewModel : ObservableObject
         }
     }
 
+    /// <summary>The kinds of file there are; what the node cannot make of them it says once one is chosen.</summary>
+    public IReadOnlyList<ExportChoice> Kinds { get; } = [.. ExportFormat.All.Select(f => new ExportChoice(f.Id, $"{f.Name} ({f.Ending})"))];
+
+    public ExportChoice? Kind
+    {
+        get => Kinds.FirstOrDefault(k => k.Id == _kind);
+        set
+        {
+            if (value is null || value.Id == _kind)
+                return;
+            _kind = value.Id;
+            Raise(nameof(Kind));
+            Tell();
+        }
+    }
+
     /// <summary>What is chosen plays until a person's next GO, so how much of it goes in the file is asked.</summary>
     public bool AsksSeconds
     {
@@ -258,7 +274,7 @@ public sealed class ExportPanelViewModel : ObservableObject
     public string LineFor(string kind, string id)
     {
         var (output, list) = _project is { } p ? Pair(p, kind, id) : ("", "");
-        return LineOf(output, list, "", null);
+        return LineOf(output, list, "", null, ExportFormat.HapQ.Id);
     }
 
     private (string Output, string List) Pair(Project p, string kind, string id)
@@ -274,11 +290,11 @@ public sealed class ExportPanelViewModel : ObservableObject
     private static bool Plays(Project p, Output o, Playlist list) =>
         ExportJudge.Judge(p, o, new Dictionary<string, ImmutableArray<PlaylistItem>> { [list.Id] = list.Items }, _ => null, _ => false).Plays;
 
-    private static string LineOf(string output, string list, string from, double? seconds) =>
+    private static string LineOf(string output, string list, string from, double? seconds, string kind) =>
         "EXPORT OUTPUT " + (output.Length > 0 ? VerbText.Word(output) : "<output>") + (list.Length > 0 ? " PLAYLIST " + VerbText.Word(list) : "")
-            + (list.Length > 0 && from.Length > 0 ? " FROM " + VerbText.Word(from) : "") + (seconds is { } s ? " SECONDS " + VerbText.Num(s) : "");
+            + (list.Length > 0 && from.Length > 0 ? " FROM " + VerbText.Word(from) : "") + (seconds is { } s ? " SECONDS " + VerbText.Num(s) : "") + (kind == ExportFormat.HapQ.Id ? "" : " TO " + kind);
 
-    private string Line() => LineOf(_output, _list, _from, AsksSeconds ? Typed : null);
+    private string Line() => LineOf(_output, _list, _from, AsksSeconds ? Typed : null, _kind);
 
     private string CheckLine() => "EXPORT CHECK" + (_list.Length > 0 ? " " + VerbText.Word(_list) : "");
 
@@ -462,6 +478,10 @@ public sealed class ExportPanelViewModel : ObservableObject
             : _seconds.Length > 0 ? $"the seconds are more than 0 and at most {VerbText.Num(MostSeconds)}"
             : given < 0 ? $"{last} plays until a person's next GO: say how many seconds of it to make"
             : null;
+        var kind = ExportFormat.Find(_kind)!;
+        cannot ??= check.Arr("formats").Where(f => f.Str("id") == _kind).Select(f => f.Str("refused")).FirstOrDefault("") is { Length: > 0 } without ? without
+            : kind.Refusal(output.Width, output.Height) is { Length: > 0 } sides ? $"{output.Name}: {sides}"
+            : null;
         List<ExportLine> holds = [];
         var goes = "";
         var heard = run.Bool("sound");
@@ -474,7 +494,11 @@ public sealed class ExportPanelViewModel : ObservableObject
             // HAP Q is a byte a pixel in blocks of 4 × 4 before its last packing, which leaves about a twentieth of a flat picture.
             var most = (double)frames * ((output.Width + 3) / 4 * 4) * ((output.Height + 3) / 4 * 4);
             var sound = heard ? ExportSound.Bytes(FrameRate.TryParse(rate, out var at) ? at : FrameRate.Fps60, frames) : 0;
-            goes = $"One video file (HAP Q, .mov, which Windows' own player does not play), {Bytes(most / 20 + sound)} to {Bytes(most + sound)} by how much is in the picture, in the folder {ExportService.FolderName} beside the show{(_session.Transport == "desk" ? "" : ", on " + _session.State.Name)}.";
+            // AV1 has no floor worth a word, and pure noise, the most it was measured to take, is under three quarters of a byte a pixel; its sound is a ninth of the other's.
+            goes = (kind == ExportFormat.Av1
+                ? $"One video file (AV1, .mp4, which Windows' own player plays only with an extension from its store), at most about {Bytes(most * 0.75 + sound / 9.0)} and most often far less"
+                : $"One video file (HAP Q, .mov, which Windows' own player does not play), {Bytes(most / 20 + sound)} to {Bytes(most + sound)} by how much is in the picture")
+                + $", in the folder {ExportService.FolderName} beside the show{(_session.Transport == "desk" ? "" : ", on " + _session.State.Name)}.";
         }
         var notes = node.Arr("notes").Where(n => n.Arr("runs").Select(r => r.GetString()).ToList() is { } of && (of.Count == 0 || of.Contains(_from))).ToList();
         holds.Add(notes.Any(n => n.Bool("out")) ? new ExportLine("amber", "This output's warp, blend, masks, colour and effects, but for what is not in the file")

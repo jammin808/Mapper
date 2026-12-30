@@ -43,7 +43,7 @@ public sealed partial class EngineCore
             if (refused is not null)
                 return CommandReply.Fail(refused);
         }
-        var (json, words) = ExportReport.Check(p, list, Services.Quarantine.Hashes, AirNotInFiles());
+        var (json, words) = ExportReport.Check(p, list, Services.Quarantine.Hashes, AirNotInFiles(), f => Services.Export?.Refusal(f) ?? "");
         return CommandReply.Success(json, words);
     }
 

@@ -4,6 +4,7 @@ using PlayMap.Core.Effects;
 using PlayMap.Core.Export;
 using PlayMap.Core.Model;
 using PlayMap.Core.Playback;
+using PlayMap.Engine.Export;
 using PlayMap.Engine.Playback;
 using PlayMap.Engine.Tests.Show;
 using PlayMap.Render.Effects;
@@ -176,6 +177,15 @@ public sealed class ExportCheckTests
         check = await Check(rig, "EXPORT CHECK");
         Assert.False(check.GetProperty("runs")[0].GetProperty("sound").GetBoolean());
         Assert.Empty(Words(check.GetProperty("notInFiles")));
+    }
+
+    /// <summary>The kinds of file a line can ask for, each with what this node lacks for it.</summary>
+    [Fact]
+    public void TheKindsOfFileAreSaidWithWhatTheNodeLacksForThem()
+    {
+        using var doc = JsonDocument.Parse(ExportReport.Check(Show(), null, ImmutableHashSet<string>.Empty, [], f => f == ExportFormat.Av1 ? "no encoder" : "").Json);
+        Assert.Equal([("hap-q", ""), ("av1", "no encoder")],
+            doc.RootElement.GetProperty("formats").EnumerateArray().Select(f => (f.GetProperty("id").GetString()!, f.GetProperty("refused").GetString()!)));
     }
 
     [Fact]

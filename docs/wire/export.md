@@ -34,7 +34,8 @@ HAP Q needs none") or for an output with an odd side ("Narrow: AV1 needs even si
            "ends": "holds|black|loops|told", "lead": 5, "sound": true, "words": "holds Logo's last picture", "without": [{"id": "op_right", "words": "…"}]}],
  "outputs": [{"id": "op_left", "name": "Stage left", "refused": "",
               "notes": [{"id": "clip", "name": "Opening.mov", "out": false, "words": "Opening.mov starts its clock with the run…", "runs": ["it_open"]}]}],
- "notInFiles": ["the grand master on sound: a file has each item at its own volume"]}
+ "notInFiles": ["the grand master on sound: a file has each item at its own volume"],
+ "formats": [{"id": "hap-q", "refused": ""}, {"id": "av1", "refused": ""}]}
 ```
 
 A run's name is its first item, `from`, which `EXPORT OUTPUT … FROM` takes. A GO starts its own playlist alone, so another of its sync group
@@ -43,7 +44,8 @@ picture, to which `SECONDS` are added. With no playlist there is one run without
 
 `refused` is why an output has no file at all, `""` when it has one; a run's `without` names an output that has none in that run
 alone. A note is something its file leaves out (`out`) or holds with a difference; `runs` are the runs it is of, by their `from`,
-and is empty where there is no playlist. What is held as the air shows it has no note. `notInFiles` is what no file of the show holds, what
+and is empty where there is no playlist. What is held as the air shows it has no note. `formats` are the kinds `TO` takes, each with why this node
+cannot make it, `""` when it can. `notInFiles` is what no file of the show holds, what
 a person has over the show now with it.
 
 ## STATE

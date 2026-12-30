@@ -23,7 +23,8 @@ public static class ExportReport
     /// <summary>The answer as JSON, and as words: the list's runs, or the outputs as they stand with none.</summary>
     /// <param name="held">The effects this node keeps off the air, by the hash of their source.</param>
     /// <param name="onTheAir">What a person has on the air now over the show.</param>
-    public static (string Json, string Words) Check(Project p, Playlist? list, IReadOnlySet<string> held, IEnumerable<string> onTheAir)
+    /// <param name="refusal">Why this node makes no file of a kind; null, or "", where it does.</param>
+    public static (string Json, string Words) Check(Project p, Playlist? list, IReadOnlySet<string> held, IEnumerable<string> onTheAir, Func<ExportFormat, string>? refusal = null)
     {
         ArgumentNullException.ThrowIfNull(p);
         var rate = RateOf(p);
@@ -135,6 +136,15 @@ public static class ExportReport
             w.WriteStartArray("notInFiles");
             foreach (var line in ExportJudge.NotInFiles(p, list is null ? [] : [list]).Concat(onTheAir))
                 w.WriteStringValue(line);
+            w.WriteEndArray();
+            w.WriteStartArray("formats");
+            foreach (var format in ExportFormat.All)
+            {
+                w.WriteStartObject();
+                w.WriteString("id", format.Id);
+                w.WriteString("refused", refusal?.Invoke(format) ?? "");
+                w.WriteEndObject();
+            }
             w.WriteEndArray();
             w.WriteEndObject();
         });
