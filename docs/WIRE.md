@@ -490,7 +490,7 @@ Round 2's packages add their verbs, topics and STATE keys through the engine's h
   instant they happened at; companion's `EVENTS` topic serves them.
 - **STATE.** New keys are appended at the end of their object, in this order:
   top level after `cameras` — `show`, `fleet`, `eye`, `decode`, `videoio`, `control`, `timecode`, `clients`, `events`, `fx`, `audio`,
-  `modulation`, `content`, `led`, `calibration`, `onboarding`, `align`, `phones`, then round 3's blocks, and `packages` last (only while there is one, or an import has something to say); `air` — `master`, `panic`, `overlay`; `media` —
+  `modulation`, `content`, `led`, `calibration`, `onboarding`, `align`, `phones`, `render`, `observe`, `previews`, `guides`, `export`, and `packages` last (only while there is one, or an import has something to say); `air` — `master`, `panic`, `overlay`; `media` —
   `optimise`; `outputs[]` — `latencyMs`, `present`, `lock`, `fx`, `measured`; `playlists[]` — `chase`; `sync` — `group`, `feed`,
   `slewing`, `steps`, `freewheelS`, `outputs`, `pairs`, `verdict`, `words` (the sync part's), `groupLatencyMs`, `latencyMs`, `lock`, `epoch`, `light`; `show` — `sound`
   (after `preflight`), and `commitLeadMs` at the end of `show.rules`; `show.blind` is the open draft, or null;
@@ -520,7 +520,7 @@ Round 2's packages add their verbs, topics and STATE keys through the engine's h
   [facade](wire/facade.md) · [stacks](wire/stacks.md) (`STACK NEW|LIST|ALIGN|MATCH|FAILOVER`, `PLAN LIGHT`, `SITE GUIDE` and
   `FACADE GUIDE`; `stage.stacks`, `stage.site.next`, each projector's `stack`, a member's lattice and gains in its output's
   `measured`) · [multiscan](wire/multiscan.md) (views INTO a scan, the joint solve, suggestions, the folder
-  camera) · [package](wire/package.md) (`PACKAGE IMPORT|LIST|USE`, `packages`) · [drawing](wire/drawing.md) (`DRAWING READ|LIST|ACCEPT|DISCARD`, `stage.drawing`) · [multiview](wire/multiview.md) (Core's solver behind multiscan's rows: no verb, no STATE of its own) ·
+  camera) · [package](wire/package.md) (`PACKAGE IMPORT|LIST|USE`, `packages`) · [drawing](wire/drawing.md) (`DRAWING READ|LIST|ACCEPT|DISCARD`, `stage.drawing`) · [export](wire/export.md) (`EXPORT CHECK|OUTPUT|JOBS|CANCEL`, `export`) · [multiview](wire/multiview.md) (Core's solver behind multiscan's rows: no verb, no STATE of its own) ·
   [desk](wire/desk.md) (no rows: what the desk asks and the STATE it reads) ·
   [d3d11](wire/d3d11.md) (`PRESENT PATH AUTO|DXGI|GL` from the render host's next start, DXGI explicit and experimental, the
   present fuse that `PRESENT RESET` clears; Spout's lines through videoio's rows; each output's `latencyMs` and the node's air

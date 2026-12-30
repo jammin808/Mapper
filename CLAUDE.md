@@ -8,10 +8,10 @@ PlayMap (repo: Mapper) is a media player / render node of the Patterns ecosystem
 projection-mapping suite (structured-light scanning, LiDAR import, pose solving, 3D blending, pen-tool masks). Today it
 is one portable .NET 10 exe that runs as the **desk** (`PlayMap`, Avalonia 12) and the **engine** (`PlayMap engine`,
 the node: project, playback, FFmpeg decode, rendering through the RHI with the GL backend behind it, outputs, Show Bus,
-scan); the engine starts its optimise worker and, with the first effect source, its shader worker as processes of their
-own (`docs/ARCHITECTURE.md` §1). On an installed node the supervising service (`PlayMap.Supervisor`, an exe of its own)
-starts the engine in the show user's session and the desk attaches to it (`docs/INSTALL.md`). `docs/ARCHITECTURE.md` is the
-design; read it first. Round 3 (`docs/round3/PLAN.md`) is the plan of record for where it is going.
+scan); the engine starts its optimise worker, with the first effect source its shader worker, and for each output's
+file an export worker, as processes of their own (`docs/ARCHITECTURE.md` §1). On an installed node the supervising
+service (`PlayMap.Supervisor`, an exe of its own) starts the engine in the show user's session and the desk attaches to it
+(`docs/INSTALL.md`). `docs/ARCHITECTURE.md` is the design; read it first. Round 3 (`docs/round3/PLAN.md`) is the plan of record for where it is going.
 
 ## The direction (the owner's)
 
@@ -130,11 +130,11 @@ dotnet test tests/PlayMap.Core.Tests -c Debug --no-build
 # The lab kit (PowerShell for Windows PowerShell 5.1 and 7, ASCII, C# 5), about a minute: pwsh -NoProfile -File tools/lab-kit/selfcheck.ps1
 ```
 
-CI runs three jobs on every push: Linux (with the ES 3.00 leg); Windows on `windows-2025`, where Direct3D 12 tests
+CI runs four jobs on every push: Linux (with the ES 3.00 leg); Windows on `windows-2025`, where Direct3D 12 tests
 (`[WindowsFact]`, trait `Backend=D3D12`) run on WARP with the Agility SDK as a leg of their own and cannot skip
-(`PLAYMAP_D3D12_REQUIRED=1`); and the installer on `windows-2025`, elevated, which builds the unsigned Inno Setup installer and
-the one numbered before it and proves install, upgrade, a downgrade refused and uninstall, a hard gate (round 3 §5.4 item 5).
-Windows-only acceptance is read from the two Windows jobs.
+(`PLAYMAP_D3D12_REQUIRED=1`); the Engine suite on a second Windows runner beside it (`windows-engine`); and the installer
+on `windows-2025`, elevated, which builds the unsigned Inno Setup installer and the one numbered before it and proves install, upgrade, a downgrade refused and uninstall, a hard gate (round 3 §5.4 item 5).
+Windows-only acceptance is read from the three Windows jobs.
 
 ## Checks that fit the change
 
@@ -167,6 +167,7 @@ The owner's rule (2026-12-22). A small fix does not wait for every suite; `main`
 | Mapping and scanning | `docs/MAPPING.md` |
 | Playback, sync, media distribution | `docs/SYNC.md`, `docs/DECODE.md`, `docs/VIDEO.md`, `docs/OPTIMISE.md`, `docs/FLEET.md` |
 | Titles from Patterns as a delivery package | `src/PlayMap.Core/Media/Packages`, `src/PlayMap.Media/Packages`, `src/PlayMap.Engine/Packages`, `docs/PACKAGES.md`, `docs/wire/package.md` |
+| An output as a file: what of a show can be one, the stepped engine, its worker and queue | `src/PlayMap.Core/Export`, `src/PlayMap.Engine/Export`, `src/PlayMap.Media/Export`, `src/PlayMap.App/ViewModels/Export`, `docs/EXPORT.md`, `docs/wire/export.md` |
 | The desk | `docs/DESK.md`, `docs/UX.md` |
 | The lab kit: one command that measures a Windows laptop, its finished folders | `tools/lab-kit`, `docs/round3/lab/KIT.md`, `docs/round3/lab/records/` |
 | Research behind the choices | `docs/RESEARCH.md` |

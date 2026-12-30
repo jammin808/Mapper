@@ -1,0 +1,74 @@
+using System.Globalization;
+using System.Runtime.InteropServices;
+using FFmpeg.AutoGen;
+using PlayMap.Core.Media.Hap;
+using PlayMap.Core.Model;
+using PlayMap.Core.Time;
+using PlayMap.Media.Ffmpeg;
+using PlayMap.Media.Optimise;
+
+namespace PlayMap.Media.Export;
+
+/// <summary>What was read back from a finished file: its frames, the sampled pictures against those given to it, and its amber word when
+/// one of them is soft ("soft at 1:12 (27 dB)"), else "".</summary>
+public sealed record ExportFileResult(long Frames, VersionQuality Quality, string Note);
+
+/// <summary>One output's file: HAP Q in a .mov, silent, frame k at k frames of its rate. Frames go in one by one, in order; the file is
+/// read back once they are all in, and one that lacks a frame or is not the pictures it was given is refused.</summary>
+public sealed unsafe class ExportFile : IDisposable
+{
+    /// <summary>Under this, in dB over RGB, a file is broken, not badly compressed.</summary>
+    public const double Broken = 20;
+
+    /// <summary>Under this a picture is soft enough to say so: honest HAP Q of fractals and noise is.</summary>
+    public const double Soft = 30;
+
+    private readonly string _path;
+    private readonly (int Width, int Height) _size;
+    private readonly FrameRate _rate;
+    private readonly long _expected;
+    private readonly HapFrameEncoder _encode;
+    private readonly HapMux _mux;
+    private readonly KeptFrames _samples;
+    private readonly byte[] _rgba;
+    private byte[] _packet = [];
+    private long _frames;
+
+    public ExportFile(string path, int width, int height, FrameRate rate, long frames, HapFrameEncoder encode)
+    {
+        (_path, _size, _rate, _expected, _encode) = (path, (width, height), rate, frames, encode);
+        _samples = new KeptFrames(frames);
+        _rgba = new byte[width * height * 4];
+        FfmpegLoader.EnsureLoaded();
+        _mux = new HapMux(new HapOutput(path), HapCodec.HapQ, new HapTrack(width, height,
+            new AVRational { num = rate.Denominator, den = rate.Numerator }, new AVRational { num = rate.Numerator, den = rate.Denominator },
+            new AVRational { num = 1, den = 1 }, AVColorPrimaries.AVCOL_PRI_UNSPECIFIED, AVColorTransferCharacteristic.AVCOL_TRC_UNSPECIFIED,
+            AVColorSpace.AVCOL_SPC_UNSPECIFIED), null);
+    }
+
+    /// <summary>The next frame: BGRA, rows tight, top row first.</summary>
+    public void Write(ReadOnlySpan<byte> bgra)
+    {
+        var from = MemoryMarshal.Cast<byte, uint>(bgra);
+        var to = MemoryMarshal.Cast<byte, uint>(_rgba.AsSpan());
+        for (var i = 0; i < to.Length; i++)
+            to[i] = (from[i] & 0xFF00FF00) | ((from[i] >> 16) & 0xFF) | ((from[i] & 0xFF) << 16);
+        _samples.Offer(_frames, _rate.TimeOf(_frames) / Durations.NsPerMs, _rgba, to.ContainsAnyExcept(0xFF000000u, 0u));
+        var length = _encode(_rgba, _size.Width, _size.Height, ref _packet);
+        _mux.WriteVideo(_packet.AsSpan(0, length), _frames++, 1);
+    }
+
+    /// <summary>Ends the file and reads it back; throws when it is not whole or not its pictures.</summary>
+    public ExportFileResult Finish(CancellationToken ct)
+    {
+        _mux.Finish();
+        _mux.Dispose();
+        var (quality, parsed) = HapTranscode.Verify(_path, HapCodec.HapQ, _expected, _size.Width, _size.Height, _samples, ct);
+        var worst = string.Create(CultureInfo.InvariantCulture,
+            $"at {quality.WorstAtMs / 60_000}:{quality.WorstAtMs / 1000 % 60:00} ({Math.Floor(quality.PsnrMin):0} dB)");
+        return quality.PsnrMin < Broken ? throw new InvalidDataException($"the written file is not the picture it was given {worst}")
+            : new ExportFileResult(parsed, quality, quality.PsnrMin < Soft ? "soft " + worst : "");
+    }
+
+    public void Dispose() => _mux.Dispose();
+}

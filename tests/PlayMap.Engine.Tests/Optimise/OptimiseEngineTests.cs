@@ -8,6 +8,7 @@ using PlayMap.Core.Wire;
 using PlayMap.Engine.Optimise;
 using PlayMap.Engine.Tests.Align;
 using PlayMap.Engine.Tests.Fleet;
+using PlayMap.Engine.Tests.Packages;
 using PlayMap.Engine.Tests.Rendering;
 
 namespace PlayMap.Engine.Tests.Optimise;
@@ -15,7 +16,7 @@ namespace PlayMap.Engine.Tests.Optimise;
 /// <summary>The optimise service on an engine with no worker started (nothing is queued): the governor in STATE as the show plays,
 /// arms and stops; the preflight check with a fault injected (a 4K clip the show decodes on the CPU); the verbs' refusals and the
 /// project check of an item's use.</summary>
-public sealed class OptimiseEngineTests : IAsyncDisposable
+public sealed class OptimiseEngineTests : IAsyncLifetime, IAsyncDisposable
 {
     private static readonly SessionInfo Desk = SessionInfo.Desk("t");
     private readonly DirectoryInfo _dir = Directory.CreateTempSubdirectory("playmap-optimise-engine-");
@@ -36,11 +37,15 @@ public sealed class OptimiseEngineTests : IAsyncDisposable
         _service.Attach(_engine);
     }
 
+    public Task InitializeAsync() => Task.CompletedTask;
+
+    async Task IAsyncLifetime.DisposeAsync() => await DisposeAsync();
+
     public async ValueTask DisposeAsync()
     {
         await _service.DisposeAsync();
         await _engine.DisposeAsync();
-        _dir.Delete(recursive: true);
+        await TitlePackages.RemoveAsync(_dir.FullName);
     }
 
     private async Task<CommandReply> Run(string line)

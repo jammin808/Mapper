@@ -210,6 +210,10 @@ public sealed class RenderEngine : IDisposable
     /// <summary>The generators faulted now (each shows its error card until its settings change).</summary>
     public IReadOnlyList<GeneratorFault> GeneratorFaults() => _generators.Faults();
 
+    /// <summary>The first output of the last frame that is black because its picture could not be drawn, and why; null when every one was.
+    /// Render thread.</summary>
+    public string? SourceFault { get; private set; }
+
     /// <summary>How long <see cref="WarmUp"/> waits for the device's warm-up; what it has not made by then its first draw makes.</summary>
     public static readonly TimeSpan WarmUpBound = TimeSpan.FromSeconds(20);
 
@@ -391,6 +395,7 @@ public sealed class RenderEngine : IDisposable
         ObjectDisposedException.ThrowIf(_disposed, this);
         ArgumentNullException.ThrowIfNull(inputs.Project);
         Frame++;
+        SourceFault = null;
         var list = _device.BeginFrame(Frame);
         _services.Begin(list, Frame);
         try
@@ -682,6 +687,7 @@ public sealed class RenderEngine : IDisposable
             // A source that could not be drawn this frame shows black; the generators keep their own faults. A device call that threw
             // part way has let go of what it assumed of its state, so what follows sets its own.
             picture = _services.Black;
+            SourceFault ??= $"{output.Name}: {ex.Message}";
         }
 
         foreach (var pass in _passes)

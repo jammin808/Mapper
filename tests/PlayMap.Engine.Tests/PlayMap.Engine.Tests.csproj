@@ -20,6 +20,11 @@
     <Using Include="Xunit" />
   </ItemGroup>
 
+  <!-- The runner names a test that has run for a minute, and again each minute after: a suite stopped at its deadline says where it was. -->
+  <ItemGroup>
+    <Content Include="xunit.runner.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
   <ItemGroup>
     <ProjectReference Include="..\..\src\PlayMap.Engine\PlayMap.Engine.csproj" />
   </ItemGroup>

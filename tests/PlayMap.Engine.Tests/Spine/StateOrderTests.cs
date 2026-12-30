@@ -42,7 +42,7 @@ public sealed class StateOrderTests
              "scan", "sync", "links", "peers", "machine", "project", "faults", "ai", "devices", "solve", "cameras"],
             ["show", "fleet", "eye", "decode", "videoio", "control", "timecode", "clients", "events", "selection", "fx", "audio",
              "modulation", "content", "led", "calibration", "onboarding", "align", "phones",
-             "render", "observe", "previews", "guides", "packages"],
+             "render", "observe", "previews", "guides", "export", "packages"],
             Keys(s));
         TodayThenOnly("air", ["blackout", "frozen", "pattern", "identify", "patternsBlackout", "followPatternsBlackout"],
             ["master", "panic", "overlay", "held"], Keys(s.GetProperty("air")));
@@ -94,7 +94,7 @@ public sealed class StateOrderTests
         string[] packages = ["show", "preflight", "machine", "mirror", "sync", "decode", "optimise", "videoio", "input", "send", "control",
             "timecode", "chase", "deck", "fx", "audio", "tempo", "content", "led", "site", "survey", "stack", "align", "phone", "calibration",
             "overlay", "outputs", "playlists",
-            "guide"];
+            "guide", "export"];
         Assert.All(kinds, k => Assert.True(today.Contains(k) || packages.Contains(k), $"'{k}' is no item kind of today or of a package"));
         Assert.Contains("output", kinds);
         Assert.Contains($"{engine.Store.Project.Name} · nothing playing · outputs not measured", doc.RootElement.GetProperty("headline").GetString(),

@@ -72,8 +72,8 @@ public sealed partial class RhiFenceTests
         "Presentation/AngleAssetTests.cs", "Presentation/DxgiLayoutTests.cs", "Presentation/DxgiWarpPresenterTests.cs",
         "Presentation/EsFixture.cs", "Presentation/GlApiTests.cs", "Presentation/GlDialectTests.cs", "Presentation/GlPlatformTesting.cs",
         "Presentation/GlPlatformTests.cs", "Presentation/GpuPlatformFaultTests.cs",
-        "Rhi/DrawStateTests.cs", "Rhi/FenceValueTests.cs", "Rhi/GlBackendTests.cs", "Rhi/ProgramLayoutTests.cs", "Rhi/RhiFenceTests.cs",
-        "Rhi/TransientContractTests.cs", "Rhi/UserProgramTests.cs",
+        "Rhi/DrawStateTests.cs", "Rhi/FenceValueTests.cs", "Rhi/GlBackendTests.cs", "Rhi/GlTextureUnitTests.cs",
+        "Rhi/ProgramLayoutTests.cs", "Rhi/RhiFenceTests.cs", "Rhi/TransientContractTests.cs", "Rhi/UserProgramTests.cs",
         "Spine/GlCapsTests.cs", "Spine/ShaderConventionTests.cs",
     ];
 
