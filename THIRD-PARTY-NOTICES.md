@@ -383,7 +383,10 @@ items 3 and 4).
   libva (MIT), VVenC (BSD-3-Clause-Clear), zimg (WTFPL), ZVBI (LGPL-2.1-or-later), and the MinGW-w64 runtime with winpthreads
   (ZPL-2.1 and MIT) and GCC's libgomp (GPL-3.0-or-later with the GCC Runtime Library Exception). Each of these libraries' copyright
   lines and licence text — the BSD conditions and disclaimer, the MIT and ISC notices among them — are named here by licence alone
-  and not yet laid down beside the DLLs: the integration pass lays them down from the pinned release's sources. The GPL command-line
+  and not yet laid down beside the DLLs: the integration pass lays them down from the pinned release's sources. PlayMap encodes with
+  one of them: `EXPORT OUTPUT … TO av1` makes its video with SVT-AV1, whose BSD-3-Clause-Clear licence grants no patent rights and which
+  comes with the Alliance for Open Media Patent License 1.0 (https://aomedia.org/license/patent-license/): that licence covers encoding
+  as it covers the decoding of AV1 media, and ends for whoever brings a patent action over it. The GPL command-line
   build of the same release is used on CI only, to encode test media, and is never shipped.
 - **The DirectX Agility SDK's `D3D12Core.dll`** (Microsoft, the `Microsoft.Direct3D.D3D12` package 1.619.6 from nuget.org,
   `tools/ci-d3d12.ps1`'s pin), under the MICROSOFT DIRECTX licence terms that ship in that package, whose DISTRIBUTABLE CODE section

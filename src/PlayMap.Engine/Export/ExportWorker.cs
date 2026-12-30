@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
+using PlayMap.Core.Export;
 using PlayMap.Core.Media.Hap;
 using PlayMap.Core.Media.Optimise;
 using PlayMap.Core.Model;
@@ -12,7 +13,7 @@ using PlayMap.Render.Platform;
 
 namespace PlayMap.Engine.Export;
 
-/// <summary>"PlayMap export-worker &lt;request.json&gt;": the process that makes one job's files, HAP Q, beside its request file, and ends. It
+/// <summary>"PlayMap export-worker &lt;request.json&gt;": the process that makes one job's files beside its request file, and ends. It
 /// lowers its own CPU priority, opens no port, takes no part of a node and reads nothing of one but the files the request names. Every
 /// output of a frame is drawn before the next frame is.
 ///
@@ -64,33 +65,23 @@ public static class ExportWorker
         if (!FfmpegLoader.TryLoad(out _))
             throw new ExportException("this node has no FFmpeg 9 libraries that load");
         var request = job.Request;
-        var surfaceless = OperatingSystem.IsLinux() && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY"))
-            && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("WAYLAND_DISPLAY"));
-        using var platform = GpuPlatforms.Create(new PlatformRequest(Surfaceless: surfaceless), new GpuDeviceOptions(CheckErrors: true, DebugOutput: false));
-        using var encoder = platform.CreateHapEncoder() ?? throw new ExportException($"the {platform.Name} platform has no HAP encoder");
-        var recipe = Recipe.For("hap-q", EncodeQuality.Show);
-        if (!encoder.Supports(HapCodec.HapQ, recipe.Quality, out var why))
-            throw new ExportException(why);
-        say(WorkerProtocol.Hello(Environment.ProcessId, $"{platform.Device.Adapter.Driver} · {platform.Device.Adapter.Name}", encoder.Id));
-        using var blocks = new HapBlocks();
-        var packer = new HapPacker();
-        int Encode(ReadOnlySpan<byte> rgba, int w, int h, ref byte[] packet)
-        {
-            encoder.Encode(rgba, w, h, HapCodec.HapQ, recipe.Quality, blocks);
-            return packer.Pack(blocks, recipe.ChunksFor(w), recipe.SecondStage, recipe.RawBelowGain, ref packet);
-        }
-
+        using var hap = job.Format == ExportFormat.HapQ.Id ? new HapEncoding() : null;
+        say(WorkerProtocol.Hello(Environment.ProcessId, hap?.Driver ?? "", hap?.Id ?? job.Format));
         var project = ProjectJson.Deserialize(request.Project);
-        var files = new List<ExportFile>();
+        var files = new List<IExportFile>();
 #pragma warning disable VSTHRD002 // The encoder's context is this thread's: it waits for frames drawn on other threads, none of which waits for it.
-        var engine = ExportEngine.StartAsync(request, ct).GetAwaiter().GetResult();
+        ExportEngine? engine = null;
         try
         {
+            // The files first: one that cannot be made is said before anything is drawn.
             for (var i = 0; i < job.Files.Length; i++)
             {
-                var output = project.FindOutput(request.Outputs[i])!;
-                files.Add(new ExportFile(Path.Join(folder, job.Files[i]), output.Width, output.Height, request.Rate, job.Frames, Encode));
+                var output = project.FindOutput(request.Outputs[i]) ?? throw new ExportException($"the show has no output {request.Outputs[i]}");
+                var path = Path.Join(folder, job.Files[i]);
+                files.Add(hap is null ? new Av1File(path, output.Width, output.Height, request.Rate, job.Frames)
+                    : new ExportFile(path, output.Width, output.Height, request.Rate, job.Frames, hap.Encode));
             }
+            engine = ExportEngine.StartAsync(request, ct).GetAwaiter().GetResult();
             var clock = Stopwatch.StartNew();
             long said = 0, at = 0;
             for (long k = 0; k < job.Frames; k++)
@@ -120,9 +111,54 @@ public static class ExportWorker
         {
             foreach (var file in files)
                 file.Dispose();
-            engine.DisposeAsync().AsTask().GetAwaiter().GetResult();
+            engine?.DisposeAsync().AsTask().GetAwaiter().GetResult();
         }
 #pragma warning restore VSTHRD002
+    }
+
+    /// <summary>HAP Q as the node encodes it: on a graphics context of its own, on the thread that made it.</summary>
+    private sealed class HapEncoding : IDisposable
+    {
+        private readonly IGpuPlatform _platform;
+        private readonly IHapBlockEncoder _encoder;
+        private readonly HapBlocks _blocks = new();
+        private readonly HapPacker _packer = new();
+        private readonly Recipe _recipe = Recipe.For(ExportFormat.HapQ.Id, EncodeQuality.Show);
+
+        public HapEncoding()
+        {
+            var surfaceless = OperatingSystem.IsLinux() && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY"))
+                && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("WAYLAND_DISPLAY"));
+            _platform = GpuPlatforms.Create(new PlatformRequest(Surfaceless: surfaceless), new GpuDeviceOptions(CheckErrors: true, DebugOutput: false));
+            try
+            {
+                _encoder = _platform.CreateHapEncoder() ?? throw new ExportException($"the {_platform.Name} platform has no HAP encoder");
+                if (!_encoder.Supports(HapCodec.HapQ, _recipe.Quality, out var why))
+                    throw new ExportException(why);
+            }
+            catch
+            {
+                Dispose();
+                throw;
+            }
+        }
+
+        public string Driver => $"{_platform.Device.Adapter.Driver} · {_platform.Device.Adapter.Name}";
+
+        public string Id => _encoder.Id;
+
+        public int Encode(ReadOnlySpan<byte> rgba, int w, int h, ref byte[] packet)
+        {
+            _encoder.Encode(rgba, w, h, HapCodec.HapQ, _recipe.Quality, _blocks);
+            return _packer.Pack(_blocks, _recipe.ChunksFor(w), _recipe.SecondStage, _recipe.RawBelowGain, ref packet);
+        }
+
+        public void Dispose()
+        {
+            _blocks.Dispose();
+            _encoder?.Dispose();
+            _platform.Dispose();
+        }
     }
 
     /// <summary>The engine's lines, until its end of them closes.</summary>

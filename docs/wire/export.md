@@ -8,7 +8,7 @@ playlist next waits.
 | Verb | Syntax | Answers | Risk | Changes the show |
 |---|---|---|---|---|
 | `EXPORT CHECK` | `EXPORT CHECK [<playlist>]` | JSON (below): the playlist's runs, or the outputs as they stand, and what each output's file holds with a difference or leaves out. Read from the published show off the control lane | low | no |
-| `EXPORT OUTPUT` | `EXPORT OUTPUT <output> [PLAYLIST <playlist> [FROM <item>]] [SECONDS <n>] [TO hap-q]` | accepted at once: JSON `{stage:"accepted", job, frames, without}`. The show as it is now is frozen, its job joins the queue, and STATE's `export` says how it goes. `FROM` is the item the GO is for, the playlist's first when not said | review | yes |
+| `EXPORT OUTPUT` | `EXPORT OUTPUT <output> [PLAYLIST <playlist> [FROM <item>]] [SECONDS <n>] [TO hap-q\|av1]` | accepted at once: JSON `{stage:"accepted", job, frames, without}`. The show as it is now is frozen, its job joins the queue, and STATE's `export` says how it goes. `FROM` is the item the GO is for, the playlist's first when not said. `TO` is the kind of file, `hap-q` (`.mov`) when not said, `av1` (`.mp4`) the other | review | yes |
 | `EXPORT JOBS` | `EXPORT JOBS` | JSON as STATE's `export` | low | no |
 | `EXPORT CANCEL` | `EXPORT CANCEL [<job>\|ALL]` | stops a job, or every one when none is named, and lets a failed one go; done once nothing of the file is left | low | yes |
 
@@ -22,8 +22,9 @@ and refused to the session that holds one. A job that runs as the show arms ends
 
 **Refusals.** An unknown output, playlist or item; an output that is off, shows nothing, shows only what is left out, or does not show the
 playlist (its name, then why); a show that was never saved ("save the show first: its files go to the exports folder beside it"); a run
-that plays until told and moves, without `SECONDS`; `SECONDS` for a run that ends by itself; `TO` anything but `hap-q` ("av1 files are not
-made on this node: TO hap-q"); a fifty-first export while fifty are open.
+that plays until told and moves, without `SECONDS`; `SECONDS` for a run that ends by itself; `TO` anything but `hap-q` and `av1` ("h264 files are not
+made on this node: TO hap-q or TO av1"); `TO av1` on a node whose FFmpeg has no `libsvtav1` ("this node's FFmpeg has no libsvtav1, which makes AV1 files:
+HAP Q needs none") or for an output with an odd side ("Narrow: AV1 needs even sides, and this picture is 1919 × 1080: make it as HAP Q"); a fifty-first export while fifty are open.
 
 ## EXPORT CHECK's answer
 

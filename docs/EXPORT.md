@@ -1,17 +1,17 @@
 # An output as a file
 
 `EXPORT OUTPUT` makes a video file of exactly what one output is sent: its warp, blend, masks, colour, rotation and effects are in the
-picture. A player that plays HAP Q, which Windows' own does not, shows on that projector what PlayMap would have shown. On the desk it is
+picture. A player that plays the kind of file chosen, HAP Q or AV1, shows on that projector what PlayMap would have shown. On the desk it is
 *Export to a file…* on an output's or a playlist's right-click. The verbs and STATE are in `docs/wire/export.md`.
 
-It serves three things: a file for one projector on a player that plays HAP Q, a check of a blend away from the venue, and something to send to a
+It serves three things: a file for one projector on a player, a check of a blend away from the venue, and something to send to a
 client. It is also what stands in when PlayMap itself cannot run and there is no second PlayMap machine. Where there is a second machine,
 the hot backup (`docs/FLEET.md`) is better in every way: it follows the show live, takes over in place and stays in time.
 
 ## What is in the file
 
 - Every frame at the show's frame rate, each once, at the output's own size. Frame *k* is the picture at *k* frames of that rate, to the
-  byte the picture the air draws at that instant (before the file's own compression).
+  byte the picture the air draws at that instant (before the file's own compression and, in an AV1 file, its change to YUV).
 - Clips, image sequences and stills, canvases with their layers, playlists inside them, generators, particles, ISF effects, projector
   outputs with their surfaces, pins, lattices, masks, blends and measured maps.
 - With a word, because it differs from the air: a clip, a generator or an effect whose clock does not start with the item starts with the run;
@@ -48,10 +48,22 @@ the picture before, which is in no file. With no playlist the output is made as 
 
 ## The file
 
-HAP Q in a `.mov`, checked before it takes its name: every frame is counted, and sampled pictures are read back and compared with what was
-drawn. Under 20 dB the file fails; under 30 dB it is kept, and the job says where it is soft. HAP Q is large: up to one byte a pixel, for
+| | HAP Q, the default | AV1 (`TO av1`) |
+|---|---|---|
+| The file | `.mov` | `.mp4` |
+| The picture | eight bits, in blocks compressed one by one | ten bits, 4:2:0, tagged BT.709 in the limited range; a key frame each second |
+| Its size | any | both sides even: an output with an odd one is refused before anything is drawn |
+| Made by | PlayMap's own HAP encoder | SVT-AV1 inside FFmpeg (preset 10, quality 24): a node whose FFmpeg has none refuses it by name |
+| Good for | a media server, and a player on a slow disk with a fast machine | a player with an AV1 decoder in its graphics card, and sending: it is a small part of HAP Q's size |
+
+Either is checked before it takes its name: every frame is counted, and sampled pictures are read back and compared with what was given to the
+encoder: for HAP Q the picture drawn, for AV1 its luma and its two chroma planes, each on its own, because halving the colour's size is part of the format and
+no fault of the file. Under 20 dB the file fails; under 30 dB it is kept, and the job says where it is soft. An AV1 file's frames are also held to
+their order and its key frames to one a second.
+
+HAP Q is large: up to one byte a pixel, for
 1920 × 1080 at 50 frames a second about 104 MB a second at most and a twentieth of that for a flat picture. The size cannot be promised, so the desk says
-a range. A blend that goes dark slowly can show steps in it.
+a range. A blend that goes dark slowly can show steps in it; AV1's ten bits show fewer.
 
 It lands in the folder `exports` beside the show, named by the output, the playlist, the item and the time, never over another file. A show
 that was never saved has no such place and is refused. The content of the show is in the file in clear: it goes nowhere by itself.
@@ -78,8 +90,9 @@ that ends is said once in a toast. The right-click of the panel has the same lin
 
 ## Playing it
 
-- VLC 3's Windows package carries decoders for HAP and HAP Q, and Patterns plays through the same library. Neither was run with a file of
-  PlayMap's, so try the file on the player before the show. Windows' own player does not play HAP.
+- Use Patterns' full build first and VLC second. Both play through the same library, whose Windows package carries decoders for HAP Q and for
+  AV1. Neither was run with a file of PlayMap's, so try the file on the player before the show. Windows' own player does not play HAP, and AV1
+  only with an extension from its store.
 - The file is warped already. Any warp in the player or in the projector would warp it twice: set both to none, and the player's output to the size
   of the file, full screen.
 - Files on several players keep no common time. Two projectors that share a blend drift apart, by as much as their players do.
@@ -90,8 +103,8 @@ that ends is said once in a toast. The right-click of the panel has the same lin
 
 - The picture is drawn with OpenGL, whatever the show's outputs present with. The comparison with the air is byte for byte on one show and
   on a software renderer.
-- HAP Q only. `TO av1` is refused by name.
-- The file carries no colour tags; a player takes it as it takes any untagged one.
+- HAP Q and AV1 only. H.264 is not offered. An AV1 file takes the processor longer to make than a HAP Q one.
+- A HAP Q file carries no colour tags; a player takes it as it takes any untagged one.
 - `EXPORT CHECK` reads the show alone: a media file that is not on the disk is found when the export comes to it.
 - Up to a second passes between arming and the export's end.
 - Not run, for want of the hardware: a real graphics card's picture against the air's, the speed there, dropped frames of a show that plays

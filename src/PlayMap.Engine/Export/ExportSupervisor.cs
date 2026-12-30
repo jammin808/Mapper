@@ -42,6 +42,8 @@ internal sealed class ExportSupervisor
             UseShellExecute = false,
             CreateNoWindow = true,
         };
+        // SVT-AV1 writes its settings to the error output of every process; its errors are left.
+        info.Environment["SVT_LOG"] = "1";
         foreach (var word in (string[])[.. options.Worker.Prefix, ExportJob.Word, request])
             info.ArgumentList.Add(word);
         var process = new Process { StartInfo = info };

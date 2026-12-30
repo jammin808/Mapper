@@ -508,8 +508,8 @@ public sealed class ExportOutputTests : IAsyncLifetime, IAsyncDisposable
     }
 
     [Theory]
-    [InlineData("op_flat TO av1", "av1 files are not made on this node: TO hap-q")]
-    [InlineData("op_flat TO /home/x.mov", "/home/x.mov files are not made on this node: TO hap-q")]
+    [InlineData("op_flat TO h264", "h264 files are not made on this node: TO hap-q or TO av1")]
+    [InlineData("op_flat TO /home/x.mov", "/home/x.mov files are not made on this node: TO hap-q or TO av1")]
     [InlineData("op_nine", "no output 'op_nine'")]
     [InlineData("op_off", "Spare: it is off")]
     [InlineData("op_flat SECONDS 0", "SECONDS is more than 0 and at most 86400, not 0")]
@@ -522,6 +522,36 @@ public sealed class ExportOutputTests : IAsyncLifetime, IAsyncDisposable
     {
         await Start();
         Assert.Equal(why, await Rig.Refused("EXPORT OUTPUT " + line));
+        Assert.Empty(View.Jobs);
+    }
+
+    /// <summary>The file by its other kind: its own ending, its own line, and the same journey.</summary>
+    [Host.FfmpegFact]
+    public async Task AnAv1FileLandsUnderItsNameInItsOwnKind()
+    {
+        await Start();
+        var id = await Asked("EXPORT OUTPUT op_flat SECONDS 1 TO AV1");
+        await Until(() => ExportStates.IsOver(Job(id).State), "its end");
+        Assert.True(Job(id) is { State: ExportStates.Done, Frames: 25, Note: "" }, Job(id).ToString());
+        Assert.Equal("EXPORT OUTPUT op_flat SECONDS 1 TO av1", Job(id).Line);
+        var name = Assert.Single(Files);
+        Assert.Matches(@"^Flat-wall-\d{8}-\d{6}\.mp4$", name);
+        Assert.Equal(25, PictureTimes.Of(Path.Combine(Exports, name)).Length);
+        var (r, g, b) = HostRig.At(ExportShow.Decoded(Path.Combine(Exports, name)).First(), 64, 32, 24);
+        Assert.True(Math.Abs(r - 0xE0) < 6 && Math.Abs(g - 0x28) < 6 && Math.Abs(b - 0x08) < 6, $"{r} {g} {b}");
+    }
+
+    [Fact]
+    public async Task AnAv1FileThatCannotBeMadeIsRefusedByNameBeforeAWorkerStarts()
+    {
+        const string Without = "this node's FFmpeg has no libsvtav1, which makes AV1 files: HAP Q needs none";
+        var lacks = true;
+        _options = _options with { NoAv1 = () => lacks ? Without : "" };
+        var show = Show();
+        await Start(show with { Outputs = [show.Outputs[0], HostRig.Screen("op_odd", SourceRef.Generator("gn_flat"), 63, 48) with { Name = "Narrow" }] });
+        Assert.Equal(Without, await Rig.Refused("EXPORT OUTPUT op_flat TO av1"));
+        lacks = false;
+        Assert.Equal("Narrow: AV1 needs even sides, and this picture is 63 × 48: make it as HAP Q", await Rig.Refused("EXPORT OUTPUT op_odd TO av1"));
         Assert.Empty(View.Jobs);
     }
 

@@ -5,6 +5,7 @@ using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using Microsoft.Extensions.Logging;
+using PlayMap.Core.Export;
 using PlayMap.Core.Led;
 using PlayMap.Core.Media.Optimise;
 using PlayMap.Core.Model;
@@ -13,6 +14,7 @@ using PlayMap.Core.Storage;
 using PlayMap.Engine.Host;
 using PlayMap.Engine.Optimise;
 using PlayMap.Engine.VideoIo;
+using PlayMap.Media.Export;
 using PlayMap.Render.Passes;
 
 namespace PlayMap.Engine.Export;
@@ -29,6 +31,9 @@ public sealed record ExportOptions
     public TimeSpan KillWait { get; init; } = TimeSpan.FromSeconds(5);
 
     internal Action<Process> Kill { get; init; } = static p => p.Kill(entireProcessTree: true);
+
+    /// <summary>Why this node makes no AV1 file, "" when it does; a test stands in an FFmpeg without its encoder.</summary>
+    internal Func<string> NoAv1 { get; init; } = () => Av1File.Refusal;
 
     /// <summary>The bytes free on a folder's disk; a test stands in a disk that fills.</summary>
     internal Func<string, long> Free { get; init; } = FreeOf;
@@ -62,7 +67,13 @@ public static class ExportStates
 /// <param name="Line">The line that asks for it.</param>
 /// <param name="Folder">The show's folder; the file lands in its <see cref="ExportService.FolderName"/>.</param>
 /// <param name="File">The file's name without its time and its ending.</param>
-public sealed record ExportAsk(ExportRequest Request, long Frames, string Name, string Line, string Folder, string File);
+public sealed record ExportAsk(ExportRequest Request, long Frames, string Name, string Line, string Folder, string File)
+{
+    public ExportFormat Format { get; init; } = ExportFormat.HapQ;
+
+    /// <summary>What its file is called while it is made.</summary>
+    internal string Picture => "picture" + Format.Ending;
+}
 
 /// <summary>An export as STATE says it. <paramref name="Fps"/> is the worker's own measured speed, 0 while none is known.</summary>
 /// <param name="File">The finished file's place in the show's folder.</param>
@@ -110,7 +121,7 @@ public sealed class ExportService(ILogger log, ExportOptions? options = null) : 
     /// <summary>The most ended jobs remembered.</summary>
     public const int EndedKept = 12;
 
-    private const string PartEnding = ".part", RequestName = "request.json", PictureName = "picture.mov";
+    private const string PartEnding = ".part", RequestName = "request.json";
 
     private readonly ExportOptions _options = options ?? new ExportOptions();
     private readonly Lock _gate = new();
@@ -189,6 +200,9 @@ public sealed class ExportService(ILogger log, ExportOptions? options = null) : 
                 return _open.Select(j => j.Worker?.Pid).FirstOrDefault(p => p is not null);
         }
     }
+
+    /// <summary>Why this node makes no file of a kind; "" when it does.</summary>
+    public string Refusal(ExportFormat format) => format == ExportFormat.Av1 ? _options.NoAv1() : "";
 
     public void Attach(EngineCore engine)
     {
@@ -385,7 +399,7 @@ public sealed class ExportService(ILogger log, ExportOptions? options = null) : 
             if (failed is null)
             {
                 var request = Path.Combine(job.Folder, RequestName);
-                new ExportJob(job.Ask.Request, job.Ask.Frames, [PictureName]).Write(request);
+                new ExportJob(job.Ask.Request, job.Ask.Frames, [job.Ask.Picture]) { Format = job.Ask.Format.Id }.Write(request);
                 lock (_gate)
                 {
                     (job.Holds, job.Whole, job.FailedWords) = (false, null, "");
@@ -506,10 +520,10 @@ public sealed class ExportService(ILogger log, ExportOptions? options = null) : 
         {
             for (var n = 1; ; n++)
             {
-                var name = string.Create(CultureInfo.InvariantCulture, $"{job.Ask.File}-{time}{(n == 1 ? "" : $"-{n}")}.mov");
+                var name = string.Create(CultureInfo.InvariantCulture, $"{job.Ask.File}-{time}{(n == 1 ? "" : $"-{n}")}{job.Ask.Format.Ending}");
                 if (Path.Exists(Path.Combine(folder, name)))
                     continue;
-                DurableFile.MoveIntoPlace(Path.Combine(job.Folder, PictureName), Path.Combine(folder, name), overwrite: false);
+                DurableFile.MoveIntoPlace(Path.Combine(job.Folder, job.Ask.Picture), Path.Combine(folder, name), overwrite: false);
                 lock (_gate)
                     job.View = job.View with { File = $"{FolderName}/{name}" };
                 return (ExportStates.Done, $"{FolderName}/{name}" + (job.View.Note.Length > 0 ? $", {job.View.Note}" : ""));

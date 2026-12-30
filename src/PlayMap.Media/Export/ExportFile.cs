@@ -11,18 +11,39 @@ namespace PlayMap.Media.Export;
 
 /// <summary>What was read back from a finished file: its frames, the sampled pictures against those given to it, and its amber word when
 /// one of them is soft ("soft at 1:12 (27 dB)"), else "".</summary>
-public sealed record ExportFileResult(long Frames, VersionQuality Quality, string Note);
-
-/// <summary>One output's file: HAP Q in a .mov, silent, frame k at k frames of its rate. Frames go in one by one, in order; the file is
-/// read back once they are all in, and one that lacks a frame or is not the pictures it was given is refused.</summary>
-public sealed unsafe class ExportFile : IDisposable
+public sealed record ExportFileResult(long Frames, VersionQuality Quality, string Note)
 {
-    /// <summary>Under this, in dB over RGB, a file is broken, not badly compressed.</summary>
+    /// <summary>Under this, in dB, a file is broken, not badly compressed.</summary>
     public const double Broken = 20;
 
     /// <summary>Under this a picture is soft enough to say so: honest HAP Q of fractals and noise is.</summary>
     public const double Soft = 30;
 
+    /// <summary>The result of a file that has every frame; throws for one that is not its pictures.</summary>
+    internal static ExportFileResult Of(long frames, VersionQuality quality)
+    {
+        var worst = string.Create(CultureInfo.InvariantCulture,
+            $"at {quality.WorstAtMs / 60_000}:{quality.WorstAtMs / 1000 % 60:00} ({Math.Floor(quality.PsnrMin):0} dB)");
+        return quality.PsnrMin < Broken ? throw new InvalidDataException($"the written file is not the picture it was given {worst}")
+            : new ExportFileResult(frames, quality, quality.PsnrMin < Soft ? "soft " + worst : "");
+    }
+}
+
+/// <summary>One output's file as it is made, frame k at k frames of its rate. Frames go in one by one, in order; the file is read back once
+/// they are all in, and one that lacks a frame or is not the pictures it was given is refused. One disposed before its
+/// <see cref="Finish"/> is no file.</summary>
+public interface IExportFile : IDisposable
+{
+    /// <summary>The next frame: BGRA, rows tight, top row first.</summary>
+    void Write(ReadOnlySpan<byte> bgra);
+
+    /// <summary>Ends the file and reads it back; throws when it is not whole or not its pictures.</summary>
+    ExportFileResult Finish(CancellationToken ct);
+}
+
+/// <summary>One output's file as HAP Q in a .mov, silent, compared in RGB.</summary>
+public sealed unsafe class ExportFile : IExportFile
+{
     private readonly string _path;
     private readonly (int Width, int Height) _size;
     private readonly FrameRate _rate;
@@ -46,7 +67,6 @@ public sealed unsafe class ExportFile : IDisposable
             AVColorSpace.AVCOL_SPC_UNSPECIFIED), null);
     }
 
-    /// <summary>The next frame: BGRA, rows tight, top row first.</summary>
     public void Write(ReadOnlySpan<byte> bgra)
     {
         var from = MemoryMarshal.Cast<byte, uint>(bgra);
@@ -58,16 +78,12 @@ public sealed unsafe class ExportFile : IDisposable
         _mux.WriteVideo(_packet.AsSpan(0, length), _frames++, 1);
     }
 
-    /// <summary>Ends the file and reads it back; throws when it is not whole or not its pictures.</summary>
     public ExportFileResult Finish(CancellationToken ct)
     {
         _mux.Finish();
         _mux.Dispose();
         var (quality, parsed) = HapTranscode.Verify(_path, HapCodec.HapQ, _expected, _size.Width, _size.Height, _samples, ct);
-        var worst = string.Create(CultureInfo.InvariantCulture,
-            $"at {quality.WorstAtMs / 60_000}:{quality.WorstAtMs / 1000 % 60:00} ({Math.Floor(quality.PsnrMin):0} dB)");
-        return quality.PsnrMin < Broken ? throw new InvalidDataException($"the written file is not the picture it was given {worst}")
-            : new ExportFileResult(parsed, quality, quality.PsnrMin < Soft ? "soft " + worst : "");
+        return ExportFileResult.Of(parsed, quality);
     }
 
     public void Dispose() => _mux.Dispose();

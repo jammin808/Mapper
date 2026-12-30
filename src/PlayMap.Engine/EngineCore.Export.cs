@@ -77,8 +77,8 @@ public sealed partial class EngineCore
         }
         if (c.Args.Count == 0 || (from is not null && playlist is null))
             return CommandReply.Fail("syntax: " + c.Spec.Syntax);
-        if (to is not null && !to.Equals("hap-q", StringComparison.OrdinalIgnoreCase))
-            return CommandReply.Fail($"{to} files are not made on this node: TO hap-q");
+        if (ExportFormat.Find(to ?? ExportFormat.HapQ.Id) is not { } format)
+            return CommandReply.Fail($"{to} files are not made on this node: TO {string.Join(" or TO ", ExportFormat.All.Select(f => f.Id))}");
         var seconds = 0.0;
         if (told is not null && !(double.TryParse(told, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out seconds) && seconds is >= 0.001 and <= MostSeconds))
             return CommandReply.Fail(string.Create(CultureInfo.InvariantCulture, $"SECONDS is more than 0 and at most {MostSeconds}, not {told}"));
@@ -93,6 +93,10 @@ public sealed partial class EngineCore
             return CommandReply.Fail($"no output '{c.Args[0]}'");
         if (!output.Enabled)
             return CommandReply.Fail($"{output.Name}: it is off");
+        if (service.Refusal(format) is { Length: > 0 } without)
+            return CommandReply.Fail(without);
+        if (format.Refusal(output.Width, output.Height) is { Length: > 0 } sides)
+            return CommandReply.Fail($"{output.Name}: {sides}");
         var rate = ExportReport.RateOf(p);
         Playlist? list = null;
         ExportRun? run = null;
@@ -131,12 +135,13 @@ public sealed partial class EngineCore
         var frames = run is null ? ExportPlan.Frames(rate, toldNs) : ExportPlan.Frames(run, rate, toldNs);
         var item = run?.Items[0].Item;
         var line = "EXPORT OUTPUT " + WireGrammar.Quote(output.Id) + (run is null ? "" : $" PLAYLIST {WireGrammar.Quote(run.List.Id)} FROM {WireGrammar.Quote(item!.Id)}")
-            + (told is null ? "" : string.Create(CultureInfo.InvariantCulture, $" SECONDS {seconds}"));
+            + (told is null ? "" : string.Create(CultureInfo.InvariantCulture, $" SECONDS {seconds}"))
+            + (format == ExportFormat.HapQ ? "" : " TO " + format.Id);
         var id = service.Add(new ExportAsk(
             new ExportRequest(Core.Model.ProjectJson.Serialize(ExportRequest.Freeze(p, [output.Id], held)), folder, Services.Settings.NodeId,
                 ExportFiles(p, folder), run is null ? [] : [new ExportStart(run.List.Id, run.First)], [output.Id], rate),
             frames, output.Name + (run is null ? "" : $", {run.List.Name} from {item!.Label}"), line, folder,
-            string.Join('-', new[] { output.Name, run?.List.Name, item?.Label }.OfType<string>().Select(FileWord))));
+            string.Join('-', new[] { output.Name, run?.List.Name, item?.Label }.OfType<string>().Select(FileWord))) { Format = format });
         if (id is null)
             return CommandReply.Fail($"{ExportService.MostOpen} exports are asked for already: EXPORT CANCEL takes one off");
         c.AfterRow(() => service.Release(id));

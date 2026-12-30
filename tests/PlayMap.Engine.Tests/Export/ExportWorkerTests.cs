@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Net.Sockets;
 using PlayMap.Core.Content;
+using PlayMap.Core.Export;
 using PlayMap.Core.Model;
 using PlayMap.Core.Numerics;
 using PlayMap.Engine.Export;
@@ -58,11 +59,13 @@ public sealed class ExportWorkerTests : IAsyncLifetime, IAsyncDisposable
         ],
     };
 
-    private string Asked(Project project, params string[] files)
+    private string Asked(Project project, params string[] files) => Asked(ExportFormat.HapQ, project, files);
+
+    private string Asked(ExportFormat format, Project project, params string[] files)
     {
         Directory.CreateDirectory(Job);
         var path = Path.Combine(Job, "request.json");
-        new ExportJob(ExportShow.Request(project, null), Frames, [.. files]).Write(path);
+        new ExportJob(ExportShow.Request(project, null), Frames, [.. files]) { Format = format.Id }.Write(path);
         return path;
     }
 
@@ -162,6 +165,34 @@ public sealed class ExportWorkerTests : IAsyncLifetime, IAsyncDisposable
         Assert.True(Math.Abs(rgb[0] - 0xE0) < 8 && rgb[2] < 20, $"{rgb[0]} {rgb[1]} {rgb[2]}");
     }
 
+    /// <summary>The encoder holds pictures back as it looks ahead: none is lost by it, doubled or out of its place.</summary>
+    [Host.FfmpegFact]
+    public async Task EveryFrameOfAnAv1FileIsInItOnceAndInOrder()
+    {
+        var worker = Started(Asked(ExportFormat.Av1, Coded(), "flat.mp4", "code.mp4"));
+        Assert.Equal("av1", (await Next(worker, "hello")).Encoder);
+        foreach (var output in (string[])["op_flat", "op_code"])
+        {
+            var done = await Next(worker, "done");
+            Assert.Equal((output, (long)Frames, ""), (done.Job, done.Frames, done.Note));
+        }
+        Assert.Equal(0, await Ended(worker));
+        Assert.Equal(["code.mp4", "flat.mp4", "request.json"], Directory.EnumerateFileSystemEntries(Job).Select(f => Path.GetFileName(f)).Order(StringComparer.Ordinal));
+        foreach (var folder in (string[])["away", "cwd"])
+            Assert.Equal([], Directory.EnumerateFiles(_show.At(folder), "*", SearchOption.AllDirectories));
+
+        var reader = new FrameCodeReader();
+        var k = 0;
+        foreach (var picture in ExportShow.Decoded(Path.Combine(Job, "code.mp4")))
+        {
+            var reading = reader.Read([.. Enumerable.Range(0, Width * Height).Select(i => picture[i * 4 + 1])], Width, Height);
+            Assert.True(reading.Sightings.Length > 0, $"frame {k}: {FrameCodeReading.Words(reading.Reason)}");
+            Assert.All(reading.Sightings, s => Assert.Equal(new FrameCodeFields(k, 0, 2, FrameCode.NodeTag(ExportShow.NodeId)), s.Fields));
+            k++;
+        }
+        Assert.Equal(Frames, k);
+    }
+
     /// <summary>The network sockets a process holds, by the kernel's own tables.</summary>
     private static string[] Sockets(int pid)
     {
@@ -205,6 +236,14 @@ public sealed class ExportWorkerTests : IAsyncLifetime, IAsyncDisposable
     [InlineData("flat.mov", "code.mp4")]
     public void ARequestThatNamesAnotherPlaceOrNotEveryFileIsRefused(params string[] files) =>
         Assert.Throws<ExportException>(() => ExportJob.Read(Asked(Coded(), files)));
+
+    [Fact]
+    public void ARequestForAnotherKindThanItsFilesIsRefused()
+    {
+        Assert.Equal("av1", ExportJob.Read(Asked(ExportFormat.Av1, Coded(), "flat.mp4", "code.mp4")).Format);
+        Assert.Throws<ExportException>(() => ExportJob.Read(Asked(ExportFormat.Av1, Coded(), "flat.mp4", "code.mov")));
+        Assert.Throws<ExportException>(() => ExportJob.Read(Asked(new ExportFormat("h264", "H.264", ".mp4"), Coded(), "flat.mp4", "code.mp4")));
+    }
 
     [Fact]
     public void ARequestReadsBackAsItWasWritten()

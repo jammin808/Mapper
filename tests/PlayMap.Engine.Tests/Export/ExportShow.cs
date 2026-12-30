@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using FFmpeg.AutoGen;
 using PlayMap.Core.Align;
 using PlayMap.Core.Effects;
 using PlayMap.Core.Media;
@@ -8,6 +9,8 @@ using PlayMap.Core.Numerics;
 using PlayMap.Core.Time;
 using PlayMap.Engine.Export;
 using PlayMap.Engine.Tests.Rendering;
+using PlayMap.Media.Ffmpeg;
+using PlayMap.Media.Optimise;
 using PlayMap.Render.Effects;
 
 namespace PlayMap.Engine.Tests.Export;
@@ -102,6 +105,60 @@ internal sealed class ExportShow : IDisposable
         var raw = At("first.raw");
         Ffmpeg($"-i \"{file}\" -frames:v 1 -pix_fmt bgra -f rawvideo", raw);
         return File.ReadAllBytes(raw);
+    }
+
+    /// <summary>Every picture of a file as this node's own decoder gives it, BGRA from the top row, in the order they are stored.</summary>
+    public static IEnumerable<byte[]> Decoded(string file)
+    {
+        using var pictures = new Pictured(file);
+        while (pictures.Next() is { } picture)
+            yield return picture;
+    }
+
+    private sealed unsafe class Pictured : IDisposable
+    {
+        private readonly MediaInput _input;
+        private readonly StreamDecoder _decoder;
+        private readonly RgbaScaler _scaler = new();
+        private readonly int _video;
+        private AVPacket* _packet = ffmpeg.av_packet_alloc();
+        private AVFrame* _frame = ffmpeg.av_frame_alloc();
+
+        public Pictured(string file)
+        {
+            _input = MediaInput.Open(file);
+            _video = _input.BestStream(AVMediaType.AVMEDIA_TYPE_VIDEO);
+            _decoder = StreamDecoder.Open(_input.Stream(_video), new DecoderOptions { AllowHardware = false });
+        }
+
+        public byte[]? Next()
+        {
+            int got;
+            while ((got = ffmpeg.avcodec_receive_frame(_decoder.Context, _frame)) == FfmpegUtil.ErrorAgain)
+            {
+                var read = ffmpeg.av_read_frame(_input.Format, _packet);
+                if (read < 0 || _packet->stream_index == _video)
+                    ffmpeg.avcodec_send_packet(_decoder.Context, read < 0 ? null : _packet);
+                ffmpeg.av_packet_unref(_packet);
+            }
+            if (got < 0)
+                return null;
+            var picture = _scaler.Convert(_frame).ToArray();
+            for (var i = 0; i < picture.Length; i += 4)
+                (picture[i], picture[i + 2]) = (picture[i + 2], picture[i]);
+            return picture;
+        }
+
+        public void Dispose()
+        {
+            fixed (AVFrame** frame = &_frame)
+                ffmpeg.av_frame_free(frame);
+            fixed (AVPacket** packet = &_packet)
+                ffmpeg.av_packet_free(packet);
+            _scaler.Dispose();
+            _decoder.Dispose();
+            _input.Dispose();
+        }
     }
 
     private static void Ffmpeg(string args, string path)
