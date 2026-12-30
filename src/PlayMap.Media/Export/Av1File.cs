@@ -10,7 +10,7 @@ using PlayMap.Media.Optimise;
 namespace PlayMap.Media.Export;
 
 /// <summary>One output's file as AV1 in a .mp4: 10-bit 4:2:0 in BT.709's limited range and tagged so, by SVT-AV1, a key frame each second,
-/// frame k at k frames of its rate. The read-back compares the planes the encoder was given with those a decoder gives back, so what
+/// frame k at k frames of its rate, a run's sound in it as AAC. The read-back compares the planes the encoder was given with those a decoder gives back, so what
 /// 4:2:0 itself takes from a picture's colour is no fault of the file.</summary>
 public sealed unsafe class Av1File : IExportFile
 {
@@ -28,6 +28,7 @@ public sealed unsafe class Av1File : IExportFile
     private AVFrame* _frame;
     private AVPacket* _packet;
     private AVFormatContext* _out;
+    private AacTrack? _sound;
     private long _frames;
 
     /// <summary>Why this node makes no AV1 file; "" when it does.</summary>
@@ -38,12 +39,13 @@ public sealed unsafe class Av1File : IExportFile
         : ffmpeg.avcodec_find_encoder_by_name(encoder) is null ? $"this node's FFmpeg has no {encoder}, which makes AV1 files: {ExportFormat.HapQ.Name} needs none"
         : "";
 
-    public Av1File(string path, int width, int height, FrameRate rate, long frames) : this(path, width, height, rate, frames, Crf)
+    /// <param name="sound">The run's sound (<see cref="ExportSound"/>); null for a silent file.</param>
+    public Av1File(string path, int width, int height, FrameRate rate, long frames, string? sound = null) : this(path, width, height, rate, frames, sound, Crf)
     {
     }
 
     /// <param name="crf">How much the encoder may lose: a test has it lose too much.</param>
-    internal Av1File(string path, int width, int height, FrameRate rate, long frames, string crf)
+    internal Av1File(string path, int width, int height, FrameRate rate, long frames, string? sound, string crf)
     {
         (_path, _size, _rate, _expected) = (path, (width, height), rate, frames);
         _samples = new KeptFrames(frames);
@@ -55,7 +57,7 @@ public sealed unsafe class Av1File : IExportFile
         try
         {
             OpenEncoder(crf);
-            OpenFile();
+            OpenFile(sound);
         }
         catch
         {
@@ -110,7 +112,7 @@ public sealed unsafe class Av1File : IExportFile
         FfmpegUtil.Check(ffmpeg.av_frame_get_buffer(_frame, 0), "a picture's memory");
     }
 
-    private void OpenFile()
+    private void OpenFile(string? sound)
     {
         AVFormatContext* oc = null;
         FfmpegUtil.Check(ffmpeg.avformat_alloc_output_context2(&oc, null, "mp4", _path), "the mp4 muxer");
@@ -120,6 +122,7 @@ public sealed unsafe class Av1File : IExportFile
         video->time_base = _ctx->time_base;
         video->avg_frame_rate = _ctx->framerate;
         video->r_frame_rate = _ctx->framerate;
+        _sound = sound is null ? null : new AacTrack(oc, sound);
         FfmpegUtil.Check(ffmpeg.avio_open(&oc->pb, _path, ffmpeg.AVIO_FLAG_WRITE), "the output file");
         FfmpegUtil.Check(ffmpeg.avformat_write_header(oc, null), "the mp4 header");
     }
@@ -155,6 +158,8 @@ public sealed unsafe class Av1File : IExportFile
             if (got == FfmpegUtil.ErrorAgain || got == ffmpeg.AVERROR_EOF)
                 return;
             FfmpegUtil.Check(got, "SVT-AV1");
+            // The sound goes with the pictures that come out, not those that go in: the file holds the two side by side.
+            _sound?.Feed(FfmpegUtil.ToNs(_packet->pts + 1, _ctx->time_base));
             ffmpeg.av_packet_rescale_ts(_packet, _ctx->time_base, _out->streams[0]->time_base);
             _packet->stream_index = 0;
             FfmpegUtil.Check(ffmpeg.av_interleaved_write_frame(_out, _packet), "a video packet");
@@ -165,10 +170,15 @@ public sealed unsafe class Av1File : IExportFile
     {
         FfmpegUtil.Check(ffmpeg.avcodec_send_frame(_ctx, null), "SVT-AV1");
         Drain();
+        _sound?.Feed(long.MaxValue);
         FfmpegUtil.Check(ffmpeg.av_write_trailer(_out), "the mp4 trailer");
         FfmpegUtil.Check(ffmpeg.avio_closep(&_out->pb), "the output file");
+        var sounds = _sound is not null;
         Dispose();
-        return ExportFileResult.Of(_expected, Verify(ct));
+        var quality = Verify(ct);
+        if (sounds)
+            SoundTrack.Check(_path, ExportSound.Samples(_rate, _expected), ct);
+        return ExportFileResult.Of(_expected, quality) with { Sound = sounds ? AacTrack.Words : "no audio" };
     }
 
     /// <summary>The three planes, rows tight.</summary>
@@ -306,6 +316,8 @@ public sealed unsafe class Av1File : IExportFile
 
     public void Dispose()
     {
+        _sound?.Dispose();
+        _sound = null;
         if (_out is not null)
         {
             // A file nobody finished gets no trailer: it is nobody's file.

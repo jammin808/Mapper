@@ -8,7 +8,7 @@ playlist next waits.
 | Verb | Syntax | Answers | Risk | Changes the show |
 |---|---|---|---|---|
 | `EXPORT CHECK` | `EXPORT CHECK [<playlist>]` | JSON (below): the playlist's runs, or the outputs as they stand, and what each output's file holds with a difference or leaves out. Read from the published show off the control lane | low | no |
-| `EXPORT OUTPUT` | `EXPORT OUTPUT <output> [PLAYLIST <playlist> [FROM <item>]] [SECONDS <n>] [TO hap-q\|av1]` | accepted at once: JSON `{stage:"accepted", job, frames, without}`. The show as it is now is frozen, its job joins the queue, and STATE's `export` says how it goes. `FROM` is the item the GO is for, the playlist's first when not said. `TO` is the kind of file, `hap-q` (`.mov`) when not said, `av1` (`.mp4`) the other | review | yes |
+| `EXPORT OUTPUT` | `EXPORT OUTPUT <output> [PLAYLIST <playlist> [FROM <item>]] [SECONDS <n>] [TO hap-q\|av1]` | accepted at once: JSON `{stage:"accepted", job, frames, without, sound}`; `sound` is whether anything of the run sounds, and the job's first file carries it. The show as it is now is frozen, its job joins the queue, and STATE's `export` says how it goes. `FROM` is the item the GO is for, the playlist's first when not said. `TO` is the kind of file, `hap-q` (`.mov`) when not said, `av1` (`.mp4`) the other | review | yes |
 | `EXPORT JOBS` | `EXPORT JOBS` | JSON as STATE's `export` | low | no |
 | `EXPORT CANCEL` | `EXPORT CANCEL [<job>\|ALL]` | stops a job, or every one when none is named, and lets a failed one go; done once nothing of the file is left | low | yes |
 
@@ -31,14 +31,14 @@ HAP Q needs none") or for an output with an odd side ("Narrow: AV1 needs even si
 ```json
 {"playlist": "pl_main"|null, "rate": "25",
  "runs": [{"from": "it_open", "items": ["it_open", "it_logo"], "seconds": 15|null, "frames": 375|null,
-           "ends": "holds|black|loops|told", "lead": 5, "words": "holds Logo's last picture", "without": [{"id": "op_right", "words": "…"}]}],
+           "ends": "holds|black|loops|told", "lead": 5, "sound": true, "words": "holds Logo's last picture", "without": [{"id": "op_right", "words": "…"}]}],
  "outputs": [{"id": "op_left", "name": "Stage left", "refused": "",
               "notes": [{"id": "clip", "name": "Opening.mov", "out": false, "words": "Opening.mov starts its clock with the run…", "runs": ["it_open"]}]}],
- "notInFiles": ["sound: a file has none"]}
+ "notInFiles": ["the grand master on sound: a file has each item at its own volume"]}
 ```
 
 A run's name is its first item, `from`, which `EXPORT OUTPUT … FROM` takes. A GO starts its own playlist alone, so another of its sync group
-is not in the run. `seconds` and `frames` are null where the run needs `SECONDS`. `lead` is there with `"ends": "told"`: the seconds before the last item is alone on the
+is not in the run. `seconds` and `frames` are null where the run needs `SECONDS`. `sound` is whether anything of the run sounds. `lead` is there with `"ends": "told"`: the seconds before the last item is alone on the
 picture, to which `SECONDS` are added. With no playlist there is one run without `from`, `items` and `without`: every output as it stands.
 
 `refused` is why an output has no file at all, `""` when it has one; a run's `without` names an output that has none in that run

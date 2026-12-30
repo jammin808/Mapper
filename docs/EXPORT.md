@@ -14,12 +14,14 @@ the hot backup (`docs/FLEET.md`) is better in every way: it follows the show liv
   byte the picture the air draws at that instant (before the file's own compression and, in an AV1 file, its change to YUV).
 - Clips, image sequences and stills, canvases with their layers, playlists inside them, generators, particles, ISF effects, projector
   outputs with their surfaces, pins, lattices, masks, blends and measured maps.
+- The run's sound, in the first output's file (below).
 - With a word, because it differs from the air: a clip, a generator or an effect whose clock does not start with the item starts with the run;
-  a trail starts empty; what reacts to sound hears none; an item played at twice its speed or more shows every frame, where the air drops some.
+  a trail starts empty; what reacts to sound is drawn as in silence; an item played at twice its speed or more shows every frame, where the air drops some.
 
 ## What is not
 
-- **Sound.** The file is silent.
+- **The grand master on sound**, a panic's silence and a hand on a level: each item is at its own volume.
+- **The sound of any other playlist**, on another output or beside the run's own.
 - **What is live:** cameras, network streams, web pages, Stagewatch's timer. The file is black there. An output that shows nothing else has
   no file, and the reason is said.
 - **A playlist that the run does not play**, another of its sync group too: one GO starts one playlist, on the air as in a file.
@@ -45,6 +47,23 @@ its last item's end:
 
 The items come in where the playlist puts them, with their fades and rates. The first one cuts in: a GO's own fade starts from what was on
 the picture before, which is in no file. With no playlist the output is made as it stands, for 60 seconds unless `SECONDS` says other.
+
+## Its sound
+
+What the air plays of the run: each item's own sound, at its own volume (up to four times), its rate and its in and out points.
+
+- The air plays one item's sound at a time and mixes nothing: no crossfade and no ducking. An item's sound begins with its first picture, so
+  one that fades in is heard from the fade's first instant, and the item before it is cut there. One that comes through black is heard from the middle of
+  that transition, where it starts to play, with silence before it. A person who wants the sound to fade puts the fade in the clip.
+- The pitch follows the rate, as on the air. At less than half speed or more than double, an item is silent, as on the air.
+- An item without sound, a generator, a still and one whose volume is 0 are silent for their length. A run in which nothing sounds has no
+  sound track, and so has an output made as it stands.
+- A job's first file carries it. A line makes one output's file, so the files of two outputs made one after the other both sound: let one
+  player play it, and mute the others.
+- It is written whole before the first picture, as a WAV file of 48 kHz, 24 bits, two channels in the job's own folder, where it counts against the disk the export leaves free: an hour
+  is 1.0 GB. A HAP Q file carries it as it is, an AV1 file as AAC at 256 kbit/s, its start and its length to the
+  sample. The WAV is gone when the job ends, however it ends.
+- A sound that cannot be read stops the export and names it. Nothing is silent in its place.
 
 ## The file
 

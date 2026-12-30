@@ -88,6 +88,57 @@ public sealed class ExportPlanTests
         Assert.Equal(["b: Holds 10"], Shapes(List(faded)));
     }
 
+    /// <summary>Clips of ten seconds with sound, but for the one named mute, and a picture.</summary>
+    private static Project Sounding(Playlist list) => Project.CreateDefault("Sound") with
+    {
+        Playlists = [list],
+        Media = [.. list.Items.Where(i => i.Source.Kind == SourceKind.Media).Select(i => new MediaItem(i.Source.Id, i.Id, MediaKind.Video, i.Id + ".mov", "", 0,
+            MediaInfo.Unknown with { DurationNs = 10 * Second, AudioChannels = i.Id == "mute" ? 0 : 2 }, []))],
+    };
+
+    private static string[] Heard(params PlaylistItem[] items)
+    {
+        var run = ExportPlan.Run(List(items), 0, Length);
+        return [.. ExportPlan.Sound(Sounding(List(items)), run, run.EndNs, m => m.Location)
+            .Select(s => string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{s.File} {s.FromNs / 1e9:0.###} to {s.UntilNs / 1e9:0.###} from {s.MediaNs / 1e9:0.###} at {s.Rate} × {s.Volume}"))];
+    }
+
+    /// <summary>The air's sound is one item's at a time: the next one's own from the instant it first shows.</summary>
+    [Fact]
+    public void TheSoundIsCutWhereTheNextItemFirstShows()
+    {
+        Assert.Equal(["a.mov 0 to 10 from 0 at 1 × 1", "b.mov 10 to 20 from 0 at 1 × 0.5"], Heard(Clip("a"), Clip("b") with { Volume = 0.5 }));
+        var faded = Clip("b") with { Transition = TransitionKind.Fade, TransitionNs = 2 * Second };
+        Assert.Equal(["a.mov 0 to 8 from 0 at 1 × 1", "b.mov 8 to 18 from 0 at 1 × 1"], Heard(Clip("a"), faded));
+        // Through black the next one shows from the window's opening and plays from its middle: silent between.
+        Assert.Equal(["a.mov 0 to 8 from 0 at 1 × 1", "b.mov 9 to 19 from 0 at 1 × 1"], Heard(Clip("a"), faded with { Transition = TransitionKind.Dip }));
+        Assert.Equal(["a.mov 0 to 2 from 2 at 2 × 1"], Heard(Clip("a") with { InNs = 2 * Second, OutNs = 6 * Second, Rate = 2 }));
+        Assert.Equal(["a.mov 0 to 10 from 0 at 1 × 4"], Heard(Clip("a") with { Volume = 9 }));
+    }
+
+    [Fact]
+    public void WhatIsSilentOnTheAirIsSilentInAFile()
+    {
+        Assert.Equal(["c.mov 20 to 30 from 0 at 1 × 1"], Heard(Clip("mute"), Clip("b") with { Volume = 0 }, Clip("c")));
+        // At a rate no sound is played at.
+        Assert.Empty(Heard(Clip("a") with { Rate = 0.4 }));
+        Assert.Empty(Heard(Clip("a") with { Rate = 2.5 }));
+        var bars = PlaylistItem.For("bars", SourceRef.Generator("gn_1"), "Bars") with { DurationNs = Second };
+        Assert.Equal(["a.mov 1 to 11 from 0 at 1 × 1"], Heard(bars, Clip("a")));
+    }
+
+    /// <summary>The last item of a file as long as a person said is heard to the file's end, and a longer one no further.</summary>
+    [Fact]
+    public void TheSoundEndsWithTheFile()
+    {
+        var list = List(Clip("a"));
+        var run = ExportPlan.Run(list, 0, Length);
+        Assert.Equal(3 * Second, ExportPlan.Sound(Sounding(list), run, 3 * Second, m => m.Location).Single().UntilNs);
+        Assert.Equal(10 * Second, ExportPlan.Sound(Sounding(list), run, 12 * Second, m => m.Location).Single().UntilNs);
+        run = ExportPlan.Run(list, 0, _ => 0);
+        Assert.Equal((RunEnd.UntilTold, 12 * Second), (run.End, ExportPlan.Sound(Sounding(list), run, 12 * Second, m => m.Location).Single().UntilNs));
+    }
+
     [Fact]
     public void FiftyNineNinetyFoursInstantsAreExactAndNoTwoAreEqual()
     {

@@ -13,7 +13,7 @@ namespace PlayMap.Core.Tests.Export;
 public sealed class ExportJudgeTests
 {
     private const string Clock = "starts its clock with the run; in the show it runs on";
-    private const string Sound = "reacts to sound: a file hears none";
+    private const string Sound = "reacts to sound: in a file it is drawn as in silence";
     private const string Trail = "its trail starts empty";
     private const string Beat = "its beat starts with the run";
 
@@ -181,7 +181,7 @@ public sealed class ExportJudgeTests
     {
         var card = Look("gn", "Card", "pattern.testcard") with { Bindings = [Bound("beat")] };
         var p = Show(SourceRef.Generator("gn"), card) with { Tempo = TempoSettings.Default with { Source = "detect" } };
-        Assert.Equal(["Word Card: the tempo is followed by ear, and a file hears nothing: it keeps the show's own"], Said(Judge(p)));
+        Assert.Equal(["Word Card: the tempo is followed by ear on the air: a file keeps the show's own"], Said(Judge(p)));
         // Nothing bound to the beat, nothing to say.
         Assert.Equal(["In Test card: "], Said(Judge(p with { Outputs = [p.Outputs[0] with { Source = SourceRef.Generator("gn_testcard") }] })));
     }
@@ -358,11 +358,14 @@ public sealed class ExportJudgeTests
         {
             Playlists = [chased, p.Playlists[1]],
             Control = p.Control with { Bindings = [new ControlBinding("cb_1", "Fader", "MIDI APC40 CC 1 48", "SET sf_1 opacity *", ControlShape.Default, ControlFeedback.Default, true)] },
-            Media = [.. p.Media.Select(m => m.Id == "clip" ? m with { Info = m.Info with { AudioCodec = "aac" } } : m)],
+            Media = [.. p.Media.Select(m => m.Id == "clip" ? m with { Info = m.Info with { AudioCodec = "aac", AudioChannels = 2 } } : m)],
         };
         Assert.Equal(
-            ["timecode: Main follows it on the air, and runs on its own in a file", "sound: a file has none", "a hand on a control: what it moves in the show stands still in a file"],
+            ["timecode: Main follows it on the air, and runs on its own in a file", "the grand master on sound: a file has each item at its own volume", "a hand on a control: what it moves in the show stands still in a file"],
             ExportJudge.NotInFiles(used, [chased]).ToArray());
         Assert.Equal(["a hand on a control: what it moves in the show stands still in a file"], ExportJudge.NotInFiles(used, [used.Playlists[1]]).ToArray());
+        // Turned down whole, it is as silent on the air.
+        var mute = chased with { Chase = null, Items = [.. chased.Items.Select(i => i with { Volume = 0 })] };
+        Assert.DoesNotContain(ExportJudge.NotInFiles(used, [mute]), l => l.Contains("sound", StringComparison.Ordinal));
     }
 }

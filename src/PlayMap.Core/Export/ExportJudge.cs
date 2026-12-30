@@ -27,10 +27,10 @@ public sealed record ExportOutput(Output Output, string Refused, ImmutableArray<
 public static class ExportJudge
 {
     /// <summary>Said of a run whose items have sound.</summary>
-    public const string NoSound = "sound: a file has none";
+    public const string OwnLevels = "the grand master on sound: a file has each item at its own volume";
 
     private const string ClockWords = "starts its clock with the run; in the show it runs on";
-    private const string SoundWords = "reacts to sound: a file hears none";
+    private const string SoundWords = "reacts to sound: in a file it is drawn as in silence";
     private const string TrailWords = "its trail starts empty";
 
     /// <summary>The generators whose picture in a file is known to be the air's, but for the words a verdict adds. One the catalogue gains
@@ -67,8 +67,8 @@ public static class ExportJudge
         var lines = ImmutableArray.CreateBuilder<string>();
         var lists = playing.ToList();
         lines.AddRange(lists.Where(l => l.Chase is not null).Select(l => $"timecode: {l.Name} follows it on the air, and runs on its own in a file"));
-        if (lists.SelectMany(l => l.Items).Any(i => i.Source.Kind == SourceKind.Media && project.FindMedia(i.Source.Id) is { } m && (m.Kind == MediaKind.Audio || m.Info.AudioCodec.Length > 0)))
-            lines.Add(NoSound);
+        if (lists.SelectMany(l => l.Items).Any(i => ExportPlan.Heard(project, i) is not null))
+            lines.Add(OwnLevels);
         if (project.Control.Bindings.Any(b => b.Enabled))
             lines.Add("a hand on a control: what it moves in the show stands still in a file");
         return lines.ToImmutable();
@@ -333,7 +333,7 @@ public static class ExportJudge
                 else if (s.IsAudio)
                     Once(SoundWords);
                 else if (s.Kind != ModSourceKind.Lfo || s.PeriodInBeats)
-                    Once(project.Tempo.Source == "detect" ? "the tempo is followed by ear, and a file hears nothing: it keeps the show's own" : "its beat starts with the run");
+                    Once(project.Tempo.Source == "detect" ? "the tempo is followed by ear on the air: a file keeps the show's own" : "its beat starts with the run");
                 else
                     clock = true;
             }

@@ -150,7 +150,7 @@ public sealed unsafe class Av1FileTests : IDisposable
     public void APictureTheEncoderLostIsBrokenAndASoftOneSaysWhere(string crf, string? note)
     {
         var random = new Pcg32(7);
-        using var file = new Av1File(Mp4, Width, Height, FrameRate.Fps25, 25, crf);
+        using var file = new Av1File(Mp4, Width, Height, FrameRate.Fps25, 25, null, crf);
         for (var k = 0; k < 25; k++)
             file.Write(Noise(ref random));
         if (note is null)

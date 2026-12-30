@@ -171,6 +171,51 @@ public sealed class ExportOutputTests : IAsyncLifetime, IAsyncDisposable
         await Fixture();
     }
 
+    /// <summary>A slide of a second, then a sound file of two, its knock at half a second.</summary>
+    private static Project Sounding(string location, long seconds = 2) => Show() with
+    {
+        Media = [new MediaItem("md_voice", "Voice", MediaKind.Audio, location, "", 0, MediaInfo.Unknown with { DurationNs = seconds * Second, AudioChannels = 2, AudioCodec = "pcm_s24le" }, [])],
+        Playlists =
+        [
+            new Playlist("pl_main", "Main",
+            [
+                PlaylistItem.For("it_open", SourceRef.Generator("gn_flat"), "Opening") with { DurationNs = Second },
+                PlaylistItem.For("it_voice", SourceRef.Media("md_voice"), "Voice") with { End = EndAction.Hold },
+            ], false, null),
+        ],
+    };
+
+    [Host.FfmpegFact]
+    public async Task ARunsSoundIsInItsFileWhereTheAirHasIt()
+    {
+        _folder.Knock("voice.wav", 2, 0.5);
+        await Start(Sounding("voice.wav"));
+        var reply = await Rig.Run("EXPORT OUTPUT op_main PLAYLIST pl_main");
+        Assert.Contains("3 s, 75 frames, with sound", reply.Effect, StringComparison.Ordinal);
+        using var doc = JsonDocument.Parse(reply.Payload!);
+        Assert.True(doc.RootElement.GetProperty("sound").GetBoolean());
+        await Until(() => ExportStates.IsOver(Assert.Single(View.Jobs).State), "its end");
+        Assert.True(View.Jobs[0] is { State: ExportStates.Done }, View.Jobs[0].Words);
+        Assert.InRange(Assert.Single(ExportShow.Knocks(Path.Combine(Exports, Assert.Single(Files)))), 1.499, 1.501);
+    }
+
+    /// <summary>A sound that is not here ends its job by name; one that would fill the disk ends it before a byte of it.</summary>
+    [Host.FfmpegFact]
+    public async Task ARunWhoseSoundIsNotHereOrHasNoRoomEndsInWords()
+    {
+        await Start(Sounding("voice.wav", 7200));
+        var id = await Asked("EXPORT OUTPUT op_main PLAYLIST pl_main");
+        await Until(() => ExportStates.IsOver(Job(id).State), "its end");
+        Assert.Equal((ExportStates.Failed, "voice.wav has no sound this node can read"), (Job(id).State, Job(id).Words));
+        Assert.Empty(Files);
+
+        Interlocked.Exchange(ref _free, 11_500_000_000);
+        id = await Asked("EXPORT OUTPUT op_main PLAYLIST pl_main");
+        await Until(() => ExportStates.IsOver(Job(id).State), "the second end");
+        Assert.Equal("the disk has 11.5 GB left, its sound takes 2.1 while the file is made, and an export leaves it 10", Job(id).Words);
+        Assert.Empty(Files);
+    }
+
     /// <summary>A show made on another machine names its titles' folders there: the package on this one has the same pictures.</summary>
     [Host.FfmpegFact]
     public async Task ATitleOfAPackageIsReadWhereThisNodeHasIt()

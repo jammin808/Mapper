@@ -73,6 +73,9 @@ public sealed record ExportAsk(ExportRequest Request, long Frames, string Name, 
 
     /// <summary>What its file is called while it is made.</summary>
     internal string Picture => "picture" + Format.Ending;
+
+    /// <summary>The bytes its sound takes beside the file while that is made.</summary>
+    internal long SoundBytes => Request.Sound.IsEmpty ? 0 : ExportSound.Bytes(Request.Rate, Frames);
 }
 
 /// <summary>An export as STATE says it. <paramref name="Fps"/> is the worker's own measured speed, 0 while none is known.</summary>
@@ -395,7 +398,7 @@ public sealed class ExportService(ILogger log, ExportOptions? options = null) : 
         try
         {
             Directory.CreateDirectory(job.Folder);
-            failed = DiskFull(job);
+            failed = DiskFull(job, job.Ask.SoundBytes);
             if (failed is null)
             {
                 var request = Path.Combine(job.Folder, RequestName);
@@ -434,12 +437,16 @@ public sealed class ExportService(ILogger log, ExportOptions? options = null) : 
     }
 
     /// <summary>Why the disk takes no more; null while it does.</summary>
-    private string? DiskFull(Job job)
+    /// <param name="wants">What the job is about to write whose size is known.</param>
+    private string? DiskFull(Job job, long wants = 0)
     {
         try
         {
-            return _options.Free(job.Folder) is var free && free <= LeastFree
-                ? string.Create(CultureInfo.InvariantCulture, $"the disk has {free / 1e9:0.0} GB left, and an export leaves it {LeastFree / 1e9:0}") : null;
+            var free = _options.Free(job.Folder);
+            return free <= LeastFree ? string.Create(CultureInfo.InvariantCulture, $"the disk has {free / 1e9:0.0} GB left, and an export leaves it {LeastFree / 1e9:0}")
+                : free - wants <= LeastFree ? string.Create(CultureInfo.InvariantCulture,
+                    $"the disk has {free / 1e9:0.0} GB left, its sound takes {wants / 1e9:0.0} while the file is made, and an export leaves it {LeastFree / 1e9:0}")
+                : null;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
         {

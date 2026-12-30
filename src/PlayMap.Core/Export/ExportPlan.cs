@@ -19,7 +19,18 @@ public enum RunEnd
 }
 
 /// <summary>An item of a run and the instant it is the only one on the air (a fade into it is over then).</summary>
-public sealed record RunItem(PlaylistItem Item, long FromNs);
+public sealed record RunItem(PlaylistItem Item, long FromNs)
+{
+    /// <summary>The instant it first shows, at its fade's opening: the air's sound is its own from there on.</summary>
+    public long ShowsNs { get; init; }
+
+    /// <summary>Its transport, playing.</summary>
+    public ClipTransport Clip { get; init; } = ClipTransport.Empty;
+}
+
+/// <summary>One item's sound in a run: which instants of the run have it, and the place in its file the first of them hears.</summary>
+/// <param name="File">Where the file is on this machine.</param>
+public sealed record RunSound(string MediaId, string File, long FromNs, long UntilNs, long MediaNs, double Rate, double Volume);
 
 /// <summary>What one GO plays, from its first frame at 0 to <see cref="EndNs"/>: its last item's end, or, for one that plays until told,
 /// the instant that item is alone on the air.</summary>
@@ -31,6 +42,41 @@ public sealed record ExportRun(Playlist List, int First, ImmutableArray<RunItem>
 /// plays by. Pure: a clip's length is asked for.</summary>
 public static class ExportPlan
 {
+    /// <summary>The rates the air sounds an item at; at any other it is silent there, and in a file.</summary>
+    public const double SlowestHeard = 0.5, FastestHeard = 2;
+
+    /// <summary>The library item whose sound a playlist's item has on the air at the item's own rate and volume; null for one that is silent.</summary>
+    public static MediaItem? Heard(Project project, PlaylistItem item)
+    {
+        ArgumentNullException.ThrowIfNull(project);
+        ArgumentNullException.ThrowIfNull(item);
+        return item.Source.Kind == SourceKind.Media && item is { Rate: >= SlowestHeard and <= FastestHeard, Volume: > 0 }
+            && project.FindMedia(item.Source.Id) is { IsFile: true, Info.AudioChannels: > 0 } media ? media : null;
+    }
+
+    /// <summary>What the air sounds of a run by itself: each item from the instant it first shows to the instant the next one does, one at a
+    /// time, for the air mixes no two.</summary>
+    /// <param name="file">Where a library item's sound is on this machine.</param>
+    public static ImmutableArray<RunSound> Sound(Project project, ExportRun run, long lengthNs, Func<MediaItem, string> file)
+    {
+        ArgumentNullException.ThrowIfNull(run);
+        ArgumentNullException.ThrowIfNull(file);
+        var sounds = ImmutableArray.CreateBuilder<RunSound>();
+        for (var i = 0; i < run.Items.Length; i++)
+        {
+            var (item, clip) = (run.Items[i].Item, run.Items[i].Clip);
+            if (Heard(project, item) is not { } media)
+                continue;
+            // A dip's item shows black until it plays, and stands at its first picture.
+            var from = Math.Max(run.Items[i].ShowsNs, clip.Anchor.LeaderNs);
+            var until = Math.Min(lengthNs, i + 1 < run.Items.Length ? run.Items[i + 1].ShowsNs : long.MaxValue);
+            until = Math.Min(until, clip.HasLength ? clip.Anchor.LeaderAt(clip.OutNs) : long.MaxValue);
+            if (until > from)
+                sounds.Add(new RunSound(media.Id, file(media), from, until, clip.Anchor.MediaAt(from), item.Rate, Math.Min(item.Volume, 4)));
+        }
+        return sounds.ToImmutable();
+    }
+
     /// <summary>Every run a person's GOs make of a list, in its order: an item no earlier run plays begins one.</summary>
     /// <param name="mediaDurationNs">A library item's length (0: unknown).</param>
     public static ImmutableArray<ExportRun> Runs(Playlist list, Func<string, long> mediaDurationNs)
@@ -60,12 +106,12 @@ public static class ExportPlan
         ExportRun Ends(RunEnd end, long atNs, PlaylistItem? to = null) => new(list, first, items.ToImmutable(), end, atNs, to);
 
         var at = first;
-        var from = 0L;
+        var (from, shows) = (0L, 0L);
         var clip = Cued(at).Play(0).Transport;
         while (true)
         {
             var item = list.Items[at];
-            items.Add(new RunItem(item, from));
+            items.Add(new RunItem(item, from) { ShowsNs = shows, Clip = clip });
             var end = clip.HasLength ? clip.Anchor.LeaderAt(clip.OutNs) : long.MaxValue;
             if (end == long.MaxValue)
                 return Ends(RunEnd.UntilTold, from);
@@ -83,7 +129,7 @@ public static class ExportPlan
             var window = Transitions.WindowNs(next.Transition, next.TransitionNs, end, clip.Anchor.LeaderAt(clip.InNs),
                 coming.HasLength ? (long)(coming.LengthNs / (coming.Anchor.Rate > 0 ? coming.Anchor.Rate : 1)) : 0);
             clip = coming.Play(end - Transitions.IncomingLeadNs(next.Transition, window)).Transport;
-            from = end;
+            (from, shows) = (end, end - window);
         }
     }
 

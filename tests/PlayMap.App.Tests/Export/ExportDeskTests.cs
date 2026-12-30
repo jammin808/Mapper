@@ -149,6 +149,21 @@ public sealed class ExportDeskTests
         window.Close();
     }
 
+    /// <summary>The clip has sound: the runs it is in say so, and what a file of them does not carry; the others stay silent.</summary>
+    [AvaloniaFact]
+    public async Task ARunWithSoundSaysItsFileHasIt()
+    {
+        var show = Show();
+        await using var desk = Desk(_ => { }, show with { Media = [show.Media[0] with { Info = show.Media[0].Info with { AudioChannels = 2, AudioCodec = "aac" } }, .. show.Media.Skip(1)] });
+        var panel = await Open(desk, Output(desk, "op_left"));
+        Assert.Contains("green The sound of each item, at the item's own volume", Said(panel.Holds));
+        Assert.Equal(["grey the grand master on sound: a file has each item at its own volume"], Said(panel.Leaves));
+        // Fifteen seconds of it are 4 MB.
+        Assert.Contains("43 MB to 782 MB", panel.Goes, StringComparison.Ordinal);
+        panel.Run = panel.Runs[1];
+        Assert.Equal(["grey Sound: the file is silent", "grey Camera 1 is live", "grey Where a picture is left out, the file is black"], Said(panel.Leaves));
+    }
+
     [AvaloniaFact]
     public async Task TheButtonSendsTheLineOfWhatIsChosen()
     {

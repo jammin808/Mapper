@@ -22,6 +22,9 @@ namespace PlayMap.Engine.Export;
 /// written is the engine's to delete.</para></summary>
 public static class ExportWorker
 {
+    /// <summary>The run's sound beside the files until they have it.</summary>
+    internal const string SoundName = "sound.wav";
+
     public static int Run(string[] args)
     {
         ArgumentNullException.ThrowIfNull(args);
@@ -38,12 +41,14 @@ public static class ExportWorker
         using var go = new ManualResetEventSlim(true);
         using var stop = new CancellationTokenSource();
         new Thread(() => Listen(go, stop)) { IsBackground = true, Name = "export input" }.Start();
+        var folder = "";
         try
         {
             if (args.Length != 2)
                 throw new ExportException($"{ExportJob.Word} takes its request file");
             var path = Path.GetFullPath(args[1]);
-            Make(ExportJob.Read(path), Path.GetDirectoryName(path)!, said.WriteLine, go, stop.Token);
+            folder = Path.GetDirectoryName(path)!;
+            Make(ExportJob.Read(path), folder, said.WriteLine, go, stop.Token);
             return 0;
         }
         catch (OperationCanceledException)
@@ -54,7 +59,8 @@ public static class ExportWorker
                                        or IOException or UnauthorizedAccessException or GpuException or NotSupportedException or ArgumentException
                                        or InvalidOperationException or DllNotFoundException)
         {
-            said.WriteLine(WorkerProtocol.Failed("", ex.Message));
+            // They go to STATE, the journal and the desk: a file of the job's is named there without its folder.
+            said.WriteLine(WorkerProtocol.Failed("", folder.Length == 0 ? ex.Message : ex.Message.Replace(folder + Path.DirectorySeparatorChar, "", StringComparison.Ordinal)));
         }
         return 1;
     }
@@ -69,29 +75,37 @@ public static class ExportWorker
         say(WorkerProtocol.Hello(Environment.ProcessId, hap?.Driver ?? "", hap?.Id ?? job.Format));
         var project = ProjectJson.Deserialize(request.Project);
         var files = new List<IExportFile>();
+        void Held(long frame)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (go.IsSet)
+                return;
+            say(WorkerProtocol.Held("", true, frame));
+            go.Wait(ct);
+            say(WorkerProtocol.Held("", false, frame));
+        }
+        var sound = request.Sound.IsEmpty ? null : Path.Join(folder, SoundName);
 #pragma warning disable VSTHRD002 // The encoder's context is this thread's: it waits for frames drawn on other threads, none of which waits for it.
         ExportEngine? engine = null;
         try
         {
-            // The files first: one that cannot be made is said before anything is drawn.
+            if (sound is not null)
+                ExportSound.Write(sound, request.Sound, ExportSound.Samples(request.Rate, job.Frames), () => Held(0));
+            // The files first: one that cannot be made is said before anything is drawn. One of them has the run's sound: from every
+            // projector's player it would sound as often.
             for (var i = 0; i < job.Files.Length; i++)
             {
                 var output = project.FindOutput(request.Outputs[i]) ?? throw new ExportException($"the show has no output {request.Outputs[i]}");
                 var path = Path.Join(folder, job.Files[i]);
-                files.Add(hap is null ? new Av1File(path, output.Width, output.Height, request.Rate, job.Frames)
-                    : new ExportFile(path, output.Width, output.Height, request.Rate, job.Frames, hap.Encode));
+                files.Add(hap is null ? new Av1File(path, output.Width, output.Height, request.Rate, job.Frames, i == 0 ? sound : null)
+                    : new ExportFile(path, output.Width, output.Height, request.Rate, job.Frames, hap.Encode, i == 0 ? sound : null));
             }
             engine = ExportEngine.StartAsync(request, ct).GetAwaiter().GetResult();
             var clock = Stopwatch.StartNew();
             long said = 0, at = 0;
             for (long k = 0; k < job.Frames; k++)
             {
-                if (!go.IsSet)
-                {
-                    say(WorkerProtocol.Held("", true, k));
-                    go.Wait(ct);
-                    say(WorkerProtocol.Held("", false, k));
-                }
+                Held(k);
                 var pictures = engine.FrameAsync(k, ct).GetAwaiter().GetResult();
                 for (var i = 0; i < files.Count; i++)
                     files[i].Write(pictures[i]);
@@ -104,13 +118,15 @@ public static class ExportWorker
             for (var i = 0; i < files.Count; i++)
             {
                 var made = files[i].Finish(ct);
-                say(WorkerProtocol.Done(request.Outputs[i], made.Frames, made.Quality, "no audio", made.Note));
+                say(WorkerProtocol.Done(request.Outputs[i], made.Frames, made.Quality, made.Sound, made.Note));
             }
         }
         finally
         {
             foreach (var file in files)
                 file.Dispose();
+            if (sound is not null)
+                File.Delete(sound);
             engine?.DisposeAsync().AsTask().GetAwaiter().GetResult();
         }
 #pragma warning restore VSTHRD002

@@ -59,6 +59,7 @@ public static class ExportReport
                 w.WriteStartObject();
                 w.WriteNumber("seconds", AsItStandsSeconds);
                 w.WriteNumber("frames", ExportPlan.Frames(rate, AsItStandsSeconds * Second));
+                w.WriteBoolean("sound", false);
                 w.WriteString("ends", "told");
                 w.WriteNumber("lead", 0);
                 w.WriteString("words", $"each output as it stands, {AsItStandsSeconds} s unless SECONDS says other");
@@ -89,6 +90,7 @@ public static class ExportReport
                     w.WriteNull("seconds");
                     w.WriteNull("frames");
                 }
+                w.WriteBoolean("sound", run.Items.Any(i => ExportPlan.Heard(p, i.Item) is not null));
                 w.WriteString("ends", run.End switch { RunEnd.Holds => "holds", RunEnd.Black => "black", RunEnd.Loops => "loops", _ => "told" });
                 if (run.End == RunEnd.UntilTold)
                     w.WriteNumber("lead", Math.Round(run.EndNs / (double)Second, 3));

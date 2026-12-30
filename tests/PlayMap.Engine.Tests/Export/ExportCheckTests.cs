@@ -164,6 +164,20 @@ public sealed class ExportCheckTests
         Assert.True(notes[0].GetProperty("out").GetBoolean());
     }
 
+    /// <summary>Which of a playlist's runs has a sound is said, and what of the air's sound no file has.</summary>
+    [Fact]
+    public async Task ARunsSoundIsSaidWithWhatNoFileHasOfIt()
+    {
+        var p = Show();
+        await using var rig = new ShowRig(p with { Media = p.Media.SetItem(0, p.Media[0] with { Info = p.Media[0].Info with { AudioChannels = 2, AudioCodec = "aac" } }) });
+        var check = await Check(rig, "EXPORT CHECK pl_main");
+        Assert.Equal([true, false], check.GetProperty("runs").EnumerateArray().Select(r => r.GetProperty("sound").GetBoolean()));
+        Assert.Equal(["the grand master on sound: a file has each item at its own volume"], Words(check.GetProperty("notInFiles")));
+        check = await Check(rig, "EXPORT CHECK");
+        Assert.False(check.GetProperty("runs")[0].GetProperty("sound").GetBoolean());
+        Assert.Empty(Words(check.GetProperty("notInFiles")));
+    }
+
     [Fact]
     public async Task WhatIsOnTheAirOverTheShowIsSaidWhileItIs()
     {

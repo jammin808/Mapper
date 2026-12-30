@@ -10,6 +10,7 @@ using PlayMap.Engine.Tests.Packages;
 using PlayMap.Engine.Tests.Rendering;
 using PlayMap.Engine.Tests.Spine;
 using PlayMap.Media.Export;
+using PlayMap.Media.Ffmpeg;
 
 namespace PlayMap.Engine.Tests.Export;
 
@@ -191,6 +192,64 @@ public sealed class ExportWorkerTests : IAsyncLifetime, IAsyncDisposable
             k++;
         }
         Assert.Equal(Frames, k);
+    }
+
+    /// <summary>The run's sound goes into the first file alone, or every projector's player would sound; what it was made from is gone.</summary>
+    [FfmpegTheory]
+    [InlineData("hap-q")]
+    [InlineData("av1")]
+    public async Task TheSoundIsInTheFirstFileAndNothingOfItIsLeftBesideThem(string kind)
+    {
+        var format = ExportFormat.Find(kind)!;
+        string[] files = ["flat" + format.Ending, "code" + format.Ending];
+        var path = Asked(format, Coded(), files);
+        var job = ExportJob.Read(path);
+        (job with { Request = job.Request with { Sound = [new RunSound("md", _show.Knock("knock.wav", 2, 1), 0, 2_000_000_000, 0, 1, 1)] } }).Write(path);
+        var worker = Started(path);
+        await Next(worker, "hello");
+        Assert.Equal(kind == "av1" ? "aac, 256 kbit/s" : "pcm_s24le copied", (await Next(worker, "done")).Audio);
+        Assert.Equal("no audio", (await Next(worker, "done")).Audio);
+        Assert.Equal(0, await Ended(worker));
+        Assert.Equal([files[1], files[0], "request.json"], Directory.EnumerateFileSystemEntries(Job).Select(f => Path.GetFileName(f)).Order(StringComparer.Ordinal));
+        Assert.InRange(Assert.Single(ExportShow.Knocks(Path.Combine(Job, files[0]))), 0.98, 1.02);
+        Assert.Throws<MediaOpenException>(() => ExportShow.Knocks(Path.Combine(Job, files[1])));
+    }
+
+    [Host.FfmpegFact]
+    public async Task SoundThatCannotBeReadAndAJobThatIsCancelledLeaveNoneBehind()
+    {
+        var path = Asked(Coded(), "flat.mov", "code.mov");
+        var job = ExportJob.Read(path);
+        ExportJob Heard(string file, long seconds) => job with
+        {
+            Frames = seconds * 25,
+            Request = job.Request with { Sound = [new RunSound("md", file, 0, seconds * 1_000_000_000, 0, 1, 1)] },
+        };
+        Heard(_show.At("nowhere", "gone.wav"), 2).Write(path);
+        var worker = Started(path);
+        Assert.EndsWith("the worker failed: gone.wav has no sound this node can read", (await Assert.ThrowsAsync<InvalidOperationException>(() => Next(worker, "done"))).Message, StringComparison.Ordinal);
+        Assert.Equal(1, await Ended(worker));
+        Assert.Equal(["request.json"], Directory.EnumerateFileSystemEntries(Job).Select(f => Path.GetFileName(f)));
+
+        // One that cannot be written is named without this machine's folder.
+        Directory.CreateDirectory(Path.Combine(Job, "sound.wav"));
+        Heard(_show.Knock("knock.wav", 2, 1), 2).Write(path);
+        worker = Started(path);
+        var words = (await Assert.ThrowsAsync<InvalidOperationException>(() => Next(worker, "done"))).Message;
+        Assert.Contains("'sound.wav'", words, StringComparison.Ordinal);
+        Assert.DoesNotContain(Job, words, StringComparison.Ordinal);
+        Assert.Equal(1, await Ended(worker));
+        Directory.Delete(Path.Combine(Job, "sound.wav"));
+
+        // Held while the sound is made, or as soon as it is; let go of there.
+        Heard(_show.At("knock.wav"), 600).Write(path);
+        worker = Started(path);
+        await worker.StandardInput.WriteLineAsync(WorkerProtocol.Knobs(new WorkerKnobs("paused", 1, 1, false)));
+        Assert.True((await Next(worker, "held")).On);
+        await worker.StandardInput.WriteLineAsync("""{"t":"cancel"}""");
+        Assert.Contains("cancelled", (await Assert.ThrowsAsync<InvalidOperationException>(() => Next(worker, "done"))).Message, StringComparison.Ordinal);
+        Assert.Equal(1, await Ended(worker));
+        Assert.DoesNotContain(Directory.EnumerateFiles(Job), f => f.EndsWith(".wav", StringComparison.Ordinal));
     }
 
     /// <summary>The network sockets a process holds, by the kernel's own tables.</summary>

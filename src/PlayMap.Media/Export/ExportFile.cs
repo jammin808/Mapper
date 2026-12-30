@@ -19,6 +19,9 @@ public sealed record ExportFileResult(long Frames, VersionQuality Quality, strin
     /// <summary>Under this a picture is soft enough to say so: honest HAP Q of fractals and noise is.</summary>
     public const double Soft = 30;
 
+    /// <summary>The sound in it, as its codec.</summary>
+    public string Sound { get; init; } = "no audio";
+
     /// <summary>The result of a file that has every frame; throws for one that is not its pictures.</summary>
     internal static ExportFileResult Of(long frames, VersionQuality quality)
     {
@@ -41,7 +44,7 @@ public interface IExportFile : IDisposable
     ExportFileResult Finish(CancellationToken ct);
 }
 
-/// <summary>One output's file as HAP Q in a .mov, silent, compared in RGB.</summary>
+/// <summary>One output's file as HAP Q in a .mov, compared in RGB, a run's sound in it as it is.</summary>
 public sealed unsafe class ExportFile : IExportFile
 {
     private readonly string _path;
@@ -50,21 +53,32 @@ public sealed unsafe class ExportFile : IExportFile
     private readonly long _expected;
     private readonly HapFrameEncoder _encode;
     private readonly HapMux _mux;
+    private readonly PcmTrack? _sound;
     private readonly KeptFrames _samples;
     private readonly byte[] _rgba;
     private byte[] _packet = [];
     private long _frames;
 
-    public ExportFile(string path, int width, int height, FrameRate rate, long frames, HapFrameEncoder encode)
+    /// <param name="sound">The run's sound (<see cref="ExportSound"/>); null for a silent file.</param>
+    public ExportFile(string path, int width, int height, FrameRate rate, long frames, HapFrameEncoder encode, string? sound = null)
     {
         (_path, _size, _rate, _expected, _encode) = (path, (width, height), rate, frames, encode);
         _samples = new KeptFrames(frames);
         _rgba = new byte[width * height * 4];
         FfmpegLoader.EnsureLoaded();
-        _mux = new HapMux(new HapOutput(path), HapCodec.HapQ, new HapTrack(width, height,
-            new AVRational { num = rate.Denominator, den = rate.Numerator }, new AVRational { num = rate.Numerator, den = rate.Denominator },
-            new AVRational { num = 1, den = 1 }, AVColorPrimaries.AVCOL_PRI_UNSPECIFIED, AVColorTransferCharacteristic.AVCOL_TRC_UNSPECIFIED,
-            AVColorSpace.AVCOL_SPC_UNSPECIFIED), null);
+        _sound = sound is null ? null : new PcmTrack(sound);
+        try
+        {
+            _mux = new HapMux(new HapOutput(path), HapCodec.HapQ, new HapTrack(width, height,
+                new AVRational { num = rate.Denominator, den = rate.Numerator }, new AVRational { num = rate.Numerator, den = rate.Denominator },
+                new AVRational { num = 1, den = 1 }, AVColorPrimaries.AVCOL_PRI_UNSPECIFIED, AVColorTransferCharacteristic.AVCOL_TRC_UNSPECIFIED,
+                AVColorSpace.AVCOL_SPC_UNSPECIFIED), _sound is null ? null : _sound.Stream);
+        }
+        catch
+        {
+            _sound?.Dispose();
+            throw;
+        }
     }
 
     public void Write(ReadOnlySpan<byte> bgra)
@@ -76,15 +90,23 @@ public sealed unsafe class ExportFile : IExportFile
         _samples.Offer(_frames, _rate.TimeOf(_frames) / Durations.NsPerMs, _rgba, to.ContainsAnyExcept(0xFF000000u, 0u));
         var length = _encode(_rgba, _size.Width, _size.Height, ref _packet);
         _mux.WriteVideo(_packet.AsSpan(0, length), _frames++, 1);
+        _sound?.Feed(_mux, _rate.TimeOf(_frames));
     }
 
     public ExportFileResult Finish(CancellationToken ct)
     {
+        _sound?.Feed(_mux, long.MaxValue);
         _mux.Finish();
         _mux.Dispose();
         var (quality, parsed) = HapTranscode.Verify(_path, HapCodec.HapQ, _expected, _size.Width, _size.Height, _samples, ct);
-        return ExportFileResult.Of(parsed, quality);
+        if (_sound is not null)
+            SoundTrack.Check(_path, ExportSound.Samples(_rate, _expected), ct);
+        return ExportFileResult.Of(parsed, quality) with { Sound = _mux.AudioWords };
     }
 
-    public void Dispose() => _mux.Dispose();
+    public void Dispose()
+    {
+        _mux.Dispose();
+        _sound?.Dispose();
+    }
 }

@@ -11,6 +11,7 @@ using PlayMap.Core.Export;
 using PlayMap.Core.Model;
 using PlayMap.Core.Time;
 using PlayMap.Engine.Export;
+using PlayMap.Media.Export;
 
 namespace PlayMap.App.ViewModels.Export;
 
@@ -463,6 +464,7 @@ public sealed class ExportPanelViewModel : ObservableObject
             : null;
         List<ExportLine> holds = [];
         var goes = "";
+        var heard = run.Bool("sound");
         if (cannot is null)
         {
             var rate = check.Str("rate");
@@ -471,7 +473,8 @@ public sealed class ExportPanelViewModel : ObservableObject
             holds.Add(new ExportLine("green", string.Create(CultureInfo.InvariantCulture, $"{Length(seconds)}: {frames} pictures of {output.Width} × {output.Height}, {rate} a second")));
             // HAP Q is a byte a pixel in blocks of 4 × 4 before its last packing, which leaves about a twentieth of a flat picture.
             var most = (double)frames * ((output.Width + 3) / 4 * 4) * ((output.Height + 3) / 4 * 4);
-            goes = $"One video file (HAP Q, .mov, which Windows' own player does not play), {Bytes(most / 20)} to {Bytes(most)} by how much is in the picture, in the folder {ExportService.FolderName} beside the show{(_session.Transport == "desk" ? "" : ", on " + _session.State.Name)}.";
+            var sound = heard ? ExportSound.Bytes(FrameRate.TryParse(rate, out var at) ? at : FrameRate.Fps60, frames) : 0;
+            goes = $"One video file (HAP Q, .mov, which Windows' own player does not play), {Bytes(most / 20 + sound)} to {Bytes(most + sound)} by how much is in the picture, in the folder {ExportService.FolderName} beside the show{(_session.Transport == "desk" ? "" : ", on " + _session.State.Name)}.";
         }
         var notes = node.Arr("notes").Where(n => n.Arr("runs").Select(r => r.GetString()).ToList() is { } of && (of.Count == 0 || of.Contains(_from))).ToList();
         holds.Add(notes.Any(n => n.Bool("out")) ? new ExportLine("amber", "This output's warp, blend, masks, colour and effects, but for what is not in the file")
@@ -482,13 +485,15 @@ public sealed class ExportPanelViewModel : ObservableObject
             : $"{last}, which plays until a person's next GO" + (typed is not null || given >= 0 ? $": {Length(typed ?? given - lead)} of it" : "")));
         if (words.Length > 1)
             holds.Add(new ExportLine("amber", "It cuts to " + words[1]));
+        if (heard)
+            holds.Add(new ExportLine("green", "The sound of each item, at the item's own volume"));
         holds.AddRange(notes.Where(n => !n.Bool("out")).Select(n => new ExportLine("amber", n.Str("words"))));
 
-        List<ExportLine> leaves = [new ExportLine("grey", "Sound: the file is silent")];
+        List<ExportLine> leaves = heard ? [] : [new ExportLine("grey", "Sound: the file is silent")];
         leaves.AddRange(notes.Where(n => n.Bool("out")).Select(n => new ExportLine("grey", n.Str("words"))));
-        if (leaves.Count > 1)
+        if (notes.Any(n => n.Bool("out")))
             leaves.Add(new ExportLine("grey", "Where a picture is left out, the file is black"));
-        leaves.AddRange(check.Arr("notInFiles").Select(l => l.GetString() ?? "").Where(l => l != ExportJudge.NoSound).Select(l => new ExportLine("grey", l)));
+        leaves.AddRange(check.Arr("notInFiles").Select(l => l.GetString() ?? "").Where(l => heard || l != ExportJudge.OwnLevels).Select(l => new ExportLine("grey", l)));
         return said with { Cannot = cannot, Holds = holds, Leaves = leaves, Goes = goes };
     }
 

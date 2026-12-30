@@ -137,9 +137,10 @@ public sealed partial class EngineCore
         var line = "EXPORT OUTPUT " + WireGrammar.Quote(output.Id) + (run is null ? "" : $" PLAYLIST {WireGrammar.Quote(run.List.Id)} FROM {WireGrammar.Quote(item!.Id)}")
             + (told is null ? "" : string.Create(CultureInfo.InvariantCulture, $" SECONDS {seconds}"))
             + (format == ExportFormat.HapQ ? "" : " TO " + format.Id);
+        var sound = run is null ? [] : ExportPlan.Sound(p, run, rate.TimeOf(frames), m => SoundFile(m, folder));
         var id = service.Add(new ExportAsk(
             new ExportRequest(Core.Model.ProjectJson.Serialize(ExportRequest.Freeze(p, [output.Id], held)), folder, Services.Settings.NodeId,
-                ExportFiles(p, folder), run is null ? [] : [new ExportStart(run.List.Id, run.First)], [output.Id], rate),
+                ExportFiles(p, folder), run is null ? [] : [new ExportStart(run.List.Id, run.First)], [output.Id], rate) { Sound = sound },
             frames, output.Name + (run is null ? "" : $", {run.List.Name} from {item!.Label}"), line, folder,
             string.Join('-', new[] { output.Name, run?.List.Name, item?.Label }.OfType<string>().Select(FileWord))) { Format = format });
         if (id is null)
@@ -154,8 +155,9 @@ public sealed partial class EngineCore
             w.WriteString("job", id);
             w.WriteNumber("frames", frames);
             w.WriteString("without", left);
+            w.WriteBoolean("sound", !sound.IsEmpty);
             w.WriteEndObject();
-        }), $"exporting {output.Name}: {length} s, {frames} frames{(left.Length > 0 ? " — " + left : "")}") with { Applied = false };
+        }), $"exporting {output.Name}: {length} s, {frames} frames{(sound.IsEmpty ? "" : ", with sound")}{(left.Length > 0 ? " — " + left : "")}") with { Applied = false };
     }
 
     /// <summary>The library's files as this node plays them, each where it is on this machine; one that is not there fails its job by name.</summary>
@@ -173,6 +175,21 @@ public sealed partial class EngineCore
                     Location = Kept(m.ContentHash) ?? (node?.Packages.TryFind(m.ContentHash, out var packaged) == true ? packaged : MediaLibrary.ResolvePath(m, folder)),
                 }),
         ];
+    }
+
+    /// <summary>Where a library item's sound is on this machine, as the air finds it: the source first, and a version that has the sound
+    /// where the source is not here.</summary>
+    private string SoundFile(MediaItem media, string folder)
+    {
+        var node = Services.Media as MediaBackend;
+        string? Kept(string hash) => Services.Media?.PathForHash(hash) ?? (node?.Packages.TryFind(hash, out var packaged) == true ? packaged : null);
+        if (Kept(media.ContentHash) is { } stored)
+            return stored;
+        var path = MediaLibrary.ResolvePath(media, folder);
+        if (File.Exists(path))
+            return path;
+        var played = VersionChoice.Played(media, node?.Formats ?? BlockFormats.Bc1 | BlockFormats.Bc3 | BlockFormats.Bc4, h => Kept(h) is not null);
+        return !ReferenceEquals(played, media) && played.Info.AudioChannels > 0 && Kept(played.ContentHash) is { } version ? version : path;
     }
 
     /// <summary>A name as part of a file's: letters and digits, and a dash for anything else, in at most 70 bytes, for a file system

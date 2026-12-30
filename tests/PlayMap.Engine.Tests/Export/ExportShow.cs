@@ -9,6 +9,8 @@ using PlayMap.Core.Numerics;
 using PlayMap.Core.Time;
 using PlayMap.Engine.Export;
 using PlayMap.Engine.Tests.Rendering;
+using PlayMap.Media.Audio;
+using PlayMap.Media.Export;
 using PlayMap.Media.Ffmpeg;
 using PlayMap.Media.Optimise;
 using PlayMap.Render.Effects;
@@ -105,6 +107,36 @@ internal sealed class ExportShow : IDisposable
         var raw = At("first.raw");
         Ffmpeg($"-i \"{file}\" -frames:v 1 -pix_fmt bgra -f rawvideo", raw);
         return File.ReadAllBytes(raw);
+    }
+
+    /// <summary>A silent WAV with a knock of 10 ms at a time in seconds.</summary>
+    public string Knock(string name, int seconds, double at)
+    {
+        var sound = new byte[seconds * ExportSound.Rate * ExportSound.FrameBytes];
+        sound.AsSpan((int)(at * ExportSound.Rate) * ExportSound.FrameBytes, ExportSound.Rate / 100 * ExportSound.FrameBytes).Fill(0x60);
+        File.WriteAllBytes(At(name), [.. ExportSound.Header(sound.Length), .. sound]);
+        return At(name);
+    }
+
+    /// <summary>The seconds at which a file's sound begins to be loud after a tenth of quiet.</summary>
+    public static List<double> Knocks(string file)
+    {
+        using var decoder = new FfmpegAudioDecoder(file);
+        var knocks = new List<double>();
+        var block = new float[4800];
+        long at = 0, loud = -ExportSound.Rate;
+        for (int read; (read = decoder.Read(block)) > 0; at += read)
+        {
+            for (var n = 0; n < read; n++)
+            {
+                if (Math.Abs(block[n * 2]) < 0.3)
+                    continue;
+                if (at + n - loud > ExportSound.Rate / 10)
+                    knocks.Add((at + n) / (double)ExportSound.Rate);
+                loud = at + n;
+            }
+        }
+        return knocks;
     }
 
     /// <summary>Every picture of a file as this node's own decoder gives it, BGRA from the top row, in the order they are stored.</summary>
