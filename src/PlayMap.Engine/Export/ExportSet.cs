@@ -16,6 +16,9 @@ public sealed record ExportSetFile(string Name, string Output, string OutputName
 /// <param name="Ends">"holds", "black", "loops" or "told".</param>
 public sealed record ExportSetRun(int Number, string From, string Name, double Seconds, long Frames, string Ends, string Words);
 
+/// <summary>A run that no output has a file of.</summary>
+public sealed record ExportSetSkipped(int Number, string From, string Name);
+
 /// <summary>What a set's files have not, or have with a difference: an output that has no file, or what an output shows.</summary>
 /// <param name="Out">It is in no file; else it is in them with the difference the words say.</param>
 /// <param name="Runs">The runs it is of, by number; none when it is of the whole set.</param>
@@ -33,6 +36,9 @@ public sealed record ExportSet(int Version, string PlayMap, string Renderer, str
     ImmutableArray<string> NotInFiles, ImmutableArray<ExportSetInput> Inputs, ExportStamp Stamp, string ShowFile = "")
 {
     public const string FileName = "set.json";
+
+    /// <summary>The runs it has no file of.</summary>
+    public ImmutableArray<ExportSetSkipped> Skipped { get; init; } = [];
     public const int Current = 1;
 
     /// <summary>The largest one that is read: a show of a thousand cues on eight outputs is a tenth of it.</summary>
@@ -68,7 +74,7 @@ public sealed record ExportSet(int Version, string PlayMap, string Renderer, str
         }
         return set is { Version: Current, Folder: not null, Show.Length: > 0, PlaylistName: not null, Playlist.Length: > 0, Stamp: { Media.Length: > 0, Calibration.Length: > 0, Show.Length: > 0 } }
             && ExportFormat.Find(set.Format ?? "") is not null && !set.Files.IsDefaultOrEmpty && !set.Inputs.IsDefault && !set.Runs.IsDefault
-            && set.ShowFile is not null && Bare(set.ShowFile) && set.Files.All(f => f is { Name.Length: > 0, Output: not null } && Bare(f.Name))
+            && !set.Skipped.IsDefault && set.ShowFile is not null && Bare(set.ShowFile) && set.Files.All(f => f is { Name.Length: > 0, Output: not null } && Bare(f.Name))
             && set.Inputs.All(i => i is { Id.Length: > 0, Sha256: not null }) && set.Inputs.DistinctBy(i => i.Id).Count() == set.Inputs.Length
             ? set : throw new InvalidDataException("its set.json is not one this node reads");
 
@@ -83,6 +89,9 @@ public sealed record ExportSet(int Version, string PlayMap, string Renderer, str
 public sealed record ExportSetPlan(Playlist List, ImmutableArray<ExportSetPlan.Run> Runs, ImmutableArray<ExportSetNote> Without, string Refused,
     ImmutableHashSet<string> Used, ImmutableArray<string> Judged)
 {
+    /// <summary>The runs that no output has a file of.</summary>
+    public ImmutableArray<ExportSetSkipped> Skipped { get; init; } = [];
+
     /// <summary>The outputs it has files of, by name.</summary>
     public ImmutableArray<Output> Outputs => [.. Runs.SelectMany(r => r.Outputs).Distinct()];
 

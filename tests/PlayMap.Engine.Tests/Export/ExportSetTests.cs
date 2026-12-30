@@ -225,7 +225,7 @@ public sealed partial class ExportSetTests : IAsyncLifetime, IAsyncDisposable
         foreach (var words in new[]
         {
             "- Spare: it is off", "- Camera wall: all it shows is left out: Camera 1 is live", "- Stage left, Stage right, cue 2: Voice has no picture", "Only Stage left has the sound",
-            "Stage left 64 x 48, planned, on no display yet", "CUE 1 Opening: day 1 (0:01) holds its last picture", "2. STOP PLAYMAP HERE", "a. Close PlayMap. b.",
+            "Stage left 64 x 48, planned, on no display yet", "CUE 1 Opening: day 1 (0:01) F1 holds its last picture", "2. STOP PLAYMAP HERE", "a. Close PlayMap. b.",
         })
             Assert.Contains(words, said, StringComparison.Ordinal);
         Assert.All(set.NotInFiles, words => Assert.Contains(words, said, StringComparison.Ordinal));

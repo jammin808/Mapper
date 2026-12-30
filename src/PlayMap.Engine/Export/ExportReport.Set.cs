@@ -38,6 +38,7 @@ public static partial class ExportReport
         var judged = new List<string>();
         var used = p.FxAssets.Where(a => p.FxChains().Any(c => c.Slots.Any(s => s.Kind == FxCatalog.AssetKindId(a.Id)))).Select(a => a.Id).ToHashSet(StringComparer.Ordinal);
         var runs = ImmutableArray.CreateBuilder<ExportSetPlan.Run>();
+        var skipped = ImmutableArray.CreateBuilder<ExportSetSkipped>();
         for (var i = 0; i < all.Length; i++)
         {
             var (run, number) = (all[i], i + 1);
@@ -61,7 +62,10 @@ public static partial class ExportReport
             }
             used.UnionWith(run.Items.Where(x => x.Item.Source.Kind == SourceKind.Media).Select(x => x.Item.Source.Id));
             if (made.Count == 0)
+            {
+                skipped.Add(new ExportSetSkipped(number, run.Items[0].Item.Id, run.Items[0].Item.Label));
                 continue;
+            }
             var told = run.End == RunEnd.UntilTold ? moves ? untilTold : StillSeconds : 0;
             var toldNs = (long)(told * Second);
             runs.Add(new ExportSetPlan.Run(number, run, toldNs, ExportPlan.Frames(run, rate, toldNs), RunWords(run, !moves, untilTold), made.ToImmutable(), moves));
@@ -74,7 +78,7 @@ public static partial class ExportReport
         ];
         var refused = runs.Count == 0 ? $"no output has a file of {list.Name}: " + LeftOut(without)
             : "";
-        return new ExportSetPlan(list, runs.ToImmutable(), without, refused, [.. used], [.. judged]);
+        return new ExportSetPlan(list, runs.ToImmutable(), without, refused, [.. used], [.. judged]) { Skipped = skipped.ToImmutable() };
     }
 
     /// <summary>What is in no file of a set, each reason once with the outputs it is of.</summary>

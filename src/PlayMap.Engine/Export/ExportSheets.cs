@@ -21,7 +21,10 @@ internal static class ExportSheets
             [.. plan.Outputs.Select(Screen)],
             [.. made.Runs.Zip(plan.Runs, (r, p) => new SheetCue(r.Number, r.Name, r.Seconds, Ends(p),
                 [.. made.Files.Where(f => f.Run == r.Number).Select(f => new SheetFile(f.Name, f.Output, f.Sound, f.Note))]))],
-            [.. made.Without.Select(n => new SheetNote(n.OutputName, n.Words, n.Out, n.Runs))], made.NotInFiles);
+            [.. made.Without.Select(n => new SheetNote(n.OutputName, n.Words, n.Out, n.Runs))], made.NotInFiles)
+        {
+            Skipped = [.. made.Skipped.Select(s => new SheetSkipped(s.Number, s.Name))],
+        };
 
         SheetScreen Screen(Output o)
         {

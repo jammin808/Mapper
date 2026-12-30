@@ -29,16 +29,38 @@ public sealed class ExportSheetTests
         ],
         [
             new SheetNote("Spare", "it is off", true, []), new SheetNote("Stage left", "Camera 1 is live", true, [2, 3]), new SheetNote("Stage right", "Camera 1 is live", true, [2, 3]),
+            new SheetNote("Side screen", "all it shows is left out: Camera 2 is live", true, [4]),
             new SheetNote("Stage left", "Smoke starts with an empty trail", false, []),
         ],
-        [ExportJudge.OwnLevels]);
+        [ExportJudge.OwnLevels]) { Skipped = [new SheetSkipped(4, "Speaker camera")] };
+
+    /// <summary>One whose first cue is a camera, so that the first there is a file of is its second.</summary>
+    private static ExportSheet CameraFirst()
+    {
+        var tour = Tour(false);
+        return tour with
+        {
+            Cues = [.. tour.Cues[1..3]],
+            Notes = [new SheetNote("Stage left", "all it shows is left out: Camera 1 is live", true, [1]), new SheetNote("Side screen", "all it shows is left out: Camera 1 is live", true, [1])],
+            Skipped = [new SheetSkipped(1, "Host")],
+        };
+    }
+
+    private static ExportSheet OneCue()
+    {
+        var tour = Tour(false);
+        return tour with { Screens = [tour.Screens[0]], Cues = [tour.Cues[0] with { Files = [tour.Cues[0].Files[1] with { Note = "" }] }], Notes = [], NotInFiles = [], Skipped = [] };
+    }
 
     [Theory]
-    [InlineData(true, "installed")]
-    [InlineData(false, "portable")]
-    public void TheSheetIsWordForWord(bool supervised, string name)
+    [InlineData("installed")]
+    [InlineData("portable")]
+    [InlineData("camera-first")]
+    [InlineData("one-cue")]
+    public void TheSheetIsWordForWord(string name)
     {
-        var sheet = Tour(supervised).Text();
+        var supervised = name == "installed";
+        var sheet = (name switch { "camera-first" => CameraFirst(), "one-cue" => OneCue(), _ => Tour(supervised) }).Text();
         // Notepad has shown a line's end only as both characters for most of its life, so every one is both.
         Assert.Equal(sheet.Count(c => c == '\n'), Regex.Count(sheet, "\r\n"));
         var file = Path.Combine(RoundTwoSample.RepoRoot(), "tests", "fixtures", "export", $"sheet-{name}.txt");
@@ -68,7 +90,7 @@ public sealed class ExportSheetTests
         Assert.Contains("- " + ExportJudge.OwnLevels, sheet, StringComparison.Ordinal);
         Assert.Contains("soft at 1:12 (27 dB)", sheet, StringComparison.Ordinal);
         // The number a person knows a cue by has a line, file or none.
-        Assert.Equal(["1  Opening", "2  Walk-in", "3  Bars", "4  is in no file", "5  End"], Regex.Matches(sheet, @"^CUE (\d  [^(\r]+?)(?=  \(|\r)", RegexOptions.Multiline).Select(m => m.Groups[1].Value));
+        Assert.Equal(["1  Opening", "2  Walk-in", "3  Bars", "4  Speaker camera  is in no file", "5  End"], Regex.Matches(sheet, @"^CUE (\d  [^(\r]+?)(?=  \(|\r)", RegexOptions.Multiline).Select(m => m.Groups[1].Value));
     }
 
     /// <summary>A long show makes the list of files long, and never the way to it: the six steps are a page and a half whatever is played.</summary>
@@ -85,7 +107,10 @@ public sealed class ExportSheetTests
         Assert.InRange(Regex.Count(sheet[..sheet.IndexOf("THE FILES, CUE BY CUE", StringComparison.Ordinal)], "\r\n"), 40, 90);
         Assert.Equal(800, Regex.Count(sheet, @"-Cue-Wall-\d\.mp4"));
         Assert.Contains("It plays 4 files at once and this show has 8 screens", Regex.Replace(sheet, @"\s+", " "), StringComparison.Ordinal);
-        Assert.Contains("There are 12 keys and 100 cues: save the rest with no key.", Regex.Replace(sheet, @"\s+", " "), StringComparison.Ordinal);
+        Assert.Contains("A cue after 11 has none: save it with no key.", Regex.Replace(sheet, @"\s+", " "), StringComparison.Ordinal);
+        Assert.Contains("One with no key: ON AIR beside its name in PLAN, Looks.", Regex.Replace(sheet, @"\s+", " "), StringComparison.Ordinal);
+        Assert.Contains("CUE 11  Cue  (0:05)  F11  holds", sheet, StringComparison.Ordinal);
+        Assert.Contains("CUE 12  Cue  (0:05)  holds", sheet, StringComparison.Ordinal);
         Assert.Contains("Wall 1  3840 x 2160, on no display when these were made", sheet, StringComparison.Ordinal);
     }
 
@@ -124,10 +149,32 @@ public sealed class ExportSheetTests
     [Fact]
     public void AShowWithNoSoundAndOneScreenSaysOnlyWhatIsSo()
     {
-        var tour = Tour(false);
-        var sheet = (tour with { Screens = [tour.Screens[0]], Cues = [tour.Cues[0] with { Files = [tour.Cues[0].Files[1] with { Note = "" }] }], Notes = [], NotInFiles = [] }).Text();
+        var sheet = OneCue().Text();
         Assert.Contains("- No file has sound.", sheet, StringComparison.Ordinal);
-        foreach (var words in new[] { "will double", "cuts in", "Left out", "In no file", "weaker", "has no file in a cue", "12 keys", "SOUND\r" })
+        foreach (var words in new[] { "will double", "The fades", "Left out", "In no file", "weaker", "black as in c.", "no key", "SOUND\r", "F2", "Do d again", "next cue" })
             Assert.DoesNotContain(words, sheet, StringComparison.Ordinal);
+    }
+
+    /// <summary>Followed as written, the audience sees black until somebody presses a cue's key: what was saved last is a cue, and the outputs come on after the
+    /// black look.</summary>
+    [Fact]
+    public void TheScreensAreBlackBeforeTheFirstCue()
+    {
+        foreach (var (sheet, first) in new[] { (Tour(true), "F1 plays cue 1, F2 plays cue 2."), (CameraFirst(), "F2 plays cue 2, F3 plays cue 3."), (OneCue(), "F1 plays cue 1.") })
+        {
+            var said = Regex.Replace(sheet.Text(), @"\s+", " ");
+            var steps = new[] { "c. First a black look.", "choose F12, press Save look.", "d. Then cue", "e. Press F12, then OUTPUTS ON: the screens are black. " + first + " To play a cue from its start, press F12, then its key." }
+                .Select(words => said.IndexOf(words, StringComparison.Ordinal)).ToList();
+            Assert.DoesNotContain(-1, steps);
+            Assert.Equal(steps.Order(), steps);
+        }
+    }
+
+    /// <summary>A cue with no file has its name, why, and what to do when it comes.</summary>
+    [Fact]
+    public void ACueInNoFileSaysWhatToDo()
+    {
+        Assert.Contains("CUE 4  Speaker camera  is in no file\r\n   Why: all it shows is left out: Camera 2 is live. Stay on the cue before it,\r\n   or show it another way.\r\nCUE 5", Tour(true).Text(), StringComparison.Ordinal);
+        Assert.Contains("CUE 1  Host  is in no file\r\n   Why: all it shows is left out: Camera 1 is live. Keep the screens black, or\r\n   show it another way.\r\nCUE 2  Walk-in  (2:00)  F2  LOOP", CameraFirst().Text(), StringComparison.Ordinal);
     }
 }

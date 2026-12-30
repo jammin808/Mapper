@@ -714,7 +714,7 @@ public sealed class ExportService(ILogger log, ExportOptions? options = null, st
             wall, set.Rate, job.Ask.Format.Id, set.UntilToldSeconds,
             [.. set.Plan.Runs.Zip(set.Parts, (r, part) => new ExportSetRun(r.Number, r.Of.Items[0].Item.Id, r.Of.Items[0].Item.Label,
                 Math.Round(part.Request.Rate.TimeOf(part.Frames) / 1e9, 3), part.Frames, ExportReport.EndWord(r.Of.End), r.Words))],
-            [.. job.Made], set.Plan.Without, set.NotInFiles, drawnFrom, stamp, set.ShowFile);
+            [.. job.Made], set.Plan.Without, set.NotInFiles, drawnFrom, stamp, set.ShowFile) { Skipped = set.Plan.Skipped };
         await File.WriteAllTextAsync(Path.Combine(job.Folder, ExportSet.FileName), made.Json(), ct);
         var sheet = ExportSheets.Of(made, set.Plan, set.Project, _engine.Services.Outputs, _options.Supervised()).Text();
         await File.WriteAllTextAsync(Path.Combine(job.Folder, ExportSheet.FileName), sheet, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true), ct);
