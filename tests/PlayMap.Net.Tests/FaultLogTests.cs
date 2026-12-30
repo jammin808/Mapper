@@ -16,14 +16,14 @@ public sealed class FaultLogTests
             log.Say(new InvalidOperationException("a reader's bug"), "STATE");
             time.Advance(TimeSpan.FromMilliseconds(200));
         }
-        Assert.Equal(["STATE could not be written (faults since this was last said: 1); it is asked for again."], kept.Warnings);
+        Assert.Equal(["STATE could not be read (faults since this was last said: 1); it is asked for again."], kept.Warnings);
         log.Say(new InvalidOperationException("a reader's bug"), "STATE");
-        Assert.Equal("STATE could not be written (faults since this was last said: 300); it is asked for again.", kept.Warnings.Last());
+        Assert.Equal("STATE could not be read (faults since this was last said: 300); it is asked for again.", kept.Warnings.Last());
         Assert.Equal(2, kept.Lines.Count);
 
         // One that comes after a quiet minute is said at once again.
         time.Advance(FaultLog.Every);
         log.Say(new InvalidOperationException("another"), "STATE");
-        Assert.Equal("STATE could not be written (faults since this was last said: 1); it is asked for again.", kept.Warnings.Last());
+        Assert.Equal("STATE could not be read (faults since this was last said: 1); it is asked for again.", kept.Warnings.Last());
     }
 }

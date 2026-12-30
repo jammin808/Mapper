@@ -41,6 +41,7 @@ internal sealed class WebSocketSession(
     private readonly TopicSubscriptions _topics = new();
     private readonly PushQueue _pushes = new();
     private readonly FaultLog _faults = new(log);
+    private readonly FaultLog _probeFaults = new(log);
     private long _lastSentAt = Stopwatch.GetTimestamp();
     private readonly byte[] _buffer = new byte[MaxMessageBytes];
 
@@ -154,14 +155,33 @@ internal sealed class WebSocketSession(
     /// when it faulted, which is logged.</summary>
     private (string? Json, bool Animating)? ReadNode()
     {
+        string json;
         try
         {
-            return isLive() ? (runner.Endpoint.State().Json, isAnimating()) : (null, false);
+            if (!isLive())
+                return (null, false);
+            json = runner.Endpoint.State().Json;
         }
         catch (Exception ex)
         {
             _faults.Say(ex, "The STATE of a screen's frame");
             return null;
+        }
+        return (json, IsAnimating());
+    }
+
+    /// <summary>Whether anything moves on its own, so STATE is asked for oftener. A probe that faults says nothing of that and takes nothing from
+    /// the STATE read before it.</summary>
+    private bool IsAnimating()
+    {
+        try
+        {
+            return isAnimating();
+        }
+        catch (Exception ex)
+        {
+            _probeFaults.Say(ex, "Whether anything moves on its own");
+            return false;
         }
     }
 
@@ -363,7 +383,7 @@ internal sealed class FaultLog(ILogger log, TimeProvider? time = null)
         _unsaid++;
         if (_saidAt is { } at && _time.GetElapsedTime(at) < Every)
             return;
-        log.LogWarning(ex, "{What} could not be written (faults since this was last said: {Count}); it is asked for again.", what, _unsaid);
+        log.LogWarning(ex, "{What} could not be read (faults since this was last said: {Count}); it is asked for again.", what, _unsaid);
         _saidAt = _time.GetTimestamp();
         _unsaid = 0;
     }

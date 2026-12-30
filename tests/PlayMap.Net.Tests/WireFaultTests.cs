@@ -194,7 +194,7 @@ public sealed class WireFaultTests
         Assert.True(await Eventually.TrueAsync(() => endpoint.StateReads - reads >= 5), "asked again though nothing changes");
         reads = endpoint.StateReads - reads;
         Assert.InRange(reads, 5, (clock.ElapsedMilliseconds / 100) + 2);
-        Assert.Single(log.Warnings, w => w.StartsWith("STATE for the line wire's listeners could not be written", StringComparison.Ordinal));
+        Assert.Single(log.Warnings, w => w.StartsWith("STATE for the line wire's listeners could not be read", StringComparison.Ordinal));
         endpoint.ThrowOnState = false;
         AssertState(2, await c.ReadAsync());
         // Written, so it is asked for no more.

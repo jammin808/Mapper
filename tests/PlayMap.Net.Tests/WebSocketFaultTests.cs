@@ -96,10 +96,31 @@ public sealed class WebSocketFaultTests
         Assert.True(changes > reads, $"{changes} changes, {reads} reads");
         // No frame can be written: the screen is told once a beat is due, by the beat that says so.
         await HttpHostTests.ReceiveUntilAsync(ws, m => m == "{\"type\":\"beat\",\"live\":false}");
-        Assert.Single(kept.Warnings, w => w.StartsWith("The STATE of a screen's frame could not be written", StringComparison.Ordinal));
+        Assert.Single(kept.Warnings, w => w.StartsWith("The STATE of a screen's frame could not be read", StringComparison.Ordinal));
 
         endpoint.ThrowOnState = false;
         await HttpHostTests.ReceiveUntilAsync(ws, m => m.Contains($"\"seq\":{endpoint.Seq},", StringComparison.Ordinal));
+        await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "done", CancellationToken.None);
+    }
+
+    /// <summary>Whether anything moves on its own only sets how soon STATE is asked for again: a fault there takes no frame from the
+    /// screen.</summary>
+    [Fact]
+    public async Task AnActivityProbeThatFaultsTakesNoFrameFromTheScreen()
+    {
+        var endpoint = new FakeEndpoint();
+        var kept = new KeptLines();
+        using var log = LoggerFactory.Create(b => b.AddProvider(kept));
+        await using var host = await HttpHostTests.StartAsync(endpoint, TestSettings.Make(trustLoopback: true),
+            Beats(0.4, log) with { IsAnimating = () => throw new InvalidOperationException("a probe's bug") });
+        using var ws = await ConnectAsync(host);
+        Assert.Contains("\"seq\":1,", await HttpHostTests.ReceiveAsync(ws), StringComparison.Ordinal);
+        for (var seq = 2; seq <= 5; seq++)
+        {
+            endpoint.Publish();
+            Assert.Contains($"\"seq\":{seq},", await HttpHostTests.ReceiveAsync(ws), StringComparison.Ordinal);
+        }
+        Assert.Single(kept.Warnings, w => w.StartsWith("Whether anything moves on its own could not be read", StringComparison.Ordinal));
         await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "done", CancellationToken.None);
     }
 
