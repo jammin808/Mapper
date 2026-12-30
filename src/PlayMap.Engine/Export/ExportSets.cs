@@ -125,7 +125,7 @@ internal sealed class ExportSets(ExportHashes hashes, ILogger log)
         return sets;
     }
 
-    /// <summary>Takes away every set of a playlist but the one that has just landed, in the folder this node gave it: its own files and its set.json
+    /// <summary>Takes away every set of a playlist but the one that has just landed, in the folder this node gave it: its own files, its sheet and its set.json
     /// last, and the folder with them when nothing else is in it. A copy under another name is a person's, and stays. Answers the folders that are in
     /// use, each whole.</summary>
     public ImmutableArray<string> Replace(string folder, ExportSet landed)
@@ -149,6 +149,7 @@ internal sealed class ExportSets(ExportHashes hashes, ILogger log)
                 }
                 foreach (var file in set.Files)
                     File.Delete(Path.Combine(going, file.Name));
+                File.Delete(Path.Combine(going, ExportSheet.FileName));
                 File.Delete(Path.Combine(going, ExportSet.FileName));
                 if (!Directory.EnumerateFileSystemEntries(going).Any())
                     Directory.Delete(going);

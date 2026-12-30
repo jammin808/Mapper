@@ -79,5 +79,6 @@ public sealed record ExportSetPlan(Playlist List, ImmutableArray<ExportSetPlan.R
     /// <param name="Number">The run's number, from 1; one that no output has a file of has none here.</param>
     /// <param name="ToldNs">How long its last item plays where that plays until told.</param>
     /// <param name="Outputs">Those with a file of it, by name; the first has its sound.</param>
-    public sealed record Run(int Number, ExportRun Of, long ToldNs, long Frames, string Words, ImmutableArray<Output> Outputs);
+    /// <param name="Moves">Something on one of them moves under its last item.</param>
+    public sealed record Run(int Number, ExportRun Of, long ToldNs, long Frames, string Words, ImmutableArray<Output> Outputs, bool Moves);
 }

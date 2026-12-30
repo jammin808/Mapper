@@ -1,8 +1,10 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using PlayMap.Core;
 using PlayMap.Core.Bus;
+using PlayMap.Core.Export;
 using PlayMap.Core.Model;
 using PlayMap.Core.Preflight;
 using PlayMap.Engine.Export;
@@ -32,6 +34,7 @@ public sealed class ExportSetTests : IAsyncLifetime, IAsyncDisposable
     private readonly KeptFaults _log = new();
     private Action<string> _reached = static _ => { };
     private ExportOptions _options;
+    private bool _supervised;
     private long _free = 100_000_000_000;
     private ExportService? _service;
     private ExportExtension? _part;
@@ -44,6 +47,7 @@ public sealed class ExportSetTests : IAsyncLifetime, IAsyncDisposable
         {
             Worker = WorkerLaunch.Dll(NodeExe.Locate()),
             Step = TimeSpan.FromMilliseconds(50),
+            Supervised = () => _supervised,
             Free = _ => Interlocked.Read(ref _free),
             Reached = step =>
             {
@@ -197,7 +201,7 @@ public sealed class ExportSetTests : IAsyncLifetime, IAsyncDisposable
 
         var place = Path.Combine(Exports, name);
         string[] files = ["01-Opening--day-1-Stage-left.mp4", "01-Opening--day-1-Stage-right.mp4", "02-Slide-Stage-left.mp4", "02-Slide-Stage-right.mp4"];
-        Assert.Equal([.. files, "set.json"], Directory.EnumerateFileSystemEntries(place).Select(f => Path.GetFileName(f)).Order(StringComparer.Ordinal));
+        Assert.Equal([.. files, "READ ME FIRST.txt", "set.json"], Directory.EnumerateFileSystemEntries(place).Select(f => Path.GetFileName(f)).Order(StringComparer.Ordinal));
         var set = Whole(place);
         Assert.Equal(files, set.Files.Select(f => f.Name));
         Assert.All(set.Files, f => Assert.Equal((25L, 25), (f.Frames, PictureTimes.Of(Path.Combine(place, f.Name)).Length)));
@@ -211,6 +215,20 @@ public sealed class ExportSetTests : IAsyncLifetime, IAsyncDisposable
         Assert.NotEqual("", set.Renderer);
         Assert.Equal(BuildInfo.Current.Version, set.PlayMap);
 
+        // The sheet beside them names every file and no other, in the judge's own words, and has a mark that says how it is written.
+        var bytes = await File.ReadAllBytesAsync(Path.Combine(place, ExportSheet.FileName));
+        Assert.Equal([0xEF, 0xBB, 0xBF], bytes[..3]);
+        var sheet = System.Text.Encoding.UTF8.GetString(bytes);
+        Assert.Equal(files, Regex.Matches(sheet, @"\S+\.mp4(?=\s)").Select(m => m.Value).Order(StringComparer.Ordinal));
+        var said = Regex.Replace(sheet, @"\s+", " ");
+        foreach (var words in new[]
+        {
+            "- Spare: it is off", "- Camera wall: all it shows is left out: Camera 1 is live", "- Stage left, Stage right, cue 2: Voice has no picture", "Only Stage left has the sound",
+            "Stage left 64 x 48, planned, on no display yet", "CUE 1 Opening: day 1 (0:01) holds its last picture", "2. STOP PLAYMAP HERE", "a. Close PlayMap. b.",
+        })
+            Assert.Contains(words, said, StringComparison.Ordinal);
+        Assert.All(set.NotInFiles, words => Assert.Contains(words, said, StringComparison.Ordinal));
+
         await Until(() => View.Sets.Length == 1, "the set seen");
         Assert.Equal(("current", $"exports/{name}", 4, 2, Line), (Set.State, Set.Folder, Set.Files, Set.Outputs, Set.Line));
         Assert.Matches("^current, made (\\d{4}-\\d\\d-\\d\\d )?\\d\\d:\\d\\d, 2 outputs, 4 files$", Set.Words);
@@ -221,8 +239,23 @@ public sealed class ExportSetTests : IAsyncLifetime, IAsyncDisposable
 
         // Nothing written or said names a place on this machine.
         var here = _folder.Folder.FullName;
-        Assert.DoesNotContain(here, File.ReadAllText(Path.Combine(place, "set.json")) + Rig.State().GetRawText() + Rig.Context().GetRawText() + row.Note, StringComparison.Ordinal);
+        Assert.DoesNotContain(here, File.ReadAllText(Path.Combine(place, "set.json")) + sheet + Rig.State().GetRawText() + Rig.Context().GetRawText() + row.Note, StringComparison.Ordinal);
         Assert.DoesNotContain(Rig.Engine.Journal.Recent(200), r => r.Text.Contains(here, StringComparison.Ordinal));
+    }
+
+    /// <summary>On a machine whose supervisor starts PlayMap again, the sheet has it held first and let go last; and it names each screen by the
+    /// display its picture was on when the set landed.</summary>
+    [Host.FfmpegFact]
+    public async Task TheSheetIsOfTheMachineItWasMadeOn()
+    {
+        _supervised = true;
+        _windows.Screens = [new DisplayInfo("DELL", "DELL", 0, 0, 1920, 1200, 60, true), new DisplayInfo(@"\\.\DISPLAY2", @"\\.\DISPLAY2", 1920, 0, 64, 48, 60, false)];
+        _windows.Now = [new OutputHealth("op_left", true, 25, 0, 1, @"\\.\DISPLAY2")];
+        var show = Show();
+        await Start(show with { Outputs = [show.Outputs[0] with { Kind = OutputKind.Display, DisplayKey = @"\\.\DISPLAY7" }, show.Outputs[1] with { Kind = OutputKind.Display, DisplayKey = "2" }, .. show.Outputs[2..]] });
+        var sheet = Regex.Replace(await File.ReadAllTextAsync(Path.Combine(Exports, await Made(), ExportSheet.FileName)), @"\s+", " ");
+        Assert.Contains("Stage left 64 x 48, DISPLAY2, right of the main display (at 1920, 0) Stage right 64 x 48, DISPLAY7, which was not connected when these were made", sheet, StringComparison.Ordinal);
+        Assert.True(sheet.IndexOf("PlayMap.Supervisor.exe\" stop", StringComparison.Ordinal) is > 0 and var stop && sheet.IndexOf("PlayMap.Supervisor.exe\" resume", StringComparison.Ordinal) > stop, sheet);
     }
 
     /// <summary>One thing at a time: what is only a name leaves the set current, and all else says which kind of thing it was.</summary>
@@ -572,6 +605,11 @@ public sealed class ExportSetTests : IAsyncLifetime, IAsyncDisposable
             using var check = JsonDocument.Parse(await Rig.Ok("EXPORT CHECK pl_main"));
             var set = check.RootElement.GetProperty("set");
             Assert.Equal(Line, set.GetProperty("line").GetString());
+            // The same cue as a reader needs it to say the length of any UNTIL-TOLD: it waits only where something moves.
+            var cue = Assert.Single(set.GetProperty("cues").EnumerateArray());
+            Assert.Equal((1, set.GetProperty("seconds").GetDouble(), set.GetProperty("seconds").GetDouble() > 10, 0.0),
+                (cue.GetProperty("run").GetInt32(), cue.GetProperty("seconds").GetDouble(), cue.GetProperty("waits").GetBoolean(), cue.GetProperty("lead").GetDouble()));
+            Assert.Equal(set.GetProperty("outputs").GetInt32(), cue.GetProperty("outputs").GetArrayLength());
             var plan = ExportReport.Set(Rig.Engine.Store.Project, Rig.Engine.Store.Project.Playlists[0], 120, new HashSet<string>());
             var reply = await Rig.Run(line);
             Assert.True(reply.Ok, reply.Payload);

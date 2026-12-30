@@ -31,7 +31,7 @@ public static class ExportJudge
 
     private const string ClockWords = "starts its clock with the run; in the show it runs on";
     private const string SoundWords = "reacts to sound: in a file it is drawn as in silence";
-    private const string TrailWords = "its trail starts empty";
+    private const string TrailWords = "starts with an empty trail";
 
     /// <summary>The generators whose picture in a file is known to be the air's, but for the words a verdict adds. One the catalogue gains
     /// later is left out until it is written here.</summary>

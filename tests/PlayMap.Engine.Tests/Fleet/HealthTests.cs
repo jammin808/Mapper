@@ -27,7 +27,9 @@ public sealed class HealthTests
 
         public string RendererName => "test";
 
-        public IReadOnlyList<DisplayInfo> Displays() => [];
+        public List<DisplayInfo> Screens { get; set; } = [];
+
+        public IReadOnlyList<DisplayInfo> Displays() => [.. Screens];
 
         public IReadOnlyList<OutputHealth> Health() => [.. Now];
     }

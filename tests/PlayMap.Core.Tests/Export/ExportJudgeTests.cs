@@ -14,7 +14,7 @@ public sealed class ExportJudgeTests
 {
     private const string Clock = "starts its clock with the run; in the show it runs on";
     private const string Sound = "reacts to sound: in a file it is drawn as in silence";
-    private const string Trail = "its trail starts empty";
+    private const string Trail = "starts with an empty trail";
     private const string Beat = "its beat starts with the run";
 
     private static readonly ImmutableDictionary<string, ImmutableArray<PlaylistItem>> Nothing = ImmutableDictionary<string, ImmutableArray<PlaylistItem>>.Empty;

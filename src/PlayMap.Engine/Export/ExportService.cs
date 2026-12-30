@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+using System.Text;
 using Microsoft.Extensions.Logging;
 using PlayMap.Core;
 using PlayMap.Core.Export;
@@ -13,6 +14,7 @@ using PlayMap.Core.Model;
 using PlayMap.Core.Playback;
 using PlayMap.Core.Storage;
 using PlayMap.Engine.Host;
+using PlayMap.Engine.Install;
 using PlayMap.Engine.Optimise;
 using PlayMap.Engine.VideoIo;
 using PlayMap.Media;
@@ -41,6 +43,9 @@ public sealed record ExportOptions
 
     /// <summary>Why this node makes no AV1 file, "" when it does; a test stands in an FFmpeg without its encoder.</summary>
     internal Func<string> NoAv1 { get; init; } = () => Av1File.Refusal;
+
+    /// <summary>Whether a supervisor keeps this machine's PlayMap, which a set's sheet has to have stopped first.</summary>
+    internal Func<bool> Supervised { get; init; } = InstallFacts.SupervisedMachine;
 
     /// <summary>The bytes free on a folder's disk; a test stands in a disk that fills.</summary>
     internal Func<string, long> Free { get; init; } = FreeOf;
@@ -658,6 +663,8 @@ public sealed class ExportService(ILogger log, ExportOptions? options = null, st
                 Math.Round(part.Request.Rate.TimeOf(part.Frames) / 1e9, 3), part.Frames, ExportReport.EndWord(r.Of.End), r.Words))],
             [.. job.Made], set.Plan.Without, set.NotInFiles, drawnFrom, stamp);
         await File.WriteAllTextAsync(Path.Combine(job.Folder, ExportSet.FileName), made.Json(), ct);
+        var sheet = ExportSheets.Of(made, set.Plan, set.Project, _engine.Services.Outputs, _options.Supervised()).Text();
+        await File.WriteAllTextAsync(Path.Combine(job.Folder, ExportSheet.FileName), sheet, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true), ct);
         _options.Reached("written");
         await PlaceAsync(job.Folder, Path.Combine(exports, name), ct);
         // From here it is made, whatever comes.

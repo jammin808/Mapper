@@ -1,0 +1,91 @@
+READ ME FIRST: the backup files of Main, Tour
+Made 2026-12-30 14:02 by PlayMap 3.1.0: 4 cues, 3 screens, 7 files, AV1 (.mp4)
+
+When PlayMap cannot play the show, these files can, in another player. The
+picture in each is finished: warped, blended and coloured for its own screen.
+
+1. IS THERE A SECOND PLAYMAP MACHINE WITH THIS SHOW?
+   Use that one, and stop reading here.
+   If this computer itself has failed, copy this folder to another computer,
+   connect the screens to that one and go on at step 3.
+
+2. STOP PLAYMAP HERE, OR ITS WINDOWS COVER THE PLAYER
+   a. Close PlayMap if its window is open.
+   b. Press Start, type cmd, right-click Command Prompt, choose Run as
+      administrator. Type this line as it is here, and press Enter:
+         "%ProgramFiles%\PlayMap\Supervisor\PlayMap.Supervisor.exe" stop
+      It stays stopped until step 6. If this computer restarts, do b again.
+   c. Press Ctrl+Shift+Esc and look under Details: no PlayMap.exe may be left.
+      PlayMap.Supervisor.exe stays, and has to.
+
+3. THE SCREENS
+   Stage left   1920 x 1080, EPSON PJ, right of the main display (at 1920, 0)
+   Stage right  1920 x 1080, EPSON PJ, right of the main display (at 3840, 0)
+   Side screen  1280 x 720, DELL U2415, the main display; that display is 1920
+                x 1200
+   Which file plays on which screen is in the list at the end, cue by cue.
+
+4. PLAY THEM, WITH PATTERNS OR WITH VLC
+   PATTERNS, the full build: Patterns.exe with the folder libvlc beside it.
+   a. Switch off EDIT SAFE (sandbox), above the preview.
+   b. SETUP, Screens: click a screen. Tick Output enabled, press Reset warp,
+      and under Edge blend untick Automatic and leave its four edges at 0. The
+      files are warped and blended already. Do this for each screen.
+   c. On the screen's tile press OWN. BUILD, Pattern: TYPE is Media (image /
+      video). BUILD, Media: SOURCE is Video / audio file; press Browse and
+      take the screen's file of cue 1. Tick Loop only where the list says
+      LOOP. Leave FIT at Fit: a file has its screen's own size, so it shows
+      1:1. If a screen is part of a joined canvas, drag it away from the
+      others in SETUP, Screens first.
+   d. When every screen has its file, PLAN, Looks: type the cue's name, choose
+      F1, press Save look. Then c and d again for cue 2 with F2, and so on. A
+      screen that has no file in a cue is black there: TYPE is Flat field, its
+      Level % at 0, Label chip unticked.
+   e. Press OUTPUTS ON. F1 plays cue 1, F2 plays cue 2.
+
+   VLC, version 3: one window for each screen.
+   a. Tools, Preferences: untick the two boxes that allow only one instance.
+      Open VLC once for each screen.
+   b. Open the screen's file, drag the window onto its screen, and
+      double-click the picture to fill it. Press the loop button only where
+      the list says LOOP.
+   c. To keep a last picture: Tools, Preferences, Show settings: All,
+      Playlist, tick Play and pause.
+
+   Windows' own Media Player does not play these files as it comes.
+
+5. WHAT WILL BE DIFFERENT
+   - Only Side screen has the sound: turn that player up. PlayMap's master
+     volume is not in it, so begin low.
+   - Each cue cuts in: a fade from one cue to the next is in no file.
+   - The screens do not start or run exactly together. Where two projectors
+     overlap, a moving picture will double.
+   - A change made to the show after 14:02 on 2026-12-30 is not in the files.
+   Left out:
+   - Spare: it is off
+   - Stage left, Stage right, cues 2, 3: Camera 1 is live
+   In the files, but not as in the show:
+   - Stage left: Smoke starts with an empty trail
+   - 1 file is weaker somewhere than the show: the list says where.
+   In no file:
+   - the grand master on sound: a file has each item at its own volume
+
+6. GOING BACK TO PLAYMAP
+   Close the player first. Then, in a Command Prompt as in step 2:
+         "%ProgramFiles%\PlayMap\Supervisor\PlayMap.Supervisor.exe" resume
+   Then open PlayMap.
+
+THE FILES, CUE BY CUE
+CUE 1  Opening  (1:32)  holds its last picture
+   Side screen  01-Opening-Side-screen.mp4  SOUND
+   Stage left   01-Opening-Stage-left.mp4
+                soft at 1:12 (27 dB)
+   Stage right  01-Opening-Stage-right.mp4
+CUE 2  Walk-in  (2:00)  LOOP until the next cue: it jumps every 2:00
+   Side screen  02-Walk-in-Side-screen.mp4  SOUND
+   Stage left   02-Walk-in-Stage-left.mp4
+CUE 3  Bars  (0:10)  LOOP
+   Side screen  03-Bars-Side-screen.mp4
+CUE 4  is in no file
+CUE 5  End  (1:02:05)  ends in black
+   Side screen  05-End-Side-screen.mp4  SOUND

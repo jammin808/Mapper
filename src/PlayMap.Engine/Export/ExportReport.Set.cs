@@ -63,7 +63,7 @@ public static partial class ExportReport
                 continue;
             var told = run.End == RunEnd.UntilTold ? moves ? untilTold : StillSeconds : 0;
             var toldNs = (long)(told * Second);
-            runs.Add(new ExportSetPlan.Run(number, run, toldNs, ExportPlan.Frames(run, rate, toldNs), RunWords(run, !moves, untilTold), made.ToImmutable()));
+            runs.Add(new ExportSetPlan.Run(number, run, toldNs, ExportPlan.Frames(run, rate, toldNs), RunWords(run, !moves, untilTold), made.ToImmutable(), moves));
         }
         ImmutableArray<ExportSetNote> without =
         [
@@ -123,6 +123,24 @@ public static partial class ExportReport
             w.WriteStartObject();
             w.WriteString("id", format.Id);
             w.WriteString("refused", refusal?.Invoke(format) is { Length: > 0 } none ? none : Refused(plan, format, rate));
+            w.WriteEndObject();
+        }
+        w.WriteEndArray();
+        // What a reader needs to say a set's length and size for any UNTIL-TOLD, without judging the show again.
+        w.WriteStartArray("cues");
+        foreach (var run in plan.Runs)
+        {
+            w.WriteStartObject();
+            w.WriteNumber("run", run.Number);
+            w.WriteString("from", run.Of.Items[0].Item.Id);
+            w.WriteNumber("seconds", Math.Round(rate.TimeOf(run.Frames) / (double)Second, 3));
+            w.WriteBoolean("waits", run.Of.End == RunEnd.UntilTold && run.Moves);
+            w.WriteNumber("lead", Math.Round(run.Of.EndNs / (double)Second, 3));
+            w.WriteStartArray("outputs");
+            foreach (var output in run.Outputs)
+                w.WriteStringValue(output.Id);
+            w.WriteEndArray();
+            w.WriteString("sound", run.Of.Items.Any(i => ExportPlan.Heard(p, i.Item) is not null) ? run.Outputs[0].Id : "");
             w.WriteEndObject();
         }
         w.WriteEndArray();

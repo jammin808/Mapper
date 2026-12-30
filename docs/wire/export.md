@@ -9,7 +9,7 @@ playlist next waits.
 |---|---|---|---|---|
 | `EXPORT CHECK` | `EXPORT CHECK [<playlist>]` | JSON (below): the playlist's runs, or the outputs as they stand, and what each output's file holds with a difference or leaves out. Read from the published show off the control lane | low | no |
 | `EXPORT OUTPUT` | `EXPORT OUTPUT <output> [PLAYLIST <playlist> [FROM <item>]] [SECONDS <n>] [TO hap-q\|av1]` | accepted at once: JSON `{stage:"accepted", job, frames, without, sound}`; `sound` is whether anything of the run sounds, and the job's first file carries it. The show as it is now is frozen, its job joins the queue, and STATE's `export` says how it goes. `FROM` is the item the GO is for, the playlist's first when not said. `TO` is the kind of file, `hap-q` (`.mov`) when not said, `av1` (`.mp4`) the other | review | yes |
-| `EXPORT SHOW` | `EXPORT SHOW <playlist> [UNTIL-TOLD <seconds>] [TO av1\|hap-q]` | the show's backup files, one job: every output that is on, for every run of the playlist, in one folder with its `set.json`. Accepted at once: JSON `{stage:"accepted", job, runs, outputs, files, frames, seconds, without, sound}`; `without` names the outputs that have no file, each with why. `TO` is `av1` when not said. `UNTIL-TOLD` is how long an item is that plays until told while something moves, 120 when not said | review | yes |
+| `EXPORT SHOW` | `EXPORT SHOW <playlist> [UNTIL-TOLD <seconds>] [TO av1\|hap-q]` | the show's backup files, one job: every output that is on, for every run of the playlist, in one folder with its `set.json` and `READ ME FIRST.txt`. Accepted at once: JSON `{stage:"accepted", job, runs, outputs, files, frames, seconds, without, sound}`; `without` names the outputs that have no file, each with why. `TO` is `av1` when not said. `UNTIL-TOLD` is how long an item is that plays until told while something moves, 120 when not said | review | yes |
 | `EXPORT JOBS` | `EXPORT JOBS` | JSON as STATE's `export` | low | no |
 | `EXPORT CANCEL` | `EXPORT CANCEL [<job>\|ALL]` | stops a job, or every one when none is named, and lets a failed one go; done once nothing of the file is left | low | yes |
 
@@ -46,7 +46,8 @@ that is refused ("its finished folder could not be moved into the show's exports
  "formats": [{"id": "hap-q", "refused": ""}, {"id": "av1", "refused": ""}],
  "set": {"line": "EXPORT SHOW pl_main", "refused": "", "runs": 2, "outputs": 3, "files": 6, "seconds": 75, "untilTold": 120,
          "without": [{"id": "op_cam", "name": "Camera wall", "out": true, "words": "all it shows is left out: Camera 1 is live", "runs": []}],
-         "formats": [{"id": "hap-q", "refused": ""}, {"id": "av1", "refused": "Narrow: AV1 needs even sides…"}]}}
+         "formats": [{"id": "hap-q", "refused": ""}, {"id": "av1", "refused": "Narrow: AV1 needs even sides…"}],
+         "cues": [{"run": 1, "from": "it_open", "seconds": 15, "waits": false, "lead": 15, "outputs": ["op_left", "op_right", "op_side"], "sound": "op_left"}]}}
 ```
 
 A run's name is its first item, `from`, which `EXPORT OUTPUT … FROM` takes. A GO starts its own playlist alone, so another of its sync group
@@ -61,6 +62,8 @@ a person has over the show now with it.
 
 `set` is there with a playlist: what `line`, `EXPORT SHOW` as it stands, would make. `refused` is why it makes nothing. `without` is what has no file (`out`) or is in its files with
 a difference, `runs` the numbers of the runs it is of, empty when it is of the whole set. Its `formats` say why a kind cannot be made of these outputs or on this node.
+`cues` are the runs that have a file, by number: `outputs` those with one, `sound` the output whose file has the sound, `""` when nothing of the run sounds. Where `waits` is true the length is
+`lead` and `UNTIL-TOLD`'s seconds after it, 120 of them in `seconds`; everywhere else no `UNTIL-TOLD` changes it.
 
 ## STATE
 
@@ -97,6 +100,10 @@ set lands, on a preflight, and once a minute while the show is not armed.
 - **Preflight:** an amber row for each such failure (`export.failed:<job>`); its fix is the line again. A row for each set (`export.set:<folder>`): green when it is `current`, else amber with its state and
   words, its fix the line that makes it again; never red. `QUICK` reads names, sizes and times; `FULL` has every file read that is not known, off every lane, and says when that is not through.
 - **Journal:** the lines as sent, and held, goes on, ended by arming, done and failed, each with its reason; of a set also each file that something is said of.
+
+## READ ME FIRST.txt
+
+Beside `set.json`, UTF-8 with its mark, each line ended by CR LF: for a person, never read back. What is in it is in `docs/EXPORT.md`. A set without one is still a set.
 
 ## set.json
 
