@@ -130,11 +130,11 @@ dotnet test tests/PlayMap.Core.Tests -c Debug --no-build
 # The lab kit (PowerShell for Windows PowerShell 5.1 and 7, ASCII, C# 5), about a minute: pwsh -NoProfile -File tools/lab-kit/selfcheck.ps1
 ```
 
-CI runs three jobs on every push: Linux (with the ES 3.00 leg); Windows on `windows-2025`, where Direct3D 12 tests
+CI runs four jobs on every push: Linux (with the ES 3.00 leg); Windows on `windows-2025`, where Direct3D 12 tests
 (`[WindowsFact]`, trait `Backend=D3D12`) run on WARP with the Agility SDK as a leg of their own and cannot skip
-(`PLAYMAP_D3D12_REQUIRED=1`); and the installer on `windows-2025`, elevated, which builds the unsigned Inno Setup installer and
-the one numbered before it and proves install, upgrade, a downgrade refused and uninstall, a hard gate (round 3 §5.4 item 5).
-Windows-only acceptance is read from the two Windows jobs.
+(`PLAYMAP_D3D12_REQUIRED=1`); the Engine suite on a second Windows runner beside it (`windows-engine`); and the installer
+on `windows-2025`, elevated, which builds the unsigned Inno Setup installer and the one numbered before it and proves install, upgrade, a downgrade refused and uninstall, a hard gate (round 3 §5.4 item 5).
+Windows-only acceptance is read from the three Windows jobs.
 
 ## Checks that fit the change
 

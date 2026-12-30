@@ -2378,7 +2378,7 @@ On one integration worktree here, one build at a time:
    `npm test`); the package's
    fixtures regenerated and equal to the committed ones; `RoutesTests`, `StateOrderTests`, `CatalogueTests`, `ContextLinkTests`,
    `ModuleRuleTests`, `RhiFenceTests`; no skipped, disabled or quarantined test.
-3. The pushed branch's Windows job green, as in round 2.
+3. The pushed branch's Windows test jobs green (`windows` and `windows-engine`), as in round 2.
 4. **From wp3-d3d12-core's merge on, the Windows job's Direct3D 12 leg is a hard gate**: every `Backend=D3D12` test passes on
    WARP with the debug layer on and GPU-based validation as M15 decided (every run, or the merge's changed scenes with a nightly
    full run on `main`), the run's debug-layer message count is zero (an allowed message is named in its test, with why WARP gives

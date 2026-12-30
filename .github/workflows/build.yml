@@ -10,7 +10,7 @@ on:
         description: >-
           Run only the Direct3D 12 leg on Windows, narrowed by this dotnet test filter within Backend=D3D12
           (FullyQualifiedName~WarpDevice, say): its results, diff images, info-queue log and DRED output come back as artifacts.
-          Empty runs both jobs whole.
+          Empty runs every job of a push whole.
         required: false
         default: ""
         type: string
@@ -252,13 +252,13 @@ jobs:
             tests/*/TestResults/*.nodehost.csv
           if-no-files-found: error
 
-  # The Windows build: the exe the show machine runs, and every suite to its end on a runner with no GPU and no audio
-  # endpoint. Each project's exit code is checked on its own line: a multi-line pwsh step otherwise answers only its last
+  # The Windows build: the exe the show machine runs, and every suite but the engine's (the windows-engine job's, below) to its end on
+  # a runner with no GPU and no audio endpoint. Each project's exit code is checked on its own line: a multi-line pwsh step otherwise answers only its last
   # command's, and a failed suite before it would read as green. The runner is pinned to Windows Server 2025 (build 26100, the
   # floor the node's installer asks), and Direct3D 12 runs on WARP from NuGet beside the Agility SDK (tools/ci-d3d12.ps1): the
   # Backend=D3D12 tests are a leg of their own, listed apart in the summary. Dispatched with the d3d12 input, the job runs that
   # leg alone, narrowed by the input, and uploads what a reader on Linux needs to see a failure. The job ends at 60 minutes (its whole
-  # run was under 25 before the lab kit's steps), and each dotnet test in it runs under a deadline of its own (tools/ci-tests.ps1).
+  # run is about 25), and each dotnet test in it runs under a deadline of its own (tools/ci-tests.ps1).
   windows:
     if: ${{ !inputs.hangproof && !inputs.nodehostab && !inputs.prioritycost }}
     runs-on: windows-2025
@@ -280,7 +280,8 @@ jobs:
       - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: "10.0.x"
-      # The nodehostab job runs this step and the next as they are here, by their anchors: one text for both jobs.
+      # The windows-engine job runs the steps with an anchor as they are here, and the nodehostab and prioritycost jobs the first two: one
+      # text for every job.
       - &windows-ffmpeg
         name: FFmpeg 9.0 shared libraries (LGPL, as the installer carries them)
         shell: pwsh
@@ -332,13 +333,15 @@ jobs:
       # project pins, and each file is held to its SHA-256 when the worker loads it (src/PlayMap.Engine/ShaderWorker/CompilerNatives.cs).
       # shaderc's Windows build exports no SPIRV-Tools validator, so Google's own SPIRV-Tools build (Apache-2.0) is fetched here at its
       # hash, cached by that hash, and its library copied beside every build of the engine through PLAYMAP_SPIRV_TOOLS_DIR.
-      - name: SPIRV-Tools for the shader worker (cached by its pin)
+      - &windows-spirv-cache
+        name: SPIRV-Tools for the shader worker (cached by its pin)
         id: spirv-tools-cache
         uses: actions/cache@v4
         with:
           path: .natives/spirv-tools
           key: spirv-tools-c6be6878878df8b9cf799126824e19275f7751a62947b70c177a74bc65ddbc0a
-      - name: SPIRV-Tools for the shader worker (pinned)
+      - &windows-spirv
+        name: SPIRV-Tools for the shader worker (pinned)
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -359,16 +362,19 @@ jobs:
       # The HLSL build's dxc.exe validates with dxcompiler's built-in validator alone. DXC's driver loads an external validator from
       # the absolute path DXC_DXIL_DLL_PATH names and fails when nothing is there: the job names such a path for every later step, so
       # a build whose dxc.exe saw the variable fails (Shaders.targets starts dxc.exe without it).
-      - name: DXC's driver takes no external validator (a path with nothing there)
+      - &windows-no-validator
+        name: DXC's driver takes no external validator (a path with nothing there)
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $path = Join-Path $env:GITHUB_WORKSPACE '.natives/none/validator.dll'
           if (Test-Path -LiteralPath $path) { throw "$path is there: the job names a path with nothing there" }
           "DXC_DXIL_DLL_PATH=$path" >> $env:GITHUB_ENV
-      - name: Restore
+      - &windows-restore
+        name: Restore
         run: dotnet restore
-      - name: Build
+      - &windows-build
+        name: Build
         # A numbered build (Version.props): this run's number and commit; no git history is read (see the Linux job).
         run: dotnet build -c Release --no-restore -p:PlayMapRun=${{ github.run_number }} -p:PlayMapCommit=${{ github.sha }}
       - name: The version
@@ -385,21 +391,23 @@ jobs:
           name: hlsl-symbols
           path: src/PlayMap.Render.D3D12/obj/**/hlsl/**/*.pdb
           if-no-files-found: error
-      - name: The native test doubles' compiler (Visual Studio's own clang)
+      - &windows-clang
+        name: The native test doubles' compiler (Visual Studio's own clang)
         shell: pwsh
         run: |
           # The Media suite builds the fake NDI runtime (tests/native/fake_ndi.c, as Processing.NDI.Lib.x64.dll) and libvmx
           # (src/ThirdParty/libvmx, its upstream Windows clang command) with clang, which links through Visual Studio's linker
-          # against the Windows SDK. The clang is Visual Studio's own, found as the installer job finds the one that builds the
+          # against the Windows SDK; the Engine suite builds libvmx the same way. The clang is Visual Studio's own, found as the installer job finds the one that builds the
           # shipped libvmx (tools/ci-clang.ps1: its version, Visual Studio's and the MSVC toolset in the log and the summary). A
           # runner without it fails here, never on the PATH's LLVM, and a double that does not build fails its tests (never a suite
           # that ran with them skipped).
           $ErrorActionPreference = 'Stop'
-          $clang = ./tools/ci-clang.ps1 -Label "The native test doubles' compiler (windows job)"
+          $clang = ./tools/ci-clang.ps1 -Label "The native test doubles' compiler ($env:GITHUB_JOB job)"
           "PLAYMAP_CLANG=$($clang.C)" >> $env:GITHUB_ENV
           "PLAYMAP_CLANGXX=$($clang.Cxx)" >> $env:GITHUB_ENV
           "PLAYMAP_NATIVE_REQUIRED=1" >> $env:GITHUB_ENV
-      - name: OpenGL beside the test hosts
+      - &windows-gl-beside
+        name: OpenGL beside the test hosts
         shell: pwsh
         run: |
           # A test runs in testhost.exe beside its assembly or in dotnet.exe; Windows looks for opengl32.dll beside the exe first.
@@ -423,13 +431,13 @@ jobs:
           # Every test host writes its scheduling rows (tests/Shared/SchedulingProbe.cs) to its project's TestResults.
           PLAYMAP_SCHEDULING_PROBE: "1"
         # A test host that hangs is stopped after 5 minutes with a mini dump, read into the log after the Direct3D 12 leg; a dotnet test
-        # still running at its project's deadline (tools/ci-tests.ps1: 30 minutes for Engine, 10 for the rest) has its process tree
+        # still running at its project's deadline (tools/ci-tests.ps1: 10 minutes for each of these) has its process tree
         # printed and stopped and is failed as '<name>(deadline)'; either way the next project runs. Each project's start and end are
         # in the log, and the failed tests are listed from the results at its end. Beside the suites, measured and never a gate:
         # Defender's status as the runner reports it, printed once, and a machine sampler (memory, paging, disks, processors and the
         # test hosts' processor time, one row a second) from before the first project to after the last, its rows uploaded with the
         # probe's; one that does not start or writes nothing is a warning.
-        run: ./tools/ci-tests.ps1 -Suites
+        run: ./tools/ci-tests.ps1 -Suites -Of windows
       - name: Direct3D 12 beside the test hosts
         # After the suites above, so they ran on Windows' own WARP as before: d3d10warp.dll beside every test project's Release
         # host and dotnet.exe, and the Agility runtime in a D3D12 folder beside each; PLAYMAP_D3D12_REQUIRED=1 then makes the
@@ -446,7 +454,8 @@ jobs:
         run: ./tools/ci-d3d12.ps1 -Leg -Filter "$env:D3D12_FILTER"
       # A test host that --blame-hang stopped, in the suites or the Direct3D 12 leg: as on Linux, every managed thread's stack from each
       # hang dump (dotnet-dump 10.0.750501, the .nupkg held to its SHA-256, run from the package itself); the dumps stay on the runner.
-      - name: The stacks of a hung test host (dotnet-dump, pinned)
+      - &windows-stacks
+        name: The stacks of a hung test host (dotnet-dump, pinned)
         if: ${{ failure() }}
         shell: pwsh
         run: |
@@ -677,6 +686,65 @@ jobs:
           name: lab-kit-run
           path: lab-kit-run
           if-no-files-found: ignore
+
+  # The Engine suite on Windows, a runner of its own beside the windows job: it takes longer than every other suite together. What it is
+  # given is what the windows job gives its own suites, by the same steps (their anchors above), the whole-solution build among them
+  # (DxcNativesTests read the desk's output and the node's). It leaves out the Agility SDK and WARP: the windows job's leg asks every
+  # project, the Engine's among them, for its Backend=D3D12 tests, and no other test reads them. A dispatched run of one leg or one measurement
+  # does not start it. The job ends at 75 minutes, past the suite's own deadline (tools/ci-tests.ps1: 60) and what stands before it.
+  windows-engine:
+    if: ${{ !inputs.d3d12 && !inputs.hangproof && !inputs.nodehostab && !inputs.prioritycost }}
+    runs-on: windows-2025
+    timeout-minutes: 75
+    env:
+      PLAYMAP_FFMPEG_DIR: ${{ github.workspace }}\.ffmpeg\lib
+      GALLIUM_DRIVER: llvmpipe
+      # As the windows job sets it, for the same reason.
+      VSTEST_DUMP_FORCENETDUMP: "1"
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: "10.0.x"
+      - *windows-ffmpeg
+      - *windows-mesa
+      - *windows-spirv-cache
+      - *windows-spirv
+      - *windows-no-validator
+      - *windows-restore
+      - *windows-build
+      - name: The version
+        # As in the windows job: this job tests a build of its own.
+        shell: pwsh
+        run: ./tools/ci-stamp.ps1 -File src/PlayMap.Core/bin/Release/net10.0/PlayMap.Core.dll -Label 'Windows, the Engine suite' -Heading
+      - *windows-clang
+      - *windows-gl-beside
+      - name: Test (the Engine suite to its end)
+        id: suites
+        shell: pwsh
+        env:
+          PLAYMAP_SCHEDULING_PROBE: "1"
+        # Held, measured and listed as the windows job's Test step is, by the same script.
+        run: ./tools/ci-tests.ps1 -Suites -Of windows-engine
+      - *windows-stacks
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: test-results-windows-engine
+          path: "**/TestResults/*.trx"
+          if-no-files-found: ignore
+      - name: Upload the scheduling probe's rows
+        # As in the windows job: a Test step that ran and left no probe file fails here.
+        if: ${{ always() && steps.suites.outcome != 'skipped' }}
+        uses: actions/upload-artifact@v5
+        with:
+          name: scheduling-probe-windows-engine
+          path: |
+            tests/*/TestResults/*.latency.csv
+            tests/*/TestResults/*.nodehost.csv
+            tests/TestResults/*.sampler.csv
+          if-no-files-found: error
 
   # wp3-installer: the installer's block (docs/round3/PLAN.md §3.5). installer builds PlayMap's installer with Inno Setup (the owner's
   # choice for this round; an MSI is revisited next round), its licence page showing installer/licence.txt, proves its life cycle
@@ -980,7 +1048,7 @@ jobs:
   # The node host measurement, run only when dispatched with the nodehostab input, in place of every other job: runs 487 and 488 showed
   # the child engine NodeHostTests starts holding all four processors once it is up while nothing else on the runner ran, and run 490
   # showed the demand is its drawn 1080p output (docs/round2/CARRYOVER.md, fix-ci-nodehost-measure and fix-ci-nodehost-mend); the
-  # suite's child no longer draws it, and this job keeps the draw measurable. It prepares what the windows job's Test step has for that test: the same SDK,
+  # suite's child no longer draws it, and this job keeps the draw measurable. It prepares what the windows-engine job's Test step has for that test: the same SDK,
   # the same FFmpeg and Mesa steps (by their anchors above), GALLIUM_DRIVER, the Engine tests' Release build, Mesa beside their test
   # host and dotnet.exe. It leaves out what does not reach that test: the Agility SDK and WARP (the Direct3D 12 leg's), SPIRV-Tools
   # and the DXC_DXIL_DLL_PATH guard (the shader worker starts only with a project's first effect source, and the test's project has
