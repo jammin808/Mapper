@@ -10,7 +10,7 @@ on:
         description: >-
           Run only the Direct3D 12 leg on Windows, narrowed by this dotnet test filter within Backend=D3D12
           (FullyQualifiedName~WarpDevice, say): its results, diff images, info-queue log and DRED output come back as artifacts.
-          Empty runs both jobs whole.
+          Empty runs every job of a push whole.
         required: false
         default: ""
         type: string
@@ -689,8 +689,8 @@ jobs:
 
   # The Engine suite on Windows, a runner of its own beside the windows job: it takes longer than every other suite together. What it is
   # given is what the windows job gives its own suites, by the same steps (their anchors above), the whole-solution build among them
-  # (DxcNativesTests read the desk's output and the node's). It leaves out the Agility SDK and WARP: every project's Backend=D3D12 tests,
-  # the Engine suite's too, run in the windows job's leg, and no other test reads them. A dispatched run of one leg or one measurement
+  # (DxcNativesTests read the desk's output and the node's). It leaves out the Agility SDK and WARP: the windows job's leg asks every
+  # project, the Engine's among them, for its Backend=D3D12 tests, and no other test reads them. A dispatched run of one leg or one measurement
   # does not start it. The job ends at 75 minutes, past the suite's own deadline (tools/ci-tests.ps1: 60) and what stands before it.
   windows-engine:
     if: ${{ !inputs.d3d12 && !inputs.hangproof && !inputs.nodehostab && !inputs.prioritycost }}
@@ -713,6 +713,10 @@ jobs:
       - *windows-no-validator
       - *windows-restore
       - *windows-build
+      - name: The version
+        # As in the windows job: this job tests a build of its own.
+        shell: pwsh
+        run: ./tools/ci-stamp.ps1 -File src/PlayMap.Core/bin/Release/net10.0/PlayMap.Core.dll -Label 'Windows, the Engine suite' -Heading
       - *windows-clang
       - *windows-gl-beside
       - name: Test (the Engine suite to its end)
@@ -1044,7 +1048,7 @@ jobs:
   # The node host measurement, run only when dispatched with the nodehostab input, in place of every other job: runs 487 and 488 showed
   # the child engine NodeHostTests starts holding all four processors once it is up while nothing else on the runner ran, and run 490
   # showed the demand is its drawn 1080p output (docs/round2/CARRYOVER.md, fix-ci-nodehost-measure and fix-ci-nodehost-mend); the
-  # suite's child no longer draws it, and this job keeps the draw measurable. It prepares what the windows job's Test step has for that test: the same SDK,
+  # suite's child no longer draws it, and this job keeps the draw measurable. It prepares what the windows-engine job's Test step has for that test: the same SDK,
   # the same FFmpeg and Mesa steps (by their anchors above), GALLIUM_DRIVER, the Engine tests' Release build, Mesa beside their test
   # host and dotnet.exe. It leaves out what does not reach that test: the Agility SDK and WARP (the Direct3D 12 leg's), SPIRV-Tools
   # and the DXC_DXIL_DLL_PATH guard (the shader worker starts only with a project's first effect source, and the test's project has

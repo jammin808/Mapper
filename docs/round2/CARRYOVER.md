@@ -7261,10 +7261,11 @@ Round 2 W1 notes:
   services running to the suite's end. In the runs before the mend (554, 555) the scheduling probe counts about 3,400 pool items a second
   from those tests on; in the run after it (556) the pool stays at about a quarter of that or less. Which test was at work when 555 was
   stopped, the log does not say.
-- Cause, the rest: the suite had grown to between 20 and 25 minutes, and run 555's runner was slower through its middle.
+- Cause, the rest: the suite had grown to between 20 and 28 minutes, and run 555's runner was slower through its middle.
 - Done: the four classes let go of what they make, and `TestClassTests` holds every class of the suite to it. The suite names a test that
   has run for a minute, and again each minute after (`xunit.runner.json`). On Windows it runs on a runner of its own, `windows-engine`,
   beside the rest, given what the `windows` job gives its suites by the same steps; its deadline is 60 minutes. `tools/ci-tests.ps1`
   says which job runs which project, refuses a job or a project it does not know, and gives a project nobody named to `windows`;
   `WindowsSuiteJobTests` hold the workflow to it.
-- Not changed: every test runs on every push, as before; the Engine project's Direct3D 12 tests stay in the `windows` job's leg.
+- Not changed: every test runs on every push, as before; the Direct3D 12 leg stays in the `windows` job and still asks
+  every project, the Engine's among them (it has no such test today).

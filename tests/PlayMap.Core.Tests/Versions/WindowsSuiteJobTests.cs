@@ -18,6 +18,8 @@ public sealed partial class WindowsSuiteJobTests
         Assert.True(elsewhere.Success && table.Success, "tools/ci-tests.ps1 says no $SuitesElsewhere or no $SuiteJobs");
         var rows = Row().Matches(table.Groups[1].Value);
         Assert.NotEmpty(rows);
+        // Each line of the table is a row read here or a comment: one written another way would move a suite unseen.
+        Assert.Equal(table.Groups[1].Value.Split('\n').Select(l => l.Trim()).Count(l => l.Length > 0 && !l.StartsWith('#')), rows.Count);
         var given = rows.Select(r => r.Groups[2].Value).Append(elsewhere.Groups[1].Value).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal);
 
         var asked = new List<(string Job, string Of)>();
@@ -42,7 +44,7 @@ public sealed partial class WindowsSuiteJobTests
     [GeneratedRegex(@"^\$SuiteJobs = @\{(.*?)^\}", RegexOptions.Multiline | RegexOptions.Singleline)]
     private static partial Regex Table();
 
-    [GeneratedRegex("'([^']+)' = '([^']+)'")]
+    [GeneratedRegex(@"^\s*'([^']+)'\s*=\s*'([^']+)'\s*$", RegexOptions.Multiline)]
     private static partial Regex Row();
 
     [GeneratedRegex("^  ([a-z0-9-]+):$")]

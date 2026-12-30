@@ -1,5 +1,5 @@
 #!/usr/bin/env pwsh
-# The Windows job's test runs (.github/workflows/build.yml), each dotnet test under a deadline the step outlives. Two uses, one each:
+# The Windows jobs' test runs (.github/workflows/build.yml), each dotnet test under a deadline the step outlives. Two uses, one each:
 #   -Suites       every test project (tests/*/*.csproj) but its Backend=D3D12 tests, one after another, each under its deadline;
 #                 a project that ends inside it is judged as before (its exit code, its results file), the failed tests listed from
 #                 the results at the end; one that runs out is listed '<name>(deadline)' after its process tree is printed and stopped.
@@ -78,7 +78,7 @@ Set-StrictMode -Version Latest
 # Each project's deadline: three times its longest normal run on windows-2025 (runs 478 and 479's second attempt: App 1 min 46 s at
 # most; Core, Render and Net under 1 min 35 s; the rest under 30 s), rounded up to five minutes, and never under the floor: the blame
 # collector's 5-minute hang timeout, then 5 minutes for its dump and the host's end, so blame always has its turn first. A project
-# named nowhere here has the floor. Engine has twice its longest and a little over (runs 551 to 556: 20 min 15 s to 25 min 22 s; run
+# named nowhere here has the floor. Engine has twice its longest and a little over (runs 551 to 557: 20 min 17 s to 27 min 47 s; run
 # 555, on a slower runner, was still at work at 30 min): blame ends a test that hangs long before, so this is for what blame cannot end.
 $TestDeadlineFloor = [TimeSpan]::FromMinutes(10)
 $TestDeadlines = @{
