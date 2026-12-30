@@ -103,9 +103,9 @@ The router journals who did what and the transports fence by it. The transport i
    `SUBSCRIBE STATE|CONTEXT|PROJECT|OFF` adds or stops pushes (`CONTEXT {json}`, and
    `PROJECT {"revision":N,"project":{…}}` — the revision rides beside the document, which does not carry it; a
    reader compares revisions, never contents). Each subscription answers `OK subscribed …` and pushes at once (none of
-   its pushes comes before its `OK`); one whose first push faults as it is written is answered `ERR` alone and changes
-   nothing. A `STATE`, `CONTEXT` or `PROJECT` push that faults takes nothing from the others, and is tried again every
-   second until it is written.
+   its pushes comes before its `OK`, and the `OK` waits until the first one can be said); one whose first push faults as it
+   is written is answered `ERR` alone and changes nothing. A `STATE`, `CONTEXT` or `PROJECT` push that faults takes nothing
+   from the others, and is tried again every second until it is written.
 3. `AUTH-PROOF <hex>` = HMAC-SHA256(token, nonce + name) → `OK paired`, then the greeting `STATE` a HELLO before
    it owed, if it is still owed; wrong → `ERR wrong token — …` and a fresh `NONCE` line, and no `STATE`; five wrong → closed.
    `AUTH <token>` only from loopback (its `OK paired` greets as a proof's does). Open node: `OK open — this node asks

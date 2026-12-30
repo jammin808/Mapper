@@ -7259,17 +7259,27 @@ Round 2 W1 notes:
   whoever asks for STATE, and nobody's context or project): a fault is one `ERR` and changes nothing, no push comes before the OK, and no
   change between the first line and the pushes is lost (it was, when it came just there). HELLO's own answer stays where it is, before the
   handshake that may follow it, so a greeting that faults is no second answer: the client is greeted and its STATE comes as a push.
+  `OK paired` and `OK open` are said before the greeting's STATE is read, so a slow one keeps no client waiting for them; `OK subscribed`
+  waits for its first line.
 - Done (`LineSessions.cs`): STATE, the context and the project pushed to all are read each by itself, a line is remembered as pushed once it
-  has been, and one that faulted is asked for again every second.
+  has been, and one that faulted is asked for again every second. The door's pushes stay whole, one after another: a listener of all three
+  hears the project before STATE and its context or after them, never between, as before (STATE's starts wait for the context pushed with
+  it). The probe that says whether anything moves on
+  its own is logged as the pushes' faults are, at once and then once a minute (it wrote a row a second for each door).
 - Done (`EngineCore.Timecode.cs`): what is said of a chase is only what the lane publishes, and the lane publishes it wherever it makes,
   loads, lets go of or drops a run. Until now a chase that came back disengaged after a restart, or was set again after being let go of, was
   said wrongly until the lane's next tick, and one turned off stayed among the published ones when it was the last. A chase's words and its
   last jump move STATE with the rest: STATE read between a playlist's new name (or a jump under code that stands still) and the lane's word
-  of it kept the old one until something else moved. A freewheeling chase's words count its milliseconds and move nothing.
+  of it kept the old one until something else moved. A freewheeling chase's words count its milliseconds and move nothing. While a chase
+  acquires, its words give the rate its line measures, which goes with the frames of code: STATE is written afresh for them and its
+  revision stays, as for the code itself, so a chase with a tight `JUMP` whose code comes unevenly pushes no more than it did.
 - Done (`MediaBackend.cs`): the sweep copies its index in one step.
 - Tests: each failed on the old sources, on both runtimes: `SacnTests`, `ArtNetInTests`, `SacnInTests`, `WebSocketFaultTests`,
   `WebSocketTopicTests`, `WireFaultTests`, `WireServerTests`, `TimecodeStateTests`, `MediaIndexTests`. One in `TimecodeStateTests` holds
   what was so and has to stay: a freewheel's count moves no revision (it fails when those words are counted).
+- Open (`LineWriter.cs`): a client that subscribes again to a kind it already has can hear the newer line first and an older one after it:
+  the first line is queued with the replies while an older push still waits in its kind's slot, and the slots are written last. The next
+  push puts it right. As before; seen only under load. The mend is `SayPush` emptying its kind's slot, since its line was read later.
 - Open (`HttpHost.cs`, `CommandRunner.cs`): `/api/state`, `/api/context` and a bare `STATE` or `CONTEXT` in `/api/cmd` still answer 500 to a
   fault behind them, that request alone; the next one is answered. Read, not run here.
 - Open (`CommandRunner.cs`): a line that faults writes one Error, its stack with it, for every line asked, on every transport and now on
