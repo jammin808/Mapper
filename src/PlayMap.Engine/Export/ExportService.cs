@@ -962,8 +962,8 @@ public sealed class ExportService(ILogger log, ExportOptions? options = null, st
             var (before, of) = (job.Before, job.Part.Frames);
             switch (e.Kind)
             {
-                case "hello" when e.Gl.Length > 0:
-                    job.Renderer = e.Gl;
+                case "hello" when e.Gl is { Length: > 0 } renderer:
+                    job.Renderer = renderer;
                     break;
                 case "progress":
                     v = v with
