@@ -335,4 +335,47 @@ public sealed class TimecodeStateTests
         }
         Assert.Equal(10, said.Count);
     }
+
+    /// <summary>A chase judged by a tight jump threshold relocates on code that comes late, and until its line runs again its words give the
+    /// rate that line measures, another with every frame, while its source rolls on: STATE says it, and its revision stays where it is.</summary>
+    [Fact]
+    public async Task TheRateAnAcquiringChaseMeasuresMovesNoRevision()
+    {
+        var clock = new ManualClock(5 * S);
+        await using var rig = await ControlRig.StartAsync(TimecodeEngineTests.Show(), clock: clock);
+        await rig.Ok("TIMECODE SOURCE ADD Desk ARTNET FORMAT 25");
+        await rig.Ok("TIMECODE CHASE Show Desk");
+        await rig.Ok("TIMECODE SET Show JUMP 5");
+        await Ticked(rig, clock);
+        var id = rig.Engine.Store.Project.Timecode.Sources[0].Id;
+        Assert.True(TcFormat.Fps25.TryParseLabel("01:00:01:00", out var from));
+
+        // A packet a frame, each heard so many milliseconds after its instant.
+        var start = clock.NowNs;
+        async Task Hear(int frame, int lateMs)
+        {
+            clock.AdvanceMs((start - clock.NowNs) / 1_000_000 + (frame * 40) + lateMs);
+            rig.Engine.TimecodeSources.Observe(id, new TcObservation(clock.NowNs, from + frame, 0, TcFormat.Fps25, 1, TcObsKind.Packet, 0, false));
+            await rig.Engine.StepChasesAsync();
+        }
+
+        for (var i = 0; i < 50; i++)
+            await Hear(i, 0);
+        Assert.Equal("locked", ChaseSaid(rig).State);
+        await Hear(50, 20);
+        await Hear(51, 22);
+        await Hear(52, 0);
+        var revision = rig.Engine.State().Revision;
+        var said = new HashSet<string> { ChaseSaid(rig).Words };
+        for (var i = 53; i < 55; i++)
+        {
+            await Hear(i, 0);
+            Assert.Equal("acquiring", ChaseSaid(rig).State);
+            Assert.Equal("rolling", rig.State().GetProperty("timecode").GetProperty("sources")[0].GetProperty("state").GetString());
+            said.Add(ChaseSaid(rig).Words);
+            Assert.Equal(revision, rig.Engine.State().Revision);
+        }
+        Assert.All(said, w => Assert.StartsWith("varispeed out of range (", w, StringComparison.Ordinal));
+        Assert.Equal(3, said.Count);
+    }
 }
