@@ -404,7 +404,8 @@ internal sealed class WireSession : IAsyncDisposable
         var token = Pairing.Normalise(_server.Settings.Token);
         if (token.Length == 0)
         {
-            AnswerAndGreet(WireGrammar.Ok(id, WireWords.Open));
+            Writer.Say(WireGrammar.Ok(id, WireWords.Open));
+            Greet();
             return;
         }
         if (_server.LockedOut?.Invoke(_address) == true)
@@ -438,7 +439,8 @@ internal sealed class WireSession : IAsyncDisposable
         {
             _pairedToken = token;
             _wrong = 0;
-            AnswerAndGreet(WireGrammar.Ok(id, WireWords.Paired));
+            Writer.Say(WireGrammar.Ok(id, WireWords.Paired));
+            Greet();
             Register();
             return;
         }
@@ -456,17 +458,13 @@ internal sealed class WireSession : IAsyncDisposable
             Writer.Say("NONCE " + _nonce);
     }
 
-    /// <summary>The answer of a line that pairs (null when nothing is to be answered), then the greeting STATE a HELLO made owed, if it still
-    /// is: said once, and from here on the connection hears STATE's pushes. STATE is read before anything is said. One that faults takes
-    /// nothing from the answer, which is as true without it: the fault is counted and logged, and STATE comes as a push.</summary>
-    private void AnswerAndGreet(string? answer)
+    /// <summary>The greeting STATE a HELLO made owed, if it still is: said once, and from here on the connection hears STATE's pushes. The
+    /// answer of a line that pairs is said before it, since it is as true whether or not STATE can be read, or how long that takes. A
+    /// STATE that faults is no second answer: the fault is counted and logged, and STATE comes as a push.</summary>
+    private void Greet()
     {
         if (_greeting is not (Greeting.Owed or Greeting.Dialling))
-        {
-            if (answer is not null)
-                Writer.Say(answer);
             return;
-        }
         _greeting = Greeting.Said;
         _server.Open(PushKind.State, () =>
         {
@@ -480,8 +478,6 @@ internal sealed class WireSession : IAsyncDisposable
                 _server.Runner.Fault(ex, Info());
             }
             _wantsState = true;
-            if (answer is not null)
-                Writer.Say(answer);
             if (state is not null)
                 Writer.SayPush(PushKind.State, state);
             else
@@ -493,7 +489,7 @@ internal sealed class WireSession : IAsyncDisposable
     private void GreetIfPaired()
     {
         if (Paired)
-            AnswerAndGreet(null);
+            Greet();
     }
 
     /// <summary>A subscription begun: what it pushes is read before its OK, so one that faults has said nothing and changed nothing, and its

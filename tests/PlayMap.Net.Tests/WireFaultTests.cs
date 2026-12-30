@@ -208,6 +208,29 @@ public sealed class WireFaultTests
         Assert.StartsWith("PROJECT {", await c.ReadAsync(), StringComparison.Ordinal);
     }
 
+    /// <summary>A pairing is true whether or not STATE can be read: its answer waits for no STATE, and the greeting follows it.</summary>
+    [Fact]
+    public async Task APairingIsAnsweredWhileItsGreetingIsStillInTheWriting()
+    {
+        var endpoint = new FakeEndpoint();
+        await using var server = Start(endpoint, TestSettings.Make(trustLoopback: false));
+        await using var c = await LineClient.ConnectAsync(server.Port);
+        var nonce = (await c.ReadAsync())![6..];
+        Assert.Equal("OK @h", await c.AskAsync("@h HELLO Stagewatch"));
+        using var go = new ManualResetEventSlim();
+        endpoint.DuringState = () => go.Wait(TimeSpan.FromSeconds(30));
+        try
+        {
+            await c.SendAsync("@a AUTH-PROOF " + Pairing.Proof(TestSettings.Token, nonce, "Stagewatch"));
+            Assert.Equal("OK @a paired", await c.ReadAsync());
+        }
+        finally
+        {
+            go.Set();
+        }
+        AssertState(1, await c.ReadAsync());
+    }
+
     /// <summary>A listener of both, its pushes on a clock the test moves; what it heard as it subscribed is behind it.</summary>
     private static async Task<LineClient> ListenerAsync(WireServer server)
     {
