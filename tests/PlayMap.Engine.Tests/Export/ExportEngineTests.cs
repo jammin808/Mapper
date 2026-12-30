@@ -1,9 +1,11 @@
 using System.Diagnostics;
+using Microsoft.Extensions.Logging.Abstractions;
 using PlayMap.Core.Media;
 using PlayMap.Core.Model;
 using PlayMap.Core.Numerics;
 using PlayMap.Core.Time;
 using PlayMap.Engine.Export;
+using PlayMap.Engine.Host;
 using PlayMap.Engine.Rendering;
 using PlayMap.Engine.Tests.Rendering;
 using PlayMap.Media;
@@ -226,6 +228,46 @@ public sealed class ExportEngineTests(ITestOutputHelper log)
             }
             Assert.Equal(Enumerable.Range(0, 20), seen);
         }
+    }
+
+    /// <summary>A node and an export both hand HAP to the graphics device as its blocks, so a HAP clip is the same to the byte where a mask's
+    /// soft edge weighs its colours too: FFmpeg's decoder, which rounds a block's colours its own way, is another by one in many of them.</summary>
+    [Host.FfmpegFact]
+    public async Task AHapClipUnderASoftMaskIsTheAirsToTheByte()
+    {
+        const int frames = 8;
+        // The numbers above, and below them ramps, whose blocks have colours between their end points.
+        const string ramps = "-vf \"format=gbrp,geq=r='if(lt(Y,24),r(X,Y),4*X)':g='if(lt(Y,24),g(X,Y),128+2*X-Y)':b='if(lt(Y,24),b(X,Y),5*Y-X)'\" -c:v hap";
+        using var files = new ExportShow();
+        var clip = ExportShow.Clip("Opening", files.FromNumbered(files.Numbered("numbers", 25), "ramps.mov", ramps), 1);
+        var item = clip with { Info = clip.Info with { VideoCodec = "hap" } };
+        var show = HostRig.WithOutputs(HostRig.Screen("op_t", SourceRef.Media("Opening"), 64, 48) with
+        {
+            Masks = [new Mask("mk_edge", "Edge", BezierPath.Rectangle(0, 0, 1, 0.875), MaskMode.Add, 0.05, false, true)],
+        }) with { Media = [item] };
+        var drawn = new List<byte[]>();
+        await using (var engine = await ExportEngine.StartAsync(ExportShow.Request(show, null), CancellationToken.None))
+        {
+            for (var k = 0; k < frames; k++)
+                drawn.Add((await Frame(engine, k))[0]);
+        }
+        Assert.Equal(Enumerable.Range(0, frames), drawn.Select(d => Clips.IndexIn(d, 64)));
+
+        await using var media = new MediaBackend(new NodeHome(files.At("node")), NullLogger.Instance);
+        var clock = new ManualClock();
+        await using var node = HostRig.Start(show, media, clock: clock);
+        await node.Host.Stage!.WhenSettledAsync(node.Engine.Store.Current.Revision).WaitAsync(HostRig.Patience);
+        for (var k = 0; k < frames; k++)
+        {
+            clock.NowNs = ExportShow.Rate.TimeOf(k);
+            var air = await node.ReadUntil("op_t", px => Clips.IndexIn(px, 64) == k && HostRig.At(px, 64, 32, 30).G > 64);
+            Assert.Equal((k, 0), (k, Different(drawn[k], air)));
+        }
+
+        // The comparison sees that rounding.
+        await using var rounded = HostRig.Start(show, new MediaFiles(), clock: new ManualClock());
+        await rounded.Host.Stage!.WhenSettledAsync(rounded.Engine.Store.Current.Revision).WaitAsync(HostRig.Patience);
+        Assert.NotEqual(0, Different(drawn[0], await rounded.ReadUntil("op_t", px => Clips.IndexIn(px, 64) == 0 && HostRig.At(px, 64, 32, 30).G > 64)));
     }
 
     /// <summary>The frames of a two-second clip an export draws otherwise than the air does, or why it draws none.</summary>

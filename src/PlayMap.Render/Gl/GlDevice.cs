@@ -382,15 +382,17 @@ public sealed unsafe partial class GlDevice : IDisposable
         BindTextureId(unit, texture.Id);
     }
 
+    /// <summary>The unit holds the texture and is the active one, also when it held it already: an upload or a parameter that follows
+    /// goes to whatever the active unit holds.</summary>
     private void BindTextureId(int unit, uint id)
     {
-        if (_boundTextures[unit] == id)
-            return;
         if (_activeUnit != unit)
         {
             _gl.ActiveTexture(GLEnum.Texture0 + unit);
             _activeUnit = unit;
         }
+        if (_boundTextures[unit] == id)
+            return;
         _gl.BindTexture(GLEnum.Texture2D, id);
         _boundTextures[unit] = id;
     }
