@@ -1,0 +1,222 @@
+using System.Globalization;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using PlayMap.Media.Audio;
+
+namespace PlayMap.Media.Tests.Audio;
+
+/// <summary>What a decoder says of a sound that stopped before its end: a file cut short and a read that failed are told apart from an end, and a
+/// whole file is never spoken of.</summary>
+public sealed class SoundProblemTests : IDisposable
+{
+    private const int Rate = FfmpegAudioDecoder.SampleRate;
+    private const long Second = 1_000_000_000;
+
+    private readonly DirectoryInfo _folder = Directory.CreateTempSubdirectory("playmap-soundproblem-");
+
+    public void Dispose() => _folder.Delete(recursive: true);
+
+    private string At(string name) => Path.Combine(_folder.FullName, name);
+
+    private string Make(string name, params string[] how)
+    {
+        TestMedia.Ensure();
+        TestMedia.Run([.. how, At(name)]);
+        return At(name);
+    }
+
+    private static string[] Tone(double seconds) => ["-f", "lavfi", "-i", string.Create(CultureInfo.InvariantCulture, $"sine=440:r=48000:d={seconds}")];
+
+    private static readonly string[] Picture = ["-f", "lavfi", "-i", "testsrc2=s=64x64:r=25:d=6"];
+
+    /// <summary>Six tenths of a file, as a copy that stopped leaves it.</summary>
+    private string Cut(string whole)
+    {
+        var bytes = File.ReadAllBytes(whole);
+        var cut = At("cut" + Path.GetExtension(whole));
+        File.WriteAllBytes(cut, bytes[..(bytes.Length * 6 / 10)]);
+        return cut;
+    }
+
+    private static long Rest(FfmpegAudioDecoder decoder)
+    {
+        long all = 0, some;
+        while ((some = decoder.Skip(Rate)) > 0)
+            all += some;
+        return all;
+    }
+
+    /// <summary>A file cut short is said, with the place it breaks off and no folder, at its end and not before; the seeks an output makes after a
+    /// clock that runs on leave the words as they are; a place that is heard again takes them back.</summary>
+    [Theory]
+    [InlineData("film.mp4")]
+    [InlineData("sound.m4a")]
+    [InlineData("sound.flac")]
+    [InlineData("sound.mp3")]
+    public void ACutFileIsSaid(string name)
+    {
+        var whole = name switch
+        {
+            "film.mp4" => Make(name, [.. Picture, .. Tone(6), "-c:v", "mpeg4", "-c:a", "aac", "-movflags", "+faststart"]),
+            "sound.m4a" => Make(name, [.. Tone(6), "-c:a", "aac", "-movflags", "+faststart"]),
+            _ => Make(name, Tone(6)),
+        };
+        using var decoder = new FfmpegAudioDecoder(Cut(whole));
+        Assert.Equal(Rate, decoder.Skip(Rate));
+        Assert.Equal("", decoder.Problem);
+        var heard = Rate + Rest(decoder);
+        Assert.InRange(heard, 2 * Rate, 5 * Rate);
+        var said = decoder.Problem;
+        Assert.Equal($"cut{Path.GetExtension(name)}'s sound cannot be read from 0:0{heard / Rate} on: the file is cut short, copy it again", said);
+        for (var at = 5 * Second; at < 5 * Second + Second / 2; at += Second / 10)
+        {
+            decoder.Seek(at);
+            Assert.Equal(0, decoder.Skip(480));
+            Assert.Same(said, decoder.Problem);
+        }
+        decoder.Seek(Second);
+        Assert.Equal(480, decoder.Skip(480));
+        Assert.Equal("", decoder.Problem);
+        Rest(decoder);
+        Assert.Equal(said, decoder.Problem);
+    }
+
+    /// <summary>A cut file first asked for a place beyond the cut says so too: an item that begins there, or a decoder opened late.</summary>
+    [Fact]
+    public void ACutFileOpenedBeyondTheCutIsSaid()
+    {
+        using var decoder = new FfmpegAudioDecoder(Cut(Make("film.mp4", [.. Picture, .. Tone(6), "-c:v", "mpeg4", "-c:a", "aac", "-movflags", "+faststart"])));
+        decoder.Seek(5 * Second);
+        Assert.Equal(0, decoder.Skip(480));
+        Assert.EndsWith("the file is cut short, copy it again", decoder.Problem, StringComparison.Ordinal);
+    }
+
+    /// <summary>Whole files, read to their ends, then from a place before it and one beyond it, say nothing: also those whose length FFmpeg only
+    /// guesses, or whose sound ends before their picture.</summary>
+    [Fact]
+    public void AWholeFileSaysNothing()
+    {
+        // Half quiet, half noise: a length guessed from the first packets' rate is far too long.
+        string[] uneven = ["-f", "lavfi", "-i", "aevalsrc=if(gt(t\\,3)\\,random(0)-0.5\\,0):s=44100:d=6"];
+        string[] film = [.. Picture, .. Tone(3), "-c:v", "mpeg4"];
+        // Cut from longer ones without encoding: their edit lists leave some of what they hold out at both ends.
+        string[] trimmed = ["-ss", "1.3", "-i", Make("long.mp4", [.. Picture, .. Tone(6), "-c:v", "mpeg4", "-g", "25", "-c:a", "aac"]), "-t", "3.1", "-c", "copy"];
+        string[] files =
+        [
+            Make("trimmed.mp4", trimmed), Make("trimmed.mov", trimmed), Make("trimmed.m4a", [.. trimmed, "-vn"]),
+            Make("vbr.mp3", [.. uneven, "-c:a", "libmp3lame", "-q:a", "4", "-write_xing", "0", "-id3v2_version", "0"]),
+            Make("xing.mp3", [.. uneven, "-c:a", "libmp3lame", "-q:a", "4"]),
+            Make("bare.aac", [.. uneven, "-c:a", "aac"]),
+            Make("a.m4a", Tone(4)), Make("a.wav", Tone(4)), Make("a.flac", Tone(4)), Make("a.aiff", Tone(4)), Make("a.wma", [.. Tone(4), "-c:a", "wmav2"]),
+            Make("a.ogg", [.. Tone(4), "-c:a", "libvorbis"]), Make("a.opus", [.. Tone(4), "-c:a", "libopus"]), Make("a.mka", [.. Tone(4), "-c:a", "aac"]),
+            Make("a.ts", [.. Tone(4), "-c:a", "aac"]),
+            Make("f.mp4", [.. film, "-c:a", "aac"]), Make("f.mov", [.. film, "-c:a", "pcm_s16le"]), Make("f.mkv", [.. film, "-c:a", "aac"]),
+            Make("f.avi", [.. film, "-c:a", "pcm_s16le"]), Make("f.flv", [.. Picture, .. Tone(3), "-c:v", "flv1", "-ar", "44100", "-c:a", "aac"]),
+            Make("f.ts", [.. film, "-c:a", "aac"]), Make("f.wmv", [.. Picture, .. Tone(3), "-c:v", "wmv2", "-c:a", "wmav2"]),
+        ];
+        Assert.All(files, file =>
+        {
+            using var decoder = new FfmpegAudioDecoder(file);
+            var length = Rest(decoder);
+            Assert.InRange(length, 5 * Rate / 2, 7 * Rate);
+            Assert.Equal("", decoder.Problem);
+            foreach (var place in (long[])[length - 4800, length + 10 * Rate, 0])
+            {
+                decoder.Seek(FfmpegAudioDecoder.SampleToNs(place));
+                Rest(decoder);
+                Assert.Equal("", decoder.Problem);
+            }
+        });
+    }
+
+    /// <summary>A read that fails is no end: it is said with FFmpeg's reason, and a seek once the file reads again takes it back.</summary>
+    [Fact]
+    public async Task AReadThatFailsIsSaidUntilItIsHeardAgain()
+    {
+        var bytes = await File.ReadAllBytesAsync(Make("tone.wav", [.. Tone(20), "-ac", "2"]));
+        await using var share = new Share(bytes) { BreaksAt = bytes.Length / 2 };
+        using var decoder = new FfmpegAudioDecoder(share.Url);
+        Assert.Equal(Rate, decoder.Skip(Rate));
+        Assert.Equal("", decoder.Problem);
+        var heard = Rate + Rest(decoder);
+        Assert.InRange(heard, 9 * Rate, 10 * Rate);
+        Assert.StartsWith("tone.wav's sound cannot be read from 0:0" + (heard / Rate) + " on (", decoder.Problem, StringComparison.Ordinal);
+        Assert.EndsWith("): check the file, and the drive or network it is on", decoder.Problem, StringComparison.Ordinal);
+        var said = decoder.Problem;
+        decoder.Seek(15 * Second);
+        Assert.Equal((0, said), (decoder.Skip(480), decoder.Problem));
+
+        share.BreaksAt = int.MaxValue;
+        decoder.Seek(15 * Second);
+        Assert.Equal((480, ""), (decoder.Skip(480), decoder.Problem));
+        Assert.Equal((5 * Rate - 480, ""), (Rest(decoder), decoder.Problem));
+    }
+
+    /// <summary>One file over HTTP, as a share that drops the line: nothing of it at or past <see cref="BreaksAt"/> is sent.</summary>
+    private sealed class Share : IAsyncDisposable
+    {
+        private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
+        private readonly CancellationTokenSource _stop = new();
+        private readonly byte[] _file;
+        private readonly Task _serving;
+        private volatile int _breaksAt;
+
+        public Share(byte[] file)
+        {
+            _file = file;
+            _listener.Start();
+            _serving = ServeAsync();
+        }
+
+        public int BreaksAt { get => _breaksAt; set => _breaksAt = value; }
+
+        public string Url => string.Create(CultureInfo.InvariantCulture, $"http://127.0.0.1:{((IPEndPoint)_listener.LocalEndpoint).Port}/show/tone.wav");
+
+        private async Task ServeAsync()
+        {
+            try
+            {
+                while (true)
+                {
+                    using var client = await _listener.AcceptTcpClientAsync(_stop.Token);
+                    await AnswerAsync(client.GetStream());
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                // Disposed.
+            }
+        }
+
+        private async Task AnswerAsync(NetworkStream stream)
+        {
+            try
+            {
+                using var reader = new StreamReader(stream, Encoding.ASCII, leaveOpen: true);
+                var from = 0;
+                while (await reader.ReadLineAsync(_stop.Token) is { Length: > 0 } line)
+                {
+                    if (line.StartsWith("Range: bytes=", StringComparison.OrdinalIgnoreCase))
+                        from = int.Parse(line[13..line.IndexOf('-', StringComparison.Ordinal)], CultureInfo.InvariantCulture);
+                }
+                var head = string.Create(CultureInfo.InvariantCulture,
+                    $"HTTP/1.1 206 Partial Content\r\nAccept-Ranges: bytes\r\nContent-Range: bytes {from}-{_file.Length - 1}/{_file.Length}\r\nContent-Length: {_file.Length - from}\r\nConnection: close\r\n\r\n");
+                await stream.WriteAsync(Encoding.ASCII.GetBytes(head), _stop.Token);
+                await stream.WriteAsync(_file.AsMemory(from, Math.Max(0, Math.Min(_file.Length, BreaksAt) - from)), _stop.Token);
+            }
+            catch (IOException)
+            {
+                // The player went to another place: its next connection asks for it.
+            }
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            await _stop.CancelAsync();
+            await _serving;
+            _listener.Dispose();
+            _stop.Dispose();
+        }
+    }
+}

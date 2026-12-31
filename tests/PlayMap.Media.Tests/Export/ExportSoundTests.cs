@@ -302,16 +302,36 @@ public sealed unsafe class ExportSoundTests : IDisposable
         Assert.Equal("", Say("bad.m4a", 2));
     }
 
-    /// <summary>A gap in a file's sound, and sound that begins after its picture, are heard early on the air and in the file: a person is told.</summary>
+    /// <summary>A hole in a file's sound, and sound that begins before its picture: a person is told. Sound that begins after its picture is where
+    /// it belongs, and nothing is said of it.</summary>
     [Fact]
     public void SoundThatIsNotBesideItsPictureIsSaid()
     {
         TestMedia.Run("-f", "lavfi", "-i", "sine=440:d=7.2", "-c:a", "mp2", At("tone.ts"));
         Spoil("tone.ts", "bad.ts", 0.4, 0.6);
         Assert.Equal("", Say("tone.ts", 7.2));
-        Assert.Matches("^bad\\.ts's sound has a hole of 1\\.[45] s at 0:02: what follows it is early, as on the air$", Say("bad.ts", 7.2));
+        Assert.Matches("^bad\\.ts's sound has a hole of 1\\.[45] s at 0:02: it is silent there$", Say("bad.ts", 7.2));
         TestMedia.Run("-f", "lavfi", "-i", "testsrc2=s=64x64:r=25:d=3", "-itsoffset", "0.5", "-f", "lavfi", "-i", "sine=440:d=2", "-c:v", "mpeg4", "-c:a", "aac", At("late.mp4"));
-        Assert.Equal("late.mp4's sound is 0.5 s early, as on the air", Say("late.mp4", 2));
+        Assert.Equal("", Say("late.mp4", 3));
+        TestMedia.Run("-itsoffset", "0.4", "-f", "lavfi", "-i", "testsrc2=s=64x64:r=25:d=3", "-f", "lavfi", "-i", "sine=440:d=3.4", "-c:v", "mpeg4", "-c:a", "aac", At("early.mp4"));
+        Assert.Equal("early.mp4's sound begins 0.4 s before its picture: that much of it is not heard", Say("early.mp4", 3));
+        // An item that begins further on has all of its sound.
+        Assert.Equal("", ExportSound.Write(At("run.wav"), [new("a", At("early.mp4"), 0, Second, Second, 1, 1)], ExportSound.Rate, () => { }));
+    }
+
+    /// <summary>A film's sound is in a run where the film has it: a knock on a picture stays on it, whichever of the two the film begins with.</summary>
+    [Theory]
+    [InlineData(0.52)]
+    [InlineData(-0.4)]
+    public void AFilmsSoundIsBesideItsPictureInTheRun(double late)
+    {
+        var knock = Knock("knock.wav", 2, 1);
+        string Offset(double by) => by.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        TestMedia.Run("-itsoffset", Offset(Math.Max(0, -late)), "-f", "lavfi", "-i", "testsrc2=s=64x64:r=25:d=3", "-itsoffset", Offset(Math.Max(0, late)), "-i", knock, "-c:v", "mpeg4", "-c:a", "alac", At("film.mov"));
+        // The item begins half a second into the film, a tenth of a second into the run.
+        var heard = Written([new("a", At("film.mov"), Second / 10, 2 * Second, Second / 2, 1, 1)], 2);
+        var begins = (long)Math.Round((1 + late - 0.5 + 0.1) * ExportSound.Rate);
+        Assert.Equal((begins, begins + 95), (Loud(heard)[0].At, Loud(heard)[^1].At));
     }
 
     /// <summary>A sound alone that is shorter than its item was measured: the file has changed. A film's own sound may end before its picture.</summary>

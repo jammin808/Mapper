@@ -57,21 +57,24 @@ public sealed class AirAudio : IAsyncDisposable
     }
 
     /// <summary>Why the wanted item has no sound ("" when it plays or nothing is wanted): its file cannot sound, or its anchor runs
-    /// at a rate sound does not play (<see cref="AudioOut.Plays"/>).</summary>
+    /// at a rate sound does not play (<see cref="AudioOut.Plays"/>), or its file stopped reading before its end
+    /// (<see cref="FfmpegAudioDecoder.Problem"/>).</summary>
     public string Problem
     {
         get
         {
             (string PlaylistId, string ItemId, string MediaId) playing;
+            string read;
             lock (_gate)
             {
                 if (_problem.Length > 0 || _playing is not { } item)
                     return _problem;
                 playing = item;
+                read = _decoder?.Problem ?? "";
             }
             var rate = AnchorOf(playing.PlaylistId, playing.ItemId).Rate;
             return AudioOut.Plays(rate)
-                ? ""
+                ? read
                 : string.Create(CultureInfo.InvariantCulture,
                     $"sound plays at {AudioOut.MinRate:0.###}× to {AudioOut.MaxRate:0.###}×: the item runs at {rate:0.###}×, so it is silent");
         }

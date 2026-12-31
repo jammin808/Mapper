@@ -319,6 +319,73 @@ public sealed class AirAudioTests(ITestOutputHelper log)
         AssertAt(0.75, Levels(rig, sound, shows + 1_500_000_000, "alone"));
     }
 
+    /// <summary>A show of one file, made of <paramref name="how"/> by the ffmpeg tool.</summary>
+    private static async Task<(Project Show, string File)> FileShowAsync(string name, params string[] how)
+    {
+        var file = Path.Combine(Directory.CreateTempSubdirectory("playmap-air-audio-").FullName, name);
+        var psi = new System.Diagnostics.ProcessStartInfo(Host.FfmpegFactAttribute.Tool()!) { UseShellExecute = false, RedirectStandardError = true };
+        foreach (var a in (string[])["-hide_banner", "-loglevel", "error", "-y", .. how, file])
+            psi.ArgumentList.Add(a);
+        using var p = System.Diagnostics.Process.Start(psi)!;
+        var errors = await p.StandardError.ReadToEndAsync();
+        await p.WaitForExitAsync();
+        Assert.True(p.ExitCode == 0, errors);
+        var show = ToneShow();
+        return (show with { Media = [show.Media[0] with { Location = file, Info = show.Media[0].Info with { DurationNs = 8_000_000_000 } }] }, file);
+    }
+
+    /// <summary>A film whose sound begins half a second after its picture sounds then on the air: silent until its item's half second.</summary>
+    [Host.FfmpegFact]
+    public async Task SoundThatBeginsAfterItsPictureSoundsWhereItBegins()
+    {
+        var (show, _) = await FileShowAsync("late.mov", "-f", "lavfi", "-i", "testsrc2=s=64x64:r=25:d=4", "-itsoffset", "0.5", "-i", Tone.Value, "-c:v", "mpeg4", "-c:a", "alac");
+        await using var rig = new ShowRig(show);
+        await using var sound = rig.Engine.StartAirAudio(AudioOut.OpenLoopback(rig.Clock));
+        var buffer = new float[Block * FfmpegAudioDecoder.Channels];
+        await rig.Ok("PLAYLIST GO pl_show");
+        Assert.True(await ShowRig.Eventually(() => sound.ItemId == "it_tone"), sound.Problem);
+        var anchor = rig.Engine.Playback.Lane("pl_show")!.Clip.Anchor;
+        var began = -1L;
+        while (began < 0 && anchor.MediaAt(rig.Now) < 3_000_000_000)
+        {
+            if (Pull(rig, sound.Output, buffer) > 0.05)
+                began = anchor.MediaAt(rig.Now);
+        }
+        log.WriteLine($"heard from {began / 1e6:0.0} ms");
+        Assert.InRange(began, 480_000_000, 540_000_000);
+        for (var i = 0; i < 20; i++)
+            Pull(rig, sound.Output, buffer);
+        Assert.InRange(Pull(rig, sound.Output, buffer), 0.35, 0.36);
+        Assert.Equal("", sound.Problem);
+    }
+
+    /// <summary>A file cut short, on the air: it sounds as far as it goes, then STATE says why its item is silent, with no folder in it, and says
+    /// nothing once the item has left.</summary>
+    [Host.FfmpegFact]
+    public async Task AFileCutShortSaysSoWhileItsItemIsOnTheAir()
+    {
+        var (show, file) = await FileShowAsync("cut.m4a", "-i", Tone.Value, "-c:a", "aac", "-movflags", "+faststart");
+        var whole = await File.ReadAllBytesAsync(file);
+        await File.WriteAllBytesAsync(file, whole[..(whole.Length / 2)]);
+        await using var rig = new ShowRig(show);
+        await using var sound = rig.Engine.StartAirAudio(AudioOut.OpenLoopback(rig.Clock));
+        var buffer = new float[Block * FfmpegAudioDecoder.Channels];
+        string Said() => rig.Show().GetProperty("sound").GetProperty("problem").GetString()!;
+        await rig.Ok("PLAYLIST GO pl_show");
+        Assert.True(await ShowRig.Eventually(() => sound.ItemId == "it_tone"), sound.Problem);
+        for (var i = 0; i < 20; i++)
+            Pull(rig, sound.Output, buffer);
+        Assert.InRange(Pull(rig, sound.Output, buffer), 0.34, 0.37);
+        Assert.Equal("", Said());
+        for (var i = 0; i * BlockMs < 3000; i++)
+            Pull(rig, sound.Output, buffer);
+        Assert.Matches("^cut\\.m4a's sound cannot be read from 0:0[12] on: the file is cut short, copy it again$", Said());
+        Assert.Equal("it_tone", sound.ItemId);
+        await rig.Ok("PLAYLIST NEXT pl_show");
+        Assert.True(await ShowRig.Eventually(() => sound.ItemId == "it_after"), sound.Problem);
+        Assert.Equal("", Said());
+    }
+
     /// <summary>The air's sound runs on the node's own clock: an output on another clock names no leader instant, so it is refused
     /// and the node plays no sound.</summary>
     [Fact]
