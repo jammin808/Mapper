@@ -7353,6 +7353,12 @@ Round 2 W1 notes:
   drive that comes back is opened anew, over HTTP too (FFmpeg answers a short seek from what it had buffered, on the dead connection). A recording in
   fragments that was joined from its middle is not called cut short, and one that was broken off is. An export stops where a clip's sound cannot be
   read to its end, also where the damage reaches that end.
+- Found by a sixth reading and mended (`FfmpegAudioDecoder.cs`): a recording into which an advert was put was silent after it for as long as the
+  recording had run by then, unless the advert's clock began within 10 ms of the recording's own first time, or where the recording's clock ran on
+  under it. Every line left by times that go back by more than a second is kept now, and a tenth of a second for each join since is allowed for what
+  the coders put in there. A seek to the end of a recording joined to one with an earlier clock skipped seconds of the other or played nothing to
+  the end of the file: it is read from a second before its landing now, and a wrong time is told from a join by that. In a sound alone a seek into
+  the first tenth of a recording whose clock begins a minute or more on played nothing.
 - A seek to the place the decoder already stands at, with nothing taken from it, reads nothing.
 - Tests, each failed on the old sources: `AirAudioTests`, `PackageSoundTests`, `SoundPlaceTests`, `SoundProblemTests`, `ExportSoundTests`.
 - Open (`AudioOut.cs`): OpenAL holds a source's gain to 1, so with the master at full an item's volume above 1

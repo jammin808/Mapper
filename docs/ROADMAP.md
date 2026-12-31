@@ -162,13 +162,15 @@ The lab checks still to do:
     be told from a whole one (a sound alone in MKV, WebM or FLV can): its end is silent and nothing is said.
   - A film whose times go back by a little over a second is taken for a recording that begins again, so the sound after it is late by that much. A
     film should ask for more than a second unless the times go back to its first (`FfmpegAudioDecoder.cs`).
-  - A hole that begins within a second of a join or of another wrong time, or that has less than a second of the file after it (half a
-    second where the file states no length), is closed up: what follows is early by it
+  - A hole that begins within a second of a join or of another wrong time, or that has less than half a second of the file after it
+    where the file states no length, is closed up: what follows is early by it
     (`FfmpegAudioDecoder.cs`, docs/SHOW.md says each case).
-  - After a seek the sound of AC-3 in an MPEG file is one packet (32 ms) late, and that of FLAC in an OGG up to 0.19 s from its place
-    (`FfmpegAudioDecoder.cs`).
+  - After a seek the sound of AC-3 in an MPEG file is one packet (32 ms) late, and that of FLAC in an OGG up to 0.9 s from its place:
+    FFmpeg's own seek in such a file, as before (`FfmpegAudioDecoder.cs`).
   - Two films joined in one TS file, the second's clock an earlier one, have a day of silence between them: FFmpeg takes that clock for one that
-    ran over, and the picture's times jump as far (`FfmpegAudioDecoder.cs` plays on in a sound alone).
+    ran over, and the picture's times jump as far (`FfmpegAudioDecoder.cs` plays on in a sound alone). A later clock is silence of the time between
+    the two in the same way.
+  - Where two recordings joined in one file have the same clock for a while, a seek to a time both have may land in either.
   - The second read ahead where times jump, as a file is opened and after a seek costs up to 0.1 s of work at once in the heaviest sound there is
     (WavPack or ALAC of eight channels at 192 kHz), more than the 40 ms an output holds: such a hole may be heard as a drop. Every usual kind
     takes 3 ms or less.

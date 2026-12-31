@@ -291,17 +291,18 @@ A tenth or more is weighed over the second that follows, read ahead (2048 frames
 seek; nothing is read ahead while the times are in their place. The sound moves only where the times stay off all through that second and go on as
 sound does, and then by the least they are off by. In every other case it plays on as if nothing had been said, so a damaged field that makes up to a
 second of times wrong moves nothing. Times that go back begin again: recordings joined end to end are all heard, one after the other, and a recording
-that others were put into goes on after them with no silence for the time they took. In a sound alone in a TS, MPEG or OGG file times that jump on by
+that others were put into, adverts for one, goes on after them with no silence for the time they took, whatever their own clocks. In a sound alone in a TS, MPEG or OGG file times that jump on by
 a minute or more are another recording's clock, and it plays on. Sound is passed by in two cases only: beside a picture, sound that overlaps what was
 just heard by less than a second; and where wrong times had put silence in and come back to where they were, as much sound as that silence took. A
 time more than a second past the end its file states moves nothing, unless the sound is itself past that end.
 
 The first frame of a file, and the one a seek lands on, is weighed the same way: where its time is wrong, the sound goes where the times after it
-have it.
+have it. Where they go back after a seek's landing by more than a second it is read from a second before that place, which tells a wrong time from a
+join: a seek to the end of a recording is heard on into the one after it, and a seek past that end plays the other from as far in.
 
 What it does not mend plays on, early or late by what is missing, until the next hole or seek: a hole that begins within a second of a join or of
-another wrong time; one with less than a second of the file after it (half a second where the file states no length: TS, MPEG, NUT, OGG, and a
-recording that was never closed); sound that loses every other packet. A clock up to about 6 % off its sound's speed is followed: under half a per
+another wrong time; one with less than half a second of the file after it where the file states no length (TS, MPEG, NUT, OGG, and a recording that
+was never closed); one after a join that is as long as the clock had gone back by there; sound that loses every other packet. A clock up to about 6 % off its sound's speed is followed: under half a per
 cent by easing, above it by silences of a tenth of a second and, beside a picture, by cuts of as much; one further off plays on. Wrong times that last
 for longer than a second and lie within the file are silence until they come back. A sound file without a picture whose first packets alone say a time
 too early has that much silence after them, as after a hole there. Where the file states no length that is only up to a second of it: over that they
