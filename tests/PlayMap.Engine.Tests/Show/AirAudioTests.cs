@@ -4,6 +4,7 @@ using PlayMap.Core.Model;
 using PlayMap.Core.Playback;
 using PlayMap.Core.Time;
 using PlayMap.Engine.Show;
+using PlayMap.Engine.Tests.Host;
 using PlayMap.Media.Audio;
 using PlayMap.Tests;
 using Xunit.Abstractions;
@@ -207,6 +208,115 @@ public sealed class AirAudioTests(ITestOutputHelper log)
         Assert.Equal(("it_tone", ""), (sound.ItemId, rig.Show().GetProperty("sound").GetProperty("problem").GetString()));
         Assert.Equal(1, output.Resyncs);
         Assert.InRange(Math.Abs(output.LastErrorMs), 0, 1);
+    }
+
+    /// <summary>The tone at full, and over its last second the tone again as another item, at a quarter.</summary>
+    private static Project IntoAQuarter()
+    {
+        var p = ToneShow();
+        var list = p.Playlists[0];
+        return p with
+        {
+            Playlists = [list with { Items = [list.Items[0], list.Items[1] with { Volume = 0.25, Transition = TransitionKind.Fade, TransitionNs = Second }] }],
+        };
+    }
+
+    private const long Second = 1_000_000_000;
+
+    /// <summary>A half-scale sine at volume 1.</summary>
+    private const double Full = 0.35355;
+
+    private static async Task<AirAudio> Playing(ShowRig rig)
+    {
+        FfmpegFactAttribute.UseDefaultLibraries();
+        var sound = rig.Engine.StartAirAudio(AudioOut.OpenLoopback(rig.Clock));
+        await rig.Ok("PLAYLIST GO pl_show");
+        Assert.True(await ShowRig.Eventually(() => sound.ItemId == "it_tone"), sound.Problem);
+        return sound;
+    }
+
+    /// <summary>Sets an item's volume, and lets the show lane go round once with it.</summary>
+    private static async Task Louder(ShowRig rig, string item, double volume)
+    {
+        var r = await rig.Engine.EditAsync(ShowRig.Desk, "volume", p => p with { Playlists = p.Playlists.Update("pl_show", l => l with { Items = l.Items.Update(item, i => i with { Volume = volume }) }) });
+        Assert.True(r.Changed, r.Effect);
+        rig.Advance(BlockMs);
+        await rig.Ticked();
+    }
+
+    /// <summary>Moves the show to an instant and waits for the item that comes in to sound.</summary>
+    private static async Task ComesIn(ShowRig rig, AirAudio sound, long atNs)
+    {
+        rig.Clock.NowNs = atNs;
+        Assert.True(await ShowRig.Eventually(() => sound.ItemId == "it_after"), sound.Problem);
+    }
+
+    /// <summary>The level of every block from now to an instant, over the volume: the least and the most, past the blocks a sound starts or
+    /// changes in.</summary>
+    private (double Least, double Most) Levels(ShowRig rig, AirAudio sound, long untilNs, string what)
+    {
+        var buffer = new float[Block * FfmpegAudioDecoder.Channels];
+        for (var i = 0; i < 4; i++)
+            Pull(rig, sound.Output, buffer);
+        var (least, most) = (double.MaxValue, 0.0);
+        while (rig.Now < untilNs)
+        {
+            var at = Pull(rig, sound.Output, buffer) / Full;
+            (least, most) = (Math.Min(least, at), Math.Max(most, at));
+        }
+        log.WriteLine($"{what}: {least:0.0000} to {most:0.0000} of the tone");
+        return (least, most);
+    }
+
+    private static void AssertAt(double volume, (double Least, double Most) levels)
+    {
+        Assert.InRange(levels.Least, volume * 0.99, volume * 1.01);
+        Assert.InRange(levels.Most, volume * 0.99, volume * 1.01);
+    }
+
+    /// <summary>An item that fades in sounds at its own volume from its first instant, through the switch and after it, whether the list
+    /// or a hand brings it in, and the lane's tick allocates nothing for it.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnItemThatFadesInSoundsAtItsOwnVolumeFromItsFirstInstant(bool byHand)
+    {
+        await using var rig = new ShowRig(IntoAQuarter());
+        var start = rig.Now;
+        await using var sound = await Playing(rig);
+        AssertAt(1, Levels(rig, sound, start + Second, "the first item"));
+        if (byHand)
+            await rig.Ok("PLAYLIST NEXT pl_show");
+        var shows = rig.Engine.Playback.Lane("pl_show")!.NextShowsAtNs;
+        Assert.Equal(byHand ? rig.Now : start + 3 * Second, shows);
+
+        await ComesIn(rig, sound, shows + 100_000_000);
+        AssertAt(0.25, Levels(rig, sound, shows + 900_000_000, "in the fade"));
+        Assert.Equal("it_tone", rig.Engine.Playback.Lane("pl_show")!.ItemId);
+        Assert.Equal(0, await TickBytesAsync(rig, sound));
+        AssertAt(0.25, Levels(rig, sound, shows + 1_100_000_000, "over the switch"));
+        Assert.True(await ShowRig.Eventually(() => rig.Engine.Playback.Lane("pl_show")!.ItemId == "it_after"));
+        AssertAt(0.25, Levels(rig, sound, shows + 1_500_000_000, "alone"));
+    }
+
+    /// <summary>The volume of an item that waits, or that is coming in, is the one its record has now, which is the one it is loaded with at
+    /// the switch: nobody hears the switch.</summary>
+    [Fact]
+    public async Task AVolumeThatIsSetBeforeTheSwitchIsHeardInTheFade()
+    {
+        await using var rig = new ShowRig(IntoAQuarter());
+        var shows = rig.Now + 3 * Second;
+        await using var sound = await Playing(rig);
+        await Louder(rig, "it_after", 0.5);
+        AssertAt(1, Levels(rig, sound, shows - 2 * Second, "the first item"));
+
+        await ComesIn(rig, sound, shows + 100_000_000);
+        AssertAt(0.5, Levels(rig, sound, shows + 400_000_000, "in the fade"));
+        await Louder(rig, "it_after", 0.75);
+        AssertAt(0.75, Levels(rig, sound, shows + 900_000_000, "set in the fade"));
+        AssertAt(0.75, Levels(rig, sound, shows + 1_100_000_000, "over the switch"));
+        Assert.True(await ShowRig.Eventually(() => rig.Engine.Playback.Lane("pl_show")!.ItemId == "it_after"));
+        AssertAt(0.75, Levels(rig, sound, shows + 1_500_000_000, "alone"));
     }
 
     /// <summary>The air's sound runs on the node's own clock: an output on another clock names no leader instant, so it is refused

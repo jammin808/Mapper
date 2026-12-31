@@ -13,7 +13,8 @@ namespace PlayMap.Engine.Show;
 /// beyond it the item is silent and <see cref="Problem"/> says why) and a panic's transport outcome as the picture does. Its gain
 /// is the air's sound gain (master × panic, <see cref="EngineCore.AirAudioGain"/>) × the item's volume, computed at each service
 /// step at the leader instant of the one instant that step reads (the output runs on the node's own clock, which the network
-/// clock maps to the leader's), so PANIC and MASTER fade sound on the same show clock as picture. The lane decides what plays; a
+/// clock maps to the leader's), so PANIC and MASTER fade sound on the same show clock as picture. An item that comes in over another sounds
+/// at the volume the switch will load it with, so the switch changes no level. The lane decides what plays; a
 /// decoder opens on a worker and is handed over once open; the output's thread only reads. Disposing it stops the sound and lets
 /// go of the output.</summary>
 public sealed class AirAudio : IAsyncDisposable
@@ -28,6 +29,7 @@ public sealed class AirAudio : IAsyncDisposable
     private string _openProblem = "";
     private (string PlaylistId, string ItemId, string MediaId)? _openingFor;
     private FfmpegAudioDecoder? _decoder;
+    private AirTimeline? _timeline;
     private (string PlaylistId, string ItemId, string MediaId)? _failed;
     private string _problem = "";
     private bool _disposed;
@@ -79,6 +81,7 @@ public sealed class AirAudio : IAsyncDisposable
         {
             if (_disposed)
                 return;
+            _timeline?.NoteVolume();
             _wanted = Wanted(snap, leaderNs);
             if (_failed is not null && _wanted != _failed)
             {
@@ -196,8 +199,11 @@ public sealed class AirAudio : IAsyncDisposable
     private void Hand(FfmpegAudioDecoder decoder, (string PlaylistId, string ItemId, string MediaId) item)
     {
         // The first service step plays at the air's gain now, never at what the output last had (a panic or MASTER 0 while idle).
-        Output.Volume = GainAt(item.PlaylistId, _engine.LeaderNowNs);
-        Output.Play(decoder, new AirTimeline(this, item.PlaylistId, item.ItemId));
+        var timeline = new AirTimeline(this, item.PlaylistId, item.ItemId);
+        timeline.NoteVolume();
+        Output.Volume = timeline.GainAt(_engine.LeaderNowNs);
+        Output.Play(decoder, timeline);
+        _timeline = timeline;
         _decoder?.Dispose();
         _decoder = decoder;
         _playing = item;
@@ -207,6 +213,7 @@ public sealed class AirAudio : IAsyncDisposable
     private void Silence()
     {
         Output.Stop();
+        _timeline = null;
         _decoder?.Dispose();
         _decoder = null;
         _playing = null;
@@ -221,21 +228,37 @@ public sealed class AirAudio : IAsyncDisposable
         return clip?.Anchor ?? TimelineAnchor.Zero;
     }
 
-    /// <summary>The air's gain × the playlist's volume at a leader instant.</summary>
-    private float GainAt(string playlistId, long leaderNs)
-    {
-        var volume = _engine.Snapshot.Playback.Playlists.TryGetValue(playlistId, out var lane) ? lane.Volume : 1;
-        return (float)(_engine.AirAudioGain(leaderNs) * Math.Clamp(volume, 0, 4));
-    }
-
     /// <summary>The item's timeline as the output's service step reads it, at the leader instant of the step's one instant: the
-    /// anchor's position there, and the air's gain × the playlist's volume there, which the output applies from its next step.</summary>
+    /// anchor's position there, and the air's gain × the item's volume there, which the output applies from its next step.</summary>
     private sealed class AirTimeline(AirAudio owner, string playlistId, string itemId) : IAudioTimeline
     {
+        private double _volume = 1;
+
+        /// <summary>On the lane's tick: the volume the item is loaded with or, while it is still the next, will be at the switch. Read from the lane
+        /// itself, for a next item's volume that is edited is published to nobody before the switch.</summary>
+        public void NoteVolume()
+        {
+            if (owner._engine.Playback.Lane(playlistId) is not { } lane)
+                return;
+            if (lane.ItemId == itemId)
+                Volatile.Write(ref _volume, lane.Volume);
+            else if (lane.NextItemId == itemId)
+                Volatile.Write(ref _volume, lane.NextItem?.Volume ?? lane.Volume);
+        }
+
+        /// <summary>The air's gain × the item's volume at a leader instant. The item on the air has its volume from the snapshot its anchor is
+        /// from, so one that is loaded again has both at once; one that is not has what the lane last had for it.</summary>
+        public float GainAt(long leaderNs)
+        {
+            var volume = owner._engine.Snapshot.Playback.Playlists.TryGetValue(playlistId, out var lane) && lane.ItemId == itemId
+                ? lane.Volume : Volatile.Read(ref _volume);
+            return (float)(owner._engine.AirAudioGain(leaderNs) * Math.Clamp(volume, 0, 4));
+        }
+
         public TimelinePosition At(long localNs)
         {
             var leaderNs = owner._engine.Services.Clock.ToLeader(localNs);
-            owner.Output.Volume = owner.GainAt(playlistId, leaderNs);
+            owner.Output.Volume = GainAt(leaderNs);
             return AnchorTimeline.Position(owner.AnchorOf(playlistId, itemId), leaderNs);
         }
     }
