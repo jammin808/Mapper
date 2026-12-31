@@ -551,7 +551,7 @@ public sealed class SoundPlaceTests(ITestOutputHelper log) : IDisposable
         TestMedia.Ensure();
         var noise = Noise(8, 91);
         var file = Make("after.mkv", Picture(8.5), Raw(noise, "noise.wav"), ["-c:v", "mpeg4"], Kept(".mkv"),
-            ["-bsf:a", "setts=ts=PTS-between(N\\,400\\,599)*3/TB+gte(N\\,650)*0.15/TB"]);
+            ["-bsf:a", "setts=pts=PTS-between(N\\,400\\,599)*3/TB+gte(N\\,650)*0.15/TB:dts=PTS-4/TB"]);
         HeardAs(file, Timeline((0, noise[..(650 * 480 * 2)]), ((650 * 480) + 7200, noise[(650 * 480 * 2)..])));
     }
 
