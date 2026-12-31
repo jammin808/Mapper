@@ -161,8 +161,8 @@ The lab checks still to do:
   - A WAV, W64, OGG, AVI, TS, bare AAC, MKV, WebM or FLV file that was cut short cannot be told from a whole one: its end is silent and nothing is said.
   - A film whose times go back by a little over a second is taken for a recording that begins again, so the sound after it is late by that much.
     A film should ask for more than a second unless the times go back to its first (`FfmpegAudioDecoder.cs`).
-  - A hole whose next two packets do not bear each other's times out (a lone packet, packets stamped in groups) is not filled, and what follows
-    it is early. After a seek the sound of AC-3 in an MPEG file is one packet (32 ms) late (`FfmpegAudioDecoder.cs`).
+  - After a seek the sound of AC-3 in an MPEG file is one packet (32 ms) late, and that of FLAC in an OGG up to 0.19 s from its place. A seek that lands on
+    a packet whose time is wrong believes it: what is heard is out of place until the next seek (`FfmpegAudioDecoder.cs`).
   - The lane asks whether a clip's file is there (`AirAudio.PathOf`, on its tick), and waits at the next hand-over for a decoder that is still
     reading (`AirAudio.Hand` into `AudioOut.Stop`): on a share whose machine has gone each holds every other line until the system gives up.
     The first belongs on the worker that opens the decoder.

@@ -83,6 +83,17 @@ public sealed class SoundProblemTests : IDisposable
         Assert.Equal(said, decoder.Problem);
     }
 
+    /// <summary>A file whose times begin late is said to be cut where it is: a MOV's length is counted from its own beginning.</summary>
+    [Theory]
+    [InlineData("late.mp4")]
+    [InlineData("late.m4a")]
+    public void ACutFileWhoseTimesBeginLateIsSaid(string name)
+    {
+        using var decoder = new FfmpegAudioDecoder(Cut(Make(name, [.. Tone(6), "-c:a", "aac", "-movflags", "+faststart", "-output_ts_offset", "3600"])));
+        Rest(decoder);
+        Assert.EndsWith(": it may be cut short, copy it again", decoder.Problem, StringComparison.Ordinal);
+    }
+
     /// <summary>A cut file first asked for a place beyond the cut says so too: an item that begins there, or a decoder opened late.</summary>
     [Fact]
     public void ACutFileOpenedBeyondTheCutIsSaid()

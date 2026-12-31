@@ -285,9 +285,12 @@ leader's, so an output on any other is refused; a node with no device plays the 
 An item's sound is beside its picture by the file's own times. Media time 0 is the picture's first instant: a sound that begins later is
 silent until then, one that begins earlier is heard from there on, and a hole of a tenth of a second or more is silence of its length.
 Under a tenth nothing is cut or filled, because the times of whole files swing that far: a place that stays off on one side for a second
-is eased away at 0.4 % and measured again each second, so a lost packet's 21 ms are made up for within seven seconds. Times that go back by
-more than a second, or to the file's first, begin again: recordings joined end to end are all heard. A time more than a second past the
-end its file states is wrong and moves nothing, and one that proves wrong when the times after it come back is undone there. Only MKV,
+is eased away at 0.4 % and measured again each second, so a lost packet's 21 ms are made up for within seven seconds. A tenth or more is
+weighed over the second that follows, read ahead: the sound moves by what lasts of it, the least the times are off by all through that
+second. So a damaged field that makes up to a second of times wrong costs nothing, wherever they point, and packets lost beside it are the hole they
+would be without it. Times that go back by more than a second, or to the file's first, begin again: recordings joined end to end are all
+heard. A time more than a second past the end its file states is wrong and moves nothing, unless the sound is itself past that end. Wrong times that
+last for longer and lie within the file are a hole until they come back; the sound is then where its own times say. Only MKV,
 WebM, MOV, MP4, TS, MPEG, FLV, OGG, WMV and NUT files have times to go by: in every other kind (AVI, WAV, bare AC-3, DTS, AAC or MP3) they are
 only counted, so the sound runs on from the file's beginning and a hole in it is not seen.
 

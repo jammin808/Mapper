@@ -7318,7 +7318,7 @@ Round 2 W1 notes:
   old one back (207 of 1000 hand-overs under load). A clip's sound is looked for where its picture is, packages included, and a package's
   place counts only where the file is. `problem` says a file that stopped reading.
 - Done (`FfmpegAudioDecoder.cs`): each frame's time is held against the place the sound has reached. A tenth of a second or more moves it at
-  once, with silence, if the next frame bears it out; less is eased at 0.4 %, a second at a time, after each second it has stayed on one side.
+  once, with silence, by what lasts of it over the next second; less is eased at 0.4 %, a second at a time, after each second it has stayed on one side.
   A first rule moved anything over 10 ms at once and cut healthy files: the times of Vorbis from other muxers swing by 11 ms, of WMA by 26, of recordings
   stamped as packets came in by 80. Over 418 whole files made here and 261 of FFmpeg's own samples no healthy one is cut, and nothing is
   said that is not so.
@@ -7335,6 +7335,11 @@ Round 2 W1 notes:
   was 20 to 145 ms late, Opus of 8 kHz in an MKA lost its first 32 ms. A whole part cut from a recording was called cut short, and is not;
   the words for a file that ends early say what is known: where it ends, and what the file says. A hole is named to an export by the longest
   that its item plays.
+- Found by a third reading and mended (`FfmpegAudioDecoder.cs`): one following frame was asked to bear a jump out, but in a transport stream one time
+  stands for several frames, so a single damaged bit bore itself out: up to 46 s of silence, or the rest of the file late by as much where a packet
+  was lost beside it. Up to a second is now decoded ahead (512 frames at most) and the sound moves by the least the times are off by all through it; nothing
+  is read ahead in a file whose times are in their place. The same rule fills holes followed by lone packets or by packets stamped in groups, which stayed early.
+  A hole past the end a joined file states is filled: that length is one part's.
 - Tests, each failed on the old sources: `AirAudioTests`, `PackageSoundTests`, `SoundPlaceTests`, `SoundProblemTests`, `ExportSoundTests`.
 - Open (`AudioOut.cs`): OpenAL holds a source's gain to 1, so an item's volume above 1 is heard as 1 and an export has it louder. The mend is
   `SourceFloat.MaxGain` set to 4 where the source is made, or both held to 1; what a show was mixed by ear with would change either way.
@@ -7351,7 +7356,8 @@ Round 2 W1 notes:
   the source is not here.
 - Open (`EngineCore.Panic.cs`, `AirAudio.cs`, `FfmpegAudioDecoder.cs`): the PANIC lines' stage and order, a file asked for on the lane, and what
   the decoder's rules still miss are in docs/ROADMAP.md's open fixes.
-- Known: a wrong time that lands inside the file is silence up to it until the times come back, and a seek past it is heard at once. WMA in an
+- Known: wrong times that go on for more than a second and land inside the file are silence up to them, however soon after that they come back; a
+  seek past them is heard at once. A file that states no length has no end to hold them against. WMA in an
   AVI is up to 45 ms early, as it was before.
 - Known: a sound file of WMA, without a picture, begins with 43 to 92 ms of silence, which is what its times say; a WMV film is exact.
   Recordings joined end to end play through, and a seek past a join lands by the file's own times. A share that dropped is asked

@@ -359,6 +359,8 @@ public sealed class SoundPlaceTests(ITestOutputHelper log) : IDisposable
     [InlineData("0.06*sin(N/32)")]
     [InlineData("-0.01*mod(N\\,30)")]
     [InlineData("-0.01*mod(N\\,80)")]
+    [InlineData("gte(N\\,100)*0.05*(2*gt(mod(N\\,100)\\,49)-1)")]
+    [InlineData("between(N\\,100\\,499)*0.15*(2*gt(mod(N\\,100)\\,49)-1)")]
     public void TimesThatSwingMoveNothing(string by)
     {
         TestMedia.Ensure();
@@ -428,39 +430,124 @@ public sealed class SoundPlaceTests(ITestOutputHelper log) : IDisposable
         Assert.InRange(decoder.Room, 1, Rate);
     }
 
-    /// <summary>Four tenths of a second whose times are wrong together, as one damaged field leaves a transport stream's or a cluster's: where they
-    /// say what the file cannot hold, or go back, the sound goes on through them and after them.</summary>
+    /// <summary>Up to a second whose times are wrong together, as one damaged field leaves a transport stream's, moves nothing, wherever they point;
+    /// packets lost beside it are the hole they would be without it, the one moved no more than the other is long.</summary>
     [Theory]
-    [InlineData("far.ts", 23.3)]
-    [InlineData("back.mkv", -1.7)]
-    public void TimesThatAreWrongForAWhileSilenceNothing(string name, double by)
+    [InlineData("far.ts", "between(N\\,200\\,239)*23.3", -1, -1)]
+    [InlineData("in.ts", "between(N\\,200\\,239)*3", -1, -1)]
+    [InlineData("back.mkv", "between(N\\,200\\,239)*-1.7", -1, -1)]
+    [InlineData("two.ts", "between(N\\,200\\,239)*3+between(N\\,240\\,279)*20", -1, -1)]
+    [InlineData("after.ts", "between(N\\,200\\,239)*3", 240, 259)]
+    [InlineData("after.mkv", "between(N\\,200\\,239)*20", 240, 259)]
+    [InlineData("before.ts", "between(N\\,200\\,239)*3", 180, 199)]
+    public void TimesThatAreWrongForAWhileSilenceNothing(string name, string by, int lostFrom, int lostTo)
     {
         TestMedia.Ensure();
         var noise = Noise(8, 18);
-        var file = Make(name, Raw(noise, "noise.wav"), Kept(name), Astray(200, 239, by));
-        HeardAs(file, noise, Rate, 5 * Rate);
+        string[] lost = lostFrom < 0 ? [] : [$",noise=drop=between(n\\,{lostFrom}\\,{lostTo})"];
+        var file = Make(name, Raw(noise, "noise.wav"), Kept(name), ["-bsf:a", $"setts=pts=PTS+({by})/TB:dts=DTS" + string.Concat(lost)]);
+        if (lostFrom < 0)
+        {
+            HeardAs(file, noise, Rate, 5 * Rate);
+            return;
+        }
+        var heard = All(file);
+        Same(heard[..(180 * 480 * 2)], noise, 0, "before them");
+        Same(heard[(280 * 480 * 2)..], noise, 280 * 480, "after them");
+        Assert.Equal(noise.Length, heard.Length);
+        Assert.InRange(Enumerable.Range(0, heard.Length / 2).Count(n => heard[n * 2] == 0 && heard[n * 2 + 1] == 0), 20 * 480, 20 * 480 + 10);
     }
 
-    private static string[] Astray(int from, int to, double by) =>
-        ["-bsf:a", string.Create(CultureInfo.InvariantCulture, $"setts=pts=PTS+between(N\\,{from}\\,{to})*{by}/TB:dts=DTS")];
-
-    /// <summary>Wrong times that the file could hold are a hole: what follows them is where its own times say, and a seek into the silence hears what
-    /// the file has there.</summary>
-    [Fact]
-    public void WrongTimesWithinTheFileAreMadeGood()
+    /// <summary>Wrong times that go on for more than a second and that the file could hold are a hole. Times that come back end it: what follows is
+    /// where its own times say, also where packets were lost beside them, and a seek into the silence hears what the file has there.</summary>
+    [Theory]
+    [InlineData("astray.ts", 3, -1, -1)]
+    [InlineData("lost.ts", 3, 320, 339)]
+    [InlineData("far.ts", 20, 320, 339)]
+    public void WrongTimesThatGoOnAreMadeGood(string name, int by, int lostFrom, int lostTo)
     {
         TestMedia.Ensure();
         var noise = Noise(8, 19);
-        var file = Make("astray.ts", Raw(noise, "noise.wav"), Kept(".ts"), Astray(200, 239, 3));
+        var file = Make(name, Raw(noise, "noise.wav"), Kept(name), ["-bsf:a", $"setts=pts=PTS+between(N\\,200\\,319)*{by}/TB:dts=DTS,noise=drop=between(n\\,{lostFrom}\\,{lostTo})"]);
         using var decoder = new FfmpegAudioDecoder(file);
         Same(Read(decoder, 2 * Rate), noise, 0, "before them");
         Read(decoder, Rate / 2);
-        decoder.Seek(3_000_000_000);
-        Same(Read(decoder, Rate), noise, 3 * Rate, "from a seek into their silence");
+        decoder.Seek(3_500_000_000);
+        Same(Read(decoder, Rate), noise, 35L * Rate / 10, "from a seek into their silence");
         decoder.Seek(0);
-        decoder.Skip(54L * Rate / 10);
-        Same(Read(decoder, 3 * Rate), noise, 54L * Rate / 10, "after them");
-        Assert.Equal(8L * Rate, decoder.PositionSamples);
+        decoder.Skip(65L * Rate / 10);
+        Same(Read(decoder, 3 * Rate), noise, 65L * Rate / 10, "after them");
+        Assert.Equal((8L * Rate, true), (decoder.PositionSamples, decoder.EndOfStream));
+    }
+
+    /// <summary>The length a file of joined recordings states is one part's: a hole beyond it is a hole.</summary>
+    [Fact]
+    public void AHoleBeyondAJoinedFilesStatedEndIsSilence()
+    {
+        TestMedia.Ensure();
+        var (first, second) = (Noise(6, 22), Noise(1, 23));
+        var (a, b) = (Make("a.ts", Raw(first, "a.wav"), Kept(".ts"), ["-bsf:a", "setts=ts=TS+if(gte(N\\,400)\\,2/TB\\,0)"]), Make("b.ts", Raw(second, "b.wav"), Kept(".ts")));
+        File.WriteAllBytes(At("both.ts"), [.. File.ReadAllBytes(a), .. File.ReadAllBytes(b)]);
+        using (var decoder = new FfmpegAudioDecoder(At("both.ts")))
+            Assert.InRange(decoder.DurationNs, 1, 2_000_000_000);
+        var heard = All(At("both.ts"));
+        var joined = Timeline((0, first[..(Rate * 8)]), (6L * Rate, first[(Rate * 8)..]), (8L * Rate, second));
+        Same(heard, joined, 0, "both.ts");
+        Assert.Equal(joined.Length, heard.Length);
+    }
+
+    /// <summary>A hole is as long as it is though the packets after it do not bear each other's times out: five that came in with one time, lone ones
+    /// with a hole behind each, and a file's last.</summary>
+    [Theory]
+    [InlineData("groups.mkv", "2*gte(N\\,200)-0.01*mod(N\\,5)", 200, 2.0)]
+    [InlineData("last.mkv", "2*gte(N\\,399)", 399, 2.0)]
+    public void AHoleIsMadeWhateverComesAfterIt(string name, string by, int from, double seconds)
+    {
+        TestMedia.Ensure();
+        var noise = Noise(4, 24);
+        var heard = All(Make(name, Raw(noise, "noise.wav"), Kept(name), ["-bsf:a", $"setts=ts=TS+({by})/TB"]));
+        var begins = from * 480;
+        Same(heard[..(begins * 2)], noise, 0, "before it");
+        var after = Array.FindIndex(heard, begins * 2, s => s != 0) / 2;
+        log.WriteLine($"{name}: {(after - begins) * 1000.0 / Rate:0.00} ms of silence");
+        Assert.InRange((after - begins) / (double)Rate, seconds - 0.05, seconds + 0.001);
+        Same(heard[(after * 2)..], noise[(begins * 2)..], 0, "after it");
+    }
+
+    /// <summary>Packets that come one by one, a hole behind each, are each where they say.</summary>
+    [Fact]
+    public void LonePacketsAreWhereTheySay()
+    {
+        TestMedia.Ensure();
+        var noise = Noise(2, 25);
+        var file = Make("lone.mkv", Raw(noise, "noise.wav"), ["-c:a", "pcm_s16le", "-af", "asetnsamples=n=4800", "-bsf:a", "setts=ts=TS+N*0.4/TB"]);
+        var timeline = Timeline([.. Enumerable.Range(0, 20).Select(n => (n * 24_000L, noise[(n * 9600)..((n + 1) * 9600)]))]);
+        HeardAs(file, timeline, 0, Rate / 4, 24_000, 3 * Rate);
+    }
+
+    /// <summary>What is made up for of a loss under a tenth of a second is made up for at 0.4 % at the most: no half second is heard more than two
+    /// milliseconds shorter or longer.</summary>
+    [Fact]
+    public void AnEasingBendsNoPitch()
+    {
+        TestMedia.Ensure();
+        var apart = Apart(All(Make("eased.mkv", Raw(Knocks(30), "knocks.wav"), Kept("eased.mkv"), Without("between(n\\,110\\,118)"))));
+        log.WriteLine($"{apart.Min():0.00} to {apart.Max():0.00} ms, {apart[^1]:0.00} at last");
+        Assert.InRange(apart.Min(), -91, -80);
+        Assert.InRange(apart[^1], -2, 2);
+        Assert.All(apart.Skip(3).Zip(apart.Skip(2), (after, before) => after - before), by => Assert.InRange(by, -0.1, 2.1));
+    }
+
+    /// <summary>A bare MP3 has all of its sound from its first sample: what its header says to leave out is left out, and no more.</summary>
+    [Theory]
+    [InlineData(48000)]
+    [InlineData(44100)]
+    public void ABareMp3HasAllOfItsSound(int rate)
+    {
+        TestMedia.Ensure();
+        var heard = All(Make("m.mp3", Raw(Knocks(5), "knocks.wav"), ["-ar", rate.ToString(CultureInfo.InvariantCulture), "-c:a", "libmp3lame", "-b:a", "192k"]));
+        Assert.InRange(heard.Length / 2 - 5 * Rate, -2, 2);
+        Assert.All(Apart(heard), by => Assert.InRange(by, -1, 1));
     }
 
     /// <summary>A skip answers what it skipped, over a day of silence too.</summary>
