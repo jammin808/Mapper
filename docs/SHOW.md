@@ -282,17 +282,29 @@ paused, and from the first step back in range its sound resyncs onto the anchor.
 (`show.airSound`: `default`, `off` or an OpenAL device's name) on the node's own clock — the one the network clock maps to the
 leader's, so an output on any other is refused; a node with no device plays the null output.
 
-An item's sound is beside its picture by the file's own times. Media time 0 is the picture's first instant: a sound that begins later is
-silent until then, one that begins earlier is heard from there on, and a hole of a tenth of a second or more is silence of its length.
-Under a tenth nothing is cut or filled, because the times of whole files swing that far: a place that stays off on one side for a second
-is eased away at 0.4 % and measured again each second, so a lost packet's 21 ms are made up for within seven seconds. A tenth or more is
-weighed over the second that follows, read ahead: the sound moves by what lasts of it, the least the times are off by all through that
-second. So a damaged field that makes up to a second of times wrong costs nothing, wherever they point, and packets lost beside it are the hole they
-would be without it. Times that go back by more than a second, or to the file's first, begin again: recordings joined end to end are all
-heard. A time more than a second past the end its file states is wrong and moves nothing, unless the sound is itself past that end. Wrong times that
-last for longer and lie within the file are a hole until they come back; the sound is then where its own times say. Only MKV,
-WebM, MOV, MP4, TS, MPEG, FLV, OGG, WMV and NUT files have times to go by: in every other kind (AVI, WAV, bare AC-3, DTS, AAC or MP3) they are
-only counted, so the sound runs on from the file's beginning and a hole in it is not seen.
+An item's sound is beside its picture by the file's own times. Media time 0 is the picture's first instant: a sound that begins later is silent
+until then, one that begins earlier is heard from there on, and a hole of a tenth of a second or more is silence of its length. Under a tenth
+nothing is cut or filled, because the times of whole files swing that far: a place that stays off on one side for a second is eased away at 0.4 %
+and measured again each second, so a lost packet's 21 ms are made up for within seven seconds.
+
+A tenth or more is weighed over the second that follows, read ahead (2048 frames at most; nothing is read ahead while the times are in their place).
+The sound moves only where the times stay off all through that second and go on as sound does, and then by the least they are off by. In every other
+case it plays on as if nothing had been said, so a damaged field that makes up to a second of times wrong moves nothing. Times that go back begin
+again: recordings joined end to end are all heard, one after the other. Sound is passed by in two cases only: beside a picture, sound that overlaps
+what was just heard by less than a second; and where wrong times had put silence in and come back to where they were, as much sound as that silence
+took. A time more than a second past the end its file states moves nothing, unless the sound is itself past that end.
+
+The first frame of a file, and the one a seek lands on, is weighed the same way: where its time is wrong, the sound goes where the times after it
+have it.
+
+What it does not mend plays on, early or late by what is missing, until the next hole or seek: a hole that begins within a second of a join or of
+another wrong time; one with less than a second of the file after it (half a second where the file states no length); sound that loses every other
+packet; a clock that runs at another speed than its sound. Wrong times that last for longer than a second and lie within the file are silence until
+they come back. A sound file without a picture whose first packets alone say a time up to a second too early has that much silence after them, as
+after a hole there.
+
+Only MKV, WebM, MOV, MP4, TS, MPEG, FLV, OGG, WMV and NUT files have times to go by: in every other kind (AVI, WAV, bare AC-3, DTS, AAC or MP3) they
+are only counted, so the sound runs on from the file's beginning and a hole in it is not seen.
 
 Every output runs one service step — on a device's own thread (OpenAL Soft over WASAPI on Windows, PulseAudio or ALSA on Linux),
 on the loopback's pull, on the null output's thread — and each step reads the output's clock once, right after a device's position

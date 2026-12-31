@@ -157,7 +157,8 @@ A volume above 1, up to 4, is in the file; the air still plays it as 1 (docs/ROA
 - Each clip's sound is read through before the first picture, where the run plays it. A clip whose sound cannot be read there, a damaged
   file for one, stops the export and is named: nothing is silent in its place. Sound that begins after its picture begins
   there, with silence before it, as on the air. What the air plays in the same way is said and kept: a hole in a clip's sound, which is silent
-  there (the longest that its item plays is the one named, by where the item has it); sound that begins before its picture, which is not heard until the picture begins; a sound file that now ends before its item does. A
+  there (the longest is the one named, by where the item has it; what the file has after the item's end is not looked at);
+  sound that begins before its picture, which is not heard until the picture begins; a sound file that now ends before its item does. A
   hole under a tenth of a second, and an end a quarter of a second short, are not spoken of.
 
 ## The file

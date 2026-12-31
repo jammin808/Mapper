@@ -7340,6 +7340,12 @@ Round 2 W1 notes:
   was lost beside it. Up to a second is now decoded ahead (512 frames at most) and the sound moves by the least the times are off by all through it; nothing
   is read ahead in a file whose times are in their place. The same rule fills holes followed by lone packets or by packets stamped in groups, which stayed early.
   A hole past the end a joined file states is filled: that length is one part's.
+- Found by a fourth reading and mended (`FfmpegAudioDecoder.cs`, `SoundSurvey.cs`): what lasts of a jump over the next second was still believed
+  where the times had only begun again or went on as no sound does, so files that played whole before the first of these mends lost sound: short Ogg
+  parts joined end to end, films whose clock ran at another speed, sound alone that overlapped itself. The rule is turned round: the sound plays on
+  unless the times that follow say one thing for a whole second, and it is passed by only beside a picture, or to take back silence that wrong times
+  had put in. The place of a file's or a seek's first frame is weighed the same way. An export no longer refuses a clip for damage past the part it
+  plays.
 - Tests, each failed on the old sources: `AirAudioTests`, `PackageSoundTests`, `SoundPlaceTests`, `SoundProblemTests`, `ExportSoundTests`.
 - Open (`AudioOut.cs`): OpenAL holds a source's gain to 1, so an item's volume above 1 is heard as 1 and an export has it louder. The mend is
   `SourceFloat.MaxGain` set to 4 where the source is made, or both held to 1; what a show was mixed by ear with would change either way.

@@ -159,10 +159,14 @@ The lab checks still to do:
   - An optimised version copies its source's sound as it is: it plays what follows a hole early, refuses a source with Opus or FLAC sound that
     begins late, and one whose sound overlaps itself (`HapPieces.cs`). The air and an export read the source while it is there.
   - A WAV, W64, OGG, AVI, TS, bare AAC, MKV, WebM or FLV file that was cut short cannot be told from a whole one: its end is silent and nothing is said.
-  - A film whose times go back by a little over a second is taken for a recording that begins again, so the sound after it is late by that much.
-    A film should ask for more than a second unless the times go back to its first (`FfmpegAudioDecoder.cs`).
-  - After a seek the sound of AC-3 in an MPEG file is one packet (32 ms) late, and that of FLAC in an OGG up to 0.19 s from its place. A seek that lands on
-    a packet whose time is wrong believes it: what is heard is out of place until the next seek (`FfmpegAudioDecoder.cs`).
+  - A film whose times go back by a little over a second is taken for a recording that begins again, so the sound after it is late by that much. A
+    film should ask for more than a second unless the times go back to its first (`FfmpegAudioDecoder.cs`).
+  - A hole that begins within a second of a join or of another wrong time, or in the file's last second, is closed up: what follows is early by it
+    (`FfmpegAudioDecoder.cs`, docs/SHOW.md says each case).
+  - After a seek the sound of AC-3 in an MPEG file is one packet (32 ms) late, and that of FLAC in an OGG up to 0.19 s from its place
+    (`FfmpegAudioDecoder.cs`).
+  - The second read ahead where times jump costs up to 0.1 s of work at once in the heaviest sound there is (WavPack or ALAC of eight channels at
+    192 kHz), more than the 40 ms an output holds: such a hole may be heard as a drop. Every usual kind takes 3 ms or less.
   - The lane asks whether a clip's file is there (`AirAudio.PathOf`, on its tick), and waits at the next hand-over for a decoder that is still
     reading (`AirAudio.Hand` into `AudioOut.Stop`): on a share whose machine has gone each holds every other line until the system gives up.
     The first belongs on the worker that opens the decoder.
