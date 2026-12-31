@@ -348,6 +348,22 @@ public sealed unsafe class ExportSoundTests : IDisposable
         Assert.Equal("", Of(4.95, 2));
     }
 
+    /// <summary>What lies past an item's end is not the item's: a hole that is mostly there is said by the part before it, a longer one before it is
+    /// not hidden by it, and what will not decode there stops nothing.</summary>
+    [Fact]
+    public void WhatIsPastAnItemsEndIsNotSaid()
+    {
+        // Silent from 2.0 to 3.0 s and from 10.0 to 16.0.
+        TestMedia.Run("-f", "lavfi", "-i", "sine=440:r=48000:d=20", "-c:a", "aac", "-bsf:a", "noise=drop=between(n\\,95\\,140)+between(n\\,470\\,750)", At("two.mkv"));
+        Assert.Equal("two.mkv's sound has a hole of 1.0 s at 0:02: it is silent there", Say("two.mkv", 9.8));
+        Assert.Equal("two.mkv's sound has a hole of 1.0 s at 0:02: it is silent there", Say("two.mkv", 10.3));
+        Assert.Matches("^two\\.mkv's sound has a hole of [56]\\.\\d s at 0:(09|10): it is silent there$", Say("two.mkv", 16));
+        TestMedia.Run("-f", "lavfi", "-i", "sine=440:r=48000:d=20", "-c:a", "aac", "-bsf:a", "noise=amount=between(n\\,470\\,560)", At("spoilt.mkv"));
+        Assert.Equal("", Say("spoilt.mkv", 9.8));
+        Assert.Equal("", Say("spoilt.mkv", 9.95));
+        Assert.Matches("^spoilt\\.mkv's sound cannot be read from 0:10 on:", Assert.Throws<InvalidDataException>(() => Say("spoilt.mkv", 12)).Message);
+    }
+
     /// <summary>What an edit list leaves out before a film's first picture, and the first frames an encoder makes of its own, are nobody's sound: no
     /// word is said of them.</summary>
     [Fact]

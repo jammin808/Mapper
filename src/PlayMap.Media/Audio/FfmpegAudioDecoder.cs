@@ -83,6 +83,15 @@ internal static unsafe class SoundPlace
     /// <summary>A place in a file for a person: minutes and seconds.</summary>
     public static string At(long ns) => string.Create(CultureInfo.InvariantCulture, $"{ns / 60_000_000_000}:{ns / 1_000_000_000 % 60:00}");
 
+    /// <summary>Two places for a person: with tenths of a second where the seconds are the same.</summary>
+    public static (string, string) At(long ns, long other)
+    {
+        var (a, b) = (At(ns), At(other));
+        return a != b ? (a, b) : (Tenths(ns), Tenths(other));
+
+        static string Tenths(long ns) => string.Create(CultureInfo.InvariantCulture, $"{At(ns)}.{ns / 100_000_000 % 10}");
+    }
+
     /// <summary>Moves to the last packet at or before a time, or to the first one where none is: a read never goes on from where it stood.</summary>
     public static void Seek(MediaInput input, int stream, long ts)
     {
@@ -106,7 +115,8 @@ internal static unsafe class SoundPlace
 
 /// <summary>A file's sound as interleaved float32 stereo at 48 kHz: demuxed, decoded and resampled (swresample), read in blocks of any size.
 /// Media time begins with the file's picture (<see cref="SoundPlace"/>): what sounds before it is not heard, and where the sound begins after it, or
-/// has a hole, silence of the real length is, counted and never stored. What overlaps is passed by. <see cref="PositionNs"/> is the media time of the
+/// has a hole, silence of the real length is, counted and never stored. Sound is passed by only to be beside its picture, where the times of both
+/// overlap by less than a second, or to take back silence that wrong times put in. <see cref="PositionNs"/> is the media time of the
 /// next sample <see cref="Read"/> returns, counted in output samples, so it advances exactly with what is read. <see cref="Seek"/> is sample-exact:
 /// back to a packet before the target, decode, and pass by what lies before it. Owned by one thread at a time.</summary>
 public sealed unsafe class FfmpegAudioDecoder : IDisposable
@@ -118,24 +128,25 @@ public sealed unsafe class FfmpegAudioDecoder : IDisposable
     /// that writes milliseconds was measured to put a frame up to 1 ms from its place, at 44.1 kHz too.</summary>
     internal const int Tolerance = SampleRate / 100;
 
-    /// <summary>What moves the sound at once: a tenth of a second that lasts, and nothing else does. Under that nothing is cut and nothing is put in:
-    /// the times of sound healthy files were measured to swing by up to 80 ms round where it belongs (Vorbis from other muxers, WMA, and
-    /// recordings stamped as their packets came in).</summary>
+    /// <summary>What moves the sound at once: a tenth of a second that stays (<see cref="Stays"/>), and nothing else does. Under that nothing is cut
+    /// and nothing is put in: the times of sound healthy files were measured to swing by up to 80 ms round where it belongs (Vorbis from other
+    /// muxers, WMA, and recordings stamped as their packets came in).</summary>
     internal const int Jump = SampleRate / 10;
 
-    /// <summary>How long a distance is weighed: what lasts of it is the least the times are off by over a second, on one side. One damaged field
-    /// makes the times of several frames wrong together, less than a second of them in a transport stream; a hole's length lasts.
-    /// A small distance is weighed over the second behind, and eased away; one of <see cref="Jump"/> or more over the second to come.</summary>
+    /// <summary>How long a distance is weighed: a second. One damaged field makes the times of several frames wrong together, less than a second of
+    /// them in a transport stream; a hole's length stays. A small distance is weighed over the second behind, and eased away; one of
+    /// <see cref="Jump"/> or more over the second to come.</summary>
     private const int Window = SampleRate;
 
-    /// <summary>The most frames that are decoded ahead to weigh a distance.</summary>
-    private const int MostAhead = 512;
+    /// <summary>The most frames that are decoded ahead to weigh a distance: over a second of the shortest a film's sound has (TrueHD's, 1200 a
+    /// second). Where they are not a second, nothing is moved.</summary>
+    private const int MostAhead = 2048;
 
     /// <summary>The most a second is stretched or tightened by, in samples: 0.4 %, less than the 0.5 % the output steers a device's clock by.</summary>
     private const int EaseMost = Window / 250;
 
     /// <summary>A time that goes back further than this, a second, or to the file's first, is no overlap: the file's times began again, as in two
-    /// recordings joined, and the sound goes on from where it is. One this far past the end the file states is no hole but wrong, unless the
+    /// recordings joined, and the sound goes on from where it is; a sound that has no picture always does. One this far past the end the file states is no hole but wrong, unless the
     /// sound itself is past that end: the length of recordings joined is one part's.</summary>
     private const int Restart = SampleRate;
 
@@ -156,6 +167,7 @@ public sealed unsafe class FfmpegAudioDecoder : IDisposable
     private readonly long _statedEndNs;
     private readonly bool _ownLength;
     private readonly long _beyond; // no sound of the file's is from this sample on
+    private readonly long _room;   // the sample the file's own word has all of its sound end by; below 0 where it gives none
     private readonly AVFrame*[] _ahead = new AVFrame*[MostAhead]; // the frames after _frame, in a ring, decoded to weigh its time
     private int _aheadFirst;
     private int _aheadCount;
@@ -179,9 +191,8 @@ public sealed unsafe class FfmpegAudioDecoder : IDisposable
     private long _offFor;       // how long it has been, in this second
     private bool _easing;       // the second before was eased: what is left of the distance is too, to nothing
     private long _shift;        // what the file's times are behind the sound's place since they began again
-    private long _moved;        // how far off the times were when they last left their line
-    private long _leftAt;       // where the sound stood then
-    private long _leftShift;    // and what _shift was
+    private long _moved;        // how far the times went when they last left their line, 0 where they may not come back to it
+    private long _leftShift;    // what _shift was on that line
     private bool _astray;       // the frame before this one was a jump off, and was not believed
     private bool _eased;        // the resampler has been stretched: it holds samples back at 48 kHz too
     private long _readToNs;     // where what was read of the file ends, on its own times; the place asked for before anything is
@@ -220,6 +231,9 @@ public sealed unsafe class FfmpegAudioDecoder : IDisposable
             // A length worked out from the file's bytes holds nothing against a hole.
             _beyond = DurationNs > 0 && _input.Format->duration_estimation_method != AVDurationEstimationMethod.AVFMT_DURATION_FROM_BITRATE
                 ? NsToSample(DurationNs) + Restart : long.MaxValue;
+            // One worked out from its last times has a damaged last one's word.
+            _room = DurationNs > 0 && _input.Format->duration_estimation_method == AVDurationEstimationMethod.AVFMT_DURATION_FROM_STREAM
+                ? NsToSample(DurationNs + ShortNs) : -1;
             _runsIn = SoundPlace.RunsIn(s->codecpar->codec_id);
             _timed = SoundPlace.Timed(_input);
             _decoder = StreamDecoder.Open(s, SoundPlace.Decoding);
@@ -233,6 +247,14 @@ public sealed unsafe class FfmpegAudioDecoder : IDisposable
             // says to leave out of its beginning is no such delay: its stream begins after its first packet then.
             else if (!_timed && Peek(out first) && _beganNs == FfmpegUtil.ToNs(_firstTs, _tb) - _zeroNs)
                 _zeroNs += SampleToNs(first) - _beganNs;
+            // A sound alone has only its own times to count from: from those it keeps, where the first the file says is wrong.
+            if (video < 0 && HasAhead(0) && Time(Ahead(0)) is var began && began != ffmpeg.AV_NOPTS_VALUE)
+            {
+                var kept = Kept(began, Length(Ahead(0)), 1);
+                var begins = PlaceOf(began) + kept;
+                if (begins <= -Jump || (kept > 0 && begins >= Jump))
+                    (_zeroNs, _readToNs) = (_zeroNs + SampleToNs(begins), _readToNs - SampleToNs(begins));
+            }
             _swrInLayout = (AVChannelLayout*)NativeMemory.AllocZeroed((nuint)sizeof(AVChannelLayout));
             Grow(SampleRate / 4);
         }
@@ -266,12 +288,15 @@ public sealed unsafe class FfmpegAudioDecoder : IDisposable
     /// <summary>True when every sample has been read.</summary>
     public bool EndOfStream => _flushed && _fifoCount == 0 && _silence == 0;
 
-    /// <summary>The frames decoded since open: the work the reads and skips did; a seek decodes nothing until the next read, and silence
-    /// costs none.</summary>
+    /// <summary>The samples the file's sound has given since open, those passed by too: silence gives none, and a seek none until the next
+    /// read.</summary>
     internal long FramesDecoded { get; private set; }
 
     /// <summary>Whether its file has a picture it is to be beside.</summary>
     internal bool HasPicture { get; }
+
+    /// <summary>The sample from which on nothing is said of the file by <see cref="Hole"/> and <see cref="Broken"/>.</summary>
+    internal long Until { get; set; } = long.MaxValue;
 
     /// <summary>The longest silence read since the last seek, from its target on, that has sound of the file before it, in samples: from where, and
     /// to where. None: 0 to 0.</summary>
@@ -281,7 +306,7 @@ public sealed unsafe class FfmpegAudioDecoder : IDisposable
     internal (long Ns, long FromNs) Broken { get; private set; }
 
     /// <summary>How long before media time 0 the sound begins: that much of it is not heard.</summary>
-    internal long BeforeNs => Math.Max(0, _zeroNs - FfmpegUtil.ToNs(_firstTs, _tb));
+    internal long BeforeNs => HasPicture ? Math.Max(0, _zeroNs - FfmpegUtil.ToNs(_firstTs, _tb)) : 0;
 
     /// <summary>The frames there is room for in what is held of the sound.</summary>
     internal int Room => _fifoCapacity;
@@ -344,6 +369,9 @@ public sealed unsafe class FfmpegAudioDecoder : IDisposable
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         var target = Math.Max(0, NsToSample(mediaNs));
+        // Nothing was read since the open or a seek to this place: what was decoded ahead for it stands. In a joined Ogg the way back to it does not.
+        if (target == _headSample && !_placed && !_draining)
+            return;
         // A packed sound's first packet may lie before the first time the file states: what it gives there is passed by.
         SoundPlace.Seek(_input, _stream, FfmpegUtil.FromNs(SampleToNs(target) + _zeroNs - (_runsIn ? SoundPlace.RunInNs : 0), _tb));
         ffmpeg.avcodec_flush_buffers(_decoder.Context);
@@ -391,8 +419,8 @@ public sealed unsafe class FfmpegAudioDecoder : IDisposable
             Place(_frame);
             var heard = _headSample + _fifoCount;
             _silence = Math.Max(0, _nextSample - heard);
-            if (_silence > Hole.Until - Hole.From && (sounded || heard > PlaceOf(_firstTs)))
-                Hole = (heard, _nextSample);
+            if (Math.Min(_nextSample, Until) - heard > Hole.Until - Hole.From && (sounded || heard > PlaceOf(_firstTs)))
+                Hole = (heard, Math.Min(_nextSample, Until));
             if (_fifoCount > 0 || _silence > 0)
                 return true;
         }
@@ -439,7 +467,12 @@ public sealed unsafe class FfmpegAudioDecoder : IDisposable
         {
             var r = ffmpeg.avcodec_receive_frame(_decoder.Context, frame);
             if (r == 0)
+            {
+                // Not every packet says how long it is.
+                if (Time(frame) is var ts && ts != ffmpeg.AV_NOPTS_VALUE)
+                    _readToNs = Math.Max(_readToNs, FfmpegUtil.ToNs(ts, _tb) - _zeroNs + SampleToNs(Length(frame)));
                 return true;
+            }
             if (r == ffmpeg.AVERROR_EOF || (r != FfmpegUtil.ErrorAgain && _draining))
                 return false;
             if (r != FfmpegUtil.ErrorAgain)
@@ -470,7 +503,7 @@ public sealed unsafe class FfmpegAudioDecoder : IDisposable
     // The packet read last would not decode.
     private void Break()
     {
-        if (_packetNs >= _askedNs)
+        if (_packetNs >= _askedNs && NsToSample(_packetNs) < Until)
             Broken = (Broken.Ns + _packetLongNs, Broken.Ns == 0 ? _packetNs : Broken.FromNs);
     }
 
@@ -501,46 +534,37 @@ public sealed unsafe class FfmpegAudioDecoder : IDisposable
             return;
         }
         var name = System.IO.Path.GetFileName(Path);
-        var at = SoundPlace.At(Math.Max(0, _readToNs));
+        var (at, said) = SoundPlace.At(Math.Max(0, _readToNs), _statedEndNs);
         _problem = error < 0 ? $"{name}'s sound cannot be read from {at} on ({FfmpegUtil.ErrorText(error)}): check the file, and the drive or network it is on"
-            : $"{name}'s sound ends at {at}, but the file says {SoundPlace.At(_statedEndNs)}: it may be cut short, copy it again";
+            : $"{name}'s sound ends at {at}, but the file says {said}: it may be cut short, copy it again";
     }
 
-    // Where the frame's first sample goes: the first one since the open or a seek at its own time, each after it where the one before ended. A
-    // distance of a jump or more moves it by what lasts of it; a smaller one that stays is eased away.
+    // Where the frame's first sample goes: the first one since the open or a seek at its own time, or where the times after it have it; each
+    // after it where the one before ended. A distance of a jump or more moves it if it stays; a smaller one that stays is eased away.
     private void Place(AVFrame* frame)
     {
         var ts = Time(frame);
+        var length = Length(frame);
         if (!_placed)
         {
             _placed = true;
-            _nextSample = ts != ffmpeg.AV_NOPTS_VALUE ? PlaceOf(ts) : Peek(out var after) ? after - Length(frame) : _headSample;
+            _nextSample = ts != ffmpeg.AV_NOPTS_VALUE ? First(ts, length) : Peek(out var after) ? after - length : _headSample;
             return;
         }
         if (ts == ffmpeg.AV_NOPTS_VALUE || !_timed)
             return;
-        var length = Length(frame);
         var at = _nextSample + (_swr is null ? 0 : ffmpeg.swr_get_delay(_swr, SampleRate));
         var off = PlaceOf(ts) - at;
         var astray = _astray;
         _astray = false;
         if (Math.Abs(off) >= Jump)
         {
-            var lasts = Lasts(ts, off, length, astray);
-            if (Math.Abs(lasts) >= Jump)
-            {
-                Move(ts, at, lasts);
-                lasts = 0;
-            }
+            (_offFor, _easing) = (0, false);
+            if (Stays(ts, off, length, astray) is var by && by != 0)
+                Move(ts, at, by);
             else
-            {
-                _astray = true;
-            }
-            if (lasts == 0)
-            {
-                (_offFor, _easing) = (0, false);
-                return;
-            }
+                (_astray, _moved) = (true, Math.Sign(off) == -Math.Sign(_moved) && Math.Abs(off) > Math.Abs(_moved) + Jump ? 0 : _moved);
+            return;
         }
         if (Math.Abs(off) <= (_easing ? 0 : Tolerance) || ((_easing || _offFor > 0) && Math.Sign(off) != Math.Sign(_off)))
         {
@@ -556,49 +580,96 @@ public sealed unsafe class FfmpegAudioDecoder : IDisposable
             _eased = true;
     }
 
-    // What lasts of a distance over the second to come: the least of it, 0 where the times come back or do not go on as the sound does (a
-    // clock that stands still says nothing). The file's last frame has none after it to bear it out: only a hole the file has room for is believed.
-    private long Lasts(long ts, long off, long length, bool astray)
+    // Where the first frame since the open or a seek goes. Its own time may be a wrong one, too late: silence would be read up to it, and all that
+    // follows be behind. It goes where the times after it have it then, unless they only began again.
+    private long First(long ts, long length)
     {
+        var place = PlaceOf(ts);
+        var kept = Kept(ts, length, 0);
+        var starts = ts == _firstTs;
+        return (starts && !HasPicture) || (kept < 0 && place + kept >= (starts ? -Jump : PlaceOf(_firstTs) - Tolerance)) ? place + kept : place;
+    }
+
+    // How far the times that follow a frame, from the n-th after it on, are from its own: 0 unless they leave it within a second, by a jump or
+    // more, and then keep to one line for most of that second. Times that go back to the frame's own began again, as at a join. Times that go on
+    // ahead are a hole after it, but where a sound alone has nothing else to say how long it is and that hole is over a second. MOV and MP4 have
+    // their times in an index and not at each packet.
+    private long Kept(long ts, long length, int n)
+    {
+        if (!_timed || _ownLength)
+            return 0;
         var from = PlaceOf(ts);
-        var (least, run, to, until) = (off, length, from, 0L);
-        for (var n = 0; run < Window && HasAhead(n); n++)
+        var (run, line, held) = (length, 0L, length);
+        for (; run < Window && HasAhead(n); n++)
         {
             var frame = Ahead(n);
+            var its = Length(frame);
+            if (Time(frame) is var time && time != ffmpeg.AV_NOPTS_VALUE && PlaceOf(time) - from - run is var by && Math.Abs(by - line) >= Jump)
+            {
+                if (run >= Jump && Math.Abs(by + run) < Jump)
+                    return 0;
+                (line, held) = (by, 0);
+            }
+            held += its;
+            run += its;
+        }
+        return held * 2 >= run && (line <= -Jump || (line > Restart && !HasPicture && _room < 0)) ? line : 0;
+    }
+
+    // What stays of a distance over the second to come: the least of it; 0 where the times go back by a jump or more of it, or do not go on as the
+    // sound does between their jumps (a clock that stands still, runs at another speed or catches up says nothing). Where the file ends within
+    // the second, only a hole that begins here is believed: one it has room for by its own word, or with half a second after it where it has none.
+    private long Stays(long ts, long off, long length, bool astray)
+    {
+        var from = PlaceOf(ts);
+        var (least, last, crept, lost, run, end, borne) = (off, off, 0L, 0L, length, from + length, 0);
+        var losses = 0;
+        for (var n = 0; n == 0 || run < Window; n++)
+        {
+            if (n == MostAhead)
+                return 0;
+            if (!HasAhead(n))
+                return off > 0 && !astray && Steady() && (_room < 0 ? run * 2 >= Window : end - _shift <= _room) ? least : 0;
+            var frame = Ahead(n);
+            var its = Length(frame);
             if (Time(frame) is var time && time != ffmpeg.AV_NOPTS_VALUE)
             {
-                (to, until) = (PlaceOf(time), run);
-                var by = off + to - from - run;
-                if (Math.Sign(by) != Math.Sign(off))
+                var by = off + PlaceOf(time) - from - run;
+                if (Math.Sign(by) != Math.Sign(off) || Math.Abs(by) <= Math.Abs(off) - Jump)
                     return 0;
                 least = Math.Abs(by) < Math.Abs(least) ? by : least;
+                var step = Math.Abs(by - last) < Jump ? by - last : 0;
+                crept += step;
+                if (step * 4 >= its * 3)
+                    (lost, losses) = (lost + step, losses + 1);
+                (last, end, borne) = (by, PlaceOf(time) + its, borne + 1);
             }
-            run += Length(frame);
+            run += its;
         }
-        if (until == 0)
-            return off > 0 && !astray && _beyond < long.MaxValue && from - _shift < _beyond ? off : 0;
-        return (to - from) * 2 < until ? 0 : least;
+        return borne > 0 && Steady() ? least : 0;
+
+        // Within a twentieth, or so but for the packets lost between, where they are not every other one.
+        bool Steady() => Math.Abs(crept) <= run / 20 + Tolerance || (losses * 2 < borne && Math.Abs(crept - lost) <= run / 20 + Tolerance);
     }
 
     // The times left their line for good, by so much. The sound is moved with them, unless they began again or say what the file cannot hold: it
-    // goes on then. Times that come back to the line they left were wrong meanwhile: the sound is put where that line has it, less what was lost.
+    // goes on then. Times that come back to the line they left, less what was lost meanwhile, were wrong: the sound is put where that line has it.
+    // Those that went past it, as at a join, come back to none.
     private void Move(long ts, long at, long by)
     {
         var own = PlaceOf(ts) - _shift;
-        var back = at + by + _leftShift - _shift;
-        long shift, place;
-        if (Math.Sign(by) == -Math.Sign(_moved) && Math.Abs(by + _moved) * 2 < Math.Abs(_moved) && back >= _leftAt)
+        var began = own <= NsToSample(FfmpegUtil.ToNs(_firstTs, _tb) - _zeroNs) + Tolerance;
+        var lost = by + _moved;
+        var (shift, place) = (_shift, at + by);
+        if (!began && Math.Sign(by) == -Math.Sign(_moved) && lost >= -Tolerance && lost * 2 <= Math.Abs(_moved))
         {
-            (shift, place) = (_leftShift, back);
-            by = 0;
+            (shift, place, by) = (_leftShift, place + _leftShift - _shift, 0);
         }
-        else
+        else if (by > 0 ? own >= _beyond && at - _shift < _beyond : by < -Restart || began || !HasPicture)
         {
-            var goesOn = by > 0 ? own >= _beyond && at - _shift < _beyond
-                : by < -Restart || own <= NsToSample(FfmpegUtil.ToNs(_firstTs, _tb) - _zeroNs) + Tolerance;
-            (shift, place) = goesOn ? (_shift - by, at) : (_shift, at + by);
+            (shift, place) = (_shift - by, at);
         }
-        (_moved, _leftAt, _leftShift, _shift) = (by, at, _shift, shift);
+        (_moved, _leftShift, _shift) = (began ? 0 : by, _shift, shift);
         if (place == at)
             return;
         EndRun();

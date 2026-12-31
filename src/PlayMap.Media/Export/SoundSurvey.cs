@@ -22,7 +22,7 @@ internal static class SoundSurvey
         var name = Path.GetFileName(sound.File);
         var untilNs = sound.MediaNs + (long)((sound.UntilNs - sound.FromNs) * sound.Rate);
         var until = FfmpegAudioDecoder.NsToSample(untilNs);
-        using var decoder = new FfmpegAudioDecoder(sound.File);
+        using var decoder = new FfmpegAudioDecoder(sound.File) { Until = until };
         decoder.Seek(sound.MediaNs);
         do
         {
@@ -34,7 +34,7 @@ internal static class SoundSurvey
         var early = decoder.PositionNs < untilNs - ShortNs;
         if (early && decoder.Problem.Length > 0)
             throw Damaged(name, decoder.PositionNs);
-        var hole = FfmpegAudioDecoder.SampleToNs(Math.Min(decoder.Hole.Until, until) - decoder.Hole.From);
+        var hole = FfmpegAudioDecoder.SampleToNs(decoder.Hole.Until - decoder.Hole.From);
         return early && !decoder.HasPicture ? $"{name} ends at {SoundPlace.At(decoder.PositionNs)}, before its item does"
             : hole >= LostNs ? string.Create(CultureInfo.InvariantCulture, $"{name}'s sound has a hole of {hole / 1e9:0.0} s at {SoundPlace.At(FfmpegAudioDecoder.SampleToNs(decoder.Hole.From))}: it is silent there")
             : sound.MediaNs == 0 && decoder.BeforeNs > LostNs ? string.Create(CultureInfo.InvariantCulture, $"{name}'s sound begins {decoder.BeforeNs / 1e9:0.0} s before its picture: that much of it is not heard")

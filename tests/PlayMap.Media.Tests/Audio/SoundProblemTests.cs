@@ -122,7 +122,7 @@ public sealed class SoundProblemTests : IDisposable
             Make("bare.aac", [.. uneven, "-c:a", "aac"]),
             Make("a.m4a", Tone(4)), Make("a.wav", Tone(4)), Make("a.flac", Tone(4)), Make("a.aiff", Tone(4)), Make("a.wma", [.. Tone(4), "-c:a", "wmav2"]),
             Make("a.ogg", [.. Tone(4), "-c:a", "libvorbis"]), Make("a.opus", [.. Tone(4), "-c:a", "libopus"]), Make("a.mka", [.. Tone(4), "-c:a", "aac"]),
-            Make("a.ts", [.. Tone(4), "-c:a", "aac"]),
+            Make("a.ts", [.. Tone(4), "-c:a", "aac"]), Make("wv.mka", [.. Tone(4), "-c:a", "wavpack"]), Make("f.wv.mkv", [.. film, "-c:a", "wavpack"]),
             Make("f.mp4", [.. film, "-c:a", "aac"]), Make("f.mov", [.. film, "-c:a", "pcm_s16le"]), Make("f.mkv", [.. film, "-c:a", "aac"]),
             Make("f.avi", [.. film, "-c:a", "pcm_s16le"]), Make("f.flv", [.. Picture, .. Tone(3), "-c:v", "flv1", "-ar", "44100", "-c:a", "aac"]),
             Make("f.ts", [.. film, "-c:a", "aac"]), Make("f.wmv", [.. Picture, .. Tone(3), "-c:v", "wmv2", "-c:a", "wmav2"]),
@@ -141,6 +141,14 @@ public sealed class SoundProblemTests : IDisposable
             }
         });
     }
+
+    /// <summary>Two places in one sentence are told apart: with tenths where their seconds are the same.</summary>
+    [Theory]
+    [InlineData(20.31, 20.62, "0:20.3", "0:20.6")]
+    [InlineData(19.95, 20.62, "0:19", "0:20")]
+    [InlineData(61.99, 61.04, "1:01.9", "1:01.0")]
+    public void TwoPlacesAreToldApart(double one, double other, string first, string second) =>
+        Assert.Equal((first, second), SoundPlace.At((long)Math.Round(one * Second), (long)Math.Round(other * Second)));
 
     /// <summary>A part cut out of a longer recording keeps the recording's times, and some containers count its length from their 0: it is whole. So is
     /// a WAV of a packed sound, whose times FFmpeg counts wrong.</summary>
