@@ -7359,6 +7359,12 @@ Round 2 W1 notes:
   the coders put in there. A seek to the end of a recording joined to one with an earlier clock skipped seconds of the other or played nothing to
   the end of the file: it is read from a second before its landing now, and a wrong time is told from a join by that. In a sound alone a seek into
   the first tenth of a recording whose clock begins a minute or more on played nothing.
+- Found by a seventh reading and mended (`FfmpegAudioDecoder.cs`): an advert a few tenths longer or shorter than the time it was given was followed by
+  silence for as long as the programme had run, and beside a picture the sound stayed late by that to the end of the file. The picture goes by the file's
+  own times whatever was joined, so no jump puts the sound later than those beside one now; in a sound alone the programme's line is found within a
+  second. Of more than 16 parts put in one after the other the recording's own line was the first forgotten: it is kept. The second read of a seek asked
+  for a time before the file's first where a recording begins with a moment of another whose clock is far ahead, or found the time it asked for in a
+  recording after the landing: it ran to the end of the file then, and nothing was heard. The landing itself is read where that happens.
 - A seek to the place the decoder already stands at, with nothing taken from it, reads nothing.
 - Tests, each failed on the old sources: `AirAudioTests`, `PackageSoundTests`, `SoundPlaceTests`, `SoundProblemTests`, `ExportSoundTests`.
 - Open (`AudioOut.cs`): OpenAL holds a source's gain to 1, so with the master at full an item's volume above 1

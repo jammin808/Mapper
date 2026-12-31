@@ -164,13 +164,17 @@ The lab checks still to do:
     film should ask for more than a second unless the times go back to its first (`FfmpegAudioDecoder.cs`).
   - A hole that begins within a second of a join or of another wrong time, or that has less than half a second of the file after it
     where the file states no length, is closed up: what follows is early by it
-    (`FfmpegAudioDecoder.cs`, docs/SHOW.md says each case).
+    (`FfmpegAudioDecoder.cs`, docs/SHOW.md says each case, with those after a join).
   - After a seek the sound of AC-3 in an MPEG file is one packet (32 ms) late, and that of FLAC in an OGG up to 0.9 s from its place:
     FFmpeg's own seek in such a file, as before (`FfmpegAudioDecoder.cs`).
   - Two films joined in one TS file, the second's clock an earlier one, have a day of silence between them: FFmpeg takes that clock for one that
     ran over, and the picture's times jump as far (`FfmpegAudioDecoder.cs` plays on in a sound alone). A later clock is silence of the time between
     the two in the same way.
-  - Where two recordings joined in one file have the same clock for a while, a seek to a time both have may land in either.
+  - Where two recordings joined in one file have the same clock for a while, a seek to a time both have may land in either, and in an MP4 written in
+    fragments one to a time only the earlier has may land at the later one's end. One that lands in an advert plays to the advert's end, and is silent then
+    until the time the programme's clock goes on from: nothing says there that it is one.
+  - In a sound alone an advert a second or more longer or shorter than the time it was given is followed by silence for as long as the programme had run
+    before it: its times are those of a hole.
   - The second read ahead where times jump, as a file is opened and after a seek costs up to 0.1 s of work at once in the heaviest sound there is
     (WavPack or ALAC of eight channels at 192 kHz), more than the 40 ms an output holds: such a hole may be heard as a drop. Every usual kind
     takes 3 ms or less.
