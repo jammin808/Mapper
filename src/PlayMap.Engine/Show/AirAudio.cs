@@ -1,6 +1,9 @@
 using System.Globalization;
+using PlayMap.Core.Media;
+using PlayMap.Core.Media.Optimise;
 using PlayMap.Core.Model;
 using PlayMap.Core.Playback;
+using PlayMap.Engine.Host;
 using PlayMap.Engine.Playback;
 using PlayMap.Media;
 using PlayMap.Media.Audio;
@@ -136,20 +139,21 @@ public sealed class AirAudio : IAsyncDisposable
     /// every tick of the show lane while sound is attached.</summary>
     private Task StartOpen(string path) => Task.Run(() => Open(path));
 
-    /// <summary>The bytes the item names on this machine, as the picture finds them: the file fetched by its hash, else its location
-    /// (a relative one against the project's folder).</summary>
+    /// <summary>Where the item's sound is on this machine, as the picture finds its own and as a file of the show does: the node's store, a delivery
+    /// package, the item's location (a relative one against the show's folder), then the version the picture plays, when that one has sound.</summary>
     private string PathOf(MediaItem media)
     {
-        if (ContentHasher.IsValid(media.ContentHash) && _engine.Services.Media?.PathForHash(media.ContentHash) is { } stored)
+        var node = _engine.Services.Media as MediaBackend;
+        string? Kept(string hash) => !ContentHasher.IsValid(hash) ? null
+            : _engine.Services.Media?.PathForHash(hash) ?? (node?.Packages.TryFind(hash, out var packaged) == true ? packaged : null);
+        if (Kept(media.ContentHash) is { } stored)
             return stored;
-        var folder = _engine.ProjectPath is { } project ? Path.GetDirectoryName(Path.GetFullPath(project)) : _engine.Services.ProjectFolder;
-        var path = MediaLibrary.ResolvePath(media, folder);
-        // The source first; when it does not resolve here, the version the picture plays (wp2-optimise), when that one has sound.
-        if (File.Exists(path) || _engine.Services.Media is not { } backend)
+        var path = MediaLibrary.ResolvePath(media, _engine.ProjectFolderForFiles);
+        if (File.Exists(path))
             return path;
-        var formats = (backend as Host.MediaBackend)?.Formats ?? Core.Media.BlockFormats.Bc1 | Core.Media.BlockFormats.Bc3 | Core.Media.BlockFormats.Bc4;
-        var played = Core.Media.Optimise.VersionChoice.Played(media, formats, h => backend.PathForHash(h) is not null);
-        return !ReferenceEquals(played, media) && played.Info.AudioChannels > 0 && backend.PathForHash(played.ContentHash) is { } version ? version : path;
+        var formats = node?.Formats ?? BlockFormats.Bc1 | BlockFormats.Bc3 | BlockFormats.Bc4;
+        var played = VersionChoice.Played(media, formats, h => Kept(h) is not null);
+        return !ReferenceEquals(played, media) && played.Info.AudioChannels > 0 && Kept(played.ContentHash) is { } version ? version : path;
     }
 
     /// <summary>The focused playlist's item on the air at this instant — the incoming one from the instant it first shows, as the

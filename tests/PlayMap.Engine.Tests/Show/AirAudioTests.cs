@@ -20,7 +20,7 @@ public sealed class AirAudioTests(ITestOutputHelper log)
 {
     private const int Block = AudioOut.BlockFrames;
     private const double BlockMs = Block * 1000.0 / FfmpegAudioDecoder.SampleRate;
-    private static readonly Lazy<string> Tone = new(() => WriteTone(4));
+    internal static readonly Lazy<string> Tone = new(() => WriteTone(4));
 
     /// <summary>A 48 kHz stereo 16-bit WAV of a 1 kHz sine at half scale (48 samples a period: a block holds whole periods).</summary>
     private static string WriteTone(int seconds)
