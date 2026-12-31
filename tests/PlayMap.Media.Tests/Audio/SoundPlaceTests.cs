@@ -598,6 +598,7 @@ public sealed class SoundPlaceTests(ITestOutputHelper log) : IDisposable
     [InlineData(false, new double[] { 6, 3600, 3, 700, 6, 3609, 3, 900, 1, 3618 })]
     [InlineData(true, new double[] { 6, 72000, 6, 100 })]
     [InlineData(false, new double[] { 6, 72000, 6, 100 })]
+    [InlineData(true, new double[] { 6, 95413.7, 6, 60000 })]
     public void AClockThatFellIsNoHole(bool film, double[] parts)
     {
         TestMedia.Ensure();
@@ -607,6 +608,18 @@ public sealed class SoundPlaceTests(ITestOutputHelper log) : IDisposable
         File.WriteAllBytes(At("fell.ts"), [.. parts.Chunk(2).SelectMany(p => Part(p[0], p[1]))]);
         var whole = parts.Chunk(2).Sum(p => p[0]);
         Assert.InRange(All(At("fell.ts")).Length / 2 / (double)Rate, whole - 0.3, whole + 0.6);
+    }
+
+    /// <summary>A transport stream's clock runs over at 95443.7 s: a hole of over a minute there is silence of its length.</summary>
+    [Fact]
+    public void AHoleOverTheEndOfAClockIsSilence()
+    {
+        TestMedia.Ensure();
+        byte[] Part(double seconds, double from) => File.ReadAllBytes(Make("part.ts", Picture(seconds), Raw(Noise(seconds, 107), "part.wav"),
+            ["-c:v", "mpeg4", "-c:a", "aac"],
+            ["-output_ts_offset", from.ToString(CultureInfo.InvariantCulture), "-muxdelay", "0", "-muxpreload", "0"]));
+        File.WriteAllBytes(At("over.ts"), [.. Part(6, 95383.7), .. Part(6, 95479.7)]);
+        Assert.InRange(All(At("over.ts")).Length / 2 / (double)Rate, 101.8, 102.4);
     }
 
     /// <summary>Where a break holds two adverts, the second whose clock is a later one than the first's follows it with no silence, and the film after
@@ -627,31 +640,37 @@ public sealed class SoundPlaceTests(ITestOutputHelper log) : IDisposable
     }
 
     /// <summary>An FLV of several recordings states the first one's length: what comes after that is beside its picture, not closed up, unless its clock
-    /// is another one by a minute or more.</summary>
+    /// is another one by a minute or more, and is so again once the film's own clock goes on.</summary>
     [Theory]
-    [InlineData(0, 0, 14, 19)]
-    [InlineData(100, 5000, 108, 16)]
-    [InlineData(100, 5000, 111, 16)]
-    public void WhatFollowsTheFirstPartOfAnFlvFilmIsBesideItsPicture(double film, double advert, double then, double ends)
+    [InlineData(new double[] { 8, 0, 3, 0, 5, 14 }, 19)]
+    [InlineData(new double[] { 8, 100, 3, 5000, 5, 108 }, 16)]
+    [InlineData(new double[] { 8, 100, 3, 5000, 5, 111 }, 16)]
+    [InlineData(new double[] { 8, 0, 3, 900, 5, 11, 5, 21 }, 26)]
+    [InlineData(new double[] { 8, 0, 3, 0, 3, 900, 5, 14 }, 19)]
+    [InlineData(new double[] { 8, 100, 3, 5000, 3, 900, 5, 108 }, 19)]
+    public void WhatFollowsTheFirstPartOfAnFlvFilmIsBesideItsPicture(double[] parts, double ends)
     {
         TestMedia.Ensure();
         byte[] Part(double seconds, double from) => File.ReadAllBytes(Make("part.flv", Picture(seconds), Raw(Noise(seconds, 102), "part.wav"),
             ["-c:v", "flv1", "-c:a", "aac"], ["-output_ts_offset", from.ToString(CultureInfo.InvariantCulture)]));
         // The header, the 4 bytes after it, and the tag that states a length: 11 bytes, as much as they say, and 4.
         static byte[] Tags(byte[] file) => file[(13 + 15 + ((file[14] << 16) | (file[15] << 8) | file[16]))..];
-        File.WriteAllBytes(At("parts.flv"), [.. Part(8, film), .. Tags(Part(3, advert)), .. Tags(Part(5, then))]);
+        File.WriteAllBytes(At("parts.flv"), [.. Part(parts[0], parts[1]), .. parts.Chunk(2).Skip(1).SelectMany(p => Tags(Part(p[0], p[1])))]);
         Assert.InRange(All(At("parts.flv")).Length / 2 / (double)Rate, ends - 0.2, ends + 0.4);
     }
 
-    /// <summary>An OGG of several recordings is heard from its beginning, and from any place, again and again, whatever was read of it before.</summary>
+    /// <summary>An OGG of several recordings is heard from its beginning, from a place in its first, and from one a
+    /// little back in the one that is playing, again and again, whatever was read of it before.</summary>
     [Theory]
     [InlineData(new double[] { 6, 0, 4, 0 })]
+    [InlineData(new double[] { 6, 0, 4, 6 })]
     [InlineData(new double[] { 6, 100, 4, 50 })]
     [InlineData(new double[] { 6, 0, 3, 6, 4, 9 })]
+    [InlineData(new double[] { 8, 100, 3, 50, 9, 111 })]
     public void AnOggOfSeveralRecordingsIsHeardAgain(double[] parts)
     {
         TestMedia.Ensure();
-        byte[] Part(double seconds, double from, ulong seed) => File.ReadAllBytes(Make("part.ogg", Raw(Noise(seconds, seed), "part.wav"), ["-c:a", "libopus"],
+        byte[] Part(double seconds, double from, ulong seed) => File.ReadAllBytes(Make("part.ogg", Raw(Noise(seconds, seed), "part.wav"), ["-c:a", "libopus", "-page_duration", "200000"],
             ["-output_ts_offset", from.ToString(CultureInfo.InvariantCulture)]));
         File.WriteAllBytes(At("several.ogg"), [.. parts.Chunk(2).SelectMany((p, n) => Part(p[0], p[1], 103 + (ulong)n))]);
         using var decoder = new FfmpegAudioDecoder(At("several.ogg"));
@@ -659,33 +678,74 @@ public sealed class SoundPlaceTests(ITestOutputHelper log) : IDisposable
         Assert.InRange(whole.Length / 2 / (double)Rate, parts.Chunk(2).Sum(p => p[0]) - 0.1, parts.Chunk(2).Sum(p => p[0]) + 0.1);
         for (var again = 0; again < 2; again++)
         {
+            decoder.Seek(2_000_000_000);
+            Assert.True(Read(decoder, Rate) is { Length: > 0 } heard && heard.Average(Math.Abs) > 0.1, decoder.Problem);
             decoder.Seek(0);
             Assert.Equal(whole, Read(decoder, 30 * Rate));
-            decoder.Seek(3_000_000_000);
-            Assert.True(Read(decoder, Rate).Average(Math.Abs) > 0.1);
+            if (parts[^1] <= parts[1])
+                continue; // The later one's clock never comes to its place.
+            decoder.Seek(0);
+            Assert.True(Read(decoder, (whole.Length / 2) - Rate).Length > 0);
+            decoder.Seek((long)((whole.Length / 2) - (3 * Rate)) * 1_000_000_000 / Rate);
+            Assert.True(Read(decoder, Rate) is { Length: > 0 } later && later.Average(Math.Abs) > 0.1, decoder.Problem);
         }
     }
 
-    /// <summary>What a seek decodes to come to its place is bounded, also where it lands in another recording: a file is read from its beginning for a
-    /// place in its first two seconds alone.</summary>
-    [Fact]
-    public void ASeekIntoAnotherRecordingReadsNoLongWay()
+    /// <summary>An OGG that another took the place of on the disk goes on as the one that was opened. Where the system refuses the change, nothing
+    /// changed.</summary>
+    [Theory]
+    [InlineData("libopus", "vorbis")]
+    [InlineData("flac", "libopus")]
+    public void AnOggReplacedWhileItPlaysGoesOnAsItWas(string codec, string other)
     {
         TestMedia.Ensure();
-        byte[] Part(double seconds, double from) => File.ReadAllBytes(Make("part.ts", Picture(seconds), Raw(Noise(seconds, 106), "part.wav"),
-            ["-c:v", "mpeg4", "-c:a", "aac"],
+        string Ogg(string name, string kind, ulong seed) => Make(name, Raw(Noise(6, seed), "part.wav"), ["-c:a", kind, "-strict", "-2"]);
+        var file = Ogg("on.ogg", codec, 108);
+        using var decoder = new FfmpegAudioDecoder(file);
+        var first = Read(decoder, 2 * Rate);
+        var with = Ogg("other.ogg", other, 109);
+        _ = Record.Exception(() => File.Move(with, file, overwrite: true));
+        for (var again = 0; again < 2; again++)
+        {
+            decoder.Seek(0);
+            Assert.Equal(first, Read(decoder, 2 * Rate));
+        }
+        Assert.Equal("", decoder.Problem);
+    }
+
+    /// <summary>What a seek decodes to come to its place is bounded, also where FFmpeg's own lands in another recording, or finds nothing for the wrong
+    /// time of a last moment, and what is heard is what a straight read has there.</summary>
+    [Theory]
+    [InlineData(12, 50)]
+    [InlineData(0.3, 80)]
+    public void ASeekIntoAnotherRecordingReadsNoLongWay(double seconds, double begins)
+    {
+        TestMedia.Ensure();
+        byte[] Part(double length, double from, ulong seed) => File.ReadAllBytes(Make("part.ts", Picture(length), Raw(Noise(length, seed), "part.wav"),
+            ["-c:v", "mpeg4", "-c:a", "aac", "-aac_pns", "0"],
             ["-output_ts_offset", from.ToString(CultureInfo.InvariantCulture), "-muxdelay", "0", "-muxpreload", "0"]));
-        File.WriteAllBytes(At("far.ts"), [.. Part(60, 100), .. Part(12, 50)]);
+        File.WriteAllBytes(At("far.ts"), [.. Part(60, 100, 106), .. Part(seconds, begins, 110)]);
         using var decoder = new FfmpegAudioDecoder(At("far.ts"));
-        foreach (var at in (double[])[1.5, 45, 30, 0])
+        var whole = Read(decoder, 60 * Rate);
+        foreach (var at in (double[])[1.5, 45, 30, 0, 58, 3])
         {
             var before = decoder.FramesDecoded;
             decoder.Seek((long)(at * 1e9));
             var heard = Read(decoder, Rate / 10);
             Assert.InRange(decoder.FramesDecoded - before, 0, 14L * Rate);
-            if (at < 2)
-                Assert.True(heard.Length > 0 && heard.Average(Math.Abs) > 0.1);
+            var there = whole.AsSpan((int)(at * Rate) * 2, Rate / 5);
+            Assert.Equal(there.Length, heard.Length);
+            Assert.True(Alike(heard, there) > 0.95, string.Create(CultureInfo.InvariantCulture, $"{at} s: {Alike(heard, there)}"));
         }
+    }
+
+    /// <summary>How alike two pieces of sound are, 1 for the same.</summary>
+    private static double Alike(ReadOnlySpan<float> one, ReadOnlySpan<float> other)
+    {
+        double both = 0, first = 0, second = 0;
+        for (var i = 0; i < one.Length; i++)
+            (both, first, second) = (both + (one[i] * other[i]), first + (one[i] * one[i]), second + (other[i] * other[i]));
+        return both / Math.Sqrt(first * second);
     }
 
     /// <summary>However many are put into a recording one after the other, it goes on after them.</summary>

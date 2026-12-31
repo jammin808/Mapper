@@ -173,8 +173,13 @@ The lab checks still to do:
     file states a length the advert lies past: an MKV written by a recorder states none, and is silent for as long as the clocks are apart. A TS that
     ends within its last quarter of a megabyte after an advert has that advert's times for its length, as FFmpeg states it: where the advert's clock
     is a later one a film is silent from it on then, and a sound alone after two adverts as long as their clocks are apart.
-  - A seek to a place more than two seconds from a TS or MPEG file's beginning that FFmpeg answers in another recording's sound, whose clock ends before
-    the first one's begins, is silent: the file is not read from its beginning for it.
+  - An OGG of several recordings (a web radio's, with one to each song) is heard whole from its beginning. After a seek to a place past its first
+    moments it is heard to the end of the recording the place is in, and a place in a later one may not be found when the file was just opened, in
+    which case it is silent: FFmpeg's own seek in such a file, as before (`FfmpegAudioDecoder.cs`).
+  - An FLV states a length, and one that had another recording put after it states the first one's alone. What begins more than a second and less than
+    a minute after that length is taken for a hole of the one recording, and is silence until then; a minute or more is another clock's and is closed up.
+  - The clock of a TS or MPEG file runs over after 26.5 hours. A hole of more than an hour across that moment is closed up
+    beside a picture; a sound alone plays on over one of a minute, there as anywhere.
   - Where two recordings joined in one file have the same clock for a while, a seek to a time both have may land in either, and in an MP4 written in
     fragments one to a time only the earlier has may land at the later one's end. One that lands in an advert plays to the advert's end, and is silent then
     until the time the programme's clock goes on from: nothing says there that it is one.

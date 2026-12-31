@@ -291,9 +291,10 @@ A tenth or more is weighed over the second that follows, read ahead (2048 frames
 seek; nothing is read ahead while the times are in their place. The sound moves only where the times stay off all through that second and go on as
 sound does, and then by the least they are off by. In every other case it plays on as if nothing had been said, so a damaged field that makes up to a
 second of times wrong moves nothing. Times that go back begin again: recordings joined end to end are all heard, one after the other, and a recording
-that others were put into, adverts for one, goes on after them with no silence for the time they took, whatever their own clocks. An advert need not be
-as long as the time it was given: beside a picture, times that jump on never put the sound later than the file has them, which is where the picture is;
-in a sound alone the programme goes on after an advert that is less than a second longer or shorter than its time, and what it falls short is silent.
+that others were put into, adverts for one, goes on after them with no silence for the time they took (docs/ROADMAP.md names the clocks nothing tells
+from a hole). An advert need not be as long as the time it was given: beside a picture, times that jump on never put the sound later than the file has
+them, which is where the picture is; in a sound alone the programme goes on after an advert that is less than a second longer or shorter than its
+time, and what it falls short is silent.
 In a sound alone in a TS, MPEG or OGG file times that jump on by
 a minute or more are another recording's clock, and it plays on. Sound is passed by in two cases only: beside a picture, sound that overlaps what was
 just heard by less than a second; and where wrong times had put silence in and come back to where they were, as much sound as that silence took. A
