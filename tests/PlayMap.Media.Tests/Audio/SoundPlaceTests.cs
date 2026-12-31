@@ -544,6 +544,59 @@ public sealed class SoundPlaceTests(ITestOutputHelper log) : IDisposable
         Assert.InRange(All(At("film.ts")).Length / 2 / (double)Rate, 13.9, 14.2);
     }
 
+    /// <summary>What is put in need not be as long as the time it was given in the recording: nothing is silent where it runs over, and only what it
+    /// falls short where it does not.</summary>
+    [Theory]
+    [InlineData(true, 8, 3.4, 3, 0)]
+    [InlineData(true, 8, 5.6, 3, 0)]
+    [InlineData(true, 8, 2.4, 3, 0.6)]
+    [InlineData(true, 8, 2, 7, 5)]
+    [InlineData(true, 8, 9, 4, 0)]
+    [InlineData(false, 8, 3.4, 3, 0)]
+    [InlineData(false, 8, 2.4, 3, 0.6)]
+    [InlineData(false, 3, 6.4, 6, 0)]
+    [InlineData(false, 3, 5.5, 6, 0.5)]
+    public void WhatIsPutInMayBeLongerOrShorterThanItsTime(bool film, double at, double put, double given, double silent)
+    {
+        TestMedia.Ensure();
+        byte[] Part(string name, double seconds, double from) => File.ReadAllBytes(Make(name + ".ts", film ? Picture(seconds) : [],
+            Raw(Noise(seconds, 95), name + ".wav"), film ? ["-c:v", "mpeg4", "-c:a", "aac"] : ["-c:a", "aac"],
+            ["-output_ts_offset", from.ToString(CultureInfo.InvariantCulture), "-muxdelay", "0", "-muxpreload", "0"]));
+        File.WriteAllBytes(At("slot.ts"), [.. Part("a", at, 0), .. Part("p", put, 0), .. Part("b", 5, at + given)]);
+        Assert.InRange(All(At("slot.ts")).Length / 2 / (double)Rate, at + put + silent + 4.85, at + put + silent + 5.2);
+    }
+
+    /// <summary>However many are put into a recording one after the other, it goes on after them.</summary>
+    [Fact]
+    public void ManyPutInOneAfterTheOtherLeaveNoSilence()
+    {
+        TestMedia.Ensure();
+        byte[] Part(string name, double seconds, double from) => File.ReadAllBytes(Make(name + ".ts", Raw(Noise(seconds, 96), name + ".wav"), ["-c:a", "aac"],
+            ["-output_ts_offset", from.ToString(CultureInfo.InvariantCulture), "-muxdelay", "0", "-muxpreload", "0"]));
+        File.WriteAllBytes(At("many.ts"), [.. Part("a", 22, 0), .. Enumerable.Repeat(Part("p", 4, 0), 18).SelectMany(p => p), .. Part("b", 5, 22)]);
+        Assert.InRange(All(At("many.ts")).Length / 2 / (double)Rate, 99, 100);
+    }
+
+    /// <summary>A file that holds half a second of a recording whose clock is ahead, at its beginning or between two others, is heard wherever it
+    /// is entered.</summary>
+    [Theory]
+    [InlineData(12, 0, 3600, 0, new[] { 0.15, 0.4, 0.6, 1.5, 5.5 }, 5)]
+    [InlineData(50.48, 20, 20, 20.48, new[] { 45.0, 49.0, 10.0, 25.0 }, 1)]
+    public void ASeekPastAMomentOfAnotherRecordingIsHeard(double seconds, double from, double ahead, double back, double[] seeks, double least)
+    {
+        TestMedia.Ensure();
+        string Steps(double rate) => string.Create(CultureInfo.InvariantCulture,
+            $"setts=pts=PTS+between(N\\,{from * rate:0}\\,{((from + 0.48) * rate) - 1:0})*{ahead}/TB-gte(N\\,{(from + 0.48) * rate:0})*{back}/TB:dts=PTS-40/TB");
+        var file = Make("moment.mkv", Picture(seconds), Raw(Noise(seconds, 97), "noise.wav"), ["-c:v", "mpeg4", "-bf", "0"], Kept(".mkv"),
+            ["-bsf:v", Steps(25), "-bsf:a", Steps(100), "-output_ts_offset", "100"]);
+        using var decoder = new FfmpegAudioDecoder(file);
+        foreach (var at in seeks)
+        {
+            decoder.Seek((long)(at * 1e9));
+            Assert.InRange(decoder.Skip(120L * Rate) / (double)Rate, least, seconds + 1);
+        }
+    }
+
     /// <summary>A true hole after a stretch of wrong times is as long as it was, however small.</summary>
     [Fact]
     public void AHoleAfterTimesThatWereWrongIsSilent()

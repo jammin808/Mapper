@@ -210,6 +210,8 @@ public sealed unsafe class FfmpegAudioDecoder : IDisposable
     private long _headSample;   // the place of the next sample read: the FIFO's first
     private long _nextSample;   // the place of the next sample the resampler gives
     private bool _cameIn = true; // the last seek's landing was looked at, or none was made
+    private long _landedTs = ffmpeg.AV_NOPTS_VALUE; // that landing's time, while the file is read from before it
+    private bool _ownTime;      // the first frame goes at its own time, whatever follows it
     private bool _placed;       // a frame since the open or the seek has said where the output stands
     private bool _held;         // _frame waits for what is before it to be read
     private long _off;          // the least a frame's time has been from its place while it was off to one side
@@ -432,6 +434,8 @@ public sealed unsafe class FfmpegAudioDecoder : IDisposable
             ffmpeg.av_frame_unref(Ahead(_aheadCount - 1));
         _held = false;
         _placed = false;
+        _landedTs = ffmpeg.AV_NOPTS_VALUE;
+        _ownTime = false;
         _offFor = 0;
         _easing = false;
         _shift = 0;
@@ -463,6 +467,13 @@ public sealed unsafe class FfmpegAudioDecoder : IDisposable
         {
             if (!Next(_frame))
             {
+                if (_landedTs != ffmpeg.AV_NOPTS_VALUE && !_heardSince)
+                {
+                    // What lies a second before the landing by its time may lie after it in the file, in another recording, and not come to it.
+                    ReadFrom(_landedTs, _headSample);
+                    _ownTime = true;
+                    return true;
+                }
                 FlushResampler();
                 _flushed = true;
                 return _fifoCount > 0;
@@ -474,7 +485,8 @@ public sealed unsafe class FfmpegAudioDecoder : IDisposable
                 _cameIn = true;
                 if (Time(_frame) is var landed && landed != ffmpeg.AV_NOPTS_VALUE && landed != _firstTs && Kept(landed, Length(_frame), 0) < -Restart)
                 {
-                    ReadFrom(landed - FfmpegUtil.FromNs(SampleToNs(Window), _tb), _headSample);
+                    ReadFrom(Math.Max(_firstTs, landed - FfmpegUtil.FromNs(SampleToNs(Window), _tb)), _headSample);
+                    _landedTs = landed;
                     return true;
                 }
             }
@@ -658,6 +670,8 @@ public sealed unsafe class FfmpegAudioDecoder : IDisposable
     private long First(long ts, long length)
     {
         var place = PlaceOf(ts);
+        if (_ownTime)
+            return place;
         var kept = Kept(ts, length, 0);
         var starts = ts == _firstTs;
         return (starts && !HasPicture) || (kept < 0 && place + kept >= (starts ? -Jump : PlaceOf(_firstTs) - Tolerance)) ? place + kept : place;
@@ -758,14 +772,18 @@ public sealed unsafe class FfmpegAudioDecoder : IDisposable
                     _left.RemoveAt(n);
             }
         }
-        else if (by > 0 && GoesOn(own, at) || (by > 0 ? (own >= _beyond && at - _shift < _beyond) || (by >= OtherClock && _clocked && !HasPicture && place > _headSample) : by < -Restart || began || !HasPicture))
+        else if (by > 0 && GoesOn(own, at, at + by) is var on && on < at + by)
+        {
+            (shift, place) = (_shift + on - at - by, on);
+        }
+        else if ((by > 0 ? (own >= _beyond && at - _shift < _beyond) || (by >= OtherClock && _clocked && !HasPicture && place > _headSample) : by < -Restart || began || !HasPicture))
         {
             (shift, place) = (_shift - by, at);
         }
         if (began || by < -Restart)
         {
             if (_left.Count == LinesLeft)
-                _left.RemoveAt(0);
+                _left.RemoveAt(1); // the first is the recording's own, which others were put into
             _left.Add((at - _shift, at));
         }
         (_moved, _leftShift, _shift) = (began ? 0 : by, _shift, shift);
@@ -775,19 +793,30 @@ public sealed unsafe class FfmpegAudioDecoder : IDisposable
         _nextSample = place;
     }
 
-    // Whether times go on with a line that was left where others began: those left after it are done with then. At each join a coder's own first and
-    // last samples may be heard too: up to a tenth of a second for each one since is no difference.
-    private bool GoesOn(long own, long at)
+    // Where times that jump on go: beside a picture never later than the file has them, for the picture knows no other times. In a sound alone they may
+    // be those of a line that was left where others began: they stand where it was left, or come near where it would be by now, for what was put in
+    // need not have been as long as the time it was given. What it fell short is silent then, nothing is where it ran over, and the lines left after
+    // that one are done with. Near is within a second for the first line and for one whose place is passed with the jump, a few tenths for another.
+    // At each join a coder's own first and last samples may be heard too: up to a tenth of a second for each one since is no difference.
+    private long GoesOn(long own, long at, long place)
     {
+        if (HasPicture)
+            return Math.Min(place, own - at < Jump ? at : own);
+        var line = -1;
         for (var n = _left.Count - 1; n >= 0; n--)
         {
-            var (left, by) = (own - _left[n].Own, at - _left[n].At);
-            if (Math.Abs(left) >= Jump && Math.Abs(left - by) >= Jump * (_left.Count - n + 1))
+            var (left, joins) = (own - _left[n].Own, _left.Count - n + 1);
+            var off = _left[n].At + left - at;
+            var stood = Math.Abs(left) < Jump;
+            var near = n == 0 || (left >= 0 && at - _shift < _left[n].Own) ? Restart : Jump * Math.Min(joins, 3);
+            if (!stood && Math.Abs(off) >= near)
                 continue;
-            _left.RemoveRange(n, _left.Count - n);
-            return true;
+            if ((stood || off < Jump * joins ? at : at + off) is var on && on < place)
+                (line, place) = (n, on);
         }
-        return false;
+        if (line >= 0)
+            _left.RemoveRange(line, _left.Count - line);
+        return place;
     }
 
     // The first frame's time, or the second's where a coder's own first one lies by itself before the sound.
