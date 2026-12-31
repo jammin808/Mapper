@@ -139,7 +139,8 @@ a stick or on another laptop is not seen, and the row says that too. A set whose
 
 ## Its sound
 
-What the air plays of the run: each item's own sound, at its own volume (up to four times), its rate and its in and out points.
+What the air plays of the run: each item's own sound, at its own volume, its rate and its in and out points.
+A volume above 1, up to 4, is in the file; the air still plays it as 1 (docs/ROADMAP.md, Open fixes), so such an item is louder in the file.
 
 - The air plays one item's sound at a time and mixes nothing: no crossfade and no ducking. An item's sound begins with its first picture, so
   one that fades in is heard from the fade's first instant, and the item before it is cut there. One that comes through black is heard from the middle of
@@ -156,7 +157,8 @@ What the air plays of the run: each item's own sound, at its own volume (up to f
 - Each clip's sound is read through before the first picture, where the run plays it. A clip whose sound cannot be read there, a damaged
   file for one, stops the export and is named: nothing is silent in its place. Sound that begins after its picture begins
   there, with silence before it, as on the air. What the air plays in the same way is said and kept: a hole in a clip's sound, which is silent
-  there; sound that begins before its picture, which is not heard until the picture begins; a sound file that now ends before its item does.
+  there; sound that begins before its picture, which is not heard until the picture begins; a sound file that now ends before its item does. A
+  hole under a tenth of a second, and an end a quarter of a second short, are not spoken of.
 
 ## The file
 

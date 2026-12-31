@@ -7307,3 +7307,41 @@ Round 2 W1 notes:
   `WindowsSuiteJobTests` hold the workflow to it.
 - Not changed: every test runs on every push, as before; the Direct3D 12 leg stays in the `windows` job and still asks
   every project, the Engine's among them (it has no such test today).
+
+## Integrator notes from a mend (three older faults of the air's sound)
+
+- Seen: while an item faded in over another its sound was at the other's volume, and jumped to its own at the switch. A clip whose file
+  only a delivery package has was silent. A film whose sound begins after its picture was heard early by that much, and so was all that
+  follows a hole, for good.
+- Done (`AirAudio.cs`): the item that sounds is at its own volume from its first block. The lane notes an incoming item's volume at each
+  tick, so an edit while it fades in is heard; the one before is stopped before the new one's volume is set, or the output's thread put the
+  old one back (207 of 1000 hand-overs under load). A clip's sound is looked for where its picture is, packages included, and a package's
+  place counts only where the file is. `problem` says a file that stopped reading.
+- Done (`FfmpegAudioDecoder.cs`): each frame's time is held against the place the sound has reached. A tenth of a second or more moves it at
+  once, with silence, if the next frame bears it out; less is eased at 0.4 % once it has stayed for a quarter of a second. A first rule moved
+  anything over 10 ms at once and cut healthy files: the times of Vorbis from other muxers swing by 11 ms, of WMA by 26, of recordings
+  stamped as packets came in by 80. Over 418 whole files made here and 261 of FFmpeg's own samples no healthy one is cut, and nothing is
+  said that is not so.
+- Done, found on the way: a file whose drive or share comes back is heard again, MP4 and MOV too (after a seek to a file's very first byte
+  FFmpeg 9's reader of them finds nothing more); a trimmed ALAC film keeps all its sound (FFmpeg's frame threads give nothing for a good
+  packet beside one that the edit list leaves out, so sound is decoded on one thread); a damaged stretch of a transport stream is read past.
+- Done (`SoundSurvey.cs`): an export's survey reads with that decoder, so what it says of a clip is what is heard. `SoundTrack.cs`: a written
+  file whose sound begins 20 ms late is refused.
+- Tests, each failed on the old sources: `AirAudioTests`, `PackageSoundTests`, `SoundPlaceTests`, `SoundProblemTests`, `ExportSoundTests`.
+- Open (`AudioOut.cs`): OpenAL holds a source's gain to 1, so an item's volume above 1 is heard as 1 and an export has it louder. The mend is
+  `SourceFloat.MaxGain` set to 4 where the source is made, or both held to 1; what a show was mixed by ear with would change either way.
+- Open (`AudioOut.cs`): the same item loaded again after its volume was edited begins one step (10 ms) at the old one: the step sets the
+  source's gain before it asks the timeline. The mend is to set it after.
+- Open (`PlaybackLanes.cs`): `Refresh` takes an edited item's source and place but not its volume, so the item on the air is heard at its new
+  volume from its next load on.
+- Open (`EngineCore.Export.cs`): `SoundFile` says over again what `AirAudio.PathOf` says, without its two checks: a package deleted by hand
+  stops an export whose clip has a file of its own. One function for both closes it.
+- Open (`MediaBackend.cs`): the picture looks for a clip's relative location in the project's own folder; the sound and an export look in the
+  folder a mirror backup keeps for the show too (`ProjectFolderForFiles`), so there a clip can be heard and not seen.
+- Open (`HapPieces.cs`): an optimised version's sound is its source's packets as they are. After a hole in PCM sound the rest is early in the
+  version, a source with Opus or FLAC sound that begins late is refused, and so is one whose sound overlaps itself. It is heard only where
+  the source is not here.
+- Known: a sound file of WMA, without a picture, begins with 43 to 92 ms of silence, which is what its times say; a WMV film is exact.
+  Recordings joined end to end play through, and a seek past a join lands by the file's own times. A share that dropped is asked
+  for again by the output's next resync, and a handle the system has given up on needs the item loaded again.
+- Not run: a real sound card, a real network share and a pulled drive.

@@ -85,7 +85,7 @@ a difference, `runs` the numbers of the runs it is of, empty when it is of the w
 `state` is that of the job being made, `waits` when jobs are queued and none is being made, `idle` when none is asked for; `words` say why
 one waits ("waits: Main plays. Stop it, or export after the show"). `jobs` are the one being made, those that wait in their order, then the
 latest 12 that ended. `line` asks for the same file again. `file` is its place in the show's folder once it is whole, never a path of the
-machine; `note` is where the file is soft, and what of its sound is not beside its picture or ends early. `fps` and `leftS` are the worker's own measured speed.
+machine; `note` is where the file is soft, and what of its sound is not heard, is silent in a hole or ends early. `fps` and `leftS` are the worker's own measured speed.
 
 A job of `EXPORT SHOW` counts `frames`, `of` and `leftS` over the whole of it; `files` is how many it makes and `made` how many are whole, `words` say which run it is at
 ("run 2 of 6: 00:12 of 01:00"), and `said` has a line for each file that something is said of, by its name, twelve at most. `file` is then its folder.
