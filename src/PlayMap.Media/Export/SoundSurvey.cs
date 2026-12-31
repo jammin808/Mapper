@@ -1,6 +1,7 @@
 using System.Globalization;
 using FFmpeg.AutoGen;
 using PlayMap.Core.Export;
+using PlayMap.Media.Audio;
 using PlayMap.Media.Ffmpeg;
 
 namespace PlayMap.Media.Export;
@@ -17,8 +18,8 @@ internal static unsafe class SoundSurvey
     /// <summary>How long before the item's place the reading begins: a decoder set down in a file's middle needs a little of it to find its feet.</summary>
     private const long RunInNs = 500 * Ms;
 
-    /// <summary>What a person is told of the item's sound ("" for nothing): that it ends before its item, or is not beside its picture. Throws
-    /// where part of it cannot be read.</summary>
+    /// <summary>What a person is told of the item's sound ("" for nothing): that it ends before its item, has a hole, or begins before its
+    /// picture. Throws where part of it cannot be read. Its places are the decoder's own (<see cref="SoundPlace"/>).</summary>
     public static string Of(RunSound sound, Action between)
     {
         var name = Path.GetFileName(sound.File);
@@ -30,17 +31,16 @@ internal static unsafe class SoundSurvey
         var video = input.BestStream(AVMediaType.AVMEDIA_TYPE_VIDEO);
         input.KeepOnly(stream);
         var s = input.Stream(stream);
-        var (tb, start) = (s->time_base, input.StartTs(stream));
-        // Each stream plays from its own first instant, on the air too.
-        var apart = video < 0 ? 0 : FfmpegUtil.ToNs(start, tb) - FfmpegUtil.ToNs(input.StartTs(video), input.Stream(video)->time_base);
-        var listed = s->duration > 0 && s->duration != ffmpeg.AV_NOPTS_VALUE
-            && input.Format->duration_estimation_method != AVDurationEstimationMethod.AVFMT_DURATION_FROM_BITRATE ? FfmpegUtil.DurationNs(s->duration, tb) : 0;
+        var tb = s->time_base;
+        var zero = SoundPlace.ZeroNs(input, video, stream);
+        var stated = SoundPlace.StatedEndNs(input, video, stream);
         if (sound.MediaNs > RunInNs)
-            FfmpegUtil.Check(ffmpeg.av_seek_frame(input.Format, stream, start + FfmpegUtil.FromNs(sound.MediaNs - RunInNs, tb), ffmpeg.AVSEEK_FLAG_BACKWARD), "the item's place in its sound");
+            SoundPlace.Seek(input, stream, Math.Max(input.StartTs(stream), FfmpegUtil.FromNs(sound.MediaNs - RunInNs + zero, tb)));
         using var decoder = StreamDecoder.Open(s, new DecoderOptions { AllowHardware = false });
         var packet = ffmpeg.av_packet_alloc();
         var frame = ffmpeg.av_frame_alloc();
-        long next = -1, lost = 0, firstLost = 0, holeAt = -1, hole = 0;
+        const long None = long.MinValue;
+        long first = None, next = None, lost = 0, firstLost = 0, holeAt = None, hole = 0;
         var whole = false;
         try
         {
@@ -55,10 +55,11 @@ internal static unsafe class SoundSurvey
                 if (packet->stream_index == stream)
                 {
                     var ts = packet->pts != ffmpeg.AV_NOPTS_VALUE ? packet->pts : packet->dts;
-                    var at = ts == ffmpeg.AV_NOPTS_VALUE ? Math.Max(0, next) : FfmpegUtil.ToNs(ts - start, tb);
+                    var at = ts != ffmpeg.AV_NOPTS_VALUE ? FfmpegUtil.ToNs(ts, tb) - zero : next != None ? next : 0;
                     var length = FfmpegUtil.ToNs(packet->duration, tb);
+                    first = first != None ? first : at;
                     whole = at >= until;
-                    if (next >= 0 && at - next > LostNs && at > sound.MediaNs && !whole && holeAt < 0)
+                    if (next != None && at - next > LostNs && at > sound.MediaNs && !whole && holeAt == None)
                         (holeAt, hole) = (next, at - next);
                     if (!Decodes(decoder, packet, frame) && at >= sound.MediaNs && !whole)
                     {
@@ -77,12 +78,12 @@ internal static unsafe class SoundSurvey
             ffmpeg.av_frame_free(&frame);
             ffmpeg.av_packet_free(&packet);
         }
-        var early = !whole && next >= 0 && next < until - ShortNs;
-        if (early && next < listed - ShortNs)
+        var early = !whole && next != None && next < until - ShortNs;
+        if (early && next < stated - ShortNs)
             throw Damaged(name, next);
         return early && video < 0 ? $"{name} ends at {At(next)}, before its item does"
-            : holeAt >= 0 ? string.Create(CultureInfo.InvariantCulture, $"{name}'s sound has a hole of {hole / 1e9:0.0} s at {At(holeAt)}: what follows it is early, as on the air")
-            : Math.Abs(apart) > LostNs ? string.Create(CultureInfo.InvariantCulture, $"{name}'s sound is {Math.Abs(apart) / 1e9:0.0} s {(apart > 0 ? "early" : "late")}, as on the air")
+            : holeAt != None ? string.Create(CultureInfo.InvariantCulture, $"{name}'s sound has a hole of {hole / 1e9:0.0} s at {At(holeAt)}: what follows it is early, as on the air")
+            : sound.MediaNs == 0 && first != None && first < -LostNs ? string.Create(CultureInfo.InvariantCulture, $"{name}'s sound begins {-first / 1e9:0.0} s before its picture: that much of it is not heard")
             : "";
     }
 
