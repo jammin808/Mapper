@@ -300,6 +300,21 @@ public sealed class SoundProblemTests : IDisposable
         Assert.Equal("", decoder.Problem);
     }
 
+    /// <summary>A film written in fragments counts its sound's length from its times' 0, not from where the sound begins: one whose sound begins late is
+    /// whole and says nothing.</summary>
+    [Theory]
+    [InlineData("1.7", "0")]
+    [InlineData("0.5", "0")]
+    [InlineData("0", "100")]
+    [InlineData("1.7", "100")]
+    public void AWholeFilmInFragmentsWhoseSoundBeginsLateSaysNothing(string late, string from)
+    {
+        using var decoder = new FfmpegAudioDecoder(Make("late.mp4", [.. Picture, "-itsoffset", late, .. Tone(6), "-c:v", "mpeg4", "-g", "25", "-c:a", "aac",
+            "-output_ts_offset", from, "-movflags", "+dash+delay_moov", "-frag_duration", "1000000"]));
+        Assert.InRange(Rest(decoder), 6 * Rate, 8 * Rate);
+        Assert.Equal("", decoder.Problem);
+    }
+
     /// <summary>A recording in fragments that was broken off, its last times beyond what was written: that is said.</summary>
     [Theory]
     [InlineData("cut.mp4", true)]

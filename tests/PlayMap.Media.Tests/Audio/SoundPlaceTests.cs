@@ -588,6 +588,25 @@ public sealed class SoundPlaceTests(ITestOutputHelper log) : IDisposable
         Assert.InRange(All(At("two.ts")).Length / 2 / (double)Rate, 23.8, 24.6);
     }
 
+    /// <summary>A clock that falls is no hole, which FFmpeg has go on a day later as one that ran over, wherever that is and whatever the file states:
+    /// what follows is heard at once, of two films joined, of one that ends a moment after an advert, and of a sound alone after a second advert.</summary>
+    [Theory]
+    [InlineData(true, new double[] { 6, 7200, 6, 5 })]
+    [InlineData(true, new double[] { 6, 3600, 3, 0, 1, 3606 })]
+    [InlineData(true, new double[] { 6, 3600, 3, 0, 6, 3609, 3, 0, 1, 3618 })]
+    [InlineData(false, new double[] { 6, 3600, 3, 0, 6, 3609, 3, 0, 1, 3618 })]
+    [InlineData(false, new double[] { 6, 3600, 3, 700, 6, 3609, 3, 900, 1, 3618 })]
+    public void AClockThatFellIsNoHole(bool film, double[] parts)
+    {
+        TestMedia.Ensure();
+        byte[] Part(double seconds, double from) => File.ReadAllBytes(Make("part.ts", film ? Picture(seconds) : [], Raw(Noise(seconds, 100), "part.wav"),
+            film ? ["-c:v", "mpeg4", "-c:a", "aac"] : ["-c:a", "aac"],
+            ["-output_ts_offset", from.ToString(CultureInfo.InvariantCulture), "-muxdelay", "0", "-muxpreload", "0"]));
+        File.WriteAllBytes(At("fell.ts"), [.. parts.Chunk(2).SelectMany(p => Part(p[0], p[1]))]);
+        var whole = parts.Chunk(2).Sum(p => p[0]);
+        Assert.InRange(All(At("fell.ts")).Length / 2 / (double)Rate, whole - 0.3, whole + 0.6);
+    }
+
     /// <summary>However many are put into a recording one after the other, it goes on after them.</summary>
     [Fact]
     public void ManyPutInOneAfterTheOtherLeaveNoSilence()
@@ -617,6 +636,29 @@ public sealed class SoundPlaceTests(ITestOutputHelper log) : IDisposable
             decoder.Seek((long)(at * 1e9));
             Assert.InRange(decoder.Skip(120L * Rate) / (double)Rate, least, seconds + 1);
         }
+    }
+
+    /// <summary>A file that goes on in a recording whose clock is an earlier one is heard from its beginning again once it was played, as at a loop: before
+    /// its first time there is only the other recording's sound.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AFileThatGoesOnInAnEarlierClockBeginsAgain(bool film)
+    {
+        TestMedia.Ensure();
+        static string Steps(double rate) => string.Create(CultureInfo.InvariantCulture, $"setts=pts=PTS-gte(N\\,{8 * rate:0})*58/TB:dts=PTS-90/TB");
+        var file = Make("again.mkv", film ? Picture(17) : [], Raw(Noise(17, 99), "noise.wav"), film ? ["-c:v", "mpeg4", "-bf", "0"] : [], ["-c:a", "aac", "-aac_pns", "0"],
+            [.. film ? (string[])["-bsf:v", Steps(25)] : [], "-bsf:a", Steps(Rate / 1024.0), "-output_ts_offset", "100"]);
+        using var decoder = new FfmpegAudioDecoder(file);
+        // Its times are whole milliseconds: from a seek on, the sound may be a part of one from where the open has it.
+        Read(decoder, Rate);
+        decoder.Seek(0);
+        var first = Read(decoder, Rate);
+        Assert.True(first.Average(Math.Abs) > 0.1);
+        decoder.Skip(120L * Rate);
+        decoder.Seek(0);
+        Assert.Equal(first, Read(decoder, Rate));
+        Assert.InRange(decoder.Skip(120L * Rate) / (double)Rate, 15.9, 16.2);
     }
 
     /// <summary>A true hole after a stretch of wrong times is as long as it was, however small.</summary>

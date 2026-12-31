@@ -167,10 +167,11 @@ The lab checks still to do:
     (`FfmpegAudioDecoder.cs`, docs/SHOW.md says each case, with those after a join).
   - After a seek the sound of AC-3 in an MPEG file is one packet (32 ms) late, and that of FLAC in an OGG up to 0.9 s from its place:
     FFmpeg's own seek in such a file, as before (`FfmpegAudioDecoder.cs`).
-  - Two films joined in one TS file, the second's clock an earlier one, have a day of silence between them: FFmpeg takes that clock for one that
-    ran over, and the picture's times jump as far (`FfmpegAudioDecoder.cs` plays on in a sound alone). A later clock is silence of the time between
-    the two in the same way. A TS file that ends within its last quarter of a megabyte after an advert has that advert's times for its length, as FFmpeg
-    states it: a film is silent from the advert on then, and a sound alone after two adverts as long as their clocks are apart.
+  - Two films joined in one file, the second's clock a later one, have silence of the time between the two, as the picture's times are that far apart
+    (`FfmpegAudioDecoder.cs` plays on in a sound alone of a TS, MPEG or OGG). A clock that falls is no hole in either: FFmpeg has it go on as one that
+    ran over, a day later in a TS, and there the picture alone stands for that long. A TS file that ends within its last quarter of a megabyte after an
+    advert has that advert's times for its length, as FFmpeg states it, and an FLV may state its first recording's alone: where the advert's clock is a
+    later one a film is silent from it on then, and a sound alone after two adverts as long as their clocks are apart.
   - Where two recordings joined in one file have the same clock for a while, a seek to a time both have may land in either, and in an MP4 written in
     fragments one to a time only the earlier has may land at the later one's end. One that lands in an advert plays to the advert's end, and is silent then
     until the time the programme's clock goes on from: nothing says there that it is one.
