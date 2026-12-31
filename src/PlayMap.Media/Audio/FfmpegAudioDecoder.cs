@@ -754,16 +754,18 @@ public sealed unsafe class FfmpegAudioDecoder : IDisposable
 
     // The times left their line for good, by so much. The sound is moved with them, unless they began again or say what the file cannot hold: it
     // goes on then. Times that come back to the line they left, less what was lost meanwhile, were wrong: the sound is put where that line has it.
-    // Those that went past it, as at a join, come back to none. Where times had begun again, those that go on as the line did that was left for
-    // them, or from where it was left, are no hole: a damaged field had them begin, or something was put into a recording.
+    // Those that went past it, as at a join, come back to none, and neither do those past the length the file states. Where times had begun again,
+    // those that go on as the line did that was left for them, or from where it was left, are no hole: a damaged field had them begin, or something
+    // was put into a recording.
     private void Move(long ts, long at, long by, long went)
     {
         var own = PlaceOf(ts) - _shift;
         var first = PlaceOf(_firstTs) - _shift;
         var began = own <= first + Tolerance && went >= first + Jump;
         var lost = by + _moved;
+        var past = by > 0 && own >= _beyond && at - _shift < _beyond;
         var (shift, place) = (_shift, at + by);
-        if (!began && Math.Sign(by) == -Math.Sign(_moved) && lost >= -Tolerance && lost * 2 <= Math.Abs(_moved))
+        if (!began && !past && Math.Sign(by) == -Math.Sign(_moved) && lost >= -Tolerance && lost * 2 <= Math.Abs(_moved))
         {
             (shift, place, by) = (_leftShift, place + _leftShift - _shift, 0);
             for (var n = _left.Count - 1; n >= 0; n--)
@@ -772,11 +774,11 @@ public sealed unsafe class FfmpegAudioDecoder : IDisposable
                     _left.RemoveAt(n);
             }
         }
-        else if (by > 0 && GoesOn(own, at, at + by) is var on && on < at + by)
+        else if (by > 0 && GoesOn(own, at, at + by, past) is var on && on < at + by)
         {
             (shift, place) = (_shift + on - at - by, on);
         }
-        else if ((by > 0 ? (own >= _beyond && at - _shift < _beyond) || (by >= OtherClock && _clocked && !HasPicture && place > _headSample) : by < -Restart || began || !HasPicture))
+        else if ((by > 0 ? past || (by >= OtherClock && _clocked && !HasPicture && place > _headSample) : by < -Restart || began || !HasPicture))
         {
             (shift, place) = (_shift - by, at);
         }
@@ -793,15 +795,16 @@ public sealed unsafe class FfmpegAudioDecoder : IDisposable
         _nextSample = place;
     }
 
-    // Where times that jump on go: beside a picture never later than the file has them, for the picture knows no other times. In a sound alone they may
-    // be those of a line that was left where others began: they stand where it was left, or come near where it would be by now, for what was put in
-    // need not have been as long as the time it was given. What it fell short is silent then, nothing is where it ran over, and the lines left after
-    // that one are done with. Near is within a second for the first line and for one whose place is passed with the jump, a few tenths for another.
-    // At each join a coder's own first and last samples may be heard too: up to a tenth of a second for each one since is no difference.
-    private long GoesOn(long own, long at, long place)
+    // Where times that jump on go: beside a picture never later than the file has them, for the picture knows no other times, and nowhere where they
+    // are past the length the file states. In a sound alone they may be those of a line that was left where others began: they stand where it was
+    // left, or come near where it would be by now, for what was put in need not have been as long as the time it was given. What it fell short is
+    // silent then, nothing is where it ran over, and the lines left after that one are done with. Near is within a second for the first line and for
+    // one whose place is passed with the jump, a few tenths for another. At each join a coder's own first and last samples may be heard too: up to a
+    // tenth of a second for each one since is no difference.
+    private long GoesOn(long own, long at, long place, bool past)
     {
         if (HasPicture)
-            return Math.Min(place, own - at < Jump ? at : own);
+            return past ? at : Math.Min(place, own - at < Jump ? at : own);
         var line = -1;
         for (var n = _left.Count - 1; n >= 0; n--)
         {

@@ -566,6 +566,28 @@ public sealed class SoundPlaceTests(ITestOutputHelper log) : IDisposable
         Assert.InRange(All(At("slot.ts")).Length / 2 / (double)Rate, at + put + silent + 4.85, at + put + silent + 5.2);
     }
 
+    /// <summary>What has several put into it is heard to its end, whatever their clocks: one far ahead of the recording's, or so far before it that
+    /// FFmpeg has it go on a day later, moves nothing, also after one that ran over its time. FFmpeg states the length by the last quarter of a
+    /// megabyte, which holds the recording's own times only here.</summary>
+    [Theory]
+    [InlineData(true, 3600, 0, 3, 0)]
+    [InlineData(true, 3600, 0, 2.6, 0)]
+    [InlineData(true, 3600, 0, 3, 200)]
+    [InlineData(true, 100, 50, 3, 5000)]
+    [InlineData(true, 100, 50, 0, 5000)]
+    [InlineData(false, 3600, 0, 3, 200)]
+    [InlineData(false, 3600, 0, 0, 200)]
+    public void WhatHasSeveralPutInIsHeardToItsEnd(bool film, double clock, double first, double given, double second)
+    {
+        TestMedia.Ensure();
+        byte[] Part(string name, double seconds, double from) => File.ReadAllBytes(Make(name + ".ts", film ? Picture(seconds) : [],
+            Raw(Noise(seconds, 98), name + ".wav"), film ? ["-c:v", "mpeg4", "-c:a", "aac"] : ["-c:a", "aac", "-b:a", "512k"],
+            ["-output_ts_offset", from.ToString(CultureInfo.InvariantCulture), "-muxdelay", "0", "-muxpreload", "0"]));
+        File.WriteAllBytes(At("two.ts"), [.. Part("a", 6, clock), .. Part("p", 3, first), .. Part("b", 6, clock + 6 + given), .. Part("q", 3, second),
+            .. Part("c", 6, clock + 12 + given)]);
+        Assert.InRange(All(At("two.ts")).Length / 2 / (double)Rate, 23.8, 24.6);
+    }
+
     /// <summary>However many are put into a recording one after the other, it goes on after them.</summary>
     [Fact]
     public void ManyPutInOneAfterTheOtherLeaveNoSilence()
