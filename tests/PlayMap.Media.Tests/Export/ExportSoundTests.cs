@@ -224,6 +224,8 @@ public sealed unsafe class ExportSoundTests : IDisposable
     [InlineData("av1", "")]
     [InlineData("hap-q", "late")]
     [InlineData("av1", "late")]
+    [InlineData("hap-q", "a little late")]
+    [InlineData("av1", "a little late")]
     [InlineData("hap-q", "silent")]
     [InlineData("av1", "silent")]
     [InlineData("hap-q", "sides")]
@@ -265,9 +267,9 @@ public sealed unsafe class ExportSoundTests : IDisposable
         {
             if (fault is "silent" or "sides")
                 File.Move(other, made, overwrite: true);
-            if (fault != "late")
+            if (!fault.EndsWith("late", StringComparison.Ordinal))
                 return;
-            TestMedia.Run("-i", made, "-itsoffset", "0.5", "-i", made, "-map", "0:v", "-map", "1:a", "-c", "copy", other);
+            TestMedia.Run("-i", made, "-itsoffset", fault == "late" ? "0.5" : "0.02", "-i", made, "-map", "0:v", "-map", "1:a", "-c", "copy", other);
             File.Move(other, made, overwrite: true);
         });
         Fill(asked);
@@ -276,7 +278,7 @@ public sealed unsafe class ExportSoundTests : IDisposable
             Assert.Equal(Frames, asked.Finish(() => { }, CancellationToken.None).Frames);
             return;
         }
-        Assert.Contains(fault == "late" ? "sound is at another instant than its pictures" : "is not the sound it was given",
+        Assert.Contains(fault.EndsWith("late", StringComparison.Ordinal) ? "sound is at another instant than its pictures" : "is not the sound it was given",
             Assert.Throws<InvalidDataException>(() => asked.Finish(() => { }, CancellationToken.None)).Message, StringComparison.Ordinal);
     }
 
@@ -315,8 +317,32 @@ public sealed unsafe class ExportSoundTests : IDisposable
         Assert.Equal("", Say("late.mp4", 3));
         TestMedia.Run("-itsoffset", "0.4", "-f", "lavfi", "-i", "testsrc2=s=64x64:r=25:d=3", "-f", "lavfi", "-i", "sine=440:d=3.4", "-c:v", "mpeg4", "-c:a", "aac", At("early.mp4"));
         Assert.Equal("early.mp4's sound begins 0.4 s before its picture: that much of it is not heard", Say("early.mp4", 3));
+        // Of a hole that runs on past its item's end, what the item has.
+        Assert.Matches("^bad\\.ts's sound has a hole of 0\\.[45] s at 0:02: it is silent there$", Say("bad.ts", 3.3));
         // An item that begins further on has all of its sound.
         Assert.Equal("", ExportSound.Write(At("run.wav"), [new("a", At("early.mp4"), 0, Second, Second, 1, 1)], ExportSound.Rate, () => { }));
+    }
+
+    /// <summary>A hole in an MP4, which has no packet there but one before it that is stated as long as the hole.</summary>
+    [Fact]
+    public void AHoleInAnMp4IsSaid()
+    {
+        TestMedia.Run("-f", "lavfi", "-i", "sine=440:d=6", "-c:a", "aac", "-bsf:a", "noise=drop=gte(n\\,94)*lt(n\\,141)", At("hole.mp4"));
+        Assert.Matches("^hole\\.mp4's sound has a hole of 1\\.1 s at 0:02: it is silent there$", Say("hole.mp4", 5.9));
+    }
+
+    /// <summary>What an edit list leaves out before a film's first picture, and the first frames an encoder makes of its own, are nobody's sound: no
+    /// word is said of them.</summary>
+    [Fact]
+    public void SoundThatWasCutAwayIsNotMissed()
+    {
+        string[] film = ["-f", "lavfi", "-i", "testsrc2=s=64x64:r=25:d=6", "-f", "lavfi", "-i", "sine=440:d=6", "-c:v", "mpeg4", "-g", "50"];
+        TestMedia.Run([.. film, "-c:a", "aac", At("long.mp4")]);
+        TestMedia.Run([.. film, "-c:a", "alac", At("long.mov")]);
+        TestMedia.Run("-ss", "1.3", "-i", At("long.mp4"), "-c", "copy", At("trimmed.mp4"));
+        TestMedia.Run("-ss", "1.3", "-i", At("long.mov"), "-c", "copy", At("trimmed.mov"));
+        TestMedia.Run("-f", "lavfi", "-i", "sine=440:r=8000:d=5", "-c:a", "aac", At("speech.m4a"));
+        Assert.All((string[])["trimmed.mp4", "trimmed.mov", "speech.m4a"], file => Assert.Equal("", Say(file, 4)));
     }
 
     /// <summary>A film's sound is in a run where the film has it: a knock on a picture stays on it, whichever of the two the film begins with.</summary>

@@ -88,8 +88,8 @@ internal static unsafe class SoundTrack
                 {
                     var at = ffmpeg.av_rescale_q(packet->pts, tb, new AVRational { num = 1, den = ExportSound.Rate });
                     first = held == 0 ? at : first;
-                    // An encoder's first frame is before the pictures, and not heard.
-                    if (first is > 0 or < -AacFrame || at != first + held)
+                    // The first frame is AAC's own: before the pictures, and not heard.
+                    if (first != (input.Stream(sound)->codecpar->codec_id == AVCodecID.AV_CODEC_ID_AAC ? -AacFrame : 0) || at != first + held)
                         throw new InvalidDataException("the written file's sound is at another instant than its pictures");
                     held += ffmpeg.av_rescale_q(packet->duration, tb, new AVRational { num = 1, den = ExportSound.Rate });
                 }

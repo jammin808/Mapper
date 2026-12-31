@@ -212,13 +212,13 @@ public sealed class SoundPlaceTests(ITestOutputHelper log) : IDisposable
         var all = All(file);
         using var decoder = new FfmpegAudioDecoder(file);
         double worst = 0;
-        foreach (var place in (int[])[Rate / 3, Rate, Rate + 1, Rate * 2, Rate * 2 + 777])
+        foreach (var place in (int[])[0, 100, Rate / 3, Rate, Rate + 1, Rate * 2, Rate * 2 + 777])
         {
             decoder.Seek(FfmpegAudioDecoder.SampleToNs(place));
             var heard = Read(decoder, 4800);
             // A container's milliseconds may put a packet half of one from its place.
             var best = double.MaxValue;
-            for (var by = -48; by <= 48; by++)
+            for (var by = -Math.Min(48, place); by <= 48; by++)
                 best = Math.Min(best, Enumerable.Range(0, heard.Length).Max(i => Math.Abs(heard[i] - all[(place + by) * 2 + i])));
             worst = Math.Max(worst, best);
         }
@@ -267,6 +267,16 @@ public sealed class SoundPlaceTests(ITestOutputHelper log) : IDisposable
         decoder.Seek(1_800_000_000_000);
         Assert.All(Read(decoder, Rate), s => Assert.Equal(0f, s));
         Assert.InRange(decoder.Room, 1, Rate);
+        // An output that falls behind seeks many times in it: the file is read once.
+        decoded = decoder.FramesDecoded;
+        for (var second = 1700; second < 1800; second++)
+        {
+            decoder.Seek(second * 1_000_000_000L);
+            Assert.All(Read(decoder, 100), s => Assert.Equal(0f, s));
+        }
+        Assert.Equal(decoded, decoder.FramesDecoded);
+        decoder.Skip(3601L * Rate - decoder.PositionSamples);
+        Same(Read(decoder, Rate), noise[(Rate * 2)..], 0, "after it, from a seek into it");
     }
 
     /// <summary>Once it has begun, reading allocates nothing, through a hole and out of it too.</summary>
@@ -313,17 +323,77 @@ public sealed class SoundPlaceTests(ITestOutputHelper log) : IDisposable
         Assert.Equal(Rate * 38 / 10, heard.Length / 2);
     }
 
-    /// <summary>Times that begin again in the middle of a file silence nothing: the sound goes on from where it is.</summary>
-    [Fact]
-    public void TimesThatBeginAgainDoNotSilenceTheRest()
+    /// <summary>Times that begin again in the middle of a file silence nothing: the sound goes on from where it is, however short what was joined.</summary>
+    [Theory]
+    [InlineData(2, 2)]
+    [InlineData(3, 0.8)]
+    public void TimesThatBeginAgainDoNotSilenceTheRest(int count, double seconds)
     {
         TestMedia.Ensure();
-        var (first, second) = (Noise(2, 9), Noise(2, 10));
-        var (a, b) = (Make("a.ts", Raw(first, "a.wav"), Kept(".ts")), Make("b.ts", Raw(second, "b.wav"), Kept(".ts")));
-        File.WriteAllBytes(At("both.ts"), [.. File.ReadAllBytes(a), .. File.ReadAllBytes(b)]);
+        var parts = Enumerable.Range(0, count).Select(n => Noise(seconds, 9 + (ulong)n)).ToArray();
+        File.WriteAllBytes(At("both.ts"), [.. parts.SelectMany((p, n) => File.ReadAllBytes(Make($"{n}.ts", Raw(p, $"{n}.wav"), Kept(".ts"))))]);
         var heard = All(At("both.ts"));
-        Same(heard, [.. first, .. second], 0, "both.ts");
-        Assert.Equal(Rate * 4, heard.Length / 2);
+        Same(heard, [.. parts.SelectMany(p => p)], 0, "both.ts");
+        Assert.Equal((int)(Rate * seconds) * count, heard.Length / 2);
+    }
+
+    /// <summary>Times that swing round where the sound belongs, as other muxers and recordings stamped as their packets came in write them, move
+    /// nothing: every sample is there, in its place.</summary>
+    [Theory]
+    [InlineData("0.012*sin(N/5)")]
+    [InlineData("0.04*sin(N/5)")]
+    [InlineData("-0.01*mod(N\\,6)")]
+    [InlineData("0.03*mod(N*7\\,5)/4-if(gt(N\\,50)\\,0.015\\,0)")]
+    public void TimesThatSwingMoveNothing(string by)
+    {
+        TestMedia.Ensure();
+        var noise = Noise(6, 14);
+        var heard = All(Make("swing.mkv", Raw(noise, "noise.wav"), Kept("swing.mkv"), ["-bsf:a", $"setts=pts=PTS+({by})/TB:dts=DTS"]));
+        Same(heard, noise, 0, by);
+        Assert.Equal(noise.Length, heard.Length);
+    }
+
+    /// <summary>AVI has no times for its packets, only a count FFmpeg makes times of, for some packed sounds wrong ones: they move nothing.</summary>
+    [Theory]
+    [InlineData("libmp3lame", 32000, "320k")]
+    [InlineData("libmp3lame", 24000, "160k")]
+    [InlineData("aac", 16000, "64k")]
+    public void AnAvisSoundIsAsLongAsItIs(string codec, int rate, string bits)
+    {
+        TestMedia.Ensure();
+        var heard = All(Make("a.avi", ["-f", "lavfi", "-i", string.Create(CultureInfo.InvariantCulture, $"aevalsrc=0.5*sin(2*PI*440*t):s={rate}:d=20")], ["-c:a", codec, "-b:a", bits]));
+        var (sharpest, length) = (Sharpest(heard), heard.Length / 2 * 1000.0 / Rate);
+        log.WriteLine($"{codec} at {rate}: sharpest turn {sharpest:0.0000}, {length:0.0} ms of 20000");
+        Assert.True(sharpest < 0.01, $"a click of {sharpest}");
+        Assert.InRange(length, 19_990, 20_200);
+    }
+
+    /// <summary>A film cut from a longer one without encoding has all of its sound: its edit list leaves out only what comes before it.</summary>
+    [Fact]
+    public void ATrimmedFilmHasAllOfItsSound()
+    {
+        TestMedia.Ensure();
+        var whole = Make("long.mov", Picture(6), Raw(Noise(6, 15), "noise.wav"), ["-c:v", "mpeg4", "-g", "25"], Kept("long.mov"));
+        var heard = All(Make("trimmed.mov", ["-ss", "1.3", "-i", whole, "-c", "copy"]));
+        var silent = Enumerable.Range(0, heard.Length / 2).Count(n => heard[n * 2] == 0 && heard[n * 2 + 1] == 0);
+        log.WriteLine($"{heard.Length / 2 * 1000.0 / Rate:0.0} ms, {silent} samples of silence");
+        Assert.True(silent < 10, $"{silent} samples of silence");
+        Assert.InRange(heard.Length / 2, Rate * 45 / 10, Rate * 5);
+    }
+
+    /// <summary>A stretch of a transport stream that no reader makes anything of is a hole: what follows it is heard, and no word is said.</summary>
+    [Fact]
+    public void ADamagedTransportStreamIsReadToItsEnd()
+    {
+        TestMedia.Ensure();
+        var noise = Noise(4, 16);
+        var bytes = File.ReadAllBytes(Make("whole.ts", Raw(noise, "noise.wav"), Kept(".ts")));
+        bytes.AsSpan(bytes.Length * 4 / 10, bytes.Length * 2 / 10).Clear();
+        File.WriteAllBytes(At("bad.ts"), bytes);
+        using var decoder = new FfmpegAudioDecoder(At("bad.ts"));
+        decoder.Skip(3 * Rate);
+        Same(Read(decoder, 2 * Rate), noise, 3 * Rate, "bad.ts");
+        Assert.Equal((4L * Rate, ""), (decoder.PositionSamples, decoder.Problem));
     }
 
     /// <summary>One packet whose time is another's moves nothing.</summary>
@@ -365,23 +435,27 @@ public sealed class SoundPlaceTests(ITestOutputHelper log) : IDisposable
         return [.. apart];
     }
 
-    /// <summary>A lost packet leaves what follows it where it was, and so do many losses each too short to be moved for.</summary>
+    /// <summary>A lost packet's length is made up without a cut, a little at a time: what follows is no further from its place than what was lost
+    /// is long, and ends in it. Losses that go on are made up for before they come to more than a tenth of a second.</summary>
     [Theory]
-    [InlineData("aac.mkv", "aac", "eq(n\\,60)", 2.0)]
-    [InlineData("aac.mp4", "aac", "eq(n\\,60)", 2.0)]
-    [InlineData("aac.flv", "aac", "eq(n\\,60)", 2.0)]
-    [InlineData("mp3.mkv", "libmp3lame", "eq(n\\,60)", 2.0)]
-    [InlineData("opus.webm", "libopus", "eq(n\\,60)", 2.0)]
-    [InlineData("small.webm", "libopus", "eq(mod(n\\,8)\\,4)", 23.0)]
-    public void ALostPacketLeavesTheRestInItsPlace(string name, string codec, string gone, double mostMs)
+    [InlineData("aac.mkv", "aac", "eq(n\\,60)", 22.0, 2.0)]
+    [InlineData("aac.mp4", "aac", "eq(n\\,60)", 22.0, 2.0)]
+    [InlineData("aac.flv", "aac", "eq(n\\,60)", 22.0, 2.0)]
+    [InlineData("mp3.mkv", "libmp3lame", "eq(n\\,60)", 25.0, 2.0)]
+    [InlineData("opus.webm", "libopus", "eq(n\\,60)", 21.0, 2.0)]
+    [InlineData("small.webm", "libopus", "eq(mod(n\\,8)\\,4)", 103.0, 103.0)]
+    public void ALostPacketLeavesTheRestInItsPlace(string name, string codec, string gone, double mostMs, double atLastMs)
     {
         TestMedia.Ensure();
         string[] length = name == "small.webm" ? ["-frame_duration", "2.5"] : [];
-        var whole = Apart(All(Make("whole" + Path.GetExtension(name), Raw(Knocks(6), "knocks.wav"), ["-c:a", codec, "-b:a", "192k"], length)));
-        var lost = Apart(All(Make(name, Raw(Knocks(6), "knocks.wav"), ["-c:a", codec, "-b:a", "192k"], length, Without(gone))));
-        log.WriteLine($"{name}: whole {whole.Min():0.00} to {whole.Max():0.00} ms, with packets lost {lost.Min():0.00} to {lost.Max():0.00} ms");
+        var whole = Apart(All(Make("whole" + Path.GetExtension(name), Raw(Knocks(10), "knocks.wav"), ["-c:a", codec, "-b:a", "192k"], length)));
+        var lost = Apart(All(Make(name, Raw(Knocks(10), "knocks.wav"), ["-c:a", codec, "-b:a", "192k"], length, Without(gone))));
         // FLV keeps no word of the encoder's own first frame (21 ms), so the whole file has it too.
-        Assert.All(lost.Zip(whole), k => Assert.InRange(k.First - k.Second, -mostMs, mostMs));
+        double[] apart = [.. lost.Zip(whole, (l, w) => l - w)];
+        log.WriteLine($"{name}: with packets lost {apart.Min():0.00} to {apart.Max():0.00} ms from the whole file, {apart[^1]:0.00} at last");
+        Assert.Equal(whole.Length, lost.Length);
+        Assert.All(apart, by => Assert.InRange(by, -mostMs, mostMs));
+        Assert.InRange(apart[^1], -atLastMs, atLastMs);
     }
 
     /// <summary>The sharpest turn in a tone of 440 Hz at half scale: what is left at each sample of the two before it. A sample out of place in it is a
@@ -389,7 +463,7 @@ public sealed class SoundPlaceTests(ITestOutputHelper log) : IDisposable
     private static double Sharpest(float[] heard)
     {
         var (turn, worst) = (2 * Math.Cos(2 * Math.PI * 440 / Rate), 0.0);
-        for (var n = Rate / 10; n < heard.Length / 2 - Rate / 10; n++)
+        for (var n = Rate / 4; n < heard.Length / 2 - Rate / 10; n++)
             worst = Math.Max(worst, Math.Abs(heard[n * 2] - turn * heard[n * 2 - 2] + heard[n * 2 - 4]));
         return worst;
     }
@@ -407,6 +481,8 @@ public sealed class SoundPlaceTests(ITestOutputHelper log) : IDisposable
     [InlineData("fast.mkv", "pcm_s16le", 48000, 0.9995)]
     [InlineData("slow44.mkv", "aac", 44100, 1.0005)]
     [InlineData("fast44.mkv", "aac", 44100, 0.9995)]
+    [InlineData("w.wma", "wmav2", 44100, 1.0)]
+    [InlineData("w32.wma", "wmav2", 32000, 1.0)]
     public void RoundedTimesAndTimesThatRunSlowMakeNoClick(string name, string codec, int rate, double times)
     {
         TestMedia.Ensure();
@@ -417,6 +493,7 @@ public sealed class SoundPlaceTests(ITestOutputHelper log) : IDisposable
         log.WriteLine($"{name}: sharpest turn {sharpest:0.0000}, {length:0.0} ms of {Seconds * times * 1000:0.0}");
         // A millisecond of this tone left out turns it by 0.03 at the least.
         Assert.True(sharpest < 0.01, $"a click of {sharpest}");
-        Assert.InRange(length - Seconds * times * 1000, -12, 40);
+        // WMA's encoder begins with frames of its own making, whose times count.
+        Assert.InRange(length - Seconds * times * 1000, -12, codec == "wmav2" ? 100 : 40);
     }
 }

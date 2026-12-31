@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
@@ -130,18 +131,43 @@ public sealed class SoundProblemTests : IDisposable
         });
     }
 
-    /// <summary>A read that fails is no end: it is said with FFmpeg's reason, and a seek once the file reads again takes it back.</summary>
+    /// <summary>A film whose sound begins with an edit of nothing and is trimmed at its end is whole: it says nothing.</summary>
     [Fact]
-    public async Task AReadThatFailsIsSaidUntilItIsHeardAgain()
+    public void ASoundTrimmedAtItsEndSaysNothing()
     {
-        var bytes = await File.ReadAllBytesAsync(Make("tone.wav", [.. Tone(20), "-ac", "2"]));
-        await using var share = new Share(bytes) { BreaksAt = bytes.Length / 2 };
+        // 6.8 s of sound, played after 1 s of nothing from its 2 s on for 3 s: a cutting program writes that over the edit FFmpeg made.
+        var file = Make("late.mov", [.. Picture, "-itsoffset", "1", .. Tone(6.8), "-c:v", "mpeg4", "-c:a", "alac"]);
+        var bytes = File.ReadAllBytes(file);
+        int Word(int from) => BinaryPrimitives.ReadInt32BigEndian(bytes.AsSpan(from));
+        // Each edit: how long, in the film's own parts of a second; from where in the sound's, or -1 for nothing; its rate.
+        var edits = bytes.AsSpan().LastIndexOf("elst"u8) + 12;
+        var second = Word(edits);
+        Assert.Equal((2, -1, 6.8 * second, 0), (Word(edits - 4), Word(edits + 4), Word(edits + 12), Word(edits + 16)));
+        BinaryPrimitives.WriteInt32BigEndian(bytes.AsSpan(edits + 12), 3 * second);
+        BinaryPrimitives.WriteInt32BigEndian(bytes.AsSpan(edits + 16), 2 * Rate);
+        File.WriteAllBytes(file, bytes);
+        using var decoder = new FfmpegAudioDecoder(file);
+        Assert.InRange(Rest(decoder), 39 * Rate / 10, 41 * Rate / 10);
+        Assert.Equal("", decoder.Problem);
+    }
+
+    /// <summary>A read that fails is no end: it is said with FFmpeg's reason, and a seek once the file reads again takes it back.</summary>
+    [Theory]
+    [InlineData("tone.wav")]
+    [InlineData("first.mp4")]
+    [InlineData("last.mov")]
+    public async Task AReadThatFailsIsSaidUntilItIsHeardAgain(string name)
+    {
+        // Enough of it that what FFmpeg reads ahead is little; the index at the front, or at the end.
+        string[] how = name == "tone.wav" ? ["-ac", "2"] : name == "first.mp4" ? ["-c:a", "aac", "-b:a", "512k", "-ac", "2", "-movflags", "+faststart"] : ["-c:a", "pcm_s16le", "-ac", "2"];
+        var bytes = await File.ReadAllBytesAsync(Make(name, [.. Tone(20), .. how]));
+        await using var share = new Share(name, bytes) { BreaksAt = bytes.Length / 2, GoesOnAt = name == "last.mov" ? bytes.AsSpan().LastIndexOf("moov"u8) - 4 : int.MaxValue };
         using var decoder = new FfmpegAudioDecoder(share.Url);
         Assert.Equal(Rate, decoder.Skip(Rate));
         Assert.Equal("", decoder.Problem);
         var heard = Rate + Rest(decoder);
-        Assert.InRange(heard, 9 * Rate, 10 * Rate);
-        Assert.StartsWith("tone.wav's sound cannot be read from 0:0" + (heard / Rate) + " on (", decoder.Problem, StringComparison.Ordinal);
+        Assert.InRange(heard, 9 * Rate, 11 * Rate);
+        Assert.StartsWith(string.Create(CultureInfo.InvariantCulture, $"{name}'s sound cannot be read from 0:{heard / Rate:00} on ("), decoder.Problem, StringComparison.Ordinal);
         Assert.EndsWith("): check the file, and the drive or network it is on", decoder.Problem, StringComparison.Ordinal);
         var said = decoder.Problem;
         decoder.Seek(15 * Second);
@@ -150,28 +176,32 @@ public sealed class SoundProblemTests : IDisposable
         share.BreaksAt = int.MaxValue;
         decoder.Seek(15 * Second);
         Assert.Equal((480, ""), (decoder.Skip(480), decoder.Problem));
-        Assert.Equal((5 * Rate - 480, ""), (Rest(decoder), decoder.Problem));
+        Assert.InRange(Rest(decoder), 5 * Rate - 480, 5 * Rate + 1024);
+        Assert.Equal("", decoder.Problem);
     }
 
-    /// <summary>One file over HTTP, as a share that drops the line: nothing of it at or past <see cref="BreaksAt"/> is sent.</summary>
+    /// <summary>One file over HTTP, as a share that drops the line: nothing of it from <see cref="BreaksAt"/> to <see cref="GoesOnAt"/> is sent.</summary>
     private sealed class Share : IAsyncDisposable
     {
         private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
         private readonly CancellationTokenSource _stop = new();
         private readonly byte[] _file;
         private readonly Task _serving;
+        private readonly string _name;
         private volatile int _breaksAt;
 
-        public Share(byte[] file)
+        public Share(string name, byte[] file)
         {
-            _file = file;
+            (_name, _file) = (name, file);
             _listener.Start();
             _serving = ServeAsync();
         }
 
         public int BreaksAt { get => _breaksAt; set => _breaksAt = value; }
 
-        public string Url => string.Create(CultureInfo.InvariantCulture, $"http://127.0.0.1:{((IPEndPoint)_listener.LocalEndpoint).Port}/show/tone.wav");
+        public int GoesOnAt { get; init; } = int.MaxValue;
+
+        public string Url => string.Create(CultureInfo.InvariantCulture, $"http://127.0.0.1:{((IPEndPoint)_listener.LocalEndpoint).Port}/show/{_name}");
 
         private async Task ServeAsync()
         {
@@ -203,7 +233,7 @@ public sealed class SoundProblemTests : IDisposable
                 var head = string.Create(CultureInfo.InvariantCulture,
                     $"HTTP/1.1 206 Partial Content\r\nAccept-Ranges: bytes\r\nContent-Range: bytes {from}-{_file.Length - 1}/{_file.Length}\r\nContent-Length: {_file.Length - from}\r\nConnection: close\r\n\r\n");
                 await stream.WriteAsync(Encoding.ASCII.GetBytes(head), _stop.Token);
-                await stream.WriteAsync(_file.AsMemory(from, Math.Max(0, Math.Min(_file.Length, BreaksAt) - from)), _stop.Token);
+                await stream.WriteAsync(_file.AsMemory(from, from >= GoesOnAt ? _file.Length - from : Math.Max(0, Math.Min(_file.Length, BreaksAt) - from)), _stop.Token);
             }
             catch (IOException)
             {

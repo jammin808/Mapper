@@ -14,6 +14,14 @@ internal static unsafe class SoundPlace
     /// one that came from its start gives (a tenth of a second is the longest a codec here asks for, Opus's 80 ms).</summary>
     public const long RunInNs = 100_000_000;
 
+    /// <summary>Whether a file's packets have times of their own. AVI and xWMA have none: FFmpeg works them out from a count of blocks, and for
+    /// many a packed sound counts wrong.</summary>
+    public static bool Timed(MediaInput input) => input.ContainerName is not ("avi" or "xwma");
+
+    /// <summary>How a file's sound is decoded, for all that read it: on one thread. FFmpeg's frame threads give nothing for a good packet beside one
+    /// that a trimmed film's edit list leaves out.</summary>
+    public static readonly DecoderOptions Decoding = new() { AllowHardware = false, Threads = 1 };
+
     /// <summary>Whether a codec's packets need those before them.</summary>
     public static bool RunsIn(AVCodecID codec)
     {
@@ -53,7 +61,13 @@ internal static unsafe class SoundPlace
             return 0;
         var counted = s->duration > 0 && s->duration != ffmpeg.AV_NOPTS_VALUE;
         var own = video < 0 ? counted || fmt->nb_streams == 1 : counted && input.ContainerName.StartsWith("mov", StringComparison.Ordinal);
-        return own ? EndNs(input, video, audio) : 0;
+        if (!own)
+            return 0;
+        var end = EndNs(input, video, audio);
+        // Where an edit list begins with nothing, the length has more in it than is played: no sound is said to be past the index's last packet.
+        var packets = s->nb_frames > 0 ? ffmpeg.avformat_index_get_entries_count(s) : 0;
+        return packets == 0 ? end
+            : Math.Min(end, FfmpegUtil.ToNs(ffmpeg.avformat_index_get_entry(s, packets - 1)->timestamp, s->time_base) - ZeroNs(input, video, audio));
     }
 
     /// <summary>What stopped <c>av_read_frame</c> answering <paramref name="read"/>: 0 for the file's end. A read that failed under the
@@ -74,11 +88,11 @@ internal static unsafe class SoundPlace
         if (fmt->pb is not null)
         {
             // What failed before is no failure of the reading that begins here. A connection that dropped is made again only by a seek away
-            // from where it stands.
+            // from where it stands; not to the file's first byte, after which the MOV reader finds nothing more.
             var failed = fmt->pb->error < 0 && fmt->pb->error != ffmpeg.AVERROR_EOF;
             (fmt->pb->error, fmt->pb->eof_reached) = (0, 0);
             if (failed)
-                ffmpeg.avio_seek(fmt->pb, 0, 0);
+                ffmpeg.avio_seek(fmt->pb, 1, 0);
         }
         if (ffmpeg.avformat_seek_file(fmt, stream, long.MinValue, ts, ts, 0) >= 0
             || ffmpeg.av_seek_frame(fmt, stream, ts, ffmpeg.AVSEEK_FLAG_BACKWARD) >= 0
@@ -88,33 +102,38 @@ internal static unsafe class SoundPlace
     }
 }
 
-/// <summary>A file's sound as interleaved float32 stereo at 48 kHz: demuxed, decoded and resampled
-/// (swresample), read in blocks of any size. Media time begins with the file's picture (<see cref="SoundPlace"/>):
-/// what sounds before it is not heard, and where the sound begins after it, or has a hole, silence of the real
-/// length is, counted and never stored. What overlaps is passed by. <see cref="PositionNs"/> is the media time of the next sample <see cref="Read"/> returns,
-/// counted in output samples, so it advances exactly with what is read. <see cref="Seek"/> is sample-exact: back to
-/// a packet before the target, decode, and pass by what lies before it. Owned by one thread at a time.</summary>
+/// <summary>A file's sound as interleaved float32 stereo at 48 kHz: demuxed, decoded and resampled (swresample), read in blocks of any size.
+/// Media time begins with the file's picture (<see cref="SoundPlace"/>): what sounds before it is not heard, and where the sound begins after it, or
+/// has a hole, silence of the real length is, counted and never stored. What overlaps is passed by. <see cref="PositionNs"/> is the media time of the
+/// next sample <see cref="Read"/> returns, counted in output samples, so it advances exactly with what is read. <see cref="Seek"/> is sample-exact:
+/// back to a packet before the target, decode, and pass by what lies before it. Owned by one thread at a time.</summary>
 public sealed unsafe class FfmpegAudioDecoder : IDisposable
 {
     public const int SampleRate = 48000;
     public const int Channels = 2;
 
     /// <summary>How far a frame's time may be from where the sound before it ended without anything being done, in samples: 10 ms. A container
-    /// that writes milliseconds was measured to put a frame up to 1 ms from its place, at 44.1 kHz too, and moving the sound for that would
-    /// tick at every frame; one lost packet is 20 ms or more in every common codec, and smaller losses add up to this and are moved then.</summary>
+    /// that writes milliseconds was measured to put a frame up to 1 ms from its place, at 44.1 kHz too.</summary>
     internal const int Tolerance = SampleRate / 100;
 
-    /// <summary>What two frames running may differ by in a file whose times only run slow or fast, above a millisecond's rounding both ways:
-    /// 3 ms, in samples. The sound is eased onto such times; at a larger step something is missing, or doubled.</summary>
-    private const int Step = SampleRate * 3 / 1000;
+    /// <summary>What moves the sound at once: a tenth of a second, if the next frame is as far off. Under that nothing is cut and nothing is put
+    /// in: the times of sound healthy files were measured to swing by up to 80 ms round where it belongs (Vorbis from other muxers, WMA, and
+    /// recordings stamped as their packets came in).</summary>
+    internal const int Jump = SampleRate / 10;
 
-    /// <summary>Sound is eased onto its file's times by one sample in so many (0.2 %, less than the 0.5 % the output steers a device's clock
-    /// by), and moved there at once when it is twice the tolerance off.</summary>
-    private const int EaseShare = 500;
+    /// <summary>A smaller distance is eased away once it has lasted this long, a quarter of a second, on the same side: a lost packet's lasts, and
+    /// times that swing come back.</summary>
+    private const int Lasts = SampleRate / 4;
 
-    /// <summary>A time that goes back further than this, a second, is no overlap: the file's times began again, as in two recordings joined, and
-    /// the sound goes on from where it is.</summary>
+    /// <summary>Sound is eased onto its file's times by one sample in so many: 0.4 %, less than the 0.5 % the output steers a device's clock by.</summary>
+    private const int EaseShare = 250;
+
+    /// <summary>A time that goes back further than this, a second, or to the file's first, is no overlap: the file's times began again, as in two
+    /// recordings joined, and the sound goes on from where it is.</summary>
     private const int Restart = SampleRate;
+
+    /// <summary>How many times over a read that says "again" is made again: a damaged stretch of a transport stream says so every 64 KB.</summary>
+    private const int Agains = 1000;
 
     /// <summary>How much of a file's stated length may be missing at its end without a word: an encoder rounds it, and leaves a packet off.</summary>
     private const long ShortNs = 250_000_000;
@@ -126,6 +145,7 @@ public sealed unsafe class FfmpegAudioDecoder : IDisposable
     private readonly long _firstTs;
     private readonly long _zeroNs;
     private readonly bool _runsIn;
+    private readonly bool _timed;
     private readonly long _statedEndNs;
     private AVPacket* _packet;
     private AVFrame* _frame;
@@ -140,18 +160,22 @@ public sealed unsafe class FfmpegAudioDecoder : IDisposable
     private int _fifoStart;     // frames
     private int _fifoCount;     // frames
     private long _silence;      // frames of silence owed after the FIFO's
+    private long _silentFrom;   // where that silence begins, as far as it is known
     private long _headSample;   // the place of the next sample read: the FIFO's first
     private long _nextSample;   // the place of the next sample the resampler gives
     private bool _placed;       // a frame since the open or the seek has said where the output stands
     private bool _held;         // _frame waits for what is before it to be read
     private bool _aheadHeld;    // _ahead is the frame after _frame, decoded to see whether it bears its time out
-    private long _off;          // how far the last frame's time was from its place
+    private long _off;          // the least a frame's time has been from its place while it was off to one side
+    private long _offFor;       // how long it has been
     private long _shift;        // what the file's times are behind the sound's place since they began again
     private long _easedTo;      // the place an easing ends at
     private bool _eased;        // the resampler has been stretched: it holds samples back at 48 kHz too
     private long _readToNs;     // where what was read of the file ends, on its own times; the place asked for before anything is
+    private long _packetNs, _packetLongNs; // the packet read last: its time and its length
     private bool _readAny;      // a packet was read since the open or the seek
     private bool _heardSince;   // samples were given since a seek
+    private long _askedNs;      // the last seek's target
     private volatile string _problem = "";
     private bool _draining;
     private bool _flushed;
@@ -167,6 +191,7 @@ public sealed unsafe class FfmpegAudioDecoder : IDisposable
         {
             _stream = _input.BestStream(AVMediaType.AVMEDIA_TYPE_AUDIO);
             var video = _input.BestStream(AVMediaType.AVMEDIA_TYPE_VIDEO);
+            HasPicture = video >= 0;
             Info = MediaInfoReader.Read(_input, video, _stream, path);
             if (_stream < 0)
                 throw new MediaOpenException(MediaProblem.NoStream, "no audio stream in " + System.IO.Path.GetFileName(path));
@@ -178,7 +203,8 @@ public sealed unsafe class FfmpegAudioDecoder : IDisposable
             DurationNs = SoundPlace.EndNs(_input, video, _stream);
             _statedEndNs = SoundPlace.StatedEndNs(_input, video, _stream);
             _runsIn = SoundPlace.RunsIn(s->codecpar->codec_id);
-            _decoder = StreamDecoder.Open(s, DecoderOptions.Default);
+            _timed = SoundPlace.Timed(_input);
+            _decoder = StreamDecoder.Open(s, SoundPlace.Decoding);
             _packet = ffmpeg.av_packet_alloc();
             _frame = ffmpeg.av_frame_alloc();
             _ahead = ffmpeg.av_frame_alloc();
@@ -218,6 +244,18 @@ public sealed unsafe class FfmpegAudioDecoder : IDisposable
     /// <summary>The frames decoded since open: the work the reads and skips did; a seek decodes nothing until the next read, and silence
     /// costs none.</summary>
     internal long FramesDecoded { get; private set; }
+
+    /// <summary>Whether its file has a picture it is to be beside.</summary>
+    internal bool HasPicture { get; }
+
+    /// <summary>The first silence between two sounds read since the last seek, in samples: from where, and to where. None: 0 to 0.</summary>
+    internal (long From, long Until) Hole { get; private set; }
+
+    /// <summary>How much was read since the last seek, from its target on, that would not decode, and where the first of it is.</summary>
+    internal (long Ns, long FromNs) Broken { get; private set; }
+
+    /// <summary>How long before media time 0 the sound begins: that much of it is not heard.</summary>
+    internal long BeforeNs => Math.Max(0, _zeroNs - FfmpegUtil.ToNs(_firstTs, _tb));
 
     /// <summary>The frames there is room for in what is held of the sound.</summary>
     internal int Room => _fifoCapacity;
@@ -279,8 +317,16 @@ public sealed unsafe class FfmpegAudioDecoder : IDisposable
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         var target = Math.Max(0, NsToSample(mediaNs));
-        var from = SampleToNs(target) + _zeroNs - (_runsIn ? SoundPlace.RunInNs : 0);
-        SoundPlace.Seek(_input, _stream, Math.Max(_firstTs, FfmpegUtil.FromNs(from, _tb)));
+        if (_held && target >= _silentFrom && target < _nextSample)
+        {
+            // In the silence before the frame that waits: nothing is read again, however long it is.
+            _fifoCount = 0;
+            _headSample = target;
+            _silence = _nextSample - target;
+            return;
+        }
+        // A packed sound's first packet may lie before the first time the file states: what it gives there is passed by.
+        SoundPlace.Seek(_input, _stream, FfmpegUtil.FromNs(SampleToNs(target) + _zeroNs - (_runsIn ? SoundPlace.RunInNs : 0), _tb));
         ffmpeg.avcodec_flush_buffers(_decoder.Context);
         FreeResampler();
         ffmpeg.av_frame_unref(_frame);
@@ -288,14 +334,18 @@ public sealed unsafe class FfmpegAudioDecoder : IDisposable
         _held = false;
         _aheadHeld = false;
         _placed = false;
+        _offFor = 0;
         _shift = 0;
         _fifoStart = 0;
         _fifoCount = 0;
         _silence = 0;
         _headSample = target;
-        _readToNs = SampleToNs(target);
+        _askedNs = SampleToNs(target);
+        _readToNs = _askedNs;
         _readAny = false;
         _heardSince = false;
+        Hole = default;
+        Broken = default;
         _draining = false;
         _flushed = false;
     }
@@ -315,8 +365,14 @@ public sealed unsafe class FfmpegAudioDecoder : IDisposable
                 return _fifoCount > 0;
             }
             _held = true;
+            var (sounded, ended) = (_placed, _nextSample);
             Place(_frame);
-            _silence = Math.Max(0, _nextSample - _headSample - _fifoCount);
+            var heard = _headSample + _fifoCount;
+            _silence = Math.Max(0, _nextSample - heard);
+            // Sought into a hole: it began where the sound before it ended.
+            _silentFrom = sounded && _fifoCount == 0 ? Math.Min(heard, ended) : heard;
+            if (sounded && _silence > 0 && Hole.Until == 0)
+                Hole = (_silentFrom, _nextSample);
             if (_fifoCount > 0 || _silence > 0)
                 return true;
         }
@@ -339,6 +395,7 @@ public sealed unsafe class FfmpegAudioDecoder : IDisposable
     // The stream's next decoded frame; false at its end.
     private bool Decode(AVFrame* frame)
     {
+        var again = 0;
         while (true)
         {
             var r = ffmpeg.avcodec_receive_frame(_decoder.Context, frame);
@@ -347,8 +404,13 @@ public sealed unsafe class FfmpegAudioDecoder : IDisposable
             if (r == ffmpeg.AVERROR_EOF || (r != FfmpegUtil.ErrorAgain && _draining))
                 return false;
             if (r != FfmpegUtil.ErrorAgain)
-                continue; // A broken frame: the decoder recovers at the next packet.
+            {
+                Break(); // The decoder recovers at the next packet.
+                continue;
+            }
             r = ffmpeg.av_read_frame(_input.Format, _packet);
+            if (r == FfmpegUtil.ErrorAgain && ++again < Agains)
+                continue;
             if (r < 0)
             {
                 Judge(SoundPlace.ReadError(_input, r));
@@ -359,18 +421,27 @@ public sealed unsafe class FfmpegAudioDecoder : IDisposable
             if (_packet->stream_index == _stream)
             {
                 Note(_packet);
-                ffmpeg.avcodec_send_packet(_decoder.Context, _packet);
+                if (ffmpeg.avcodec_send_packet(_decoder.Context, _packet) < 0)
+                    Break();
             }
             ffmpeg.av_packet_unref(_packet);
         }
+    }
+
+    // The packet read last would not decode.
+    private void Break()
+    {
+        if (_packetNs >= _askedNs)
+            Broken = (Broken.Ns + _packetLongNs, Broken.Ns == 0 ? _packetNs : Broken.FromNs);
     }
 
     // How far the file has been read, by its own times.
     private void Note(AVPacket* packet)
     {
         var ts = packet->pts != ffmpeg.AV_NOPTS_VALUE ? packet->pts : packet->dts;
-        var ends = (ts != ffmpeg.AV_NOPTS_VALUE ? FfmpegUtil.ToNs(ts, _tb) - _zeroNs : _readToNs) + FfmpegUtil.DurationNs(packet->duration, _tb);
-        _readToNs = _readAny ? Math.Max(_readToNs, ends) : ends;
+        _packetNs = ts != ffmpeg.AV_NOPTS_VALUE ? FfmpegUtil.ToNs(ts, _tb) - _zeroNs : _readToNs;
+        _packetLongNs = FfmpegUtil.DurationNs(packet->duration, _tb);
+        _readToNs = _readAny ? Math.Max(_readToNs, _packetNs + _packetLongNs) : _packetNs + _packetLongNs;
         _readAny = true;
     }
 
@@ -378,7 +449,7 @@ public sealed unsafe class FfmpegAudioDecoder : IDisposable
     // what was said stands until something is heard again.
     private void Judge(int error)
     {
-        var cut = _readToNs < _statedEndNs - ShortNs;
+        var cut = _statedEndNs > 0 && _readToNs < _statedEndNs - ShortNs;
         if (_problem.Length > 0 && !_heardSince && (error < 0 || cut || !_readAny))
             return;
         var name = System.IO.Path.GetFileName(Path);
@@ -388,43 +459,50 @@ public sealed unsafe class FfmpegAudioDecoder : IDisposable
             : "";
     }
 
-    // Where the frame's first sample goes: the first one since the open or a seek at its own time, each after it where the one before ended.
-    // A time further than the tolerance from there moves it, if the next frame bears it out: one time astray moves nothing.
+    // Where the frame's first sample goes: the first one since the open or a seek at its own time, each after it where the one before ended. A
+    // time a jump away from there moves it, if the next frame bears it out; one nearer that stays off is eased onto.
     private void Place(AVFrame* frame)
     {
         var ts = Time(frame);
         if (!_placed)
         {
             _placed = true;
-            _off = 0;
             _nextSample = ts != ffmpeg.AV_NOPTS_VALUE ? PlaceOf(ts) : Peek(out var after) ? after - Length(frame) : _headSample;
             return;
         }
-        if (ts == ffmpeg.AV_NOPTS_VALUE)
+        if (ts == ffmpeg.AV_NOPTS_VALUE || !_timed)
             return;
-        var place = PlaceOf(ts);
+        var (place, length) = (PlaceOf(ts), Length(frame));
         var ended = _nextSample + (_swr is null ? 0 : ffmpeg.swr_get_delay(_swr, SampleRate));
         var off = place - ended;
-        var slowly = Math.Abs(off - _off) < Step && Math.Abs(off) < 2 * Tolerance;
-        _off = off;
-        if (Math.Abs(off) <= Tolerance || (slowly && _nextSample < _easedTo)
-            || (Peek(out var next) && Math.Abs(next - ended - Length(frame)) <= Tolerance))
-            return;
-        if (off < -Restart)
+        // Packets that came in together after a wait have one time; the times of what follows a hole go on by the frames' own length.
+        if (Math.Abs(off) >= Jump && Peek(out var next) && Math.Abs(next - place - length) <= Math.Clamp(length / 2, Tolerance / 3, Tolerance * 3 / 2))
         {
-            _shift -= off;
-        }
-        else if (slowly)
-        {
-            Ease(off);
-            return;
-        }
-        else
-        {
+            _offFor = 0;
+            if (off < -Restart || (off < 0 && FfmpegUtil.ToNs(ts - _firstTs, _tb) <= SampleToNs(Tolerance)))
+            {
+                _shift -= off;
+                return;
+            }
             EndRun();
             _nextSample = place;
         }
-        _off = 0;
+        else if (Math.Abs(off) <= Tolerance || _nextSample < _easedTo)
+        {
+            _offFor = 0;
+        }
+        else
+        {
+            if (_offFor > 0 && Math.Sign(off) != Math.Sign(_off))
+                _offFor = 0;
+            if (_offFor == 0 || Math.Abs(off) < Math.Abs(_off))
+                _off = off;
+            _offFor += length;
+            if (_offFor < Lasts)
+                return;
+            Ease(_off);
+            _offFor = 0;
+        }
     }
 
     // The place of the frame after this one; false where there is none, or none that says its time.
