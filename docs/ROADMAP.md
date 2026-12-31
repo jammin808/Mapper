@@ -169,9 +169,12 @@ The lab checks still to do:
     FFmpeg's own seek in such a file, as before (`FfmpegAudioDecoder.cs`).
   - Two films joined in one file, the second's clock a later one, have silence of the time between the two, as the picture's times are that far apart
     (`FfmpegAudioDecoder.cs` plays on in a sound alone of a TS, MPEG or OGG). A clock that falls is no hole in either: FFmpeg has it go on as one that
-    ran over, a day later in a TS, and there the picture alone stands for that long. A TS file that ends within its last quarter of a megabyte after an
-    advert has that advert's times for its length, as FFmpeg states it, and an FLV may state its first recording's alone: where the advert's clock is a
-    later one a film is silent from it on then, and a sound alone after two adverts as long as their clocks are apart.
+    ran over, a day later in a TS, and there the picture alone stands for that long. A film goes on after an advert whose clock is far ahead where its
+    file states a length the advert lies past: an MKV written by a recorder states none, and is silent for as long as the clocks are apart. A TS that
+    ends within its last quarter of a megabyte after an advert has that advert's times for its length, as FFmpeg states it: where the advert's clock
+    is a later one a film is silent from it on then, and a sound alone after two adverts as long as their clocks are apart.
+  - A seek to a place more than two seconds from a TS or MPEG file's beginning that FFmpeg answers in another recording's sound, whose clock ends before
+    the first one's begins, is silent: the file is not read from its beginning for it.
   - Where two recordings joined in one file have the same clock for a while, a seek to a time both have may land in either, and in an MP4 written in
     fragments one to a time only the earlier has may land at the later one's end. One that lands in an advert plays to the advert's end, and is silent then
     until the time the programme's clock goes on from: nothing says there that it is one.

@@ -162,6 +162,10 @@ public sealed unsafe class FfmpegAudioDecoder : IDisposable
     /// two joined have two; one that went back FFmpeg takes for one that ran over, and has the sound go on a day later.</summary>
     private const long OtherClock = 60L * SampleRate;
 
+    /// <summary>How far from the file's first time a place may be that is read towards from the file's beginning, in samples: two seconds, for all before
+    /// it is read, and the output asks again for a place that comes too late.</summary>
+    private const int FromBeginning = 2 * SampleRate;
+
     /// <summary>The longest an Ogg's first page of sound is looked through for where the second has it, in samples.</summary>
     private const int FirstPage = 5 * SampleRate;
 
@@ -175,13 +179,13 @@ public sealed unsafe class FfmpegAudioDecoder : IDisposable
     /// <summary>How much of a file's stated length may be missing at its end without a word: an encoder rounds it, and leaves a packet off.</summary>
     private const long ShortNs = 250_000_000;
 
-    private readonly MediaInput _input;
+    private MediaInput _input;
     private readonly StreamDecoder _decoder;
     private readonly int _stream;
     private readonly AVRational _tb;
     private long _opensTs = ffmpeg.AV_NOPTS_VALUE; // the file's first packet's time: before its sound's first one where that packet gives run-in alone
     private readonly long _firstTs;
-    private readonly long _ranOver; // half of what the file's clock counts to before it begins again, in samples: 13 hours in a TS, 25 days in an FLV
+    private readonly long _wrapTs = long.MaxValue; // what the file's clock counts to before it begins again: 26.5 hours in a TS, 50 days in an FLV
     private readonly long _soundTs; // where its sound begins: a fragmented MP4 says 0 where that is late
     private readonly long _zeroNs;
     private readonly bool _runsIn;
@@ -223,6 +227,8 @@ public sealed unsafe class FfmpegAudioDecoder : IDisposable
     private long _moved;        // how far the times went when they last left their line, 0 where they may not come back to it
     private long _leftShift;    // what _shift was on that line
     private readonly List<(long Own, long At)> _left = new(LinesLeft); // where times were left for others that began again: the file's and the sound's place
+    private bool _ended;        // the file's times came to the end it states: that is a part's, and says nothing of what follows
+    private bool _outside;      // the times read are past that end, and are another recording's
     private long _went = long.MinValue;         // the furthest the file's times have been since the open or the seek
     private bool _astray;       // the frame before this one was a jump off, and was not believed
     private bool _eased;        // the resampler has been stretched: it holds samples back at 48 kHz too
@@ -264,7 +270,8 @@ public sealed unsafe class FfmpegAudioDecoder : IDisposable
             _input.KeepOnly(_stream);
             var s = _input.Stream(_stream);
             _tb = s->time_base;
-            _ranOver = s->pts_wrap_bits is > 0 and < 48 ? NsToSample(FfmpegUtil.ToNs(1L << (s->pts_wrap_bits - 1), _tb)) : long.MaxValue;
+            if (s->pts_wrap_bits is > 0 and <= 33)
+                _wrapTs = 1L << s->pts_wrap_bits;
             _firstTs = _input.StartTs(_stream);
             _zeroNs = SoundPlace.ZeroNs(_input, video, _stream);
             DurationNs = SoundPlace.EndNs(_input, video, _stream);
@@ -307,6 +314,10 @@ public sealed unsafe class FfmpegAudioDecoder : IDisposable
             _countedNs = !_ownLength ? Math.Max(0, _zeroNs)
                 : s->nb_frames > 0 ? 0
                 : Math.Max(0, Math.Max(_zeroNs, FfmpegUtil.ToNs(_firstTs, _tb))) + (_readAny ? Math.Max(0, FfmpegUtil.ToNs(_firstTs, _tb) - _zeroNs - _beganNs) : 0);
+            // Without a table of its fragments all of them were read as it was opened, and a late sound's length may be its own alone: no more of it
+            // lies before the sound than it has over the last packet's time.
+            if (_ownLength && s->nb_frames == 0 && s->duration > 0 && ffmpeg.avformat_index_get_entries_count(s) is > 0 and var packets)
+                _countedNs = Math.Clamp(FfmpegUtil.ToNs(_firstTs + s->duration - ffmpeg.avformat_index_get_entry(s, packets - 1)->timestamp, _tb), 0, _countedNs);
             _swrInLayout = (AVChannelLayout*)NativeMemory.AllocZeroed((nuint)sizeof(AVChannelLayout));
             Grow(SampleRate / 4);
         }
@@ -422,9 +433,36 @@ public sealed unsafe class FfmpegAudioDecoder : IDisposable
         // even where all of the file was read ahead.
         if (target == _headSample && !_placed && (!_draining || _aheadCount > 0))
             return;
+        // FFmpeg finds no way back in a joined Ogg once it has read into the next recording: the file is opened again.
+        if (_paged && target < _headSample && Reopened() is { } input)
+        {
+            _input.Dispose();
+            _input = input;
+        }
         // A packed sound's first packet may lie before the first time the file states: what it gives there is passed by.
         ReadFrom(FfmpegUtil.FromNs(SampleToNs(target) + _zeroNs - (_runsIn ? SoundPlace.RunInNs : 0), _tb), target);
         _cameIn = false;
+    }
+
+    // The file opened anew; null where it cannot be: what is open is read on from then, and says what is wrong.
+    private MediaInput? Reopened()
+    {
+        MediaInput? input = null;
+        try
+        {
+            input = MediaInput.Open(Path);
+            if (input.BestStream(AVMediaType.AVMEDIA_TYPE_AUDIO) == _stream)
+            {
+                input.KeepOnly(_stream);
+                return input;
+            }
+        }
+        catch (MediaOpenException)
+        {
+            return null;
+        }
+        input.Dispose();
+        return null;
     }
 
     // Reads towards a place from the last packet at or before a time of the file's, as if nothing had been read before.
@@ -445,6 +483,8 @@ public sealed unsafe class FfmpegAudioDecoder : IDisposable
         _shift = 0;
         _moved = 0;
         _left.Clear();
+        _ended = false;
+        _outside = false;
         _went = long.MinValue;
         _astray = false;
         _fifoStart = 0;
@@ -489,10 +529,11 @@ public sealed unsafe class FfmpegAudioDecoder : IDisposable
                 _cameIn = true;
                 var landed = Time(_frame);
                 var second = FfmpegUtil.FromNs(SampleToNs(Window), _tb);
-                if (landed != ffmpeg.AV_NOPTS_VALUE && landed < _firstTs - second && FfmpegUtil.FromNs(_askedNs + _zeroNs, _tb) > _firstTs - second)
+                var after = _askedNs + _zeroNs - FfmpegUtil.ToNs(_firstTs, _tb);
+                if (landed != ffmpeg.AV_NOPTS_VALUE && landed < _firstTs - second && after > -SampleToNs(Window) && after <= SampleToNs(FromBeginning))
                 {
                     // A landing that far before the file's first time, for a place that is not before it, is in another recording: what was asked for is
-                    // to be read towards from the file's beginning.
+                    // to be read towards from the file's beginning, where it is near that.
                     ReadFrom(_opensTs, _headSample);
                     return true;
                 }
@@ -769,8 +810,9 @@ public sealed unsafe class FfmpegAudioDecoder : IDisposable
 
     // The times left their line for good, by so much. The sound is moved with them, unless they began again or say what the file cannot hold: it
     // goes on then. Times that come back to the line they left, less what was lost meanwhile, were wrong: the sound is put where that line has it.
-    // Those that went past it, as at a join, come back to none, and neither do those past the length the file states, or on by half of what the file's
-    // clock can count: FFmpeg has a clock that goes back go on so, as one that ran over. Where times had begun again,
+    // Those that went past it, as at a join, come back to none, and neither do those past the length the file states, until its times came to that
+    // length: it is a part's then, but what follows a time past it, on by a second or more, is past it too. Nor do those on by a minute or more to what
+    // the file's clock cannot count to: FFmpeg has a clock that goes back go on so, as one that ran over. Where times had begun again,
     // those that go on as the line did that was left for them, or from where it was left, are no hole: a damaged field had them begin, or something
     // was put into a recording.
     private void Move(long ts, long at, long by, long went)
@@ -779,7 +821,11 @@ public sealed unsafe class FfmpegAudioDecoder : IDisposable
         var first = PlaceOf(_firstTs) - _shift;
         var began = own <= first + Tolerance && went >= first + Jump;
         var lost = by + _moved;
-        var past = by > 0 && ((own >= _beyond && at - _shift < _beyond) || by >= _ranOver);
+        var ran = at - _shift;
+        _ended |= !_outside && ran >= _beyond - Restart - Window / 2;
+        var past = (by > 0 && own >= _beyond && (_outside ? by >= Restart : ran < _beyond && (!_ended || by >= OtherClock)))
+            || (by >= OtherClock && ts >= _wrapTs && at < PlaceOf(_wrapTs));
+        _outside = past || (_outside && own >= _beyond);
         var (shift, place) = (_shift, at + by);
         if (!began && !past && Math.Sign(by) == -Math.Sign(_moved) && lost >= -Tolerance && lost * 2 <= Math.Abs(_moved))
         {

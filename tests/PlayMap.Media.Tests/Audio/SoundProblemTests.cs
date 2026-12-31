@@ -315,6 +315,27 @@ public sealed class SoundProblemTests : IDisposable
         Assert.Equal("", decoder.Problem);
     }
 
+    /// <summary>One that was cut off says so, by the same measure: with a table of its fragments its sound's length is counted from its times' 0, without
+    /// one from where the sound begins.</summary>
+    [Theory]
+    [InlineData("dash+delay_moov", "1")]
+    [InlineData("dash+delay_moov", "3")]
+    [InlineData("frag_keyframe+delay_moov", "1")]
+    [InlineData("frag_keyframe+delay_moov", "3")]
+    public void AFilmInFragmentsWhoseSoundBeginsLateSaysWhereItWasCut(string flags, string late)
+    {
+        var whole = File.ReadAllBytes(Make("late.mp4", [.. Picture, "-itsoffset", late, .. Tone(6), "-c:v", "mpeg4", "-g", "25", "-c:a", "aac", "-movflags", flags]));
+        File.WriteAllBytes(At("cut.mp4"), whole[..(whole.Length * 6 / 10)]);
+        using (var decoder = new FfmpegAudioDecoder(At("late.mp4")))
+        {
+            Rest(decoder);
+            Assert.Equal("", decoder.Problem);
+        }
+        using var cut = new FfmpegAudioDecoder(At("cut.mp4"));
+        Rest(cut);
+        Assert.EndsWith(": it may be cut short, copy it again", cut.Problem, StringComparison.Ordinal);
+    }
+
     /// <summary>A recording in fragments that was broken off, its last times beyond what was written: that is said.</summary>
     [Theory]
     [InlineData("cut.mp4", true)]
