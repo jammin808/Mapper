@@ -135,6 +135,45 @@ public sealed class PackageSoundTests : IAsyncLifetime, IAsyncDisposable
         Assert.InRange(Math.Sqrt(buffer.Sum(x => x * (double)x) / buffer.Length), 0.35, 0.36);
     }
 
+    /// <summary>A clip of a package whose sound begins half a second after its picture is silent until then.</summary>
+    [FfmpegFact]
+    public async Task APackagesClipWhoseSoundBeginsLateIsHeardWhereItBegins()
+    {
+        var package = Imported();
+        File.Copy(await AirAudioTests.LateAsync(), package.PlaceOf(package.Manifest.Outputs[0]), overwrite: true);
+        var rig = Start([Item("md_clip", package.Manifest.Identities()[0], Elsewhere + "clip.mov")]);
+        await using var air = rig.Engine.StartAirAudio(AudioOut.OpenLoopback(rig.Clock));
+        await rig.Ok("PLAYLIST GO pl_show");
+        Assert.True(await ShowRig.Eventually(() => air.ItemId is not null || air.Problem.Length > 0));
+        Assert.Equal(("it_md_clip", ""), (air.ItemId, air.Problem));
+        var anchor = rig.Engine.Playback.Lane("pl_show")!.Clip.Anchor;
+        var buffer = new float[AudioOut.BlockFrames * FfmpegAudioDecoder.Channels];
+        double Level(long untilNs)
+        {
+            while (anchor.MediaAt(rig.Now) < untilNs)
+            {
+                rig.Advance(AudioOut.BlockFrames * 1000.0 / FfmpegAudioDecoder.SampleRate);
+                air.Output.Render(buffer);
+            }
+            return Math.Sqrt(buffer.Sum(x => x * (double)x) / buffer.Length);
+        }
+        Assert.Equal(0, Level(470_000_000));
+        Assert.InRange(Level(700_000_000), 0.35, 0.36);
+    }
+
+    /// <summary>A package whose file a hand has deleted takes no sound away: the clip's own file is heard.</summary>
+    [Fact]
+    public async Task ADeletedPackageLeavesTheClipsOwnFile()
+    {
+        var package = Imported();
+        File.Delete(package.PlaceOf(package.Manifest.Outputs[0]));
+        var rig = Start([Item("md_clip", package.Manifest.Identities()[0], AirAudioTests.Tone.Value)]);
+        await using var air = rig.Engine.StartAirAudio(AudioOut.OpenNull("a test's", rig.Clock));
+        await rig.Ok("PLAYLIST GO pl_show");
+        Assert.True(await ShowRig.Eventually(() => air.ItemId is not null || air.Problem.Length > 0));
+        Assert.Equal(("it_md_clip", ""), (air.ItemId, air.Problem));
+    }
+
     /// <summary>What an import makes of a package's titles, pictures and stills, has no sound: on the air each is silent, and nothing is said to be
     /// wrong.</summary>
     [FfmpegTheory]

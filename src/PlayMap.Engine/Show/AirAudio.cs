@@ -148,7 +148,7 @@ public sealed class AirAudio : IAsyncDisposable
     {
         var node = _engine.Services.Media as MediaBackend;
         string? Kept(string hash) => !ContentHasher.IsValid(hash) ? null
-            : _engine.Services.Media?.PathForHash(hash) ?? (node?.Packages.TryFind(hash, out var packaged) == true ? packaged : null);
+            : _engine.Services.Media?.PathForHash(hash) ?? (node?.Packages.TryFind(hash, out var packaged) == true && File.Exists(packaged) ? packaged : null);
         if (Kept(media.ContentHash) is { } stored)
             return stored;
         var path = MediaLibrary.ResolvePath(media, _engine.ProjectFolderForFiles);
@@ -208,6 +208,8 @@ public sealed class AirAudio : IAsyncDisposable
         // The first service step plays at the air's gain now, never at what the output last had (a panic or MASTER 0 while idle).
         var timeline = new AirTimeline(this, item.PlaylistId, item.ItemId);
         timeline.NoteVolume();
+        // The one before, stopped first, cannot put its own volume in this one's place.
+        Output.Stop();
         Output.Volume = timeline.GainAt(_engine.LeaderNowNs);
         Output.Play(decoder, timeline);
         _timeline = timeline;
@@ -254,7 +256,7 @@ public sealed class AirAudio : IAsyncDisposable
         }
 
         /// <summary>The air's gain × the item's volume at a leader instant. The item on the air has its volume from the snapshot its anchor is
-        /// from, so one that is loaded again has both at once; one that is not has what the lane last had for it.</summary>
+        /// from; one that is not has what the lane last had for it.</summary>
         public float GainAt(long leaderNs)
         {
             var volume = owner._engine.Snapshot.Playback.Playlists.TryGetValue(playlistId, out var lane) && lane.ItemId == itemId

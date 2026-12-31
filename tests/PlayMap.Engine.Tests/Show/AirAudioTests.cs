@@ -299,6 +299,76 @@ public sealed class AirAudioTests(ITestOutputHelper log)
         AssertAt(0.25, Levels(rig, sound, shows + 1_500_000_000, "alone"));
     }
 
+    /// <summary>The first block of an item that comes in is at its own volume, before the lane has gone round again.</summary>
+    [Fact]
+    public async Task AnItemsFirstBlockIsAtItsOwnVolume()
+    {
+        await using var rig = new ShowRig(IntoAQuarter());
+        await using var sound = await Playing(rig);
+        var buffer = new float[Block * FfmpegAudioDecoder.Channels];
+        AssertAt(1, Levels(rig, sound, rig.Now + Second / 2, "the first item"));
+        await rig.Ok("PLAYLIST NEXT pl_show");
+        var peak = await rig.Engine.Lane.RunAsync(() =>
+        {
+            rig.Advance(BlockMs);
+            for (var i = 0; i < 10_000 && sound.ItemId != "it_after"; i++)
+            {
+                Thread.Sleep(1);
+                sound.Follow(rig.Engine.Snapshot, rig.Now);
+            }
+            sound.Output.Render(buffer);
+            return buffer.Max();
+        });
+        Assert.Equal("it_after", sound.ItemId);
+        Assert.InRange(peak, 0.124, 0.126);
+    }
+
+    /// <summary>An item that takes over from a louder one is never heard at that one's volume, whenever the output's thread reads.</summary>
+    [Fact]
+    public async Task AnItemThatTakesOverIsNeverHeardAtTheVolumeOfTheOneBefore()
+    {
+        var silent = await File.ReadAllBytesAsync(Tone.Value);
+        silent.AsSpan(44).Clear();
+        var file = Path.Combine(Directory.CreateTempSubdirectory("playmap-air-audio-").FullName, "silent.wav");
+        await File.WriteAllBytesAsync(file, silent);
+        var p = ToneShow();
+        var list = p.Playlists[0];
+        await using var rig = new ShowRig(p with
+        {
+            Media = [p.Media[0], p.Media[0] with { Id = "md_silent", Location = file }],
+            Playlists = [list with { Items = [PlaylistItem.For("it_tone", SourceRef.Media("md_silent"), "Silent") with { Volume = 4 }, list.Items[1] with { Volume = 0.05 }] }],
+        });
+        await using var sound = await Playing(rig);
+        var (stop, most) = (false, 0f);
+        var output = new Thread(() =>
+        {
+            var block = new float[32 * FfmpegAudioDecoder.Channels];
+            while (!Volatile.Read(ref stop))
+            {
+                sound.Output.Render(block);
+                most = Math.Max(most, block.Max());
+            }
+        });
+        output.Start();
+        try
+        {
+            for (var i = 0; i < 200; i++)
+            {
+                var item = i % 2 == 0 ? "it_after" : "it_tone";
+                await rig.Ok("PLAYLIST GO pl_show " + item);
+                rig.Advance(1);
+                Assert.True(await ShowRig.Eventually(() => sound.ItemId == item), sound.Problem);
+                await Task.Delay(2);
+            }
+        }
+        finally
+        {
+            Volatile.Write(ref stop, true);
+            output.Join();
+        }
+        Assert.InRange(most, 0.02, 0.0255);
+    }
+
     /// <summary>The volume of an item that waits, or that is coming in, is the one its record has now, which is the one it is loaded with at
     /// the switch: nobody hears the switch.</summary>
     [Fact]
@@ -320,7 +390,7 @@ public sealed class AirAudioTests(ITestOutputHelper log)
     }
 
     /// <summary>A show of one file, made of <paramref name="how"/> by the ffmpeg tool.</summary>
-    private static async Task<(Project Show, string File)> FileShowAsync(string name, params string[] how)
+    internal static async Task<(Project Show, string File)> FileShowAsync(string name, params string[] how)
     {
         var file = Path.Combine(Directory.CreateTempSubdirectory("playmap-air-audio-").FullName, name);
         var psi = new System.Diagnostics.ProcessStartInfo(Host.FfmpegFactAttribute.Tool()!) { UseShellExecute = false, RedirectStandardError = true };
@@ -334,12 +404,38 @@ public sealed class AirAudioTests(ITestOutputHelper log)
         return (show with { Media = [show.Media[0] with { Location = file, Info = show.Media[0].Info with { DurationNs = 8_000_000_000 } }] }, file);
     }
 
+    /// <summary>The tone in a film whose picture begins half a second before it.</summary>
+    internal static async Task<string> LateAsync() =>
+        (await FileShowAsync("late.mov", "-f", "lavfi", "-i", "testsrc2=s=64x64:r=25:d=4", "-itsoffset", "0.5", "-i", Tone.Value, "-c:v", "mpeg4", "-c:a", "alac")).File;
+
+    /// <summary>A film that fades in and whose sound begins later is silent until then, inside the fade, and sounds at its own volume.</summary>
+    [Host.FfmpegFact]
+    public async Task AFadeIntoAFilmWithALateSoundIsSilentThenAtItsVolume()
+    {
+        var p = IntoAQuarter();
+        var list = p.Playlists[0];
+        await using var rig = new ShowRig(p with
+        {
+            Media = [p.Media[0], p.Media[0] with { Id = "md_late", Location = await LateAsync() }],
+            Playlists = [list with { Items = [list.Items[0], list.Items[1] with { Source = SourceRef.Media("md_late") }] }],
+        });
+        var shows = rig.Now + 3 * Second;
+        await using var sound = await Playing(rig);
+        AssertAt(1, Levels(rig, sound, rig.Now + Second, "the first item"));
+        await ComesIn(rig, sound, shows + 50_000_000);
+        Assert.Equal((0.0, 0.0), Levels(rig, sound, shows + 480_000_000, "before its sound"));
+        rig.Clock.NowNs = shows + 520_000_000;
+        AssertAt(0.25, Levels(rig, sound, shows + 950_000_000, "in the fade"));
+        AssertAt(0.25, Levels(rig, sound, shows + 1_300_000_000, "over the switch"));
+        Assert.Equal("", sound.Problem);
+    }
+
     /// <summary>A film whose sound begins half a second after its picture sounds then on the air: silent until its item's half second.</summary>
     [Host.FfmpegFact]
     public async Task SoundThatBeginsAfterItsPictureSoundsWhereItBegins()
     {
-        var (show, _) = await FileShowAsync("late.mov", "-f", "lavfi", "-i", "testsrc2=s=64x64:r=25:d=4", "-itsoffset", "0.5", "-i", Tone.Value, "-c:v", "mpeg4", "-c:a", "alac");
-        await using var rig = new ShowRig(show);
+        var show = ToneShow();
+        await using var rig = new ShowRig(show with { Media = [show.Media[0] with { Location = await LateAsync() }] });
         await using var sound = rig.Engine.StartAirAudio(AudioOut.OpenLoopback(rig.Clock));
         var buffer = new float[Block * FfmpegAudioDecoder.Channels];
         await rig.Ok("PLAYLIST GO pl_show");
