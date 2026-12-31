@@ -274,9 +274,9 @@ just started and listens for its backups (docs/FLEET.md) — and the node with t
 a worker and is handed over on the lane's tick; it reads the item's own file, looked for as the picture's is — the node's store, a
 delivery package, then the item's location — or, when none is here and the optimised version the picture plays has sound, the version's
 file. An item that cannot sound says why in `STATE.show.sound.problem`: its file has no sound this node can play; it runs at a rate
-sound does not play; or its file stopped reading before its end, with where ("cut.mp4's sound cannot be read from 0:35 on: the file is
-cut short, copy it again", or the system's own reason and "check the file, and the drive or network it is on"). What was read plays,
-the rest is silent, and a file that reads again is heard again. Sound plays 0.5× to
+sound does not play; or its file stopped reading before its end, with where ("cut.mp4's sound ends at 0:35, but the file says
+1:10: it may be cut short, copy it again", or the system's own reason and "check the file, and the drive or network it is on"). What was
+read plays, the rest is silent, and a file that reads again is heard again. Sound plays 0.5× to
 2× (its pitch, with the ±0.5 % correction's room beyond either end); at any other rate the item stays on the air silent, as when
 paused, and from the first step back in range its sound resyncs onto the anchor. The exe's show part opens the machine's output
 (`show.airSound`: `default`, `off` or an OpenAL device's name) on the node's own clock — the one the network clock maps to the
@@ -284,9 +284,12 @@ leader's, so an output on any other is refused; a node with no device plays the 
 
 An item's sound is beside its picture by the file's own times. Media time 0 is the picture's first instant: a sound that begins later is
 silent until then, one that begins earlier is heard from there on, and a hole of a tenth of a second or more is silence of its length.
-Under a tenth nothing is cut or filled, because the times of whole files swing that far: a place that stays off for a quarter of a second
-is eased away at 0.4 %, so a lost packet's 21 ms are made up for within six seconds. Times that go back by more than a second, or to the
-file's first, begin again: recordings joined end to end are all heard. An AVI's sound has no times but its first.
+Under a tenth nothing is cut or filled, because the times of whole files swing that far: a place that stays off on one side for a second
+is eased away at 0.4 % and measured again each second, so a lost packet's 21 ms are made up for within seven seconds. Times that go back by
+more than a second, or to the file's first, begin again: recordings joined end to end are all heard. A time more than a second past the
+end its file states is wrong and moves nothing, and one that proves wrong when the times after it come back is undone there. Only MKV,
+WebM, MOV, MP4, TS, MPEG, FLV, OGG, WMV and NUT files have times to go by: in every other kind (AVI, WAV, bare AC-3, DTS, AAC or MP3) they are
+only counted, so the sound runs on from the file's beginning and a hole in it is not seen.
 
 Every output runs one service step — on a device's own thread (OpenAL Soft over WASAPI on Windows, PulseAudio or ALSA on Linux),
 on the loopback's pull, on the null output's thread — and each step reads the output's clock once, right after a device's position

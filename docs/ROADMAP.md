@@ -158,7 +158,18 @@ The lab checks still to do:
   - The volume of the item that is on the air, edited, is heard when the item is loaded again (`PlaybackLanes.Refresh`).
   - An optimised version copies its source's sound as it is: it plays what follows a hole early, refuses a source with Opus or FLAC sound that
     begins late, and one whose sound overlaps itself (`HapPieces.cs`). The air and an export read the source while it is there.
-  - A WAV, OGG, AVI, TS, bare AAC, MKV, WebM or FLV file that was cut short cannot be told from a whole one: its end is silent and nothing is said.
+  - A WAV, W64, OGG, AVI, TS, bare AAC, MKV, WebM or FLV file that was cut short cannot be told from a whole one: its end is silent and nothing is said.
+  - A film whose times go back by a little over a second is taken for a recording that begins again, so the sound after it is late by that much.
+    A film should ask for more than a second unless the times go back to its first (`FfmpegAudioDecoder.cs`).
+  - A hole whose next two packets do not bear each other's times out (a lone packet, packets stamped in groups) is not filled, and what follows
+    it is early. After a seek the sound of AC-3 in an MPEG file is one packet (32 ms) late (`FfmpegAudioDecoder.cs`).
+  - The lane asks whether a clip's file is there (`AirAudio.PathOf`, on its tick), and waits at the next hand-over for a decoder that is still
+    reading (`AirAudio.Hand` into `AudioOut.Stop`): on a share whose machine has gone each holds every other line until the system gives up.
+    The first belongs on the worker that opens the decoder.
+- **A PANIC that comes while the one before it still sends its lines** (`EngineCore.Panic.cs`). `STATE.show.panic` can say "applied" of the new
+  one's line before it ran: `SendSystemLineAsync` writes the stage of the line that ended over that of the one that began since. And the two
+  lines of one projector or of FX-OFF can run in the wrong order, so the later PANIC's is undone by the earlier's. A number for each key,
+  raised as a line begins and asked before it runs and before its stage is written, closes both.
 - A scan's own folder is read back as this node wrote it (`ScanArchive.Load` in `ScanOutcome.cs`): its `mesh.ply` is held to the
   bytes of its file but to no import's rules, and a scan's `dataPath` in a project is followed wherever it leads. A show folder or
   a backup from elsewhere brings both.
