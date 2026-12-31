@@ -288,17 +288,17 @@ public sealed class AirAudioTests(ITestOutputHelper log)
             Pull(rig, sound.Output, buffer);
         Assert.InRange(Pull(rig, sound.Output, buffer), 0.35, 0.36);
     }
+}
 
-    /// <summary>A media edge whose store holds one file, by its hash; nothing else resolves.</summary>
-    private sealed class StoreOnly(string hash, string path) : IMediaBackend
-    {
-        public Task<MediaImport> ImportAsync(string location, IProgress<double>? progress, CancellationToken ct) =>
-            throw new NotSupportedException("this test imports nothing");
+/// <summary>A media edge whose store holds one file, by its hash; nothing else resolves.</summary>
+internal sealed class StoreOnly(string hash, string path) : IMediaBackend
+{
+    public Task<MediaImport> ImportAsync(string location, IProgress<double>? progress, CancellationToken ct) =>
+        throw new NotSupportedException("this test imports nothing");
 
-        public Core.Media.IVideoSource? Open(MediaItem item) => null;
+    public Core.Media.IVideoSource? Open(MediaItem item) => null;
 
-        public MediaReadiness Readiness(MediaItem item) => new(true, true, true, true, "ready");
+    public MediaReadiness Readiness(MediaItem item) => new(true, true, true, true, "ready");
 
-        public string? PathForHash(string contentHash) => string.Equals(contentHash, hash, StringComparison.Ordinal) ? path : null;
-    }
+    public string? PathForHash(string contentHash) => string.Equals(contentHash, hash, StringComparison.Ordinal) ? path : null;
 }

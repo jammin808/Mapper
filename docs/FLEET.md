@@ -122,9 +122,15 @@ count cap there, since its 512 KB bound already bounds what it holds (docs/round
 
 ## The hot backup
 
-**Which backup, when.** With a second PlayMap machine, this one: it follows the show live, takes over in place and stays in time. Files made
-with `EXPORT OUTPUT` (docs/EXPORT.md) are for the day PlayMap cannot run and there is no second machine: silent, without what is live, and
-with no common time between their players.
+**Which backup, when.**
+
+| There is | Use | What it does, and does not |
+|---|---|---|
+| a second PlayMap machine | the hot backup, this section | follows the show live, takes over in place and stays in time |
+| no second machine | the backup files, `EXPORT SHOW` or *Make backup files…* on a playlist (docs/EXPORT.md) | a file of every screen for every GO, with a sheet that says how to play them in Patterns or VLC. Without what is live, as old as the day they were made, and with no common time between their players |
+| both | both: the files on a stick, for the day that takes both machines | preflight says when they are not the show's any more |
+
+A person starts the files by hand: nothing here takes over by itself but the hot backup.
 
 A frame is a pure function of the show, its playlists' anchors, the air and the leader instant. A backup takes each of those from its
 primary, each with the leader instant it takes effect, and follows the primary's clock, so it draws the same frame for the same

@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
+using PlayMap.Core.Export;
 using PlayMap.Core.Media.Hap;
 using PlayMap.Core.Media.Optimise;
 using PlayMap.Core.Model;
@@ -12,7 +13,7 @@ using PlayMap.Render.Platform;
 
 namespace PlayMap.Engine.Export;
 
-/// <summary>"PlayMap export-worker &lt;request.json&gt;": the process that makes one job's files, HAP Q, beside its request file, and ends. It
+/// <summary>"PlayMap export-worker &lt;request.json&gt;": the process that makes one job's files beside its request file, and ends. It
 /// lowers its own CPU priority, opens no port, takes no part of a node and reads nothing of one but the files the request names. Every
 /// output of a frame is drawn before the next frame is.
 ///
@@ -21,6 +22,9 @@ namespace PlayMap.Engine.Export;
 /// written is the engine's to delete.</para></summary>
 public static class ExportWorker
 {
+    /// <summary>The run's sound beside the files until they have it.</summary>
+    internal const string SoundName = "sound.wav";
+
     public static int Run(string[] args)
     {
         ArgumentNullException.ThrowIfNull(args);
@@ -37,12 +41,14 @@ public static class ExportWorker
         using var go = new ManualResetEventSlim(true);
         using var stop = new CancellationTokenSource();
         new Thread(() => Listen(go, stop)) { IsBackground = true, Name = "export input" }.Start();
+        var folder = "";
         try
         {
             if (args.Length != 2)
                 throw new ExportException($"{ExportJob.Word} takes its request file");
             var path = Path.GetFullPath(args[1]);
-            Make(ExportJob.Read(path), Path.GetDirectoryName(path)!, said.WriteLine, go, stop.Token);
+            folder = Path.GetDirectoryName(path)!;
+            Make(ExportJob.Read(path), folder, said.WriteLine, go, stop.Token);
             return 0;
         }
         catch (OperationCanceledException)
@@ -53,7 +59,8 @@ public static class ExportWorker
                                        or IOException or UnauthorizedAccessException or GpuException or NotSupportedException or ArgumentException
                                        or InvalidOperationException or DllNotFoundException)
         {
-            said.WriteLine(WorkerProtocol.Failed("", ex.Message));
+            // They go to STATE, the journal and the desk: a file of the job's is named there without its folder.
+            said.WriteLine(WorkerProtocol.Failed("", folder.Length == 0 ? ex.Message : ex.Message.Replace(folder + Path.DirectorySeparatorChar, "", StringComparison.Ordinal)));
         }
         return 1;
     }
@@ -64,43 +71,43 @@ public static class ExportWorker
         if (!FfmpegLoader.TryLoad(out _))
             throw new ExportException("this node has no FFmpeg 9 libraries that load");
         var request = job.Request;
-        var surfaceless = OperatingSystem.IsLinux() && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY"))
-            && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("WAYLAND_DISPLAY"));
-        using var platform = GpuPlatforms.Create(new PlatformRequest(Surfaceless: surfaceless), new GpuDeviceOptions(CheckErrors: true, DebugOutput: false));
-        using var encoder = platform.CreateHapEncoder() ?? throw new ExportException($"the {platform.Name} platform has no HAP encoder");
-        var recipe = Recipe.For("hap-q", EncodeQuality.Show);
-        if (!encoder.Supports(HapCodec.HapQ, recipe.Quality, out var why))
-            throw new ExportException(why);
-        say(WorkerProtocol.Hello(Environment.ProcessId, $"{platform.Device.Adapter.Driver} · {platform.Device.Adapter.Name}", encoder.Id));
-        using var blocks = new HapBlocks();
-        var packer = new HapPacker();
-        int Encode(ReadOnlySpan<byte> rgba, int w, int h, ref byte[] packet)
-        {
-            encoder.Encode(rgba, w, h, HapCodec.HapQ, recipe.Quality, blocks);
-            return packer.Pack(blocks, recipe.ChunksFor(w), recipe.SecondStage, recipe.RawBelowGain, ref packet);
-        }
-
+        using var hap = job.Format == ExportFormat.HapQ.Id ? new HapEncoding() : null;
+        say(WorkerProtocol.Hello(Environment.ProcessId, hap?.Driver ?? "", hap?.Id ?? job.Format));
         var project = ProjectJson.Deserialize(request.Project);
-        var files = new List<ExportFile>();
+        var files = new List<IExportFile>();
+        void Held(long frame)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (go.IsSet)
+                return;
+            say(WorkerProtocol.Held("", true, frame));
+            go.Wait(ct);
+            say(WorkerProtocol.Held("", false, frame));
+        }
+        var sound = request.Sound.IsEmpty ? null : Path.Join(folder, SoundName);
 #pragma warning disable VSTHRD002 // The encoder's context is this thread's: it waits for frames drawn on other threads, none of which waits for it.
-        var engine = ExportEngine.StartAsync(request, ct).GetAwaiter().GetResult();
+        ExportEngine? engine = null;
         try
         {
+            var heard = "";
+            if (sound is not null)
+                heard = ExportSound.Write(sound, request.Sound, ExportSound.Samples(request.Rate, job.Frames), () => Held(0));
+            // The files first: one that cannot be made is said before anything is drawn. One of them has the run's sound: from every
+            // projector's player it would sound as often.
             for (var i = 0; i < job.Files.Length; i++)
             {
-                var output = project.FindOutput(request.Outputs[i])!;
-                files.Add(new ExportFile(Path.Join(folder, job.Files[i]), output.Width, output.Height, request.Rate, job.Frames, Encode));
+                var output = project.FindOutput(request.Outputs[i]) ?? throw new ExportException($"the show has no output {request.Outputs[i]}");
+                var path = Path.Join(folder, job.Files[i]);
+                files.Add(hap is null ? new Av1File(path, output.Width, output.Height, request.Rate, job.Frames, i == 0 ? sound : null)
+                    : new ExportFile(path, output.Width, output.Height, request.Rate, job.Frames, hap.Encode, i == 0 ? sound : null));
             }
+            engine = ExportEngine.StartAsync(request, ct).GetAwaiter().GetResult();
+            say(WorkerProtocol.Hello(Environment.ProcessId, engine.Renderer, hap?.Id ?? job.Format));
             var clock = Stopwatch.StartNew();
             long said = 0, at = 0;
             for (long k = 0; k < job.Frames; k++)
             {
-                if (!go.IsSet)
-                {
-                    say(WorkerProtocol.Held("", true, k));
-                    go.Wait(ct);
-                    say(WorkerProtocol.Held("", false, k));
-                }
+                Held(k);
                 var pictures = engine.FrameAsync(k, ct).GetAwaiter().GetResult();
                 for (var i = 0; i < files.Count; i++)
                     files[i].Write(pictures[i]);
@@ -112,17 +119,65 @@ public static class ExportWorker
             }
             for (var i = 0; i < files.Count; i++)
             {
-                var made = files[i].Finish(ct);
-                say(WorkerProtocol.Done(request.Outputs[i], made.Frames, made.Quality, "no audio", made.Note));
+                var made = files[i].Finish(() => Held(job.Frames), ct);
+                say(WorkerProtocol.Done(request.Outputs[i], made.Frames, made.Quality, made.Sound,
+                    string.Join("; ", new[] { made.Note, i == 0 ? heard : "" }.Where(n => n.Length > 0))));
             }
         }
         finally
         {
             foreach (var file in files)
                 file.Dispose();
-            engine.DisposeAsync().AsTask().GetAwaiter().GetResult();
+            if (sound is not null)
+                File.Delete(sound);
+            engine?.DisposeAsync().AsTask().GetAwaiter().GetResult();
         }
 #pragma warning restore VSTHRD002
+    }
+
+    /// <summary>HAP Q as the node encodes it: on a graphics context of its own, on the thread that made it.</summary>
+    private sealed class HapEncoding : IDisposable
+    {
+        private readonly IGpuPlatform _platform;
+        private readonly IHapBlockEncoder _encoder;
+        private readonly HapBlocks _blocks = new();
+        private readonly HapPacker _packer = new();
+        private readonly Recipe _recipe = Recipe.For(ExportFormat.HapQ.Id, EncodeQuality.Show);
+
+        public HapEncoding()
+        {
+            var surfaceless = OperatingSystem.IsLinux() && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY"))
+                && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("WAYLAND_DISPLAY"));
+            _platform = GpuPlatforms.Create(new PlatformRequest(Surfaceless: surfaceless), new GpuDeviceOptions(CheckErrors: true, DebugOutput: false));
+            try
+            {
+                _encoder = _platform.CreateHapEncoder() ?? throw new ExportException($"the {_platform.Name} platform has no HAP encoder");
+                if (!_encoder.Supports(HapCodec.HapQ, _recipe.Quality, out var why))
+                    throw new ExportException(why);
+            }
+            catch
+            {
+                Dispose();
+                throw;
+            }
+        }
+
+        public string Driver => $"{_platform.Device.Adapter.Driver} · {_platform.Device.Adapter.Name}";
+
+        public string Id => _encoder.Id;
+
+        public int Encode(ReadOnlySpan<byte> rgba, int w, int h, ref byte[] packet)
+        {
+            _encoder.Encode(rgba, w, h, HapCodec.HapQ, _recipe.Quality, _blocks);
+            return _packer.Pack(_blocks, _recipe.ChunksFor(w), _recipe.SecondStage, _recipe.RawBelowGain, ref packet);
+        }
+
+        public void Dispose()
+        {
+            _blocks.Dispose();
+            _encoder?.Dispose();
+            _platform.Dispose();
+        }
     }
 
     /// <summary>The engine's lines, until its end of them closes.</summary>

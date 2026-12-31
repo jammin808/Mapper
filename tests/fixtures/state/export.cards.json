@@ -84,10 +84,63 @@
       {
         "label": "File",
         "path": "file"
+      },
+      {
+        "label": "Files made",
+        "path": "made"
+      },
+      {
+        "label": "Of files",
+        "path": "files"
       }
     ],
     "actions": [
       "EXPORT CANCEL {id}"
+    ]
+  },
+  {
+    "id": "export.set",
+    "title": "Backup files",
+    "path": "export.sets[]",
+    "key": "folder",
+    "light": {
+      "path": "state",
+      "amber": [
+        "stale",
+        "missing",
+        "changed",
+        "unknown",
+        "unreadable"
+      ],
+      "green": [
+        "current"
+      ]
+    },
+    "words": "words",
+    "fields": [
+      {
+        "label": "Playlist",
+        "path": "name"
+      },
+      {
+        "label": "State",
+        "path": "state"
+      },
+      {
+        "label": "Files",
+        "path": "files"
+      },
+      {
+        "label": "Outputs",
+        "path": "outputs"
+      },
+      {
+        "label": "Folder",
+        "path": "folder"
+      }
+    ],
+    "actions": [
+      "EXPORT SHOW {playlist}"
     ]
   }
 ]

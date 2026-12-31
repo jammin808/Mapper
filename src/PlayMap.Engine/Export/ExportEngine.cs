@@ -47,6 +47,9 @@ internal sealed class ExportEngine : IAsyncDisposable
             : throw new ExportException($"the show has no output {id}"))];
     }
 
+    /// <summary>What draws it: the graphics driver by its own name.</summary>
+    public string Renderer => _host.RendererName;
+
     /// <summary>The engine once the show is ready to draw its first frame.</summary>
     public static async Task<ExportEngine> StartAsync(ExportRequest request, CancellationToken ct)
     {

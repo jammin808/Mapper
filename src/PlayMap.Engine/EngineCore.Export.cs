@@ -25,6 +25,7 @@ public sealed partial class EngineCore
     {
         routes.OffLane("EXPORT CHECK", c => Task.FromResult(ExportCheck(c)));
         routes.OffLane("EXPORT OUTPUT", c => Task.FromResult(ExportOneOutput(c)));
+        routes.OffLane("EXPORT SHOW", c => Task.FromResult(ExportShow(c)));
         routes.OffLane("EXPORT JOBS", c => Task.FromResult(ExportJobs(c)));
         routes.OffLane("EXPORT CANCEL", ExportCancelAsync);
     }
@@ -43,7 +44,7 @@ public sealed partial class EngineCore
             if (refused is not null)
                 return CommandReply.Fail(refused);
         }
-        var (json, words) = ExportReport.Check(p, list, Services.Quarantine.Hashes, AirNotInFiles());
+        var (json, words) = ExportReport.Check(p, list, Services.Quarantine.Hashes, AirNotInFiles(), f => Services.Export?.Refusal(f) ?? "");
         return CommandReply.Success(json, words);
     }
 
@@ -77,10 +78,10 @@ public sealed partial class EngineCore
         }
         if (c.Args.Count == 0 || (from is not null && playlist is null))
             return CommandReply.Fail("syntax: " + c.Spec.Syntax);
-        if (to is not null && !to.Equals("hap-q", StringComparison.OrdinalIgnoreCase))
-            return CommandReply.Fail($"{to} files are not made on this node: TO hap-q");
+        if (ExportFormat.Find(to ?? ExportFormat.HapQ.Id) is not { } format)
+            return CommandReply.Fail(ExportReport.NoFormat(to!));
         var seconds = 0.0;
-        if (told is not null && !(double.TryParse(told, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out seconds) && seconds is >= 0.001 and <= MostSeconds))
+        if (told is not null && !TryExportSeconds(told, out seconds))
             return CommandReply.Fail(string.Create(CultureInfo.InvariantCulture, $"SECONDS is more than 0 and at most {MostSeconds}, not {told}"));
         if (OwnsDraft(c.Session))
             return CommandReply.Fail(ExportReport.OfADraft);
@@ -93,6 +94,10 @@ public sealed partial class EngineCore
             return CommandReply.Fail($"no output '{c.Args[0]}'");
         if (!output.Enabled)
             return CommandReply.Fail($"{output.Name}: it is off");
+        if (service.Refusal(format) is { Length: > 0 } without)
+            return CommandReply.Fail(without);
+        if (format.Refusal(output.Width, output.Height, ExportReport.RateOf(p)) is { Length: > 0 } sides)
+            return CommandReply.Fail($"{output.Name}: {sides}");
         var rate = ExportReport.RateOf(p);
         Playlist? list = null;
         ExportRun? run = null;
@@ -107,7 +112,7 @@ public sealed partial class EngineCore
             if (first < 0)
                 return CommandReply.Fail($"{list.Name} has no item '{from}'");
             long Length(string mediaId) => p.FindMedia(mediaId)?.Info.DurationNs ?? 0;
-            run = ExportPlan.Run(list, first, Length);
+            run = ExportPlan.Run(list, first, rate, Length);
         }
         var held = Services.Quarantine.Hashes;
         var judged = ExportReport.Judge(p, output, ExportReport.Playing(run is null ? [] : [run]), held);
@@ -131,14 +136,16 @@ public sealed partial class EngineCore
         var frames = run is null ? ExportPlan.Frames(rate, toldNs) : ExportPlan.Frames(run, rate, toldNs);
         var item = run?.Items[0].Item;
         var line = "EXPORT OUTPUT " + WireGrammar.Quote(output.Id) + (run is null ? "" : $" PLAYLIST {WireGrammar.Quote(run.List.Id)} FROM {WireGrammar.Quote(item!.Id)}")
-            + (told is null ? "" : string.Create(CultureInfo.InvariantCulture, $" SECONDS {seconds}"));
-        var id = service.Add(new ExportAsk(
+            + (told is null ? "" : string.Create(CultureInfo.InvariantCulture, $" SECONDS {seconds}"))
+            + (format == ExportFormat.HapQ ? "" : " TO " + format.Id);
+        var sound = run is null ? [] : ExportPlan.Sound(p, run, rate.TimeOf(frames), m => SoundFile(m, folder));
+        var (id, full) = service.Add(new ExportAsk(
             new ExportRequest(Core.Model.ProjectJson.Serialize(ExportRequest.Freeze(p, [output.Id], held)), folder, Services.Settings.NodeId,
-                ExportFiles(p, folder), run is null ? [] : [new ExportStart(run.List.Id, run.First)], [output.Id], rate),
+                ExportFiles(p, folder), run is null ? [] : [new ExportStart(run.List.Id, run.First)], [output.Id], rate) { Sound = sound },
             frames, output.Name + (run is null ? "" : $", {run.List.Name} from {item!.Label}"), line, folder,
-            string.Join('-', new[] { output.Name, run?.List.Name, item?.Label }.OfType<string>().Select(FileWord))));
+            FileWords(MostNamed, [.. new[] { output.Name, run?.List.Name, item?.Label }.OfType<string>()])) { Format = format });
         if (id is null)
-            return CommandReply.Fail($"{ExportService.MostOpen} exports are asked for already: EXPORT CANCEL takes one off");
+            return CommandReply.Fail(full);
         c.AfterRow(() => service.Release(id));
         var left = string.Join("; ", judged.Leaves.Where(l => l.Verdict != ExportVerdict.In).Select(l => $"{l.Name} {l.Words}"));
         var length = (rate.TimeOf(frames) / (double)ExportSecond).ToString("0.###", CultureInfo.InvariantCulture);
@@ -149,8 +156,9 @@ public sealed partial class EngineCore
             w.WriteString("job", id);
             w.WriteNumber("frames", frames);
             w.WriteString("without", left);
+            w.WriteBoolean("sound", !sound.IsEmpty);
             w.WriteEndObject();
-        }), $"exporting {output.Name}: {length} s, {frames} frames{(left.Length > 0 ? " — " + left : "")}") with { Applied = false };
+        }), $"exporting {output.Name}: {length} s, {frames} frames{(sound.IsEmpty ? "" : ", with sound")}{(left.Length > 0 ? " — " + left : "")}") with { Applied = false };
     }
 
     /// <summary>The library's files as this node plays them, each where it is on this machine; one that is not there fails its job by name.</summary>
@@ -170,21 +178,45 @@ public sealed partial class EngineCore
         ];
     }
 
-    /// <summary>A name as part of a file's: letters and digits, and a dash for anything else, in at most 70 bytes, for a file system
-    /// counts a name in bytes and three of these with the time stay under the 255 that Linux takes.</summary>
-    private static string FileWord(string name)
+    /// <summary>Where a library item's sound is on this machine, as the air finds it: the source first, and a version that has the sound
+    /// where the source is not here.</summary>
+    private string SoundFile(MediaItem media, string folder)
     {
-        var bytes = 0;
-        var made = new StringBuilder();
-        foreach (var letter in name.EnumerateRunes())
+        var node = Services.Media as MediaBackend;
+        string? Kept(string hash) => Services.Media?.PathForHash(hash) ?? (node?.Packages.TryFind(hash, out var packaged) == true ? packaged : null);
+        if (Kept(media.ContentHash) is { } stored)
+            return stored;
+        var path = MediaLibrary.ResolvePath(media, folder);
+        if (File.Exists(path))
+            return path;
+        var played = VersionChoice.Played(media, node?.Formats ?? BlockFormats.Bc1 | BlockFormats.Bc3 | BlockFormats.Bc4, h => Kept(h) is not null);
+        return !ReferenceEquals(played, media) && played.Info.AudioChannels > 0 && Kept(played.ContentHash) is { } version ? version : path;
+    }
+
+    /// <summary>The most characters the names in a file's own take.</summary>
+    private const int MostNamed = 70;
+
+    /// <summary>Names as part of a file's or a folder's: letters and digits, a dash for anything else and between them, in at most so many characters, of which
+    /// a short name leaves the others its share. A player on Windows takes 259 for the whole of a path, and Linux 255 bytes for a name, three for each
+    /// letter of some scripts.</summary>
+    private static string FileWords(int most, params ImmutableArray<string> names)
+    {
+        var words = names.Select(Word).ToArray();
+        var left = most - words.Length + 1;
+        foreach (var (at, share) in Enumerable.Range(0, words.Length).OrderBy(i => words[i].Length).Select((i, done) => (i, words.Length - done)))
         {
-            bytes += letter.Utf8SequenceLength;
-            if (bytes > 70)
-                break;
-            made.Append(Rune.IsLetterOrDigit(letter) ? letter.ToString() : "-");
+            words[at] = Cut(words[at], left / share);
+            left -= words[at].Length;
         }
-        var word = made.ToString().Trim('-');
-        return word.Length > 0 ? word : "x";
+        return string.Join('-', words);
+
+        static string Word(string name)
+        {
+            var word = string.Concat(name.EnumerateRunes().Select(r => Rune.IsLetterOrDigit(r) ? r.ToString() : "-")).Trim('-');
+            return word.Length > 0 ? word : "x";
+        }
+        static string Cut(string word, int most) =>
+            word.Length <= most ? word : word[..(char.IsHighSurrogate(word[most - 1]) ? most - 1 : most)].TrimEnd('-');
     }
 
     private CommandReply ExportJobs(VerbCall c)
@@ -248,6 +280,28 @@ public sealed partial class EngineCore
             WriteLeft(j);
             w.WriteString("file", j.File);
             w.WriteString("note", j.Note);
+            w.WriteNumber("files", j.Files);
+            w.WriteNumber("made", j.Made);
+            w.WriteStartArray("said");
+            foreach (var words in j.Said)
+                w.WriteStringValue(words);
+            w.WriteEndArray();
+            w.WriteEndObject();
+        }
+        w.WriteEndArray();
+        w.WriteStartArray("sets");
+        foreach (var set in v.Sets)
+        {
+            w.WriteStartObject();
+            w.WriteString("folder", set.Folder);
+            w.WriteString("playlist", set.Playlist);
+            w.WriteString("name", set.Name);
+            w.WriteString("state", set.State);
+            w.WriteString("words", set.Words);
+            w.WriteNumber("made", set.MadeUnixMs);
+            w.WriteNumber("files", set.Files);
+            w.WriteNumber("outputs", set.Outputs);
+            w.WriteString("line", set.Line);
             w.WriteEndObject();
         }
         w.WriteEndArray();
@@ -270,6 +324,8 @@ public sealed partial class EngineCore
             items.Add(new ContextItem("export", "export", "Export", Light.Red, $"{failed.Name}: {failed.Words}"));
         else if (view.Job is { } job)
             items.Add(new ContextItem("export", "export", "Export", Light.Green, $"{job.Name}: {view.Words}"));
+        else if (view.Sets.FirstOrDefault(s => s.Light != Light.Green) is { } set)
+            items.Add(new ContextItem("export", "export", "Export", Light.Amber, $"backup files of {set.Name}: {set.Words}"));
     }
 
     /// <summary>What a person has on the air now over the show, one line each: a file is of the show without it.</summary>

@@ -629,6 +629,7 @@
     "of": 0,
     "fps": 0,
     "leftS": null,
-    "jobs": []
+    "jobs": [],
+    "sets": []
   }
 }

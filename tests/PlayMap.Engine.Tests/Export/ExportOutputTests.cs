@@ -171,6 +171,51 @@ public sealed class ExportOutputTests : IAsyncLifetime, IAsyncDisposable
         await Fixture();
     }
 
+    /// <summary>A slide of a second, then a sound file of two, its knock at half a second.</summary>
+    private static Project Sounding(string location, long seconds = 2) => Show() with
+    {
+        Media = [new MediaItem("md_voice", "Voice", MediaKind.Audio, location, "", 0, MediaInfo.Unknown with { DurationNs = seconds * Second, AudioChannels = 2, AudioCodec = "pcm_s24le" }, [])],
+        Playlists =
+        [
+            new Playlist("pl_main", "Main",
+            [
+                PlaylistItem.For("it_open", SourceRef.Generator("gn_flat"), "Opening") with { DurationNs = Second },
+                PlaylistItem.For("it_voice", SourceRef.Media("md_voice"), "Voice") with { End = EndAction.Hold },
+            ], false, null),
+        ],
+    };
+
+    [Host.FfmpegFact]
+    public async Task ARunsSoundIsInItsFileWhereTheAirHasIt()
+    {
+        _folder.Knock("voice.wav", 2, 0.5);
+        await Start(Sounding("voice.wav"));
+        var reply = await Rig.Run("EXPORT OUTPUT op_main PLAYLIST pl_main");
+        Assert.Contains("3 s, 75 frames, with sound", reply.Effect, StringComparison.Ordinal);
+        using var doc = JsonDocument.Parse(reply.Payload!);
+        Assert.True(doc.RootElement.GetProperty("sound").GetBoolean());
+        await Until(() => ExportStates.IsOver(Assert.Single(View.Jobs).State), "its end");
+        Assert.True(View.Jobs[0] is { State: ExportStates.Done }, View.Jobs[0].Words);
+        Assert.InRange(Assert.Single(ExportShow.Knocks(Path.Combine(Exports, Assert.Single(Files)))), 1.499, 1.501);
+    }
+
+    /// <summary>A sound that is not here ends its job by name; one that would fill the disk ends it before a byte of it.</summary>
+    [Host.FfmpegFact]
+    public async Task ARunWhoseSoundIsNotHereOrHasNoRoomEndsInWords()
+    {
+        await Start(Sounding("voice.wav", 7200));
+        var id = await Asked("EXPORT OUTPUT op_main PLAYLIST pl_main");
+        await Until(() => ExportStates.IsOver(Job(id).State), "its end");
+        Assert.Equal((ExportStates.Failed, "voice.wav has no sound this node can read"), (Job(id).State, Job(id).Words));
+        Assert.Empty(Files);
+
+        Interlocked.Exchange(ref _free, 11_500_000_000);
+        id = await Asked("EXPORT OUTPUT op_main PLAYLIST pl_main");
+        await Until(() => ExportStates.IsOver(Job(id).State), "the second end");
+        Assert.Equal("the disk has 11.5 GB left, its sound takes 2.1 while the file is made, and an export leaves it 10", Job(id).Words);
+        Assert.Empty(Files);
+    }
+
     /// <summary>A show made on another machine names its titles' folders there: the package on this one has the same pictures.</summary>
     [Host.FfmpegFact]
     public async Task ATitleOfAPackageIsReadWhereThisNodeHasIt()
@@ -211,8 +256,9 @@ public sealed class ExportOutputTests : IAsyncLifetime, IAsyncDisposable
         var id = await Asked("EXPORT OUTPUT op_main PLAYLIST pl_main");
         await Until(() => ExportStates.IsOver(Job(id).State), "the end");
         Assert.Equal((ExportStates.Done, $"exports/{Assert.Single(Files)}"), (Job(id).State, Job(id).File));
-        var part = name[..23];
-        Assert.StartsWith($"{part}-{part}-{part}-", Files[0], StringComparison.Ordinal);
+        // The three share 68 letters.
+        Assert.StartsWith($"{name[..22]}-{name[..23]}-{name[..23]}-", Files[0], StringComparison.Ordinal);
+        Assert.InRange(System.Text.Encoding.UTF8.GetByteCount(Files[0]), 1, 255);
     }
 
     /// <summary>The folders a machine is searched in are no reader's business.</summary>
@@ -477,7 +523,7 @@ public sealed class ExportOutputTests : IAsyncLifetime, IAsyncDisposable
         await using var service = _service = new ExportService(NullLogger.Instance, _options);
         service.Attach(rig.Engine);
         var show = Show() with { Outputs = [Show().Outputs[0]] };
-        var id = service.Add(new ExportAsk(ExportShow.Request(show, null) with { Starts = [] }, 25, "Flat wall", "EXPORT OUTPUT op_flat SECONDS 1", _folder.Folder.FullName, "Flat-wall"))!;
+        var id = service.Add(new ExportAsk(ExportShow.Request(show, null) with { Starts = [] }, 25, "Flat wall", "EXPORT OUTPUT op_flat SECONDS 1", _folder.Folder.FullName, "Flat-wall")).Id!;
         service.Release(id);
         await Until(() => View.Words == "waits: a version of a clip is being made", "the wait");
         await Task.Delay(500);
@@ -508,8 +554,8 @@ public sealed class ExportOutputTests : IAsyncLifetime, IAsyncDisposable
     }
 
     [Theory]
-    [InlineData("op_flat TO av1", "av1 files are not made on this node: TO hap-q")]
-    [InlineData("op_flat TO /home/x.mov", "/home/x.mov files are not made on this node: TO hap-q")]
+    [InlineData("op_flat TO h264", "h264 files are not made on this node: TO hap-q or TO av1")]
+    [InlineData("op_flat TO /home/x.mov", "/home/x.mov files are not made on this node: TO hap-q or TO av1")]
     [InlineData("op_nine", "no output 'op_nine'")]
     [InlineData("op_off", "Spare: it is off")]
     [InlineData("op_flat SECONDS 0", "SECONDS is more than 0 and at most 86400, not 0")]
@@ -522,6 +568,36 @@ public sealed class ExportOutputTests : IAsyncLifetime, IAsyncDisposable
     {
         await Start();
         Assert.Equal(why, await Rig.Refused("EXPORT OUTPUT " + line));
+        Assert.Empty(View.Jobs);
+    }
+
+    /// <summary>The file by its other kind: its own ending, its own line, and the same journey.</summary>
+    [Host.FfmpegFact]
+    public async Task AnAv1FileLandsUnderItsNameInItsOwnKind()
+    {
+        await Start();
+        var id = await Asked("EXPORT OUTPUT op_flat SECONDS 1 TO AV1");
+        await Until(() => ExportStates.IsOver(Job(id).State), "its end");
+        Assert.True(Job(id) is { State: ExportStates.Done, Frames: 25, Note: "" }, Job(id).ToString());
+        Assert.Equal("EXPORT OUTPUT op_flat SECONDS 1 TO av1", Job(id).Line);
+        var name = Assert.Single(Files);
+        Assert.Matches(@"^Flat-wall-\d{8}-\d{6}\.mp4$", name);
+        Assert.Equal(25, PictureTimes.Of(Path.Combine(Exports, name)).Length);
+        var (r, g, b) = HostRig.At(ExportShow.Decoded(Path.Combine(Exports, name)).First(), 64, 32, 24);
+        Assert.True(Math.Abs(r - 0xE0) < 6 && Math.Abs(g - 0x28) < 6 && Math.Abs(b - 0x08) < 6, $"{r} {g} {b}");
+    }
+
+    [Fact]
+    public async Task AnAv1FileThatCannotBeMadeIsRefusedByNameBeforeAWorkerStarts()
+    {
+        const string Without = "this node's FFmpeg has no libsvtav1, which makes AV1 files: HAP Q needs none";
+        var lacks = true;
+        _options = _options with { NoAv1 = () => lacks ? Without : "" };
+        var show = Show();
+        await Start(show with { Outputs = [show.Outputs[0], HostRig.Screen("op_odd", SourceRef.Generator("gn_flat"), 63, 48) with { Name = "Narrow" }] });
+        Assert.Equal(Without, await Rig.Refused("EXPORT OUTPUT op_flat TO av1"));
+        lacks = false;
+        Assert.Equal("Narrow: AV1 needs even sides, and this picture is 63 × 48: make it as HAP Q", await Rig.Refused("EXPORT OUTPUT op_odd TO av1"));
         Assert.Empty(View.Jobs);
     }
 
@@ -565,7 +641,7 @@ public sealed class ExportOutputTests : IAsyncLifetime, IAsyncDisposable
     public async Task ACoreWithoutThePartSaysSo()
     {
         await using var rig = new ShowRig(Show());
-        foreach (var line in (string[])["EXPORT OUTPUT op_flat", "EXPORT JOBS", "EXPORT CANCEL"])
+        foreach (var line in (string[])["EXPORT OUTPUT op_flat", "EXPORT SHOW pl_main", "EXPORT JOBS", "EXPORT CANCEL"])
             Assert.Equal("exports are not made on this node", await rig.Refused(line));
         Assert.False(rig.State().TryGetProperty("export", out _));
     }
@@ -593,6 +669,12 @@ public sealed class ExportOutputTests : IAsyncLifetime, IAsyncDisposable
             Assert.True(job["leftS"]!.GetValue<double>() > 0);
             (job["frames"], job["leftS"], job["words"]) = (4500, 1710, "4500 of 90000 frames");
         }
+        // A set as ExportSetTests has them made, said of a show that was changed since.
+        export["sets"]!.AsArray().Add(new JsonObject
+        {
+            ["folder"] = "exports/Day-1-Main-20261222-181500", ["playlist"] = "pl_main", ["name"] = "Main", ["state"] = "stale",
+            ["words"] = "stale: the calibration changed since it was made", ["made"] = 1_798_049_700_000, ["files"] = 6, ["outputs"] = 2, ["line"] = "EXPORT SHOW pl_main",
+        });
         var fixture = new JsonObject { ["export"] = export }.ToJsonString(FixtureJson.Indented) + "\n";
         var cards = JsonNode.Parse(Cards)!.ToJsonString(FixtureJson.Indented) + "\n";
         string At(string name) => Path.Combine(NodeExe.RepoRoot(), "tests", "fixtures", "state", name);
@@ -636,9 +718,27 @@ public sealed class ExportOutputTests : IAsyncLifetime, IAsyncDisposable
               { "label": "State", "path": "state" },
               { "label": "Frames", "path": "frames" },
               { "label": "Of", "path": "of" },
-              { "label": "File", "path": "file" }
+              { "label": "File", "path": "file" },
+              { "label": "Files made", "path": "made" },
+              { "label": "Of files", "path": "files" }
             ],
             "actions": [ "EXPORT CANCEL {id}" ]
+          },
+          {
+            "id": "export.set",
+            "title": "Backup files",
+            "path": "export.sets[]",
+            "key": "folder",
+            "light": { "path": "state", "amber": [ "stale", "missing", "changed", "unknown", "unreadable" ], "green": [ "current" ] },
+            "words": "words",
+            "fields": [
+              { "label": "Playlist", "path": "name" },
+              { "label": "State", "path": "state" },
+              { "label": "Files", "path": "files" },
+              { "label": "Outputs", "path": "outputs" },
+              { "label": "Folder", "path": "folder" }
+            ],
+            "actions": [ "EXPORT SHOW {playlist}" ]
           }
         ]
         """;

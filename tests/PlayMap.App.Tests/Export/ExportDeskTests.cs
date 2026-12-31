@@ -125,8 +125,8 @@ public sealed class ExportDeskTests
             "amber Opening.mov starts its clock with the run; in the show it runs on",
         ], Said(panel.Holds));
         Assert.Equal(["grey Sound: the file is silent"], Said(panel.Leaves));
-        // Few players play HAP Q: said before the press, first and where the file is named.
-        Assert.Contains("The player has to play HAP Q, which Windows' own does not", MainWindowTests.Find<TextBlock>(window, "ExportIntro").Text, StringComparison.Ordinal);
+        // Few players play either kind: said before the press, first and where the file is named.
+        Assert.Contains("The player has to play the kind of file chosen, HAP Q or AV1, and Windows' own plays neither as it comes", MainWindowTests.Find<TextBlock>(window, "ExportIntro").Text, StringComparison.Ordinal);
         Assert.Equal("One video file (HAP Q, .mov, which Windows' own player does not play), 39 MB to 778 MB by how much is in the picture, in the folder exports beside the show.", panel.Goes);
         Assert.Equal("", panel.Why);
 
@@ -147,6 +147,21 @@ public sealed class ExportDeskTests
         Assert.Contains(panel.Why, panel.Make.Tip, StringComparison.Ordinal);
         Assert.False(panel.HasReport);
         window.Close();
+    }
+
+    /// <summary>The clip has sound: the runs it is in say so, and what a file of them does not carry; the others stay silent.</summary>
+    [AvaloniaFact]
+    public async Task ARunWithSoundSaysItsFileHasIt()
+    {
+        var show = Show();
+        await using var desk = Desk(_ => { }, show with { Media = [show.Media[0] with { Info = show.Media[0].Info with { AudioChannels = 2, AudioCodec = "aac" } }, .. show.Media.Skip(1)] });
+        var panel = await Open(desk, Output(desk, "op_left"));
+        Assert.Contains("green The sound of each item, at the item's own volume", Said(panel.Holds));
+        Assert.Equal(["grey the grand master on sound: a file has each item at its own volume"], Said(panel.Leaves));
+        // Fifteen seconds of it are 4 MB.
+        Assert.Contains("43 MB to 782 MB", panel.Goes, StringComparison.Ordinal);
+        panel.Run = panel.Runs[1];
+        Assert.Equal(["grey Sound: the file is silent", "grey Camera 1 is live", "grey Where a picture is left out, the file is black"], Said(panel.Leaves));
     }
 
     [AvaloniaFact]
@@ -172,10 +187,35 @@ public sealed class ExportDeskTests
         await Read(desk);
         Assert.Equal("What the output shows now, as it stands", panel.Holds[2].Words);
         Assert.Equal(("60", "", "EXPORT OUTPUT op_left"), (panel.SecondsHint, panel.Seconds, panel.Make.Verb));
+        // With no playlist chosen the show's first is the one whose backup files the panel's right-click opens.
+        Assert.Equal(("EXPORT SHOW pl_main", true), (panel.Whole.Verb, panel.Whole.IsEnabled));
 
         desk.Link.ClearSent();
         await panel.Make.Command.ExecuteAsync();
         Assert.Equal(["EXPORT OUTPUT op_left"], Exports(desk));
+    }
+
+    [AvaloniaFact]
+    public async Task TheOtherKindOfFileIsChosenAndWhatItCannotHoldIsSaidBeforeThePress()
+    {
+        var show = Show();
+        await using var desk = Desk(_ => { }, show with { Outputs = [show.Outputs[0], show.Outputs[0] with { Id = "op_odd", Name = "Narrow", Width = 1919 }, show.Outputs[0] with { Id = "op_tall", Name = "Tower", Height = 8706 }] });
+        var window = MainWindowTests.Open(desk);
+        var panel = await Open(desk, Output(desk, "op_left"));
+        Assert.Equal(["HAP Q (.mov)", "AV1 (.mp4)"], panel.Kinds.Select(k => k.Label));
+        Assert.Same(panel.Kinds[0], panel.Kind);
+        panel.Kind = panel.Kinds[1];
+        Assert.Equal(("", "EXPORT OUTPUT op_left PLAYLIST pl_main FROM it_open TO av1"), (panel.Why, panel.Make.Verb));
+        Assert.Equal("One video file (AV1, .mp4, which Windows' own player plays only with an extension from its store), at most about 583 MB and most often far less, in the folder exports beside the show.", panel.Goes);
+        Assert.Same(panel.Kind, MainWindowTests.Find<ComboBox>(window, "ExportKind").SelectedItem);
+
+        panel.Output = panel.Outputs.Single(o => o.Id == "op_odd");
+        Assert.Equal(("Narrow: AV1 needs even sides, and this picture is 1919 × 1080: make it as HAP Q", false), (panel.Why, panel.Make.IsEnabled));
+        panel.Output = panel.Outputs.Single(o => o.Id == "op_tall");
+        Assert.Equal(("Tower: AV1 is made of at most 16384 × 8704, and this picture is 1920 × 8706: make it as HAP Q", false), (panel.Why, panel.Make.IsEnabled));
+        panel.Kind = panel.Kinds[0];
+        Assert.Equal(("", true), (panel.Why, panel.Make.IsEnabled));
+        window.Close();
     }
 
     /// <summary>What the node would refuse is said before the press, in the node's words, beside what the file would hold.</summary>
@@ -287,6 +327,10 @@ public sealed class ExportDeskTests
         Assert.Equal(VerbCatalog.All.Where(v => v.Name.StartsWith("EXPORT ", StringComparison.Ordinal)).Select(v => v.Name).Order(StringComparer.Ordinal), rows);
         Assert.All(offered.Where(a => a.Verb.Length > 0), a => Assert.Null(DeskVerbRuleTests.Fault(a.Verb)));
         Assert.Contains(panel.Make, offered);
+
+        // The whole show's files are one press from there, on the playlist that was chosen.
+        await panel.Whole.Command.ExecuteAsync();
+        Assert.Equal(("outputs", "backup", "pl_main"), (desk.Main.Drawers.Open?.Key, desk.Main.Drawers.Outputs.Selected?.Key, Assert.IsType<BackupPanelViewModel>(desk.Main.Drawers.Outputs.Selected?.Content).List?.Id));
         window.Close();
     }
 
@@ -327,6 +371,14 @@ public sealed class ExportDeskTests
         Assert.Equal("amber", making.Light);
         said = desk.Session.Toasts.Last(t => t.Verb == "EXPORT JOBS");
         Assert.Equal((ToastKind.Info, "Flat wall: soft at 1:12 (27 dB), in exports/Flat-wall.mov"), (said.Kind, said.Text));
+
+        // A playlist's whole set is one card: how many of its files are made, and a line for each that something is said of.
+        TextBlock Lines() => view.GetVisualDescendants().OfType<TextBlock>().First(t => t.Name == "ExportSaid" && t.DataContext == making);
+        Assert.False(Lines().IsVisible);
+        desk.Link.SetSection("export", """{"state":"drawing","words":"","jobs":[{"id":"ex00000001","state":"drawing","words":"run 2 of 3: 00:12 of 01:00","frames":300,"of":1200,"leftS":95,"files":6,"made":2,"said":["01-Opening-Left.mp4: soft at 0:01 (27 dB)","and 3 more"]}]}""");
+        DeskHarness.Pump();
+        Assert.Equal(("run 2 of 3: 00:12 of 01:00", "25 % · 1 min 35 s left · 2 of 6 files"), (making.Words, making.Value));
+        Assert.Equal((true, "01-Opening-Left.mp4: soft at 0:01 (27 dB)\nand 3 more"), (Lines().IsVisible, Lines().Text));
         window.Close();
     }
 

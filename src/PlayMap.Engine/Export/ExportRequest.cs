@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using PlayMap.Core.Content;
 using PlayMap.Core.Effects;
+using PlayMap.Core.Export;
 using PlayMap.Core.Media;
 using PlayMap.Core.Model;
 using PlayMap.Core.Time;
@@ -23,6 +24,9 @@ public readonly record struct ExportStart(string ListId, int First);
 public sealed record ExportRequest(string Project, string? ProjectFolder, string NodeId, ImmutableArray<MediaItem> Files,
     ImmutableArray<ExportStart> Starts, ImmutableArray<string> Outputs, FrameRate Rate)
 {
+    /// <summary>The run's sound, which goes into the first output's file; empty for a run without any.</summary>
+    public ImmutableArray<RunSound> Sound { get; init; } = [];
+
     /// <summary>The show as a file draws it: nothing is sent and no picture is held back for a slower display; what is timed from the
     /// moment it was made begins at the first frame, a bounded field with its run-in behind it; an effect a file leaves out is
     /// bypassed; a playlist that follows timecode runs on its own.</summary>
