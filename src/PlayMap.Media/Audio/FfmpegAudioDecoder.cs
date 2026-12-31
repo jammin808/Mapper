@@ -255,6 +255,7 @@ public sealed unsafe class FfmpegAudioDecoder : IDisposable
     private long _headSample;   // the place of the next sample read: the FIFO's first
     private long _nextSample;   // the place of the next sample the resampler gives
     private bool _cameIn = true; // the last seek's landing was looked at, or none was made
+    private bool _searched = true; // the last seek's place was looked for by the file's bytes, or none was made
     private long _landedTs = ffmpeg.AV_NOPTS_VALUE; // that landing's time, while the file is read from before it
     private bool _ownTime;      // the first frame goes at its own time, whatever follows it
     private bool _placed;       // a frame since the open or the seek has said where the output stands
@@ -486,7 +487,7 @@ public sealed unsafe class FfmpegAudioDecoder : IDisposable
             (_before, _beforeHead, _beforeProblem, _input) = (_input, _headSample, _problem, input);
         // A packed sound's first packet may lie before the first time the file states: what it gives there is passed by.
         ReadFrom(TsFor(target), target);
-        _cameIn = false;
+        (_cameIn, _searched) = (false, false);
     }
 
     // The time from which on a place is read towards.
@@ -529,6 +530,7 @@ public sealed unsafe class FfmpegAudioDecoder : IDisposable
     // Reads towards a place from the last packet at or before a time of the file's, as if nothing had been read before.
     private void ReadFrom(long ts, long target, bool byBytes = false)
     {
+        _searched |= byBytes;
         if (byBytes)
             SoundPlace.SeekByBytes(_input, _stream, ts, _leastTs, _packet);
         else
@@ -588,6 +590,12 @@ public sealed unsafe class FfmpegAudioDecoder : IDisposable
                     // What lies a second before the landing by its time may lie after it in the file, in another recording, and not come to it.
                     ReadFrom(_landedTs, _headSample);
                     _ownTime = true;
+                    return true;
+                }
+                if (!_searched && !_heardSince && _clocked && !_paged && _problem.Length == 0)
+                {
+                    // FFmpeg takes a place past the file's last time for its end, and that time may be a wrong one.
+                    ReadFrom(TsFor(_headSample), _headSample, true);
                     return true;
                 }
                 FlushResampler();
@@ -888,7 +896,8 @@ public sealed unsafe class FfmpegAudioDecoder : IDisposable
     // beside a picture never later than the file has them. Those that went past it, as at a join, come back to none.
     // Nor do those past the length the file states. Once its times came to that length it is a part's, and says nothing of what follows, but that times on
     // by a minute or more are another clock's; until they come back to within a minute, what is on by a second or more is a third's. Nor those that went on
-    // by an hour or more to where the file's clock begins again: FFmpeg has a clock that goes back go on so, as one that ran over.
+    // by an hour or more to where the file's clock begins again: FFmpeg has a clock that goes back go on so, as one that ran over. That is not asked
+    // of sound from before the picture, whose own time was the wrong one.
     // Where times had begun again, those that go on as the line did that was left for them, or from where it was left, are no hole: a damaged field had
     // them begin, or something was put into a recording.
     private void Move(long ts, long at, long by, long went)
@@ -900,7 +909,7 @@ public sealed unsafe class FfmpegAudioDecoder : IDisposable
         var ran = at - _shift;
         _ended |= !_outside && ran >= _beyond - Restart - Window / 2;
         var past = (by > 0 && own >= _beyond && (_outside ? by >= Restart : ran < _beyond && (!_ended || by >= OtherClock)))
-            || (by >= RanOver && ts >= _wrapTs && at < PlaceOf(_wrapTs));
+            || (at >= 0 && by >= RanOver && ts >= _wrapTs && at < PlaceOf(_wrapTs));
         var outside = _outside;
         _outside = (past && by >= OtherClock) || (_outside && own >= _beyond && (by > 0 || Math.Abs(own + _insideShift - at) >= OtherClock));
         _insideShift = outside ? _insideShift : _shift;

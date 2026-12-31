@@ -622,6 +622,48 @@ public sealed class SoundPlaceTests(ITestOutputHelper log) : IDisposable
         Assert.InRange(All(At("over.ts")).Length / 2 / (double)Rate, 101.8, 102.4);
     }
 
+    /// <summary>One wrong bit in the time of a film's first sound, where its clock begins at 0, has FFmpeg take all that follows for a day later: the
+    /// film is heard from its beginning and from any place.</summary>
+    [Theory]
+    [InlineData("aac")]
+    [InlineData("mp2")]
+    public void AFilmWhoseFirstSoundSaysAnotherTimeIsHeard(string codec)
+    {
+        TestMedia.Ensure();
+        var file = Make("bit.ts", Picture(6), Raw(Noise(6, 111), "part.wav"), ["-c:v", "mpeg4", "-c:a", codec, "-muxdelay", "0", "-muxpreload", "0"]);
+        var bytes = File.ReadAllBytes(file);
+        // The first packet of the sound's stream: its time begins 9 bytes on, and that bit of it is 186 s.
+        bytes[bytes.AsSpan().IndexOf((ReadOnlySpan<byte>)[0, 0, 1, 0xC0]) + 10] ^= 4;
+        File.WriteAllBytes(file, bytes);
+        using var decoder = new FfmpegAudioDecoder(file);
+        Assert.InRange(Read(decoder, 30 * Rate).Length / 2 / (double)Rate, 5.8, 6.1);
+        foreach (var at in (double[])[3, 0])
+        {
+            decoder.Seek((long)(at * 1e9));
+            var heard = Read(decoder, Rate);
+            Assert.True(heard.Length == 2 * Rate && heard.Average(Math.Abs) > 0.1, $"{at}");
+        }
+    }
+
+    /// <summary>One wrong bit in the time of a file's last sound, which FFmpeg takes for the file's end: a seek to a place after that time is heard.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ASeekPastAWrongLastTimeIsHeard(bool film)
+    {
+        TestMedia.Ensure();
+        var file = Make("last.ts", film ? Picture(10) : [], Raw(Noise(10, 112), "part.wav"), film ? ["-c:v", "mpeg4"] : [],
+            ["-c:a", "aac", "-muxdelay", "0", "-muxpreload", "0"]);
+        var bytes = File.ReadAllBytes(file);
+        // That bit of the time is 5.8 s.
+        bytes[bytes.AsSpan().LastIndexOf((ReadOnlySpan<byte>)[0, 0, 1, 0xC0]) + 11] ^= 32;
+        File.WriteAllBytes(file, bytes);
+        using var decoder = new FfmpegAudioDecoder(file);
+        decoder.Seek(7_000_000_000);
+        var heard = Read(decoder, Rate);
+        Assert.True(heard.Length == 2 * Rate && heard.Average(Math.Abs) > 0.1);
+    }
+
     /// <summary>Where a break holds two adverts, the second whose clock is a later one than the first's follows it with no silence, and the film after
     /// both.</summary>
     [Theory]
