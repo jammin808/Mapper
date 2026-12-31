@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Runtime.InteropServices;
 using FFmpeg.AutoGen;
 using PlayMap.Core.Model;
@@ -41,23 +42,44 @@ internal static unsafe class SoundPlace
         return length == 0 || video < 0 || start == ffmpeg.AV_NOPTS_VALUE ? length : Math.Max(0, start * 1000 + length - zero);
     }
 
-    /// <summary>The media time the sound ends at where the file counts that sound alone, and not from its bytes; else 0. Of the films only
-    /// MOV and MP4 keep a length for each of their tracks: the length another gives a film's sound may be its picture's.</summary>
+    /// <summary>The media time the sound ends at where the file states that sound's own length; else 0. One worked out from its bytes or its
+    /// last times is no statement, and of the films only MOV and MP4 state a length for each of their tracks: the length another gives a film's
+    /// sound may be its picture's.</summary>
     public static long StatedEndNs(MediaInput input, int video, int audio)
     {
         var fmt = input.Format;
         var s = input.Stream(audio);
-        if (fmt->duration_estimation_method == AVDurationEstimationMethod.AVFMT_DURATION_FROM_BITRATE)
+        if (fmt->duration_estimation_method != AVDurationEstimationMethod.AVFMT_DURATION_FROM_STREAM)
             return 0;
         var counted = s->duration > 0 && s->duration != ffmpeg.AV_NOPTS_VALUE;
         var own = video < 0 ? counted || fmt->nb_streams == 1 : counted && input.ContainerName.StartsWith("mov", StringComparison.Ordinal);
         return own ? EndNs(input, video, audio) : 0;
     }
 
+    /// <summary>What stopped <c>av_read_frame</c> answering <paramref name="read"/>: 0 for the file's end. A read that failed under the
+    /// demuxer may come back as an end, with the failure left on the file it reads from.</summary>
+    public static int ReadError(MediaInput input, int read)
+    {
+        var from = input.Format->pb;
+        return read != ffmpeg.AVERROR_EOF ? read : from is not null && from->error < 0 && from->error != ffmpeg.AVERROR_EOF ? from->error : 0;
+    }
+
+    /// <summary>A place in a file for a person: minutes and seconds.</summary>
+    public static string At(long ns) => string.Create(CultureInfo.InvariantCulture, $"{ns / 60_000_000_000}:{ns / 1_000_000_000 % 60:00}");
+
     /// <summary>Moves to the last packet at or before a time, or to the first one where none is: a read never goes on from where it stood.</summary>
     public static void Seek(MediaInput input, int stream, long ts)
     {
         var fmt = input.Format;
+        if (fmt->pb is not null)
+        {
+            // What failed before is no failure of the reading that begins here. A connection that dropped is made again only by a seek away
+            // from where it stands.
+            var failed = fmt->pb->error < 0 && fmt->pb->error != ffmpeg.AVERROR_EOF;
+            (fmt->pb->error, fmt->pb->eof_reached) = (0, 0);
+            if (failed)
+                ffmpeg.avio_seek(fmt->pb, 0, 0);
+        }
         if (ffmpeg.avformat_seek_file(fmt, stream, long.MinValue, ts, ts, 0) >= 0
             || ffmpeg.av_seek_frame(fmt, stream, ts, ffmpeg.AVSEEK_FLAG_BACKWARD) >= 0
             || ffmpeg.avformat_seek_file(fmt, stream, long.MinValue, ts, long.MaxValue, 0) >= 0)
@@ -94,6 +116,9 @@ public sealed unsafe class FfmpegAudioDecoder : IDisposable
     /// the sound goes on from where it is.</summary>
     private const int Restart = SampleRate;
 
+    /// <summary>How much of a file's stated length may be missing at its end without a word: an encoder rounds it, and leaves a packet off.</summary>
+    private const long ShortNs = 250_000_000;
+
     private readonly MediaInput _input;
     private readonly StreamDecoder _decoder;
     private readonly int _stream;
@@ -101,6 +126,7 @@ public sealed unsafe class FfmpegAudioDecoder : IDisposable
     private readonly long _firstTs;
     private readonly long _zeroNs;
     private readonly bool _runsIn;
+    private readonly long _statedEndNs;
     private AVPacket* _packet;
     private AVFrame* _frame;
     private AVFrame* _ahead;
@@ -123,6 +149,10 @@ public sealed unsafe class FfmpegAudioDecoder : IDisposable
     private long _shift;        // what the file's times are behind the sound's place since they began again
     private long _easedTo;      // the place an easing ends at
     private bool _eased;        // the resampler has been stretched: it holds samples back at 48 kHz too
+    private long _readToNs;     // where what was read of the file ends, on its own times; the place asked for before anything is
+    private bool _readAny;      // a packet was read since the open or the seek
+    private bool _heardSince;   // samples were given since a seek
+    private volatile string _problem = "";
     private bool _draining;
     private bool _flushed;
     private bool _disposed;
@@ -146,6 +176,7 @@ public sealed unsafe class FfmpegAudioDecoder : IDisposable
             _firstTs = _input.StartTs(_stream);
             _zeroNs = SoundPlace.ZeroNs(_input, video, _stream);
             DurationNs = SoundPlace.EndNs(_input, video, _stream);
+            _statedEndNs = SoundPlace.StatedEndNs(_input, video, _stream);
             _runsIn = SoundPlace.RunsIn(s->codecpar->codec_id);
             _decoder = StreamDecoder.Open(s, DecoderOptions.Default);
             _packet = ffmpeg.av_packet_alloc();
@@ -170,6 +201,10 @@ public sealed unsafe class FfmpegAudioDecoder : IDisposable
     public long DurationNs { get; }
 
     public string Codec => _decoder.Name;
+
+    /// <summary>Why the sound stopped before its end, in words for a person, without the file's folder; "" while it reads. A seek that hears the
+    /// file again takes it back. Read from any thread.</summary>
+    public string Problem => _problem;
 
     /// <summary>The media time of the next sample <see cref="Read"/> returns.</summary>
     public long PositionNs => SampleToNs(_headSample);
@@ -258,6 +293,9 @@ public sealed unsafe class FfmpegAudioDecoder : IDisposable
         _fifoCount = 0;
         _silence = 0;
         _headSample = target;
+        _readToNs = SampleToNs(target);
+        _readAny = false;
+        _heardSince = false;
         _draining = false;
         _flushed = false;
     }
@@ -313,14 +351,41 @@ public sealed unsafe class FfmpegAudioDecoder : IDisposable
             r = ffmpeg.av_read_frame(_input.Format, _packet);
             if (r < 0)
             {
+                Judge(SoundPlace.ReadError(_input, r));
                 ffmpeg.avcodec_send_packet(_decoder.Context, null);
                 _draining = true;
                 continue;
             }
             if (_packet->stream_index == _stream)
+            {
+                Note(_packet);
                 ffmpeg.avcodec_send_packet(_decoder.Context, _packet);
+            }
             ffmpeg.av_packet_unref(_packet);
         }
+    }
+
+    // How far the file has been read, by its own times.
+    private void Note(AVPacket* packet)
+    {
+        var ts = packet->pts != ffmpeg.AV_NOPTS_VALUE ? packet->pts : packet->dts;
+        var ends = (ts != ffmpeg.AV_NOPTS_VALUE ? FfmpegUtil.ToNs(ts, _tb) - _zeroNs : _readToNs) + FfmpegUtil.DurationNs(packet->duration, _tb);
+        _readToNs = _readAny ? Math.Max(_readToNs, ends) : ends;
+        _readAny = true;
+    }
+
+    // The reading ended: at the file's end, or because it cannot be read further. The output asks for the same place many times a second then:
+    // what was said stands until something is heard again.
+    private void Judge(int error)
+    {
+        var cut = _readToNs < _statedEndNs - ShortNs;
+        if (_problem.Length > 0 && !_heardSince && (error < 0 || cut || !_readAny))
+            return;
+        var name = System.IO.Path.GetFileName(Path);
+        var at = SoundPlace.At(Math.Max(0, _readToNs));
+        _problem = error < 0 ? $"{name}'s sound cannot be read from {at} on ({FfmpegUtil.ErrorText(error)}): check the file, and the drive or network it is on"
+            : cut ? $"{name}'s sound cannot be read from {at} on: the file is cut short, copy it again"
+            : "";
     }
 
     // Where the frame's first sample goes: the first one since the open or a seek at its own time, each after it where the one before ended.
@@ -435,6 +500,11 @@ public sealed unsafe class FfmpegAudioDecoder : IDisposable
         _fifoCount = got - behind;
         _nextSample += got;
         FramesDecoded += got;
+        if (_fifoCount == 0 || _heardSince)
+            return;
+        _heardSince = true;
+        if (!_draining && _problem.Length > 0)
+            _problem = "";
     }
 
     private void EnsureResampler(AVFrame* frame)

@@ -48,10 +48,12 @@ internal static unsafe class SoundSurvey
             {
                 between();
                 var read = ffmpeg.av_read_frame(input.Format, packet);
-                if (read == ffmpeg.AVERROR_EOF)
-                    break;
                 if (read < 0)
-                    throw Damaged(name, Math.Max(0, next));
+                {
+                    if (SoundPlace.ReadError(input, read) < 0)
+                        throw Damaged(name, Math.Max(0, next));
+                    break;
+                }
                 if (packet->stream_index == stream)
                 {
                     var ts = packet->pts != ffmpeg.AV_NOPTS_VALUE ? packet->pts : packet->dts;
@@ -81,8 +83,8 @@ internal static unsafe class SoundSurvey
         var early = !whole && next != None && next < until - ShortNs;
         if (early && next < stated - ShortNs)
             throw Damaged(name, next);
-        return early && video < 0 ? $"{name} ends at {At(next)}, before its item does"
-            : holeAt != None ? string.Create(CultureInfo.InvariantCulture, $"{name}'s sound has a hole of {hole / 1e9:0.0} s at {At(holeAt)}: it is silent there")
+        return early && video < 0 ? $"{name} ends at {SoundPlace.At(next)}, before its item does"
+            : holeAt != None ? string.Create(CultureInfo.InvariantCulture, $"{name}'s sound has a hole of {hole / 1e9:0.0} s at {SoundPlace.At(holeAt)}: it is silent there")
             : sound.MediaNs == 0 && first != None && first < -LostNs ? string.Create(CultureInfo.InvariantCulture, $"{name}'s sound begins {-first / 1e9:0.0} s before its picture: that much of it is not heard")
             : "";
     }
@@ -100,7 +102,5 @@ internal static unsafe class SoundSurvey
     }
 
     private static InvalidDataException Damaged(string name, long atNs) =>
-        new($"{name}'s sound cannot be read from {At(atNs)} on: replace the file, or set its item's volume to 0");
-
-    private static string At(long ns) => string.Create(CultureInfo.InvariantCulture, $"{ns / 60_000_000_000}:{ns / 1_000_000_000 % 60:00}");
+        new($"{name}'s sound cannot be read from {SoundPlace.At(atNs)} on: replace the file, or set its item's volume to 0");
 }
