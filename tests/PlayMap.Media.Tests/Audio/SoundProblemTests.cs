@@ -238,6 +238,72 @@ public sealed class SoundProblemTests : IDisposable
         Assert.Equal("", decoder.Problem);
     }
 
+    /// <summary>So too where it fails while the file's first bytes are read, from which FFmpeg goes back to the file's beginning by itself.</summary>
+    [Fact]
+    public async Task ADriveThatFailsAsAnItemBeginsIsHeardAgain()
+    {
+        var bytes = await File.ReadAllBytesAsync(Make("item.m4a", [.. Tone(20), "-c:a", "aac", "-b:a", "128k"]));
+        await using var share = new Share("item.m4a", bytes) { GoesOnAt = bytes.AsSpan().LastIndexOf("moov"u8) - 4, BreaksAt = 20_000 };
+        using var decoder = new FfmpegAudioDecoder(share.Url);
+        Assert.InRange(Rest(decoder), Rate / 2, 3 * Rate);
+        Assert.Contains("cannot be read from 0:0", decoder.Problem, StringComparison.Ordinal);
+        share.BreaksAt = 0;
+        for (var n = 0; n < 3; n++)
+        {
+            decoder.Seek(2 * Second);
+            Assert.Equal(0, decoder.Skip(480));
+        }
+        share.BreaksAt = int.MaxValue;
+        decoder.Seek(5 * Second);
+        Assert.InRange(Rest(decoder), 15 * Rate, 15 * Rate + 2048);
+        Assert.Equal("", decoder.Problem);
+    }
+
+    /// <summary>A live stream recorded from its middle, its fragments' times the stream's: it is whole and says nothing.</summary>
+    [Theory]
+    [InlineData("live.mp4", true)]
+    [InlineData("live.m4a", false)]
+    public void AStreamRecordedFromItsMiddleSaysNothing(string name, bool film)
+    {
+        var whole = File.ReadAllBytes(Make(name, [.. film ? Picture : [], .. Tone(6), .. film ? (string[])["-c:v", "mpeg4", "-g", "25"] : [], "-c:a", "aac",
+            "-movflags", film ? "frag_keyframe+empty_moov+default_base_moof" : "empty_moov+default_base_moof", .. film ? (string[])[] : ["-frag_duration", "1000000"]]));
+        using (var file = File.Create(At("middle" + Path.GetExtension(name))))
+        {
+            var fragments = 0;
+            for (var at = 0; at < whole.Length;)
+            {
+                var (length, kind) = (BinaryPrimitives.ReadInt32BigEndian(whole.AsSpan(at)), Encoding.ASCII.GetString(whole, at + 4, 4));
+                fragments += kind == "moof" ? 1 : 0;
+                // The index at the end would tell of fragments that are not there.
+                if (kind is "ftyp" or "moov" || (fragments > 3 && kind is "moof" or "mdat" && fragments > 3))
+                    file.Write(whole.AsSpan(at, length));
+                at += length;
+            }
+            Assert.InRange(fragments, 5, 7);
+        }
+        using var decoder = new FfmpegAudioDecoder(At("middle" + Path.GetExtension(name)));
+        Assert.InRange(Rest(decoder), 2 * Rate, 7 * Rate);
+        Assert.Equal("", decoder.Problem);
+    }
+
+    /// <summary>A recording in fragments that was broken off, its last times beyond what was written: that is said.</summary>
+    [Theory]
+    [InlineData("cut.mp4", true)]
+    [InlineData("cut.m4a", false)]
+    public void AFragmentedRecordingThatWasBrokenOffIsSaid(string name, bool film)
+    {
+        var whole = File.ReadAllBytes(Make("whole" + Path.GetExtension(name), [.. film ? Picture : [], .. Tone(5), .. film ? (string[])["-c:v", "mpeg4", "-g", "50"] : [], "-c:a", "aac",
+            "-movflags", film ? "frag_keyframe+empty_moov+default_base_moof" : "empty_moov+default_base_moof", .. film ? (string[])[] : ["-frag_duration", "2000000"]]));
+        // Broken off early in its last fragment.
+        var last = 0;
+        for (var at = 0; at < whole.Length; at += BinaryPrimitives.ReadInt32BigEndian(whole.AsSpan(at)))
+            last = whole.AsSpan(at + 4, 4).SequenceEqual("mdat"u8) ? at : last;
+        File.WriteAllBytes(At(name), whole[..(last + (BinaryPrimitives.ReadInt32BigEndian(whole.AsSpan(last)) / 8))]);
+        using var decoder = new FfmpegAudioDecoder(At(name));
+        Rest(decoder);
+        Assert.Matches("^cut\\.m(p4|4a)'s sound ends at 0:04, but the file says 0:05", decoder.Problem);
+    }
+
     /// <summary>One file over HTTP, as a share that drops the line: nothing of it from <see cref="BreaksAt"/> to <see cref="GoesOnAt"/> is sent.</summary>
     private sealed class Share : IAsyncDisposable
     {

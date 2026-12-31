@@ -22,15 +22,16 @@ internal static class SoundSurvey
         var name = Path.GetFileName(sound.File);
         var untilNs = sound.MediaNs + (long)((sound.UntilNs - sound.FromNs) * sound.Rate);
         var until = FfmpegAudioDecoder.NsToSample(untilNs);
-        using var decoder = new FfmpegAudioDecoder(sound.File) { Until = until };
+        using var decoder = new FfmpegAudioDecoder(sound.File, until);
         decoder.Seek(sound.MediaNs);
-        do
+        for (var more = true; more;)
         {
             between();
+            more = decoder.PositionSamples < until && decoder.Skip(Math.Min(Block, until - decoder.PositionSamples)) > 0;
+            // Asked after the read that gave nothing too: it is the one that went through what cannot be read up to the file's end.
             if (decoder.Broken is { Ns: >= LostNs } broken)
                 throw Damaged(name, broken.FromNs);
         }
-        while (decoder.PositionSamples < until && decoder.Skip(Math.Min(Block, until - decoder.PositionSamples)) > 0);
         var early = decoder.PositionNs < untilNs - ShortNs;
         if (early && decoder.Problem.Length > 0)
             throw Damaged(name, decoder.PositionNs);

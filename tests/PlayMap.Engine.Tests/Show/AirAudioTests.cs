@@ -494,6 +494,18 @@ public sealed class AirAudioTests(ITestOutputHelper log)
         Assert.Equal(JsonValueKind.Null, rig.Show().GetProperty("sound").ValueKind);
     }
 
+    /// <summary>An item's volume above 1 is heard over a master below full: it is their product that scales the sound.</summary>
+    [Fact]
+    public async Task AVolumeAboveOneIsHeardUnderALowerMaster()
+    {
+        var p = ToneShow();
+        var list = p.Playlists[0];
+        await using var rig = new ShowRig(p with { Playlists = [list with { Items = [list.Items[0] with { Volume = 1.6 }, list.Items[1]] }] });
+        await rig.Ok("MASTER 50");
+        await using var sound = await Playing(rig);
+        AssertAt(0.8, Levels(rig, sound, rig.Now + Second / 2, "volume 1.6 under a master of 50"));
+    }
+
     [Fact]
     public async Task TheItemsVolumeScalesTheSoundAndAFileWithNoSoundSaysWhy()
     {

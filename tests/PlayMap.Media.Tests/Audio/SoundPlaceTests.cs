@@ -64,6 +64,10 @@ public sealed class SoundPlaceTests(ITestOutputHelper log) : IDisposable
         _ => ["-c:a", "pcm_s16le", "-af", "asetnsamples=n=480"],
     };
 
+    /// <summary>The time a packet is decoded at, for one whose own is changed: FFmpeg writes another time where a packet's own is before that. Matroska
+    /// keeps none; a transport stream's stay as they are.</summary>
+    private static string Decoded(string name) => Path.GetExtension(name) == ".ts" ? "DTS" : "PTS-4/TB";
+
     private string Make(string name, params string[][] parts)
     {
         TestMedia.Run([.. parts.SelectMany(p => p), At(name)]);
@@ -380,12 +384,63 @@ public sealed class SoundPlaceTests(ITestOutputHelper log) : IDisposable
         }
     }
 
+    /// <summary>A stream recorded while it ran, its headers and then its pages from where the recorder joined it: all of it is heard from its first
+    /// sample on, whatever its pages hold, though its first page is counted from 0 and the next ones from the stream's beginning.</summary>
+    [Theory]
+    [InlineData(20_000, 5)]
+    [InlineData(200_000, 5)]
+    [InlineData(1_000_000, 5)]
+    [InlineData(1_000_000, 1)]
+    public void AnOggJoinedWhileItRanIsAllHeard(int page, int joined)
+    {
+        TestMedia.Ensure();
+        var noise = Noise(12, 49);
+        var stream = File.ReadAllBytes(Make("stream.ogg", Raw(noise, "noise.wav"), ["-c:a", "flac", "-page_duration", page.ToString(CultureInfo.InvariantCulture)]));
+        var recorded = new List<byte>();
+        for (var at = 0; at < stream.Length;)
+        {
+            var parts = stream.AsSpan(at + 27, stream[at + 26]);
+            var length = 27 + parts.Length;
+            foreach (var part in parts)
+                length += part;
+            if (BitConverter.ToInt64(stream, at + 6) is var ends && (ends <= 0 || ends >= (long)joined * Rate))
+                recorded.AddRange(stream.AsSpan(at, length));
+            at += length;
+        }
+        File.WriteAllBytes(At("recorded.ogg"), [.. recorded]);
+        var heard = All(At("recorded.ogg"));
+        Assert.InRange(heard.Length / 2, Rate * (11 - joined), Rate * (13 - joined));
+        Same(heard, noise, noise.Length / 2 - heard.Length / 2, "recorded.ogg");
+        using var decoder = new FfmpegAudioDecoder(At("recorded.ogg"));
+        decoder.Seek(3_000_000_000);
+        Same(Read(decoder, 3000), noise, noise.Length / 2 - heard.Length / 2 + 3 * Rate, "recorded.ogg sought");
+    }
+
+    /// <summary>A sound recording joined to one that has another clock is heard after it. FFmpeg takes an earlier one for one that ran over, and has the
+    /// second begin a day on.</summary>
+    [Theory]
+    [InlineData(".ts", "7200", "5")]
+    [InlineData(".ts", "0", "900")]
+    [InlineData(".ogg", "0", "900")]
+    public void ASoundJoinedToOneOfAnotherClockIsAllHeard(string kind, string one, string other)
+    {
+        TestMedia.Ensure();
+        var (first, second) = (Noise(3, 50), Noise(4, 51));
+        byte[] Part(short[] noise, string name, string begins) =>
+            File.ReadAllBytes(Make(name + kind, Raw(noise, name + ".wav"), kind == ".ts" ? Kept(kind) : ["-c:a", "flac"], ["-output_ts_offset", begins]));
+        File.WriteAllBytes(At("both" + kind), [.. Part(first, "a", one), .. Part(second, "b", other)]);
+        short[] joined = [.. first, .. second];
+        var heard = All(At("both" + kind));
+        Same(heard, joined, 0, "both" + kind);
+        Assert.Equal(joined.Length, heard.Length);
+    }
+
     /// <summary>A hole in a joined part is silence of its length where it is a second or more after the join, also where it is longer than the part
     /// before and where that one had a hole. Nearer to the join its times cannot be told from the join's: no silence is, and all is heard.</summary>
     [Theory]
     [InlineData(4, 0, 2, 3, 3)]
     [InlineData(4, 0, 2, 11, 11)]
-    [InlineData(4, 5, 2, 7, 7)]
+    [InlineData(4, 5, 2, 8, 8)]
     [InlineData(2, 6, 0.3, 4, 0)]
     [InlineData(2, 5, 0.3, 2, 0)]
     public void AHoleInAJoinedPartLosesNothing(double firstS, double firstHole, double at, double hole, double silent)
@@ -401,6 +456,122 @@ public sealed class SoundPlaceTests(ITestOutputHelper log) : IDisposable
             (S(firstS + firstHole + at + silent), second[(int)(S(at) * 2)..]));
         Same(heard, joined, 0, "both.ts");
         Assert.Equal(joined.Length, heard.Length);
+    }
+
+    /// <summary>Lost packets are silence of their length in each of the containers that say when a packet sounds.</summary>
+    [Theory]
+    [InlineData("hole.mpg", "mp2")]
+    [InlineData("hole.ogg", "libvorbis")]
+    [InlineData("hole.nut", "mp2")]
+    [InlineData("hole.flv", "aac")]
+    [InlineData("hole.webm", "libopus")]
+    public void LostPacketsAreSilentInEveryContainer(string name, string codec)
+    {
+        TestMedia.Ensure();
+        var knocks = Raw(Knocks(5), "knocks.wav");
+        // Between two knocks. An OGG says a time for each page alone: each has a packet here.
+        var lost = All(Make(name, knocks, ["-c:a", codec, "-bsf:a", "noise=drop=between(pts*tb\\,2.06\\,2.42)", .. name.EndsWith(".ogg", StringComparison.Ordinal) ? (string[])["-page_duration", "1"] : []]));
+        var apart = Apart(lost);
+        Assert.InRange(lost.Length / 2 / (double)Rate, 4.95, 5.1);
+        Assert.True(apart.Length == 9 && apart.All(ms => Math.Abs(ms) < 45), string.Join(" ", apart));
+    }
+
+    /// <summary>A recording into which others were put, each with times of its own that begin again, goes on after them: all is heard, one after the
+    /// other, with no silence for what the times had gone on by when it was left.</summary>
+    [Theory]
+    [InlineData(3, 0)]
+    [InlineData(0.5, 3)]
+    public void WhatIsPutIntoARecordingLeavesNoSilence(double one, double two)
+    {
+        TestMedia.Ensure();
+        const string kind = ".ts";
+        var noise = Noise(12, 60);
+        byte[] Part(string name, short[] of, double at) => File.ReadAllBytes(Make(name + kind, Raw(of, name + ".wav"), Kept(kind),
+            ["-output_ts_offset", at.ToString(CultureInfo.InvariantCulture), "-muxdelay", "0", "-muxpreload", "0"]));
+        var put = ((double[])[one, two]).Where(s => s > 0).Select((s, n) => Noise(s, 61 + (ulong)n)).ToArray();
+        File.WriteAllBytes(At("all" + kind), [.. Part("a", noise[..(4 * Rate * 2)], 0), .. put.SelectMany((of, n) => Part("p" + n, of, 0)), .. Part("b", noise[(4 * Rate * 2)..], 4)]);
+        short[] joined = [.. noise[..(4 * Rate * 2)], .. put.SelectMany(of => of), .. noise[(4 * Rate * 2)..]];
+        var heard = All(At("all" + kind));
+        Same(heard, joined, 0, "all" + kind);
+        Assert.Equal(joined.Length, heard.Length);
+    }
+
+    /// <summary>A Matroska cluster whose damaged time is the file's first moves nothing: the times that come back after it go on as they had.</summary>
+    [Theory]
+    [InlineData("cluster.mka", false, 0)]
+    [InlineData("cluster.mka", false, 5)]
+    [InlineData("cluster.mkv", true, 0)]
+    public void AClusterWhoseTimeIsTheFilesFirstSilencesNothing(string name, bool film, int ms)
+    {
+        TestMedia.Ensure();
+        var noise = Noise(12, 48);
+        string[] picture = film ? Picture(12) : [], coded = film ? ["-c:v", "mpeg4"] : [];
+        var file = Make(name, picture, Raw(noise, "noise.wav"), coded, Kept(name), ["-cluster_time_limit", "2000", "-write_crc32", "0"]);
+        var bytes = File.ReadAllBytes(file);
+        var (at, cluster) = (0, 0);
+        for (; cluster < 3; cluster++)
+            at += bytes.AsSpan(at).IndexOf((byte[])[0x1F, 0x43, 0xB6, 0x75]) + 4;
+        // The size of the cluster, as long as its first byte says, then its time: E7, the time's length, the time.
+        at += System.Numerics.BitOperations.LeadingZeroCount((uint)bytes[at]) - 24 + 1;
+        Assert.Equal(0xE7, bytes[at]);
+        var time = bytes.AsSpan(at + 2, bytes[at + 1] & 0x7F);
+        time.Clear();
+        time[^1] = (byte)ms;
+        File.WriteAllBytes(file, bytes);
+        var heard = All(file);
+        Same(heard, noise, 0, name);
+        Assert.Equal(noise.Length, heard.Length);
+    }
+
+    /// <summary>Times of a film that go back for a second and a half, further than an overlap, and come back: all of its sound is heard.</summary>
+    [Theory]
+    [InlineData("back.mkv", "between(N\\,300\\,449)*-3", 8)]
+    [InlineData("over.mkv", "between(N\\,200\\,399)*-1.7", 8)]
+    [InlineData("end.mkv", "gte(N\\,760)*-0.5", 8)]
+    public void TimesOfAFilmThatGoBackAndComeBackSilenceNothing(string name, string by, double seconds)
+    {
+        TestMedia.Ensure();
+        var noise = Noise(8, 49);
+        var heard = All(Make(name, Picture(8), Raw(noise, "noise.wav"), ["-c:v", "mpeg4"], Kept(name), ["-bsf:a", $"setts=pts=PTS+({by})/TB:dts={Decoded(name)}"]));
+        Same(heard, noise, 0, name);
+        Assert.Equal((int)(seconds * Rate) * 2, heard.Length);
+    }
+
+    /// <summary>What a seek answers and says of the file is what a decoder says that did nothing before it.</summary>
+    [Theory]
+    [InlineData("hole.mkv", "setts=ts=TS+gte(N\\,200)*1.5/TB")]
+    [InlineData("back.mkv", "setts=pts=PTS+between(N\\,200\\,399)*-1.7/TB:dts=PTS-4/TB")]
+    [InlineData("bad.ts", "setts=ts=TS+gte(N\\,200)*1.5/TB,noise=drop=between(n\\,300\\,330)")]
+    public void ASeekIsAsNew(string name, string times)
+    {
+        TestMedia.Ensure();
+        var file = Make(name, Picture(8), Raw(Noise(8, 50), "noise.wav"), ["-c:v", "mpeg4"], Kept(name), ["-bsf:a", times]);
+        using var used = new FfmpegAudioDecoder(file);
+        used.Skip(4 * Rate);
+        foreach (var at in (double[])[4, 0, 6.5, 2.2, 0, 1])
+        {
+            using var fresh = new FfmpegAudioDecoder(file);
+            fresh.Seek((long)(at * 1e9));
+            used.Seek((long)(at * 1e9));
+            Assert.Equal((fresh.Hole, fresh.Broken, fresh.PositionSamples), (used.Hole, used.Broken, used.PositionSamples));
+            Assert.Equal(Read(fresh, 5 * Rate), Read(used, 5 * Rate));
+            Assert.Equal((fresh.Hole, fresh.Broken, fresh.PositionSamples), (used.Hole, used.Broken, used.PositionSamples));
+        }
+    }
+
+    /// <summary>A clock a few hundredths off its sound's is followed, by steps of a tenth of a second: the sound is never further than that and a
+    /// little from its times, and all of it is heard.</summary>
+    [Theory]
+    [InlineData(1.02)]
+    [InlineData(1.04)]
+    [InlineData(0.96)]
+    public void AClockALittleOffIsFollowed(double speed)
+    {
+        TestMedia.Ensure();
+        var noise = Noise(8, 51);
+        var heard = All(Make("clock.mkv", Picture(9), Raw(noise, "noise.wav"), ["-c:v", "mpeg4"], Kept("clock.mkv"),
+            ["-bsf:a", string.Create(CultureInfo.InvariantCulture, $"setts=ts=TS*{speed}")]));
+        Assert.InRange(heard.Length / 2 / (double)Rate, 8 * speed - 0.15, 8 * speed + 0.15);
     }
 
     /// <summary>Times that swing round where the sound belongs, as other muxers and recordings stamped as their packets came in write them, move
@@ -420,7 +591,7 @@ public sealed class SoundPlaceTests(ITestOutputHelper log) : IDisposable
     {
         TestMedia.Ensure();
         var noise = Noise(6, 14);
-        var heard = All(Make("swing.mkv", Raw(noise, "noise.wav"), Kept("swing.mkv"), ["-bsf:a", $"setts=pts=PTS+({by})/TB:dts=DTS"]));
+        var heard = All(Make("swing.mkv", Raw(noise, "noise.wav"), Kept("swing.mkv"), ["-bsf:a", $"setts=pts=PTS+({by})/TB:dts={Decoded("swing.mkv")}"]));
         Same(heard, noise, 0, by);
         Assert.Equal(noise.Length, heard.Length);
     }
@@ -451,6 +622,29 @@ public sealed class SoundPlaceTests(ITestOutputHelper log) : IDisposable
         log.WriteLine($"{heard.Length / 2 * 1000.0 / Rate:0.0} ms, {silent} samples of silence");
         Assert.True(silent < 10, $"{silent} samples of silence");
         Assert.InRange(heard.Length / 2, Rate * 45 / 10, Rate * 5);
+    }
+
+    /// <summary>So has the first place asked for in it: what its edit list leaves out of its beginning is left out of nothing else.</summary>
+    [Theory]
+    [InlineData("trimmed.mov", "alac")]
+    [InlineData("trimmed.mov", "pcm_s16le")]
+    [InlineData("trimmed.mp4", "flac")]
+    [InlineData("trimmed.mp4", "aac")]
+    public void ATrimmedFilmHasItsSoundWhereItIsFirstSought(string name, string codec)
+    {
+        TestMedia.Ensure();
+        var whole = Make("long" + Path.GetExtension(name), Picture(8), Raw(Noise(8, 48), "noise.wav"), ["-c:v", "mpeg4", "-g", "50", "-c:a", codec, .. codec == "aac" ? (string[])["-aac_pns", "0"] : []]);
+        var file = Make(name, ["-ss", "3.3", "-i", whole, "-c", "copy"]);
+        var all = All(file);
+        foreach (var place in (int[])[Rate / 50, Rate * 3 / 10, Rate * 2])
+        {
+            using var decoder = new FfmpegAudioDecoder(file);
+            decoder.Seek(FfmpegAudioDecoder.SampleToNs(place));
+            var heard = Read(decoder, Rate);
+            var apart = Enumerable.Range(0, heard.Length).Count(i => Math.Abs(heard[i] - all[place * 2 + i]) > (codec == "aac" ? 0.05 : 0));
+            // A packed sound's first packets after a seek are not yet what a straight read gives.
+            Assert.True(apart <= (codec == "aac" ? heard.Length / 20 : 0), $"{name} {codec} sought {place}: {apart} of {heard.Length} are others");
+        }
     }
 
     /// <summary>A stretch of a transport stream that no reader makes anything of is a hole: what follows it is heard, and no word is said.</summary>
@@ -503,7 +697,7 @@ public sealed class SoundPlaceTests(ITestOutputHelper log) : IDisposable
         TestMedia.Ensure();
         var noise = Noise(8, 18);
         string[] lost = lostFrom < 0 ? [] : [$",noise=drop=between(n\\,{lostFrom}\\,{lostTo})"];
-        var file = Make(name, Raw(noise, "noise.wav"), Kept(name), ["-bsf:a", $"setts=pts=PTS+({by})/TB:dts=DTS" + string.Concat(lost)]);
+        var file = Make(name, Raw(noise, "noise.wav"), Kept(name), ["-bsf:a", $"setts=pts=PTS+({by})/TB:dts={Decoded(name)}" + string.Concat(lost)]);
         if (lostFrom < 0)
         {
             HeardAs(file, noise, Rate, 5 * Rate);
@@ -526,7 +720,7 @@ public sealed class SoundPlaceTests(ITestOutputHelper log) : IDisposable
     {
         TestMedia.Ensure();
         var noise = Noise(8, 44);
-        var heard = All(Make(name, Raw(noise, "noise.wav"), ["-c:a", codec, "-strict", "-2", "-af", packets, "-bsf:a", $"setts=pts=PTS+({by})/TB:dts=DTS"]));
+        var heard = All(Make(name, Raw(noise, "noise.wav"), ["-c:a", codec, "-strict", "-2", "-af", packets, "-bsf:a", $"setts=pts=PTS+({by})/TB:dts={Decoded(name)}"]));
         Same(heard, noise, 0, name);
         Assert.InRange(noise.Length - heard.Length, 0, 80);
     }
@@ -564,6 +758,21 @@ public sealed class SoundPlaceTests(ITestOutputHelper log) : IDisposable
         Assert.Contains(Enumerable.Range(-80, 161), off => whole.AsSpan(Rate, 2 * Rate).SequenceEqual(heard.AsSpan(Rate + off, 2 * Rate)));
     }
 
+    /// <summary>Sound stamped as it arrived, whose first packets all came at once: the rest of it is beside its picture.</summary>
+    [Theory]
+    [InlineData(30)]
+    [InlineData(50)]
+    [InlineData(90)]
+    public void AFirstBunchOfPacketsAtOneTimeDelaysNothing(int packets)
+    {
+        TestMedia.Ensure();
+        var noise = Noise(5, 52);
+        var heard = All(Make("bunch.mkv", Picture(5), Raw(noise, "noise.wav"), ["-c:v", "mpeg4"], Kept("bunch.mkv"),
+            ["-bsf:a", string.Create(CultureInfo.InvariantCulture, $"setts=ts=max(N\\,{packets})*0.01/TB")]));
+        // Within the tenth of a second a distance is not believed under.
+        Assert.InRange(heard.Length / 2 / (double)Rate, 4.9, 5.1);
+    }
+
     /// <summary>A clock that runs at another speed than its sound, as a recorder's that dropped its stamps, says nothing of where the sound is: all of
     /// it is heard, with no silence in it.</summary>
     [Theory]
@@ -597,7 +806,8 @@ public sealed class SoundPlaceTests(ITestOutputHelper log) : IDisposable
     {
         TestMedia.Ensure();
         var noise = Noise(8, 19);
-        var file = Make(name, Raw(noise, "noise.wav"), Kept(name), ["-bsf:a", $"setts=pts=PTS+between(N\\,200\\,319)*{by}/TB:dts=DTS,noise=drop=between(n\\,{lostFrom}\\,{lostTo})"]);
+        var file = Make(name, Raw(noise, "noise.wav"), Kept(name), ["-bsf:a", string.Create(CultureInfo.InvariantCulture,
+            $"setts=pts=PTS+between(N\\,200\\,319)*{by}/TB:dts=DTS{(lostFrom < 0 ? "" : $",noise=drop=between(n\\,{lostFrom}\\,{lostTo})")}")]);
         using var decoder = new FfmpegAudioDecoder(file);
         Same(Read(decoder, 2 * Rate), noise, 0, "before them");
         Read(decoder, Rate / 2);

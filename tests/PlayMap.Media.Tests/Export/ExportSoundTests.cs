@@ -304,6 +304,45 @@ public sealed unsafe class ExportSoundTests : IDisposable
         Assert.Equal("", Say("bad.m4a", 2));
     }
 
+    /// <summary>So does sound of which nothing can be read from the item's beginning to the file's end: no silent file is made of it.</summary>
+    [Theory]
+    [InlineData("aac", 0, 0, 6)]
+    [InlineData("aac", 3, 4, 2)]
+    [InlineData("aac", 3, 4, 0.5)]
+    [InlineData("libmp3lame", 0, 0, 6)]
+    [InlineData("libmp3lame", 3, 4, 2)]
+    public void SoundThatCannotBeReadToItsEndStopsTheFile(string codec, double damaged, double from, double seconds)
+    {
+        TestMedia.Run("-f", "lavfi", "-i", "testsrc2=s=64x64:r=25:d=6", "-f", "lavfi", "-i", "sine=440:r=48000:d=6", "-c:v", "mpeg4", "-c:a", codec,
+            "-bsf:a", string.Create(System.Globalization.CultureInfo.InvariantCulture, $"noise=amount=gte(pts*tb\\,{damaged})"), At("film.mp4"));
+        var words = Assert.Throws<InvalidDataException>(() => ExportSound.Write(At("run.wav"),
+            [new("a", At("film.mp4"), 0, (long)(seconds * Second), (long)(from * Second), 1, 1)], (long)(seconds * ExportSound.Rate), () => { })).Message;
+        Assert.Matches($"^film\\.mp4's sound cannot be read from 0:0{from} on: ", words);
+    }
+
+    /// <summary>A repaired MP4 whose last packet before a hole is damaged, and says it is as long as the hole: the hole is said, and no more than the
+    /// packet is held to be lost.</summary>
+    [Theory]
+    [InlineData("aac", 1024)]
+    [InlineData("flac", 4608)]
+    public void ADamagedPacketBeforeAHoleIsNoLongerThanAPacket(string codec, int frame)
+    {
+        var (packet, after) = (2 * 48000 / frame, 4 * 48000 / frame);
+        TestMedia.Run("-f", "lavfi", "-i", "sine=440:r=48000:d=8", "-c:a", codec, "-frame_size", frame.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            "-bsf:a", $"noise=amount=eq(n\\,{packet}):drop=between(n\\,{packet + 1}\\,{after})", At("mended.mp4"));
+        Assert.Matches("^mended\\.mp4's sound has a hole of (1\\.9|2\\.0|2\\.1) s at 0:0[12]: it is silent there$", Say("mended.mp4", 7.5));
+    }
+
+    /// <summary>A fragmented MP4 whose sound begins after its picture says 0 for the sound's first time: that is no hole.</summary>
+    [Fact]
+    public void ALateSoundInAFragmentedFilmIsNoHole()
+    {
+        TestMedia.Run("-f", "lavfi", "-i", "testsrc2=s=64x64:r=25:d=4", "-itsoffset", "0.6", "-f", "lavfi", "-i", "sine=440:d=3", "-c:v", "mpeg4", "-c:a", "aac",
+            "-movflags", "frag_keyframe+empty_moov", At("late.mp4"));
+        Assert.Equal("", Say("late.mp4", 3));
+        Assert.Equal("", ExportSound.Write(At("run.wav"), [new("a", At("late.mp4"), 0, Second, Second / 4, 1, 1)], ExportSound.Rate, () => { }));
+    }
+
     /// <summary>A hole in a file's sound, and sound that begins before its picture: a person is told. Sound that begins after its picture is where
     /// it belongs, and nothing is said of it.</summary>
     [Fact]
@@ -336,6 +375,7 @@ public sealed unsafe class ExportSoundTests : IDisposable
     [InlineData("hole.mp4", "aac")]
     [InlineData("hole.mkv", "aac")]
     [InlineData("hole.ts", "aac")]
+    [InlineData("hole.nut", "aac")]
     public void AHoleIsSaidByWhatItsItemHasOfIt(string name, string codec)
     {
         // Silent from 1.00 to 1.19 s, and from 3.0 to 5.0.
@@ -362,6 +402,20 @@ public sealed unsafe class ExportSoundTests : IDisposable
         Assert.Equal("", Say("spoilt.mkv", 9.8));
         Assert.Equal("", Say("spoilt.mkv", 9.95));
         Assert.Matches("^spoilt\\.mkv's sound cannot be read from 0:10 on:", Assert.Throws<InvalidDataException>(() => Say("spoilt.mkv", 12)).Message);
+        // Nor what will not decode before it, or just past it.
+        string From(string file, double from, double seconds, double rate = 1) => ExportSound.Write(At("run.wav"),
+            [new("a", At(file), 0, (long)(seconds / rate * Second), (long)(from * Second), rate, 1)], (long)(seconds / rate * ExportSound.Rate), () => { });
+        Assert.Equal("", Say("spoilt.mkv", 10.05));
+        Assert.Equal("", From("spoilt.mkv", 12.05, 2));
+        // The least that is said is so at any speed.
+        TestMedia.Run("-f", "lavfi", "-i", "sine=440:r=48000:d=16", "-c:a", "pcm_s16le", "-af", "asetnsamples=n=480", "-bsf:a", "noise=drop=between(n\\,1000\\,1012)", At("little.mkv"));
+        Assert.Equal("little.mkv's sound has a hole of 0.1 s at 0:10: it is silent there", From("little.mkv", 8, 4));
+        Assert.Equal("little.mkv's sound has a hole of 0.1 s at 0:10: it is silent there", From("little.mkv", 8, 6, 3));
+        Assert.Equal("", From("little.mkv", 8, 1, 3));
+        // An item shorter than what is decoded as its file is opened.
+        TestMedia.Run("-f", "lavfi", "-i", "sine=440:r=48000:d=5", "-c:a", "aac", "-bsf:a", "noise=amount=between(n\\,29\\,43)", At("short.mka"));
+        Assert.Equal("", Say("short.mka", 0.5));
+        Assert.Throws<InvalidDataException>(() => Say("short.mka", 2));
     }
 
     /// <summary>What an edit list leaves out before a film's first picture, and the first frames an encoder makes of its own, are nobody's sound: no
