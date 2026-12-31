@@ -331,6 +331,23 @@ public sealed unsafe class ExportSoundTests : IDisposable
         Assert.Matches("^hole\\.mp4's sound has a hole of 1\\.1 s at 0:02: it is silent there$", Say("hole.mp4", 5.9));
     }
 
+    /// <summary>A hole is said by what the item has of it: from its own beginning on, the longest of several, and none that it only touches.</summary>
+    [Theory]
+    [InlineData("hole.mp4", "aac")]
+    [InlineData("hole.mkv", "aac")]
+    [InlineData("hole.ts", "aac")]
+    public void AHoleIsSaidByWhatItsItemHasOfIt(string name, string codec)
+    {
+        // Silent from 1.00 to 1.19 s, and from 3.0 to 5.0.
+        TestMedia.Run("-f", "lavfi", "-i", "sine=440:r=48000:d=8", "-c:a", codec, "-bsf:a", "noise=drop=between(n\\,47\\,55)+between(n\\,142\\,233)", At(name));
+        string Of(double from, double seconds) => ExportSound.Write(At("run.wav"),
+            [new("a", At(name), 0, (long)(seconds * Second), (long)(from * Second), 1, 1)], (long)(seconds * ExportSound.Rate), () => { });
+        Assert.Equal($"{name}'s sound has a hole of 2.0 s at 0:03: it is silent there", Of(0, 7));
+        Assert.Equal($"{name}'s sound has a hole of 1.0 s at 0:04: it is silent there", Of(4, 3));
+        Assert.Equal($"{name}'s sound has a hole of 0.5 s at 0:04: it is silent there", Of(4, 0.5));
+        Assert.Equal("", Of(4.95, 2));
+    }
+
     /// <summary>What an edit list leaves out before a film's first picture, and the first frames an encoder makes of its own, are nobody's sound: no
     /// word is said of them.</summary>
     [Fact]

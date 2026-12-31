@@ -69,7 +69,7 @@ public sealed class SoundProblemTests : IDisposable
         var heard = Rate + Rest(decoder);
         Assert.InRange(heard, 2 * Rate, 5 * Rate);
         var said = decoder.Problem;
-        Assert.Equal($"cut{Path.GetExtension(name)}'s sound cannot be read from 0:0{heard / Rate} on: the file is cut short, copy it again", said);
+        Assert.Matches($"^cut\\{Path.GetExtension(name)}'s sound ends at 0:0{heard / Rate}, but the file says 0:0[56]: it may be cut short, copy it again$", said);
         for (var at = 5 * Second; at < 5 * Second + Second / 2; at += Second / 10)
         {
             decoder.Seek(at);
@@ -90,7 +90,7 @@ public sealed class SoundProblemTests : IDisposable
         using var decoder = new FfmpegAudioDecoder(Cut(Make("film.mp4", [.. Picture, .. Tone(6), "-c:v", "mpeg4", "-c:a", "aac", "-movflags", "+faststart"])));
         decoder.Seek(5 * Second);
         Assert.Equal(0, decoder.Skip(480));
-        Assert.EndsWith("the file is cut short, copy it again", decoder.Problem, StringComparison.Ordinal);
+        Assert.EndsWith(": it may be cut short, copy it again", decoder.Problem, StringComparison.Ordinal);
     }
 
     /// <summary>Whole files, read to their ends, then from a place before it and one beyond it, say nothing: also those whose length FFmpeg only
@@ -129,6 +129,45 @@ public sealed class SoundProblemTests : IDisposable
                 Assert.Equal("", decoder.Problem);
             }
         });
+    }
+
+    /// <summary>A part cut out of a longer recording keeps the recording's times, and some containers count its length from their 0: it is whole. So is
+    /// a WAV of a packed sound, whose times FFmpeg counts wrong.</summary>
+    [Theory]
+    [InlineData("part.mka", "pcm_s16le", 10)]
+    [InlineData("part.webm", "libopus", 10)]
+    [InlineData("part.opus", "libopus", 10)]
+    [InlineData("part.ogg", "libvorbis", 10)]
+    [InlineData("part.wma", "wmav2", 1)]
+    [InlineData("long.wav", "wmav2", 0)]
+    public void AWholePartOfARecordingSaysNothing(string name, string codec, int begins)
+    {
+        var seconds = begins == 0 ? 400 : 4;
+        var file = Make(name, [.. Tone(seconds), "-c:a", codec, "-output_ts_offset", begins.ToString(CultureInfo.InvariantCulture)]);
+        using var decoder = new FfmpegAudioDecoder(file);
+        Assert.InRange(Rest(decoder), seconds * (long)Rate - 4096, seconds * (long)Rate + 9600);
+        Assert.Equal("", decoder.Problem);
+        decoder.Seek((seconds - 2) * Second);
+        Rest(decoder);
+        Assert.Equal("", decoder.Problem);
+    }
+
+    /// <summary>A transport stream with more damage in one place than is read past says that it is damaged.</summary>
+    [Fact]
+    public void AStreamDamagedTooFarSaysSo()
+    {
+        var whole = File.ReadAllBytes(Make("whole.ts", [.. Tone(8), "-c:a", "mp2"]));
+        var half = whole.Length / 2 / 188 * 188;
+        using (var file = File.Create(At("bad.ts")))
+        {
+            file.Write(whole.AsSpan(0, half));
+            file.SetLength(half + 188L * 400_000);
+            file.Seek(0, SeekOrigin.End);
+            file.Write(whole.AsSpan(half));
+        }
+        using var decoder = new FfmpegAudioDecoder(At("bad.ts"));
+        Assert.InRange(Rest(decoder), 3 * Rate, 5 * Rate);
+        Assert.Matches("^bad\\.ts's sound cannot be read from 0:0[34] on \\(Invalid data found when processing input\\): check the file, ", decoder.Problem);
     }
 
     /// <summary>A film whose sound begins with an edit of nothing and is trimmed at its end is whole: it says nothing.</summary>

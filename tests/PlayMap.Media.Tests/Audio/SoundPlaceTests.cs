@@ -249,6 +249,17 @@ public sealed class SoundPlaceTests(ITestOutputHelper log) : IDisposable
         HeardAs(file, noise, begins - 1000, begins - 1, begins, begins + 1, (begins + ends) / 2, ends - 2000, ends - 1, ends, ends + 1, ends + 1000);
     }
 
+    /// <summary>A recording that was never closed states no length: a hole in it is as long as its times say, however little of the file there is.
+    /// </summary>
+    [Fact]
+    public void AHoleInAFileOfNoStatedLengthIsAsLongAsItIs()
+    {
+        TestMedia.Ensure();
+        var noise = Noise(4, 21);
+        var file = Make("open.mkv", Raw(noise, "noise.wav"), Kept("open.mkv"), ["-bsf:a", "setts=ts=TS+if(gte(N\\,200)\\,60/TB\\,0)", "-live", "1"]);
+        HeardAs(file, Timeline((0, noise[..(Rate * 4)]), (62L * Rate, noise[(Rate * 4)..])), Rate, 30L * Rate, 62L * Rate + 5);
+    }
+
     /// <summary>Silence of an hour is counted: it costs no wait, no memory and no decoding.</summary>
     [Fact]
     public void AnHourOfSilenceCostsNothing()
@@ -267,14 +278,14 @@ public sealed class SoundPlaceTests(ITestOutputHelper log) : IDisposable
         decoder.Seek(1_800_000_000_000);
         Assert.All(Read(decoder, Rate), s => Assert.Equal(0f, s));
         Assert.InRange(decoder.Room, 1, Rate);
-        // An output that falls behind seeks many times in it: the file is read once.
+        // An output that falls behind seeks many times in it: of the file, what the silence lies between is read.
         decoded = decoder.FramesDecoded;
         for (var second = 1700; second < 1800; second++)
         {
             decoder.Seek(second * 1_000_000_000L);
             Assert.All(Read(decoder, 100), s => Assert.Equal(0f, s));
         }
-        Assert.Equal(decoded, decoder.FramesDecoded);
+        Assert.InRange(decoder.FramesDecoded - decoded, 0, 100 * 480);
         decoder.Skip(3601L * Rate - decoder.PositionSamples);
         Same(Read(decoder, Rate), noise[(Rate * 2)..], 0, "after it, from a seek into it");
     }
@@ -344,6 +355,10 @@ public sealed class SoundPlaceTests(ITestOutputHelper log) : IDisposable
     [InlineData("0.04*sin(N/5)")]
     [InlineData("-0.01*mod(N\\,6)")]
     [InlineData("0.03*mod(N*7\\,5)/4-if(gt(N\\,50)\\,0.015\\,0)")]
+    [InlineData("0.09*between(N\\,200\\,249)")]
+    [InlineData("0.06*sin(N/32)")]
+    [InlineData("-0.01*mod(N\\,30)")]
+    [InlineData("-0.01*mod(N\\,80)")]
     public void TimesThatSwingMoveNothing(string by)
     {
         TestMedia.Ensure();
@@ -394,6 +409,134 @@ public sealed class SoundPlaceTests(ITestOutputHelper log) : IDisposable
         decoder.Skip(3 * Rate);
         Same(Read(decoder, 2 * Rate), noise, 3 * Rate, "bad.ts");
         Assert.Equal((4L * Rate, ""), (decoder.PositionSamples, decoder.Problem));
+    }
+
+    /// <summary>A clock that stands still, far ahead of the sound, in a file a recorder stopped stamping: every sample is there, in its place, in no
+    /// more room than a whole file's, whatever the distance.</summary>
+    [Theory]
+    [InlineData(120)]
+    [InlineData(359)]
+    public void AClockThatStandsStillStretchesNothing(int ahead)
+    {
+        TestMedia.Ensure();
+        var noise = Noise(12, 17);
+        var file = Make("still.mkv", Raw(noise, "noise.wav"), Kept("still.mkv"),
+            ["-bsf:a", string.Create(CultureInfo.InvariantCulture, $"setts=pts=if(gte(N\\,200)\\,{ahead + 2}/TB\\,PTS):dts=DTS")]);
+        using var decoder = new FfmpegAudioDecoder(file);
+        Same(Read(decoder, 13 * Rate), noise, 0, "still.mkv");
+        Assert.Equal((12L * Rate, true), (decoder.PositionSamples, decoder.EndOfStream));
+        Assert.InRange(decoder.Room, 1, Rate);
+    }
+
+    /// <summary>Four tenths of a second whose times are wrong together, as one damaged field leaves a transport stream's or a cluster's: where they
+    /// say what the file cannot hold, or go back, the sound goes on through them and after them.</summary>
+    [Theory]
+    [InlineData("far.ts", 23.3)]
+    [InlineData("back.mkv", -1.7)]
+    public void TimesThatAreWrongForAWhileSilenceNothing(string name, double by)
+    {
+        TestMedia.Ensure();
+        var noise = Noise(8, 18);
+        var file = Make(name, Raw(noise, "noise.wav"), Kept(name), Astray(200, 239, by));
+        HeardAs(file, noise, Rate, 5 * Rate);
+    }
+
+    private static string[] Astray(int from, int to, double by) =>
+        ["-bsf:a", string.Create(CultureInfo.InvariantCulture, $"setts=pts=PTS+between(N\\,{from}\\,{to})*{by}/TB:dts=DTS")];
+
+    /// <summary>Wrong times that the file could hold are a hole: what follows them is where its own times say, and a seek into the silence hears what
+    /// the file has there.</summary>
+    [Fact]
+    public void WrongTimesWithinTheFileAreMadeGood()
+    {
+        TestMedia.Ensure();
+        var noise = Noise(8, 19);
+        var file = Make("astray.ts", Raw(noise, "noise.wav"), Kept(".ts"), Astray(200, 239, 3));
+        using var decoder = new FfmpegAudioDecoder(file);
+        Same(Read(decoder, 2 * Rate), noise, 0, "before them");
+        Read(decoder, Rate / 2);
+        decoder.Seek(3_000_000_000);
+        Same(Read(decoder, Rate), noise, 3 * Rate, "from a seek into their silence");
+        decoder.Seek(0);
+        decoder.Skip(54L * Rate / 10);
+        Same(Read(decoder, 3 * Rate), noise, 54L * Rate / 10, "after them");
+        Assert.Equal(8L * Rate, decoder.PositionSamples);
+    }
+
+    /// <summary>A skip answers what it skipped, over a day of silence too.</summary>
+    [Fact]
+    public void ADayOfSilenceIsCounted()
+    {
+        TestMedia.Ensure();
+        var file = Make("day.mkv", Raw(Noise(2, 20), "noise.wav"), Kept("day.mkv"), ["-bsf:a", "setts=ts=TS+if(gte(N\\,100)\\,86400/TB\\,0)"]);
+        using var decoder = new FfmpegAudioDecoder(file);
+        Assert.Equal((50_000L * Rate, 50_000L * Rate), (decoder.Skip(50_000L * Rate), decoder.PositionSamples));
+    }
+
+    /// <summary>Files that count their packets' times from a bit rate, which come out wrong, are heard sample for sample as FFmpeg decodes them.</summary>
+    [Theory]
+    [InlineData("w.wav", "wmav2", 48000, 40)]
+    [InlineData("a.ac3", "ac3", 44100, 100)]
+    [InlineData("d.dts", "dca", 44100, 60)]
+    public void TimesThatAreOnlyCountedMoveNothing(string name, string codec, int rate, int seconds)
+    {
+        TestMedia.Ensure();
+        var file = Make(name, ["-f", "lavfi", "-i", string.Create(CultureInfo.InvariantCulture, $"sine=440:r={rate}:d={seconds}")], ["-c:a", codec, "-strict", "-2"]);
+        var plain = File.ReadAllBytes(Make("plain.f32", ["-i", file, "-ac", "2", "-f", "f32le"]));
+        using var decoder = new FfmpegAudioDecoder(file);
+        long heard = 0, some;
+        while ((some = decoder.Skip(Rate)) > 0)
+            heard += some;
+        log.WriteLine($"{name}: {heard} samples, FFmpeg {plain.Length / 8.0 * Rate / rate:0}, {decoder.Problem}");
+        Assert.InRange(heard - plain.Length / 8.0 * Rate / rate, -2, 2);
+        Assert.Equal("", decoder.Problem);
+    }
+
+    /// <summary>A film in AVI whose coder gives nothing for its first packet has its sound beside its picture.</summary>
+    [Theory]
+    [InlineData(48000)]
+    [InlineData(22050)]
+    public void AnAvisFirstPacketThatGivesNothingDelaysNothing(int rate)
+    {
+        TestMedia.Ensure();
+        var knocks = $"aevalsrc=if(lt(mod(t\\,0.5)\\,0.004)\\,0.8*sin(2*PI*1000*t)\\,0):s={rate.ToString(CultureInfo.InvariantCulture)}:d=4";
+        var heard = All(Make("v.avi", Picture(4), ["-f", "lavfi", "-i", knocks], ["-c:v", "mpeg4", "-c:a", "libvorbis"]));
+        for (var knock = 1; knock < 8; knock++)
+        {
+            var from = ((knock * Rate / 2) - (Rate / 5)) * 2;
+            var first = from + Array.FindIndex(heard[from..(from + (Rate * 4 / 5))], s => Math.Abs(s) > 0.3f);
+            Assert.InRange((first / 2) - (knock * Rate / 2), -Rate / 200, Rate / 200);
+        }
+    }
+
+    /// <summary>That beginning holds after a seek too: what is heard from there is what was heard there.</summary>
+    [Fact]
+    public void AnAviIsHeardTheSameAfterASeek()
+    {
+        TestMedia.Ensure();
+        using var decoder = new FfmpegAudioDecoder(Make("w.avi", Picture(4), Raw(Noise(4, 31), "noise.wav"), ["-c:v", "mpeg4", "-c:a", "wmav2"]));
+        var whole = Read(decoder, 3 * Rate);
+        foreach (var at in (int[])[2 * Rate, Rate, 0])
+        {
+            decoder.Seek(at * 1_000_000_000L / Rate);
+            var heard = Read(decoder, Rate / 4);
+            Assert.InRange(heard.Zip(whole.Skip(at * 2), (a, b) => Math.Abs(a - b)).Max(), 0f, 0.002f);
+        }
+    }
+
+    /// <summary>A sound alone is heard from its first sample, also where FFmpeg puts its beginning later than its packets do (Opus made of 8 kHz).</summary>
+    [Fact]
+    public void ASoundAloneIsHeardFromItsFirstSample()
+    {
+        TestMedia.Ensure();
+        var file = Make("o.mka", ["-f", "lavfi", "-i", "aevalsrc=if(lt(t\\,0.02)\\,0.7*sin(2*PI*1000*t)\\,0):s=8000:d=1"], ["-c:a", "libopus"]);
+        using var decoder = new FfmpegAudioDecoder(file);
+        var heard = Read(decoder, Rate / 10);
+        Assert.InRange(Array.FindIndex(heard, s => Math.Abs(s) > 0.3f) / 2, 0, Rate / 200);
+        Assert.InRange(Array.FindLastIndex(heard, s => Math.Abs(s) > 0.3f) / 2, Rate * 17 / 1000, Rate * 25 / 1000);
+        // The coder's delay is no whole number of the container's milliseconds.
+        decoder.Seek(0);
+        Assert.InRange(Array.FindIndex(Read(decoder, Rate / 10), s => Math.Abs(s) > 0.3f) / 2, 0, Rate / 200);
     }
 
     /// <summary>One packet whose time is another's moves nothing.</summary>

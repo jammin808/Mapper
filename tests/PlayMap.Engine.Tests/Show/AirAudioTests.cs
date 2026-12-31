@@ -475,7 +475,7 @@ public sealed class AirAudioTests(ITestOutputHelper log)
         Assert.Equal("", Said());
         for (var i = 0; i * BlockMs < 3000; i++)
             Pull(rig, sound.Output, buffer);
-        Assert.Matches("^cut\\.m4a's sound cannot be read from 0:0[12] on: the file is cut short, copy it again$", Said());
+        Assert.Matches("^cut\\.m4a's sound ends at 0:0[12], but the file says 0:0[0-9]: it may be cut short, copy it again$", Said());
         Assert.Equal("it_tone", sound.ItemId);
         await rig.Ok("PLAYLIST NEXT pl_show");
         Assert.True(await ShowRig.Eventually(() => sound.ItemId == "it_after"), sound.Problem);
