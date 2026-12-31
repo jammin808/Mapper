@@ -286,6 +286,20 @@ public sealed class SoundProblemTests : IDisposable
         Assert.Equal("", decoder.Problem);
     }
 
+    /// <summary>A part cut out of a recording without encoding and written in fragments states the length of what it leaves out too: it is whole and
+    /// says nothing.</summary>
+    [Theory]
+    [InlineData("part.mp4", true)]
+    [InlineData("part.m4a", false)]
+    public void AWholeTrimmedPartInFragmentsSaysNothing(string name, bool film)
+    {
+        var whole = Make("whole.mp4", [.. Picture, .. Tone(6), "-c:v", "mpeg4", "-g", "50", "-c:a", "aac"]);
+        using var decoder = new FfmpegAudioDecoder(Make(name, ["-ss", "1.3", "-i", whole, .. film ? (string[])[] : ["-vn", "-frag_duration", "1000000"], "-c", "copy",
+            "-movflags", "frag_keyframe+delay_moov"]));
+        Assert.InRange(Rest(decoder), 4 * Rate, 7 * Rate);
+        Assert.Equal("", decoder.Problem);
+    }
+
     /// <summary>A recording in fragments that was broken off, its last times beyond what was written: that is said.</summary>
     [Theory]
     [InlineData("cut.mp4", true)]

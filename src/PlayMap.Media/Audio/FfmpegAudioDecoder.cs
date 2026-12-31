@@ -209,6 +209,7 @@ public sealed unsafe class FfmpegAudioDecoder : IDisposable
     private long _silence;      // frames of silence owed after the FIFO's
     private long _headSample;   // the place of the next sample read: the FIFO's first
     private long _nextSample;   // the place of the next sample the resampler gives
+    private bool _cameIn = true; // the last seek's landing was looked at, or none was made
     private bool _placed;       // a frame since the open or the seek has said where the output stands
     private bool _held;         // _frame waits for what is before it to be read
     private long _off;          // the least a frame's time has been from its place while it was off to one side
@@ -416,7 +417,14 @@ public sealed unsafe class FfmpegAudioDecoder : IDisposable
         if (target == _headSample && !_placed && (!_draining || _aheadCount > 0))
             return;
         // A packed sound's first packet may lie before the first time the file states: what it gives there is passed by.
-        SoundPlace.Seek(_input, _stream, FfmpegUtil.FromNs(SampleToNs(target) + _zeroNs - (_runsIn ? SoundPlace.RunInNs : 0), _tb));
+        ReadFrom(FfmpegUtil.FromNs(SampleToNs(target) + _zeroNs - (_runsIn ? SoundPlace.RunInNs : 0), _tb), target);
+        _cameIn = false;
+    }
+
+    // Reads towards a place from the last packet at or before a time of the file's, as if nothing had been read before.
+    private void ReadFrom(long ts, long target)
+    {
+        SoundPlace.Seek(_input, _stream, ts);
         ffmpeg.avcodec_flush_buffers(_decoder.Context);
         FreeResampler();
         ffmpeg.av_frame_unref(_frame);
@@ -458,6 +466,17 @@ public sealed unsafe class FfmpegAudioDecoder : IDisposable
                 FlushResampler();
                 _flushed = true;
                 return _fifoCount > 0;
+            }
+            if (!_cameIn)
+            {
+                // Times that go back after a seek's landing are another recording's, or the landing's own is a wrong one: what is a second before it
+                // tells, read in one run with it.
+                _cameIn = true;
+                if (Time(_frame) is var landed && landed != ffmpeg.AV_NOPTS_VALUE && landed != _firstTs && Kept(landed, Length(_frame), 0) < -Restart)
+                {
+                    ReadFrom(landed - FfmpegUtil.FromNs(SampleToNs(Window), _tb), _headSample);
+                    return true;
+                }
             }
             _held = true;
             Place(_frame);
@@ -733,12 +752,17 @@ public sealed unsafe class FfmpegAudioDecoder : IDisposable
         if (!began && Math.Sign(by) == -Math.Sign(_moved) && lost >= -Tolerance && lost * 2 <= Math.Abs(_moved))
         {
             (shift, place, by) = (_leftShift, place + _leftShift - _shift, 0);
+            for (var n = _left.Count - 1; n >= 0; n--)
+            {
+                if (_left[n].At - _left[n].Own == shift)
+                    _left.RemoveAt(n);
+            }
         }
-        else if (by > 0 && GoesOn(own, at) || (by > 0 ? (own >= _beyond && at - _shift < _beyond) || (by >= OtherClock && _clocked && !HasPicture) : by < -Restart || began || !HasPicture))
+        else if (by > 0 && GoesOn(own, at) || (by > 0 ? (own >= _beyond && at - _shift < _beyond) || (by >= OtherClock && _clocked && !HasPicture && place > _headSample) : by < -Restart || began || !HasPicture))
         {
             (shift, place) = (_shift - by, at);
         }
-        if (began)
+        if (began || by < -Restart)
         {
             if (_left.Count == LinesLeft)
                 _left.RemoveAt(0);
@@ -751,13 +775,14 @@ public sealed unsafe class FfmpegAudioDecoder : IDisposable
         _nextSample = place;
     }
 
-    // Whether times go on with a line that was left where others began: those left after it are done with then.
+    // Whether times go on with a line that was left where others began: those left after it are done with then. At each join a coder's own first and
+    // last samples may be heard too: up to a tenth of a second for each one since is no difference.
     private bool GoesOn(long own, long at)
     {
         for (var n = _left.Count - 1; n >= 0; n--)
         {
             var (left, by) = (own - _left[n].Own, at - _left[n].At);
-            if (Math.Abs(left) >= Jump && Math.Abs(left - by) >= Jump)
+            if (Math.Abs(left) >= Jump && Math.Abs(left - by) >= Jump * (_left.Count - n + 1))
                 continue;
             _left.RemoveRange(n, _left.Count - n);
             return true;

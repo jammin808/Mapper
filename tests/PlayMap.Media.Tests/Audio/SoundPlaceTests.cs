@@ -422,15 +422,23 @@ public sealed class SoundPlaceTests(ITestOutputHelper log) : IDisposable
     [InlineData(".ts", "7200", "5")]
     [InlineData(".ts", "0", "900")]
     [InlineData(".ogg", "0", "900")]
+    [InlineData(".mpg", "0", "900")]
+    [InlineData(".mpg", "7200", "5")]
     public void ASoundJoinedToOneOfAnotherClockIsAllHeard(string kind, string one, string other)
     {
         TestMedia.Ensure();
         var (first, second) = (Noise(3, 50), Noise(4, 51));
         byte[] Part(short[] noise, string name, string begins) =>
-            File.ReadAllBytes(Make(name + kind, Raw(noise, name + ".wav"), kind == ".ts" ? Kept(kind) : ["-c:a", "flac"], ["-output_ts_offset", begins]));
+            File.ReadAllBytes(Make(name + kind, Raw(noise, name + ".wav"), kind == ".ts" ? Kept(kind) : ["-c:a", kind == ".mpg" ? "mp2" : "flac"], ["-output_ts_offset", begins]));
         File.WriteAllBytes(At("both" + kind), [.. Part(first, "a", one), .. Part(second, "b", other)]);
         short[] joined = [.. first, .. second];
         var heard = All(At("both" + kind));
+        if (kind == ".mpg")
+        {
+            // MP2 gives no sample back as it was: its length says that no silence is in it.
+            Assert.InRange(heard.Length / 2 / (double)Rate, 6.9, 7.1);
+            return;
+        }
         Same(heard, joined, 0, "both" + kind);
         Assert.Equal(joined.Length, heard.Length);
     }
@@ -476,24 +484,129 @@ public sealed class SoundPlaceTests(ITestOutputHelper log) : IDisposable
         Assert.True(apart.Length == 9 && apart.All(ms => Math.Abs(ms) < 45), string.Join(" ", apart));
     }
 
-    /// <summary>A recording into which others were put, each with times of its own that begin again, goes on after them: all is heard, one after the
-    /// other, with no silence for what the times had gone on by when it was left.</summary>
+    /// <summary>A recording into which others were put, each with times of its own that begin again, at the recording's first or later, goes on after
+    /// them: all is heard, one after the other, with no silence for what the times had gone on by when it was left.</summary>
     [Theory]
-    [InlineData(3, 0)]
-    [InlineData(0.5, 3)]
-    public void WhatIsPutIntoARecordingLeavesNoSilence(double one, double two)
+    [InlineData(3, 0, 0, 0)]
+    [InlineData(0.5, 3, 0, 0)]
+    [InlineData(1, 2, 1, 0)]
+    [InlineData(1.5, 0, 0, 1)]
+    [InlineData(0.5, 1, 0, 2)]
+    public void WhatIsPutIntoARecordingLeavesNoSilence(double one, double two, double three, double clock)
     {
         TestMedia.Ensure();
         const string kind = ".ts";
         var noise = Noise(12, 60);
         byte[] Part(string name, short[] of, double at) => File.ReadAllBytes(Make(name + kind, Raw(of, name + ".wav"), Kept(kind),
             ["-output_ts_offset", at.ToString(CultureInfo.InvariantCulture), "-muxdelay", "0", "-muxpreload", "0"]));
-        var put = ((double[])[one, two]).Where(s => s > 0).Select((s, n) => Noise(s, 61 + (ulong)n)).ToArray();
-        File.WriteAllBytes(At("all" + kind), [.. Part("a", noise[..(4 * Rate * 2)], 0), .. put.SelectMany((of, n) => Part("p" + n, of, 0)), .. Part("b", noise[(4 * Rate * 2)..], 4)]);
+        var put = ((double[])[one, two, three]).Where(s => s > 0).Select((s, n) => Noise(s, 61 + (ulong)n)).ToArray();
+        File.WriteAllBytes(At("all" + kind), [.. Part("a", noise[..(4 * Rate * 2)], 0), .. put.SelectMany((of, n) => Part("p" + n, of, clock)), .. Part("b", noise[(4 * Rate * 2)..], 4)]);
         short[] joined = [.. noise[..(4 * Rate * 2)], .. put.SelectMany(of => of), .. noise[(4 * Rate * 2)..]];
         var heard = All(At("all" + kind));
         Same(heard, joined, 0, "all" + kind);
         Assert.Equal(joined.Length, heard.Length);
+    }
+
+    /// <summary>The same for what is put in with a first sound later than the recording's own, and for a recording whose clock ran on under it.</summary>
+    [Theory]
+    [InlineData(1, 0.1, false, 6)]
+    [InlineData(1, 1.5, false, 8)]
+    [InlineData(2, 0, true, 4)]
+    [InlineData(3, 0, true, 4)]
+    [InlineData(5, 0.1, true, 4)]
+    public void WhatIsPutInWithTimesOfItsOwnLeavesNoSilence(int count, double begins, bool runsOn, int at)
+    {
+        TestMedia.Ensure();
+        var noise = Noise(at + 5, 60);
+        byte[] Part(string name, short[] of, double from) => File.ReadAllBytes(Make(name + ".ts", Raw(of, name + ".wav"), ["-c:a", "aac"],
+            ["-output_ts_offset", from.ToString(CultureInfo.InvariantCulture), "-muxdelay", "0", "-muxpreload", "0"]));
+        var all = new List<byte>(Part("a", noise[..(at * Rate * 2)], 0));
+        for (var n = 0; n < count; n++)
+            all.AddRange(Part("p" + n, Noise(3, 61 + (ulong)n), begins));
+        all.AddRange(Part("b", noise[(at * Rate * 2)..], runsOn ? at + (3 * count) : at));
+        File.WriteAllBytes(At("all.ts"), [.. all]);
+        Assert.InRange(All(At("all.ts")).Length / 2 / (double)Rate, at + 5 + (3 * count), at + 5 + (3 * count) + (0.05 * (count + 2)));
+    }
+
+    /// <summary>A film into which another was put is heard so too, whether its clock stood under it or ran on.</summary>
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(0.1, false)]
+    [InlineData(2, false)]
+    [InlineData(0, true)]
+    [InlineData(0.1, true)]
+    public void WhatIsPutIntoAFilmLeavesNoSilence(double begins, bool runsOn)
+    {
+        TestMedia.Ensure();
+        byte[] Part(string name, double seconds, double from) => File.ReadAllBytes(Make(name + ".ts", Picture(seconds), Raw(Noise(seconds, 90), name + ".wav"),
+            ["-c:v", "mpeg4", "-c:a", "aac"], ["-output_ts_offset", from.ToString(CultureInfo.InvariantCulture), "-muxdelay", "0", "-muxpreload", "0"]));
+        File.WriteAllBytes(At("film.ts"), [.. Part("a", 6, 0), .. Part("p", 3, begins), .. Part("b", 5, runsOn ? 9 : 6)]);
+        Assert.InRange(All(At("film.ts")).Length / 2 / (double)Rate, 13.9, 14.2);
+    }
+
+    /// <summary>A true hole after a stretch of wrong times is as long as it was, however small.</summary>
+    [Fact]
+    public void AHoleAfterTimesThatWereWrongIsSilent()
+    {
+        TestMedia.Ensure();
+        var noise = Noise(8, 91);
+        var file = Make("after.mkv", Picture(8.5), Raw(noise, "noise.wav"), ["-c:v", "mpeg4"], Kept(".mkv"),
+            ["-bsf:a", "setts=ts=PTS-between(N\\,400\\,599)*3/TB+gte(N\\,650)*0.15/TB"]);
+        HeardAs(file, Timeline((0, noise[..(650 * 480 * 2)]), ((650 * 480) + 7200, noise[(650 * 480 * 2)..])));
+    }
+
+    /// <summary>A seek to the end of a recording that another was put after, with a clock behind its own, plays that end and goes on into the other, as
+    /// the straight read does.</summary>
+    [Theory]
+    [InlineData(5)]
+    [InlineData(9)]
+    public void ASeekToAJoinWithAnEarlierClockSkipsNothing(double back)
+    {
+        TestMedia.Ensure();
+        var noise = Noise(15, 92);
+        string Steps(int packets) => string.Create(CultureInfo.InvariantCulture, $"setts=pts=PTS-gte(N\\,{packets})*{back}/TB:dts=PTS-9.5/TB");
+        var file = Make("joined.mkv", Picture(15), Raw(noise, "noise.wav"), ["-c:v", "mpeg4", "-bf", "0"], Kept(".mkv"),
+            ["-bsf:v", Steps(300), "-bsf:a", Steps(1200), "-output_ts_offset", "100"]);
+        HeardAs(file, Timeline((0, noise)), [.. ((double[])[1, 11.65, 11.8, 11.92, 11.99]).Select(at => (long)(at * Rate))]);
+    }
+
+    /// <summary>Two recordings written one after the other into an FLV, the second's clock begun again a little after 0: a seek past the first's end
+    /// plays the second, to its end.</summary>
+    [Theory]
+    [InlineData(0.03)]
+    [InlineData(3)]
+    public void ASeekIntoARecordingPutAfterAnotherIsHeard(double begins)
+    {
+        TestMedia.Ensure();
+        byte[] Part(string name, double seconds) => File.ReadAllBytes(Make(name + ".flv", Picture(seconds), Raw(Noise(seconds, 93), name + ".wav"),
+            ["-c:v", "flv1", "-c:a", "aac"]));
+        var second = Part("b", 8);
+        for (var at = 13; at + 11 < second.Length;)
+        {
+            var ms = (uint)((second[at + 4] << 16) | (second[at + 5] << 8) | second[at + 6]) + (uint)(begins * 1000);
+            (second[at + 4], second[at + 5], second[at + 6]) = ((byte)(ms >> 16), (byte)(ms >> 8), (byte)ms);
+            at += 11 + ((second[at + 1] << 16) | (second[at + 2] << 8) | second[at + 3]) + 4;
+        }
+        File.WriteAllBytes(At("both.flv"), [.. Part("a", 12), .. second[13..]]);
+        using var decoder = new FfmpegAudioDecoder(At("both.flv"));
+        foreach (var at in (double[])[12.3, 13.5, 16.7])
+        {
+            decoder.Seek((long)(at * 1e9));
+            Assert.InRange(decoder.Skip(60L * Rate) / (double)Rate, 20 - at - 0.1, 20 - at + 0.2);
+        }
+    }
+
+    /// <summary>A sound alone joined to one whose clock is a minute or more on: a seek to where the other begins plays it from there.</summary>
+    [Fact]
+    public void ASeekToWhereAnotherClockBeginsIsHeard()
+    {
+        TestMedia.Ensure();
+        byte[] Part(string name, double seconds, int from) => File.ReadAllBytes(Make(name + ".ts", Raw(Noise(seconds, 94), name + ".wav"),
+            ["-c:a", "aac", "-output_ts_offset", from.ToString(CultureInfo.InvariantCulture), "-muxdelay", "0", "-muxpreload", "0"]));
+        File.WriteAllBytes(At("both.ts"), [.. Part("a", 6, 0), .. Part("b", 5, 80)]);
+        using var decoder = new FfmpegAudioDecoder(At("both.ts"));
+        decoder.Seek(80_050_000_000);
+        Assert.InRange(decoder.Skip(60L * Rate) / (double)Rate, 4.8, 5.1);
     }
 
     /// <summary>A Matroska cluster whose damaged time is the file's first moves nothing: the times that come back after it go on as they had.</summary>
@@ -851,6 +964,18 @@ public sealed class SoundPlaceTests(ITestOutputHelper log) : IDisposable
         log.WriteLine($"{name}: {(after - begins) * 1000.0 / Rate:0.00} ms of silence");
         Assert.InRange((after - begins) / (double)Rate, seconds - 0.05, seconds + 0.001);
         Same(heard[(after * 2)..], noise[(begins * 2)..], 0, "after it");
+    }
+
+    /// <summary>A minute without sound in a film is that long: its picture goes on, so it is no other recording's clock.</summary>
+    [Fact]
+    public void AMinuteWithoutSoundInAFilmIsSilence()
+    {
+        TestMedia.Ensure();
+        var noise = Noise(4, 70);
+        var heard = All(Make("minute.ts", Picture(4), Raw(noise, "noise.wav"), ["-c:v", "mpeg4"], Kept(".ts"), ["-bsf:a", "setts=ts=TS+gte(N\\,200)*70/TB"]));
+        var timeline = Timeline((0, noise[..(Rate * 4)]), (72L * Rate, noise[(Rate * 4)..]));
+        Same(heard, timeline, 0, "minute.ts");
+        Assert.Equal(timeline.Length, heard.Length);
     }
 
     /// <summary>Packets that come one by one, a hole behind each, are each where they say.</summary>
