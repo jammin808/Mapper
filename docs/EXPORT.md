@@ -155,8 +155,8 @@ What the air plays of the run: each item's own sound, at its own volume (up to f
   and its length to the sample. The WAV is gone when the job ends, however it ends.
 - Each clip's sound is read through before the first picture, where the run plays it. A clip whose sound cannot be read there, a damaged
   file for one, stops the export and is named: nothing is silent in its place. Sound that begins after its picture begins
-  there, with silence before it, as on the air. What the air plays in the same way is said and kept: a hole in a clip's sound, which the air
-  closes up; sound that begins before its picture, which is not heard until the picture begins; a sound file that now ends before its item does.
+  there, with silence before it, as on the air. What the air plays in the same way is said and kept: a hole in a clip's sound, which is silent
+  there; sound that begins before its picture, which is not heard until the picture begins; a sound file that now ends before its item does.
 
 ## The file
 

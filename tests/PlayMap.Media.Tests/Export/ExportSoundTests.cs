@@ -310,7 +310,7 @@ public sealed unsafe class ExportSoundTests : IDisposable
         TestMedia.Run("-f", "lavfi", "-i", "sine=440:d=7.2", "-c:a", "mp2", At("tone.ts"));
         Spoil("tone.ts", "bad.ts", 0.4, 0.6);
         Assert.Equal("", Say("tone.ts", 7.2));
-        Assert.Matches("^bad\\.ts's sound has a hole of 1\\.[45] s at 0:02: what follows it is early, as on the air$", Say("bad.ts", 7.2));
+        Assert.Matches("^bad\\.ts's sound has a hole of 1\\.[45] s at 0:02: it is silent there$", Say("bad.ts", 7.2));
         TestMedia.Run("-f", "lavfi", "-i", "testsrc2=s=64x64:r=25:d=3", "-itsoffset", "0.5", "-f", "lavfi", "-i", "sine=440:d=2", "-c:v", "mpeg4", "-c:a", "aac", At("late.mp4"));
         Assert.Equal("", Say("late.mp4", 3));
         TestMedia.Run("-itsoffset", "0.4", "-f", "lavfi", "-i", "testsrc2=s=64x64:r=25:d=3", "-f", "lavfi", "-i", "sine=440:d=3.4", "-c:v", "mpeg4", "-c:a", "aac", At("early.mp4"));

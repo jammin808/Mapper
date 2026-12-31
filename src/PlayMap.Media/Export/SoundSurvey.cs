@@ -82,7 +82,7 @@ internal static unsafe class SoundSurvey
         if (early && next < stated - ShortNs)
             throw Damaged(name, next);
         return early && video < 0 ? $"{name} ends at {At(next)}, before its item does"
-            : holeAt != None ? string.Create(CultureInfo.InvariantCulture, $"{name}'s sound has a hole of {hole / 1e9:0.0} s at {At(holeAt)}: what follows it is early, as on the air")
+            : holeAt != None ? string.Create(CultureInfo.InvariantCulture, $"{name}'s sound has a hole of {hole / 1e9:0.0} s at {At(holeAt)}: it is silent there")
             : sound.MediaNs == 0 && first != None && first < -LostNs ? string.Create(CultureInfo.InvariantCulture, $"{name}'s sound begins {-first / 1e9:0.0} s before its picture: that much of it is not heard")
             : "";
     }
