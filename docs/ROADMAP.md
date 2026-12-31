@@ -183,6 +183,11 @@ The lab checks still to do:
   - Where two recordings joined in one file have the same clock for a while, a seek to a time both have may land in either, and in an MP4 written in
     fragments one to a time only the earlier has may land at the later one's end. One that lands in an advert plays to the advert's end, and is silent then
     until the time the programme's clock goes on from: nothing says there that it is one.
+  - Where the last time of a TS or MPEG file's sound is a wrong one, a seek to a place after that time is silent: FFmpeg takes it for the file's
+    end, as before.
+  - A film whose sound ends before its picture is asked for sound many times a second from there on (`AudioOut.cs` holds back at no sound's end). Each time
+    costs a few megabytes read in a TS, but in an MPEG program stream (.mpg, .vob), and in a TS with a recording joined before it, as much as the rest of
+    the file or more, as before.
   - In a sound alone an advert a second or more longer or shorter than the time it was given is followed by silence for as long as the programme had run
     before it: its times are those of a hole.
   - The second read ahead where times jump, as a file is opened and after a seek costs up to 0.1 s of work at once in the heaviest sound there is

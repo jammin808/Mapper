@@ -141,6 +141,8 @@ internal static unsafe class SoundPlace
             }
             (from, until) = at != ffmpeg.AV_NOPTS_VALUE && at >= least && at <= ts ? (middle, until) : (from, middle);
         }
+        if (fmt->pb is not null)
+            (fmt->pb->error, fmt->pb->eof_reached) = (0, 0); // What failed on the way is no failure of the reading that begins here.
         ffmpeg.av_seek_frame(fmt, -1, from, ffmpeg.AVSEEK_FLAG_BYTE);
     }
 
@@ -255,7 +257,8 @@ public sealed unsafe class FfmpegAudioDecoder : IDisposable
     private long _headSample;   // the place of the next sample read: the FIFO's first
     private long _nextSample;   // the place of the next sample the resampler gives
     private bool _cameIn = true; // the last seek's landing was looked at, or none was made
-    private bool _searched = true; // the last seek's place was looked for by the file's bytes, or none was made
+    private bool _searched;     // what is read was looked for by the file's bytes
+    private long _silentFrom = long.MaxValue; // looked for there or later, a place has no sound after it: a film's may end long before its picture
     private long _landedTs = ffmpeg.AV_NOPTS_VALUE; // that landing's time, while the file is read from before it
     private bool _ownTime;      // the first frame goes at its own time, whatever follows it
     private bool _placed;       // a frame since the open or the seek has said where the output stands
@@ -401,6 +404,9 @@ public sealed unsafe class FfmpegAudioDecoder : IDisposable
     /// read.</summary>
     internal long FramesDecoded { get; private set; }
 
+    /// <summary>The bytes read of the file since it was opened, by its index, its seeks and its sound.</summary>
+    internal long BytesRead => _input.Format->pb is null ? 0 : _input.Format->pb->bytes_read;
+
     /// <summary>Whether its file has a picture it is to be beside.</summary>
     internal bool HasPicture { get; }
 
@@ -487,7 +493,7 @@ public sealed unsafe class FfmpegAudioDecoder : IDisposable
             (_before, _beforeHead, _beforeProblem, _input) = (_input, _headSample, _problem, input);
         // A packed sound's first packet may lie before the first time the file states: what it gives there is passed by.
         ReadFrom(TsFor(target), target);
-        (_cameIn, _searched) = (false, false);
+        _cameIn = false;
     }
 
     // The time from which on a place is read towards.
@@ -530,7 +536,7 @@ public sealed unsafe class FfmpegAudioDecoder : IDisposable
     // Reads towards a place from the last packet at or before a time of the file's, as if nothing had been read before.
     private void ReadFrom(long ts, long target, bool byBytes = false)
     {
-        _searched |= byBytes;
+        _searched = byBytes;
         if (byBytes)
             SoundPlace.SeekByBytes(_input, _stream, ts, _leastTs, _packet);
         else
@@ -592,12 +598,8 @@ public sealed unsafe class FfmpegAudioDecoder : IDisposable
                     _ownTime = true;
                     return true;
                 }
-                if (!_searched && !_heardSince && _clocked && !_paged && _problem.Length == 0)
-                {
-                    // FFmpeg takes a place past the file's last time for its end, and that time may be a wrong one.
-                    ReadFrom(TsFor(_headSample), _headSample, true);
-                    return true;
-                }
+                if (_searched && !_heardSince && _problem.Length == 0)
+                    _silentFrom = Math.Min(_silentFrom, _headSample);
                 FlushResampler();
                 _flushed = true;
                 return _fifoCount > 0;
@@ -616,6 +618,12 @@ public sealed unsafe class FfmpegAudioDecoder : IDisposable
                     var near = asked - _leastTs <= FfmpegUtil.FromNs(SampleToNs(FromBeginning + Restart), _tb);
                     if (near || (_clocked && !_paged))
                     {
+                        // The output asks for a place after the sound's end many times a second, and each search reads as much as the rest of the file.
+                        if (!near && _headSample >= _silentFrom)
+                        {
+                            _flushed = true;
+                            return false;
+                        }
                         ReadFrom(near ? _opensTs : asked, _headSample, !near);
                         return true;
                     }

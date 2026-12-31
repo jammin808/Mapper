@@ -645,21 +645,35 @@ public sealed class SoundPlaceTests(ITestOutputHelper log) : IDisposable
         }
     }
 
-    /// <summary>One wrong bit in the time of a file's last sound, which FFmpeg takes for the file's end: a seek to a place after that time is heard.</summary>
+    /// <summary>A film's sound may end long before its picture, and the output asks for the place it is at many times a second until the film ends: that
+    /// reads little of the file, or, where another recording comes before, no more than the first time.</summary>
     [Theory]
-    [InlineData(true)]
     [InlineData(false)]
-    public void ASeekPastAWrongLastTimeIsHeard(bool film)
+    [InlineData(true)]
+    public void SeeksAfterTheSoundsEndReadLittle(bool joined)
     {
         TestMedia.Ensure();
-        var file = Make("last.ts", film ? Picture(10) : [], Raw(Noise(10, 112), "part.wav"), film ? ["-c:v", "mpeg4"] : [],
-            ["-c:a", "aac", "-muxdelay", "0", "-muxpreload", "0"]);
-        var bytes = File.ReadAllBytes(file);
-        // That bit of the time is 5.8 s.
-        bytes[bytes.AsSpan().LastIndexOf((ReadOnlySpan<byte>)[0, 0, 1, 0xC0]) + 11] ^= 32;
-        File.WriteAllBytes(file, bytes);
-        using var decoder = new FfmpegAudioDecoder(file);
-        decoder.Seek(7_000_000_000);
+        byte[] Part(double seconds, double sound, double from) => File.ReadAllBytes(Make("part.ts",
+            ["-f", "lavfi", "-i", string.Create(CultureInfo.InvariantCulture, $"testsrc2=s=640x360:r=25:d={seconds}")], Raw(Noise(sound, 113), "part.wav"),
+            ["-c:v", "mpeg2video", "-b:v", "16M", "-minrate", "16M", "-maxrate", "16M", "-bufsize", "2M", "-c:a", "aac"],
+            ["-output_ts_offset", from.ToString(CultureInfo.InvariantCulture), "-muxdelay", "0", "-muxpreload", "0"]));
+        File.WriteAllBytes(At("ends.ts"), joined ? [.. Part(4, 4, 100), .. Part(24, 4, 50)] : Part(24, 4, 0));
+        var size = new FileInfo(At("ends.ts")).Length;
+        Assert.True(size > 40_000_000, $"{size}");
+        using var decoder = new FfmpegAudioDecoder(At("ends.ts"));
+        decoder.Seek(15_000_000_000);
+        Assert.Empty(Read(decoder, 480));
+        var first = decoder.BytesRead;
+        if (!joined)
+            Assert.InRange(first, 0, size / 4);
+        for (var n = 1; n <= 10; n++)
+        {
+            decoder.Seek(15_000_000_000 + (n * 60_000_000L));
+            Assert.Empty(Read(decoder, 480));
+        }
+        Assert.InRange(decoder.BytesRead - first, 0, size / 4);
+        Assert.Equal("", decoder.Problem);
+        decoder.Seek(1_000_000_000);
         var heard = Read(decoder, Rate);
         Assert.True(heard.Length == 2 * Rate && heard.Average(Math.Abs) > 0.1);
     }
