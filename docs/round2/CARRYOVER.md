@@ -7337,7 +7337,7 @@ Round 2 W1 notes:
   that its item plays.
 - Found by a third reading and mended (`FfmpegAudioDecoder.cs`): one following frame was asked to bear a jump out, but in a transport stream one time
   stands for several frames, so a single damaged bit bore itself out: up to 46 s of silence, or the rest of the file late by as much where a packet
-  was lost beside it. Up to a second is now decoded ahead (512 frames at most) and the sound moves by the least the times are off by all through it; nothing
+  was lost beside it. Up to a second is now decoded ahead (2048 frames at most) and the sound moves by the least the times are off by all through it; nothing
   is read ahead in a file whose times are in their place. The same rule fills holes followed by lone packets or by packets stamped in groups, which stayed early.
   A hole past the end a joined file states is filled: that length is one part's.
 - Found by a fourth reading and mended (`FfmpegAudioDecoder.cs`, `SoundSurvey.cs`): what lasts of a jump over the next second was still believed
@@ -7346,8 +7346,17 @@ Round 2 W1 notes:
   unless the times that follow say one thing for a whole second, and it is passed by only beside a picture, or to take back silence that wrong times
   had put in. The place of a file's or a seek's first frame is weighed the same way. An export no longer refuses a clip for damage past the part it
   plays.
+- Found by a fifth reading and mended (`FfmpegAudioDecoder.cs`, `SoundSurvey.cs`): a second is read ahead as a file is opened and after a seek too, or
+  the first wrong time was believed by itself. A clock that began again at a join was up to a day of silence (MPEG's runs over after 26 hours); in a
+  sound alone a minute or more is another clock, as where recordings of a running stream are joined. A recording that others were put into goes on after
+  them, and an MKV or WebM cluster whose time reads as the file's first, or an OGG recorded from a running stream, no longer adds silence. A share or
+  drive that comes back is opened anew, over HTTP too (FFmpeg answers a short seek from what it had buffered, on the dead connection). A recording in
+  fragments that was joined from its middle is not called cut short, and one that was broken off is. An export stops where a clip's sound cannot be
+  read to its end, also where the damage reaches that end.
+- A seek to the place the decoder already stands at, with nothing taken from it, reads nothing.
 - Tests, each failed on the old sources: `AirAudioTests`, `PackageSoundTests`, `SoundPlaceTests`, `SoundProblemTests`, `ExportSoundTests`.
-- Open (`AudioOut.cs`): OpenAL holds a source's gain to 1, so an item's volume above 1 is heard as 1 and an export has it louder. The mend is
+- Open (`AudioOut.cs`): OpenAL holds a source's gain to 1, so with the master at full an item's volume above 1
+  is heard as 1 and an export has it louder. The mend is
   `SourceFloat.MaxGain` set to 4 where the source is made, or both held to 1; what a show was mixed by ear with would change either way.
 - Open (`AudioOut.cs`): the same item loaded again after its volume was edited begins one step (10 ms) at the old one: the step sets the
   source's gain before it asks the timeline. The mend is to set it after.

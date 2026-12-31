@@ -287,21 +287,25 @@ until then, one that begins earlier is heard from there on, and a hole of a tent
 nothing is cut or filled, because the times of whole files swing that far: a place that stays off on one side for a second is eased away at 0.4 %
 and measured again each second, so a lost packet's 21 ms are made up for within seven seconds.
 
-A tenth or more is weighed over the second that follows, read ahead (2048 frames at most; nothing is read ahead while the times are in their place).
-The sound moves only where the times stay off all through that second and go on as sound does, and then by the least they are off by. In every other
-case it plays on as if nothing had been said, so a damaged field that makes up to a second of times wrong moves nothing. Times that go back begin
-again: recordings joined end to end are all heard, one after the other. Sound is passed by in two cases only: beside a picture, sound that overlaps
-what was just heard by less than a second; and where wrong times had put silence in and come back to where they were, as much sound as that silence
-took. A time more than a second past the end its file states moves nothing, unless the sound is itself past that end.
+A tenth or more is weighed over the second that follows, read ahead (2048 frames at most), and so is the second after a file's beginning and after a
+seek; nothing is read ahead while the times are in their place. The sound moves only where the times stay off all through that second and go on as
+sound does, and then by the least they are off by. In every other case it plays on as if nothing had been said, so a damaged field that makes up to a
+second of times wrong moves nothing. Times that go back begin again: recordings joined end to end are all heard, one after the other, and a recording
+that others were put into goes on after them with no silence for the time they took. In a sound alone in a TS, MPEG or OGG file times that jump on by
+a minute or more are another recording's clock, and it plays on. Sound is passed by in two cases only: beside a picture, sound that overlaps what was
+just heard by less than a second; and where wrong times had put silence in and come back to where they were, as much sound as that silence took. A
+time more than a second past the end its file states moves nothing, unless the sound is itself past that end.
 
 The first frame of a file, and the one a seek lands on, is weighed the same way: where its time is wrong, the sound goes where the times after it
 have it.
 
 What it does not mend plays on, early or late by what is missing, until the next hole or seek: a hole that begins within a second of a join or of
-another wrong time; one with less than a second of the file after it (half a second where the file states no length); sound that loses every other
-packet; a clock that runs at another speed than its sound. Wrong times that last for longer than a second and lie within the file are silence until
-they come back. A sound file without a picture whose first packets alone say a time up to a second too early has that much silence after them, as
-after a hole there.
+another wrong time; one with less than a second of the file after it (half a second where the file states no length: TS, MPEG, NUT, OGG, and a
+recording that was never closed); sound that loses every other packet. A clock up to about 6 % off its sound's speed is followed: under half a per
+cent by easing, above it by silences of a tenth of a second and, beside a picture, by cuts of as much; one further off plays on. Wrong times that last
+for longer than a second and lie within the file are silence until they come back. A sound file without a picture whose first packets alone say a time
+too early has that much silence after them, as after a hole there. Where the file states no length that is only up to a second of it: over that they
+are taken for wrong, and so is a true hole that long in the first half second. An OGG recorded from a running stream is heard from its first sample.
 
 Only MKV, WebM, MOV, MP4, TS, MPEG, FLV, OGG, WMV and NUT files have times to go by: in every other kind (AVI, WAV, bare AC-3, DTS, AAC or MP3) they
 are only counted, so the sound runs on from the file's beginning and a hole in it is not seen.

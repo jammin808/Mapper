@@ -140,7 +140,7 @@ a stick or on another laptop is not seen, and the row says that too. A set whose
 ## Its sound
 
 What the air plays of the run: each item's own sound, at its own volume, its rate and its in and out points.
-A volume above 1, up to 4, is in the file; the air still plays it as 1 (docs/ROADMAP.md, Open fixes), so such an item is louder in the file.
+A volume above 1, up to 4, is in the file; with the master at full the air plays it as 1 (docs/ROADMAP.md, Open fixes), so there such an item is louder in the file.
 
 - The air plays one item's sound at a time and mixes nothing: no crossfade and no ducking. An item's sound begins with its first picture, so
   one that fades in is heard from the fade's first instant, and the item before it is cut there. One that comes through black is heard from the middle of

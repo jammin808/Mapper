@@ -154,19 +154,24 @@ The lab checks still to do:
   armed: nothing looks at how long ago it last said something (`ExportService.cs`).
 - What is left of the sound on the air (docs/SHOW.md):
   - An item's volume above 1 is heard as 1: OpenAL's own limit (`AudioOut.cs`). A file of the show (docs/EXPORT.md) has it up to 4 times, so it
-    is louder there.
+    is louder there. The air holds master × volume to 1, so under a master below full such a volume is heard.
   - The volume of the item that is on the air, edited, is heard when the item is loaded again (`PlaybackLanes.Refresh`).
-  - An optimised version copies its source's sound as it is: it plays what follows a hole early, refuses a source with Opus or FLAC sound that
+  - An optimised version copies its source's sound as it is: it plays what follows a hole in PCM sound early, refuses a source with Opus or FLAC sound that
     begins late, and one whose sound overlaps itself (`HapPieces.cs`). The air and an export read the source while it is there.
-  - A WAV, W64, OGG, AVI, TS, bare AAC, MKV, WebM or FLV file that was cut short cannot be told from a whole one: its end is silent and nothing is said.
+  - A WAV, W64, CAF, OGG, AVI, TS, MPEG, WMA, WMV or NUT file, bare AAC, AC-3, DTS or MP2, and a film in MKV, WebM or FLV that was cut short cannot
+    be told from a whole one (a sound alone in MKV, WebM or FLV can): its end is silent and nothing is said.
   - A film whose times go back by a little over a second is taken for a recording that begins again, so the sound after it is late by that much. A
     film should ask for more than a second unless the times go back to its first (`FfmpegAudioDecoder.cs`).
-  - A hole that begins within a second of a join or of another wrong time, or in the file's last second, is closed up: what follows is early by it
+  - A hole that begins within a second of a join or of another wrong time, or that has less than a second of the file after it (half a
+    second where the file states no length), is closed up: what follows is early by it
     (`FfmpegAudioDecoder.cs`, docs/SHOW.md says each case).
   - After a seek the sound of AC-3 in an MPEG file is one packet (32 ms) late, and that of FLAC in an OGG up to 0.19 s from its place
     (`FfmpegAudioDecoder.cs`).
-  - The second read ahead where times jump costs up to 0.1 s of work at once in the heaviest sound there is (WavPack or ALAC of eight channels at
-    192 kHz), more than the 40 ms an output holds: such a hole may be heard as a drop. Every usual kind takes 3 ms or less.
+  - Two films joined in one TS file, the second's clock an earlier one, have a day of silence between them: FFmpeg takes that clock for one that
+    ran over, and the picture's times jump as far (`FfmpegAudioDecoder.cs` plays on in a sound alone).
+  - The second read ahead where times jump, as a file is opened and after a seek costs up to 0.1 s of work at once in the heaviest sound there is
+    (WavPack or ALAC of eight channels at 192 kHz), more than the 40 ms an output holds: such a hole may be heard as a drop. Every usual kind
+    takes 3 ms or less.
   - The lane asks whether a clip's file is there (`AirAudio.PathOf`, on its tick), and waits at the next hand-over for a decoder that is still
     reading (`AirAudio.Hand` into `AudioOut.Stop`): on a share whose machine has gone each holds every other line until the system gives up.
     The first belongs on the worker that opens the decoder.
