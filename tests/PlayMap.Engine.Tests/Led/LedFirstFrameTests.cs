@@ -127,6 +127,9 @@ public sealed class LedFirstFrameTests
 
         public Halt Told { get; } = new();
 
+        /// <summary>Runs on the render thread as it asks whether the output is on, before it is told.</summary>
+        public Action? Asked { get; set; }
+
         public ILedFrameSink Sink
         {
             get
@@ -140,6 +143,8 @@ public sealed class LedFirstFrameTests
         {
             get
             {
+                if (Thread.CurrentThread.Name == "render")
+                    Asked?.Invoke();
                 var on = _master;
                 if (Thread.CurrentThread.Name == "render")
                     Told.Pass();
@@ -380,5 +385,123 @@ public sealed class LedFirstFrameTests
             halt.LetGo();
             card.LetGo();
         }
+    }
+
+    /// <summary>A render host at work on the rig with its output on, and what is done as a frame that has its instant first asks whether the
+    /// output is on, one frame after another.</summary>
+    private sealed class Frames : IAsyncDisposable
+    {
+        private readonly RenderHost _host;
+
+        private Frames(RenderHost host, EngineCore engine, Recorder recorder) => (_host, Engine, Recorder) = (host, engine, recorder);
+
+        public EngineCore Engine { get; }
+
+        public Recorder Recorder { get; }
+
+        public static async Task<Frames> OnAsync(ManualClock clock)
+        {
+#pragma warning disable CA2000 // Let go in DisposeAsync.
+            var recorder = new Recorder();
+            var services = EngineServices.ForTests(clock);
+            var host = RenderHost.TryCreate(RenderHostOptions.Default with { Windows = false }, out var why) ?? throw new InvalidOperationException(why);
+            services = services with { LedOutput = recorder, Outputs = host, Settings = services.Settings with { Led = LedSettings.Default with { Output = false } } };
+            var engine = new EngineCore(services, Strip());
+#pragma warning restore CA2000
+            host.Start(engine);
+            await LedVerbTests.UntilTrue(() => engine.Led.Pass is not null, "the pass");
+            await LedVerbTests.Ok(engine, "LED OUTPUT ON");
+            await LedVerbTests.UntilTrue(() => recorder.Sent.Length > 3, "frames");
+            return new Frames(host, engine, recorder);
+        }
+
+        public Task DrawnAsync(int frames) => _host.FramesAsync(frames).WaitAsync(HostRig.Patience);
+
+        /// <summary>Does each of these within a frame of its own, the frames in a row; the render thread waits for it.</summary>
+        public async Task InEachAsync(params Func<Task>[] work)
+        {
+            var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var (last, next) = (-1L, 0);
+            Recorder.Asked = () =>
+            {
+                var frame = _host.Stats.Frames;
+                // The frame this is first seen in may have asked before.
+                var starts = last >= 0 && frame != last;
+                last = frame;
+                if (!starts || next == work.Length)
+                    return;
+                try
+                {
+                    Assert.True(Task.Run(work[next++]).Wait(HostRig.Patience));
+                }
+                catch (Exception ex)
+                {
+                    next = work.Length;
+                    done.TrySetException(ex);
+                    return;
+                }
+                if (next == work.Length)
+                    done.TrySetResult();
+            };
+            await done.Task.WaitAsync(HostRig.Patience);
+            Recorder.Asked = null;
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            Recorder.Asked = null;
+            await Engine.DisposeAsync();
+            await _host.DisposeAsync();
+            await Recorder.DisposeAsync();
+        }
+    }
+
+    /// <summary>OFF and ON inside each of two frames in a row, or of three: none of them is the first of a return, for the output went off
+    /// again after each had its instant.</summary>
+    [Theory]
+    [InlineData(2)]
+    [InlineData(3)]
+    public async Task FramesInARowThatEachHoldAnOffAndAnOnAreNotSent(int frames)
+    {
+        var clock = new ManualClock(5 * S);
+        await using var rig = await Frames.OnAsync(clock);
+        var before = 0;
+        async Task OffAndOn()
+        {
+            await LedVerbTests.Ok(rig.Engine, "LED OUTPUT OFF");
+            clock.Advance(10 * S);
+            before = rig.Recorder.Sent.Length;
+            await LedVerbTests.Ok(rig.Engine, "LED OUTPUT ON");
+        }
+        await rig.InEachAsync([.. Enumerable.Repeat<Func<Task>>(OffAndOn, frames)]);
+        var on = clock.NowNs;
+        await LedVerbTests.UntilTrue(() => rig.Recorder.Sent.Length >= before + 3, "a frame after the output came back");
+        Assert.All(rig.Recorder.Sent[before..], leader =>
+            Assert.True(leader >= on, string.Create(CultureInfo.InvariantCulture, $"a frame of {(on - leader) / 1e9:0.0} s before the output came back")));
+    }
+
+    /// <summary>The engine's state moves while the output is off, and it comes back between two frames: the very next one is sampled.</summary>
+    [Fact]
+    public async Task TheFirstFrameThatFindsTheOutputOnAgainIsSampled()
+    {
+        var clock = new ManualClock(5 * S);
+        await using var rig = await Frames.OnAsync(clock);
+        await LedVerbTests.Ok(rig.Engine, "LED OUTPUT OFF");
+        await rig.DrawnAsync(4);
+        var pass = rig.Engine.Led.Pass!;
+        long off = 0, back = 0;
+        await rig.InEachAsync(
+            async () =>
+            {
+                off = pass.Frames;
+                rig.Engine.FactsChanged();
+                await LedVerbTests.Ok(rig.Engine, "LED OUTPUT ON");
+            },
+            () =>
+            {
+                back = pass.Frames;
+                return Task.CompletedTask;
+            });
+        Assert.Equal(off + 1, back);
     }
 }

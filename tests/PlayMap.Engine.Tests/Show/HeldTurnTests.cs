@@ -202,7 +202,8 @@ public sealed partial class HeldTurnTests(ITestOutputHelper output)
     {
         // A panic's effects are bypassed by a line of its own: both have had its answer.
         foreach (var rig in new[] { strict, other })
-            Assert.True(await ShowRig.Eventually(() => !rig.Engine.State().Json.Contains("\"stage\":\"sent\"", StringComparison.Ordinal)));
+            Assert.True(await ShowRig.Eventually(() => rig.Engine.State().Json is var json && !json.Contains("\"stage\":\"sent\"", StringComparison.Ordinal)
+                && !json.Contains("\"stage\":\"waiting\"", StringComparison.Ordinal)));
         var (a, b) = (Whole(strict.Engine).Split('\n'), Whole(other.Engine).Split('\n'));
         for (var i = 0; i < Math.Max(a.Length, b.Length); i++)
             Assert.Equal(i < a.Length ? a[i] : "", i < b.Length ? b[i] : "");

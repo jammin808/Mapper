@@ -81,8 +81,9 @@ public sealed partial class RenderHost
     /// to the sender's own sink. A frame under way as the output goes off samples nothing, though the output is on again by then: what it
     /// draws is the picture of an instant before. Made with the first frame a context samples.
     ///
-    /// Threading: the render thread, but the watch on the engine's state, which runs on whichever thread moved it. The lane says the state
-    /// moved in the turn that turns the output off, so an OFF is seen here before an ON can follow it, and even between two frames.</summary>
+    /// Threading: the render thread, but the watch on the engine's state, which runs on whichever thread moved it. The engine says the state
+    /// moved once the output is off, and again once it is on, so each OFF is noted here once, even between two frames. The state moving while
+    /// the output stays off is no OFF of its own: the frame the output comes back on is sampled.</summary>
     private sealed class LedReads : ILedFrameSink
     {
         private readonly EngineCore _engine;
@@ -91,7 +92,7 @@ public sealed partial class RenderHost
         private readonly Action<long> _watch;
         private readonly Lock _handing;
         private bool _wentOff;
-        private bool _samples;
+        private bool _isOff;
         private bool _rows;
         private long _sampled;
         private long _skipped;
@@ -103,13 +104,7 @@ public sealed partial class RenderHost
         {
             (_engine, _pass, _output, _handing) = (engine, pass, output, handing);
             (_sampled, _skipped) = (pass.Frames, pass.Skipped);
-            _watch = _ =>
-            {
-                if (_output.Master)
-                    return;
-                lock (_handing)
-                    Volatile.Write(ref _wentOff, true);
-            };
+            _watch = _ => Hear();
             pass.Sink = this;
             engine.StateChanged += _watch;
         }
@@ -120,6 +115,19 @@ public sealed partial class RenderHost
             _pass.Sink = null;
         }
 
+        /// <summary>Notes whether the output is on, and as it is found off, that it went off: read and noted in one step, so of two threads
+        /// that hear at once neither writes down what the other has seen pass.</summary>
+        private void Hear()
+        {
+            lock (_handing)
+            {
+                var off = !_output.Master;
+                if (off && !_isOff)
+                    Volatile.Write(ref _wentOff, true);
+                Volatile.Write(ref _isOff, off);
+            }
+        }
+
         /// <summary>Hands the pass the plan of the frame to come; <see cref="LedPlan.Empty"/> has it sample nothing and hand back what the
         /// card still holds. False when there is neither: the pass stays out of the frame.</summary>
         public bool Begin(LedPlan plan)
@@ -128,18 +136,21 @@ public sealed partial class RenderHost
             if (_rows)
                 _asked += sampled - _sampled - (skipped - _skipped);
             (_sampled, _skipped) = (sampled, skipped);
+            // Heard here too, for the engine may say only later what the output does already. Whether it is off is read before the note of its
+            // going is taken, so a note is never left behind for the frame the output comes back on.
+            if (Volatile.Read(ref _isOff) == _output.Master)
+                Hear();
+            var off = Volatile.Read(ref _isOff);
             var wentOff = Interlocked.Exchange(ref _wentOff, false);
-            var off = !_output.Master;
             if (wentOff || off)
+            {
+                // It went off since the frame before began, and if it is on again, that may be since this frame took its instant.
                 _void = _asked;
-            // The output may have gone off and come back since this frame took its instant. Where the frame before sampled nothing there is no
-            // such doubt: the output was off by then, or the rig empty, and this frame is the first of its return.
-            if (off || (wentOff && _samples))
                 plan = LedPlan.Empty;
+            }
             _rows = !plan.Rows.IsEmpty;
-            _samples = _rows || plan.Pixels > 0;
             _pass.Offer(plan);
-            return _samples || _read < _asked;
+            return _rows || plan.Pixels > 0 || _read < _asked;
         }
 
         public LedFrame? Rent(int rows) => ++_read <= _void || Volatile.Read(ref _wentOff) ? null : _output.Sink.Rent(rows);

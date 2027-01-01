@@ -177,12 +177,14 @@ settled, and never on its own while nothing fades (a node just started included,
 it is runtime, not an undo step.
 
 SHUTTER and FX-OFF send their lines as the node itself (`system`), through the gate like any other line, and keep each line's stage
-(`sent`, `scheduled`, `applied`, `refused: …`) in `STATE.air.panic.devices`; the projector's own report is the fact. The stage is always the
-last line's for that projector or for the effects. A later press, or the clear, calls back the line the one before it sent there if that says
-otherwise and has not ended: one that has not run does not run, and the later one does not wait for a projector that is slow to answer the earlier.
-One that says the same (a second output of the same projector) is left on its way, and the later goes behind it. The journal says
-which line gave way, and where the earlier had left for the projector it says so too, for the projector may have done it already; the later line is
-then the one that stands. A panic that waits for its instant calls nothing back before it.
+(`scheduled`, `waiting`, `sent`, `applied`, `refused: …`) in `STATE.air.panic.devices`; the projector's own report is the fact. The stage is always
+the last line's for that projector or for the effects. To each projector, and to the effects, one such line goes at a time. A later press, or the
+clear, waits until the line before it is answered, refused or given up by the driver, and goes then: a command that has left cannot be taken back, and
+some projectors serve one controller at a time. So a shutter that is still closing opens once it has closed. A line that waits keeps its place at the
+projector: a status poll or a hand's `DEVICE` command that comes after the press goes behind it, so the last command given stands, whoever gave it. Of
+several presses meanwhile only the last goes, the same words as the line before it or not; each of the others is never sent, and the journal says
+`gave way unsent`. A device edited meanwhile changes none of this: the line that waits goes to the device as it is by then. A panic that waits for its
+instant takes its place only then.
 
 ## Blind edit
 
