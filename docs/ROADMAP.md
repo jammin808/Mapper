@@ -189,17 +189,29 @@ The lab checks still to do:
     end, as before.
   - Where the first time of a TS or MPEG file with sound alone is a wrong one by minutes, the file is heard from its beginning, but a seek may be silent
     to the end. A film is heard from any place then.
-  - A film whose sound ends before its picture is asked for sound many times a second from there on (`AudioOut.cs` holds back at no sound's end). Each time
-    costs a few megabytes read in a TS, but in an MPEG program stream (.mpg, .vob), and in a TS with a recording joined before it, as much as the rest of
-    the file or more, as before.
+  - A film whose sound ends before its picture is asked for sound once more when it has ended, and then no more while it only goes on. One that was entered
+    in its middle is asked ever more rarely, each wait twice the one before, since recordings joined into one file may have more. Each ask, and each
+    seek to a place past the end, costs a few megabytes read in a TS, but in an MPEG program stream (.mpg, .vob), and in a TS with a recording
+    joined before it, as much as the rest of the file or more (`FfmpegAudioDecoder.cs`).
+  - Joined recordings (.mpg, .vob) entered by a seek may be silent at a join for a quarter of a second or more, until the next ask. Where only a short
+    stretch of places leads on to the rest, the asks may pass over it, and the rest is silent until a seek: one of 272 seeks into eight joined `.vob`
+    files was so, and none of 272 into eight `.ts` (`AudioOut.cs`).
+  - An Ogg film with Vorbis sound whose sound ends before its picture plays pieces of its own sound again from there on, until the picture ends: a seek
+    past the end of the sound lands inside it (`FfmpegAudioDecoder.cs`; found by a test, as before). Opus is right.
+  - A copy that has its whole size from its beginning is heard as it fills where the system tells when a file was written. Where it tells that late, as
+    some shares may, a film heard to where the copy stood stays silent until a seek or the next time the item plays.
+  - A seek into the last tenths of a second of the sound of an MPEG program stream plays what is before that place: at 1.97 s of a sound of 2 s three
+    times what is left was heard. A TS and an MKV are right (`FfmpegAudioDecoder.cs`; found by a test, as before).
   - In a sound alone an advert a second or more longer or shorter than the time it was given is followed by silence for as long as the programme had run
     before it: its times are those of a hole.
   - The second read ahead where times jump, as a file is opened and after a seek costs up to 0.1 s of work at once in the heaviest sound there is
     (WavPack or ALAC of eight channels at 192 kHz), more than the 40 ms an output holds: such a hole may be heard as a drop. Every usual kind
     takes 3 ms or less.
-  - The lane asks whether a clip's file is there (`AirAudio.PathOf`, on its tick), and waits at the next hand-over for a decoder that is still
-    reading (`AirAudio.Hand` into `AudioOut.Stop`): on a share whose machine has gone each holds every other line until the system gives up.
-    The first belongs on the worker that opens the decoder.
+  - A sound file that does not answer, on a share whose machine has gone, holds no line and no other item, but it keeps a thread, and its decoder's memory,
+    until the system gives the read up; nothing in a program can end such a read sooner. Eight files at most are held so (`AirAudio.MostFiles`). While
+    eight do not answer the next item is silent and STATE says so, and it is heard once one of them does.
+  - A file that stops answering while it plays is not opened anew beside itself: its item is heard again when that read returns, or once another item has
+    played and this one comes back. Only a file that has not opened yet is asked for anew (`AirAudio.Follow`).
 - A frame of LED output that is being read back from the card as `LED OUTPUT OFF` lands waits there, and is the first one sent at the next ON, one
   frame before the right one: the pass that collects it is not run while output is off (`RenderHost.Led.cs`). Found by reading, not run.
 - **A PANIC that comes while the one before it still sends its lines** (`EngineCore.Panic.cs`). `STATE.show.panic` can say "applied" of the new
