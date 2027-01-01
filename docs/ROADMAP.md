@@ -155,7 +155,6 @@ The lab checks still to do:
 - What is left of the sound on the air (docs/SHOW.md):
   - An item's volume above 1 is heard as 1: OpenAL's own limit (`AudioOut.cs`). A file of the show (docs/EXPORT.md) has it up to 4 times, so it
     is louder there. The air holds master × volume to 1, so under a master below full such a volume is heard.
-  - The volume of the item that is on the air, edited, is heard when the item is loaded again (`PlaybackLanes.Refresh`).
   - An optimised version copies its source's sound as it is: it plays what follows a hole in PCM sound early, refuses a source with Opus or FLAC sound that
     begins late, and one whose sound overlaps itself (`HapPieces.cs`). The air and an export read the source while it is there.
   - A WAV, W64, CAF, OGG, AVI, TS, MPEG, WMA, WMV or NUT file, bare AAC, AC-3, DTS or MP2, and a film in MKV, WebM or FLV that was cut short cannot
@@ -200,12 +199,16 @@ The lab checks still to do:
   - The lane asks whether a clip's file is there (`AirAudio.PathOf`, on its tick), and waits at the next hand-over for a decoder that is still
     reading (`AirAudio.Hand` into `AudioOut.Stop`): on a share whose machine has gone each holds every other line until the system gives up.
     The first belongs on the worker that opens the decoder.
-- A frame of LED output that is being read back from the card as `LED OUTPUT OFF` lands waits there, and is the first one sent at the next ON, one
-  frame before the right one: the pass that collects it is not run while output is off (`RenderHost.Led.cs`). Found by reading, not run.
-- **A PANIC that comes while the one before it still sends its lines** (`EngineCore.Panic.cs`). `STATE.show.panic` can say "applied" of the new
-  one's line before it ran: `SendSystemLineAsync` writes the stage of the line that ended over that of the one that began since. And the two
-  lines of one projector or of FX-OFF can run in the wrong order, so the later PANIC's is undone by the earlier's. A number for each key,
-  raised as a line begins and asked before it runs and before its stage is written, closes both.
+- An `LED OUTPUT OFF` and the ON after it that both come before the sender's thread has woken for the first are one change to it: no black frame
+  goes out, and a frame it was handed just before the OFF is sent (`LedSender.TakeControl` keeps only the last request). Found by reading, not run.
+- **What `PANIC CLEAR` forgets to take back** (`EngineCore.Panic.cs`). Effects stay bypassed, or a shutter stays closed, after a clear that says it
+  cleared: `FX BYPASS ALL OFF` or `DEVICE SHUTTER <projector> OPEN` by hand brings them back.
+  - After a second press: HARD makes every panicked output black, and the clear then finds no output that was FX-OFF or SHUTTER. Run for FX-OFF;
+    the shutter's goes the same way and was read, not run. The clear should go by the lines that were sent, not by what the outputs are in now.
+  - After `PANIC FX-OFF ON <one output>`, then the same `ON <another> AT +<ms>`, cleared before that instant: the second's line was dropped
+    unsent, and with it what was known of the first's, which did go. Run. Two outputs of one projector under SHUTTER go the same way.
+- A PANIC's line to a projector waits for what that projector is answering already, a poll or a hand's `DEVICE` command (`DeviceManager`'s one door
+  for each): on a dead line up to 3 s to connect and 5 s for each answer. Only an earlier panic's own line is called back for it.
 - A scan's own folder is read back as this node wrote it (`ScanArchive.Load` in `ScanOutcome.cs`): its `mesh.ply` is held to the
   bytes of its file but to no import's rules, and a scan's `dataPath` in a project is followed wherever it leads. A show folder or
   a backup from elsewhere brings both.

@@ -7372,8 +7372,8 @@ Round 2 W1 notes:
   `SourceFloat.MaxGain` set to 4 where the source is made, or both held to 1; what a show was mixed by ear with would change either way.
 - Open (`AudioOut.cs`): the same item loaded again after its volume was edited begins one step (10 ms) at the old one: the step sets the
   source's gain before it asks the timeline. The mend is to set it after.
-- Open (`PlaybackLanes.cs`): `Refresh` takes an edited item's source and place but not its volume, so the item on the air is heard at its new
-  volume from its next load on.
+- Closed since (`PlaybackLanes.cs`): `Refresh` took an edited item's source and place but not its volume, so the item on the air was heard at its
+  new volume from its next load on. The notes on two PANICs, an edited volume and LED output's first frame, below, say how it goes now.
 - Open (`EngineCore.Export.cs`): `SoundFile` says over again what `AirAudio.PathOf` says, without its two checks: a package deleted by hand
   stops an export whose clip has a file of its own. One function for both closes it.
 - Open (`MediaBackend.cs`): the picture looks for a clip's relative location in the project's own folder; the sound and an export look in the
@@ -7381,8 +7381,8 @@ Round 2 W1 notes:
 - Open (`HapPieces.cs`): an optimised version's sound is its source's packets as they are. After a hole in PCM sound the rest is early in the
   version, a source with Opus or FLAC sound that begins late is refused, and so is one whose sound overlaps itself. It is heard only where
   the source is not here.
-- Open (`EngineCore.Panic.cs`, `AirAudio.cs`, `FfmpegAudioDecoder.cs`): the PANIC lines' stage and order, a file asked for on the lane, and what
-  the decoder's rules still miss are in docs/ROADMAP.md's open fixes.
+- Open (`AirAudio.cs`, `FfmpegAudioDecoder.cs`): a file asked for on the lane, and what the decoder's rules still miss, are in docs/ROADMAP.md's
+  open fixes. The PANIC lines' stage and order, which stood there too, are closed since (below).
 - Known: wrong times that go on for more than a second and land inside the file are silence up to them, however soon after that they come back; a
   seek past them is heard at once. A file that states no length has no end to hold them against. WMA in an
   AVI is up to 45 ms early, as it was before.
@@ -7399,5 +7399,52 @@ Round 2 W1 notes:
   said as the old one for as long in the same way. Nothing wrong was sent: the thread drops what comes after an OFF.
 - Done: what was last asked is kept by itself, written as it is asked, and it is what every reader is told; what the thread does is its own.
   `LedSenderTests.WhatWasAskedIsSaidWhileTheSenderCarriesItOut` asks at each packet of a stop, and failed on the old source.
-- Open (`RenderHost.Led.cs`, found by reading, not run): a frame that was being read back from the card as output went off is sent first as output
-  comes on again, a moment before the right one.
+- Closed since (`RenderHost.Led.cs`, below): a frame that was being read back from the card as output went off was sent first as output came on
+  again, a moment before the right one.
+
+## Integrator notes from a mend (two PANICs, an edited volume, LED output's first frame)
+
+Two PANICs and their lines (`EngineCore.Panic.cs`)
+- Seen: `HeldTurnTests.ABurstEndsAsStrictOrderEndsItAndTheRoomIsSafeMeanwhile` failed now and then. A line that ended wrote its stage over that of the
+  line a later press had begun since, so STATE could say a shutter was "applied" that had not been sent; and of two lines for one projector, or for
+  the effects, the earlier could run last, so a cleared room stayed shut or bypassed.
+- Cause: each line went its own way from the moment it was sent, and nothing but chance decided which came first to the projector's door or to the
+  lane. The stage was kept by the projector's name, whoever wrote it.
+- Done: a line has its own stage, and STATE says the last line's. Sending a line calls back the one sent before it under that name: it runs no more,
+  and the later does not wait for a projector that is slow to answer the earlier. A line that only waits for its instant calls nothing back until it
+  goes. The journal says which line gave way.
+- Done too: a line that says the same as the one before it (a second output of one projector) calls nothing back, for the projector would only begin
+  again; it still goes behind it, for a hand's `OPEN` may stand between the two. The effects' line is asked whether it was called back in the very turn
+  on the lane that runs it, and one that finds the lane closed says it was not sent.
+- `PanicLineTests`, eleven cases, all failed on the old source. They, LED's twenty below and the burst test ran together 24 times, twelve of them
+  beside six busy workers: no failure. How often the burst test failed before was not measured.
+- Known: a line called back while the projector was carrying it out may have done its work; the later line then undoes it, as it should. A panic's
+  line still waits behind a poll or a hand's `DEVICE` command in flight at that projector.
+- Open, older than this and found on the way (docs/ROADMAP.md): what `PANIC CLEAR` forgets to take back after HARD, and after a second panic that was
+  still waiting for its instant.
+
+The volume of the item on the air (`PlaybackLanes.cs`)
+- Seen: an edit of the playing item's volume was heard when the item was next loaded.
+- Cause: `Refresh` gave the lane the edited item, and left the lane's own volume, which is the one the sound reads.
+- Done: the lane takes the live list's volume with the item: for SET, the desk's slider and UNDO alike, held or playing, by GO or taken from another
+  node. In a list a chase drives the volume alone is taken. A draft's volume, or that of a commit that waits, is not heard before it lands; an item
+  that left the list keeps the one it had. Nothing else of the lane moves, and an edit that changes no volume still wakes no reader.
+- `ListVolumeTests` and `AirAudioTests.AnEditOfTheSoundingItemsVolumeIsHeardAtOnce`: eight of the nine cases failed on the old source. The ninth
+  (`BLIND COMMIT NEXT`) holds that a draft is not heard early.
+- Cost: a volume edit of an item on the air publishes the lanes once more; the desk's slider sends its edits throttled, as before.
+
+LED output's first frame after ON (`RenderHost.Led.cs`)
+- Seen (by reading, now by test): a frame the card was still reading back as output went off stood in the pass's ring, and was sent first at the next ON.
+- Cause: while output was off the pass was in no frame, so nobody took the read out; and an OFF and ON between two frames was not seen at all.
+- Done: reads are counted as they are asked for and as they come back, so each is known to be from before the last OFF or after it, and the earlier
+  ones are dropped. While off the pass stays in the frame, sampling nothing, only until the card has handed back what it held. The engine's own word
+  that its state moved tells of an OFF that no frame saw. A node that never turned LED on has the pass in no frame, as before.
+- Done too: an OFF and ON inside one frame. The frame under way as the output goes off samples nothing, and a read that is being copied for the sender
+  is not handed over: its buffer goes back to the sender's pool of four, which would run dry without it.
+- `LedFirstFrameTests`, twenty cases over a card that answers when told to: a verb, a hot backup's role and a rig emptied meanwhile; no frame between
+  OFF and ON, frames and a card that answers, frames and one that does not; with a slot free and with none; and the two places within a
+  frame. All failed on the old source.
+- Open (`LedSender.cs`, by reading, not run): OFF and ON that both come before the sender's thread wakes are one change to it (docs/ROADMAP.md).
+- Known: a read the card fails to give back is counted as still on its way until the context goes: the pass then stays in the frame while output is off,
+  and for each such read one good frame more is dropped after an ON.
+- Not run: a projector, a sound card, an LED node or a real card; the browser and desk were not driven by hand.

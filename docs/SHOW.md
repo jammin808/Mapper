@@ -177,7 +177,12 @@ settled, and never on its own while nothing fades (a node just started included,
 it is runtime, not an undo step.
 
 SHUTTER and FX-OFF send their lines as the node itself (`system`), through the gate like any other line, and keep each line's stage
-(`sent`, `scheduled`, `applied`, `refused: …`) in `STATE.air.panic.devices`; the projector's own report is the fact.
+(`sent`, `scheduled`, `applied`, `refused: …`) in `STATE.air.panic.devices`; the projector's own report is the fact. The stage is always the
+last line's for that projector or for the effects. A later press, or the clear, calls back the line the one before it sent there if that says
+otherwise and has not ended: one that has not run does not run, and the later one does not wait for a projector that is slow to answer the earlier.
+One that says the same (a second output of the same projector) is left on its way, and the later goes behind it. The journal says
+which line gave way, and where the earlier had left for the projector it says so too, for the projector may have done it already; the later line is
+then the one that stands. A panic that waits for its instant calls nothing back before it.
 
 ## Blind edit
 
@@ -268,7 +273,9 @@ The on-air playlist's item (the focused playlist, the one the clip verbs drive) 
 own anchor (`AnchorTimeline`), so it follows GO, pause, seek, a rate and a panic's transport outcome as the picture does. Its gain
 is the air's sound gain — master × the darkest panic level, from the same `AirFade`s as the picture — × the volume of the item
 that sounds, read at each service step's leader instant and applied from the next step (≤ one 10 ms block behind the picture). An
-item that comes in over another is at its own volume from its first instant, so the switch changes no level. The gain is 0 while the
+item that comes in over another is at its own volume from its first instant, so the switch changes no level. An edit of the volume
+of the item that sounds, an UNDO of one too, is heard as any other change of the gain is, and moves nothing else, also in a list a
+chase drives; a blind draft's is heard when it lands, and an item that left the list keeps the volume it had. The gain is 0 while the
 node's place in a hot-backup pair keeps what it puts out beside its outputs silent — a hot backup, a fenced node, a primary that has
 just started and listens for its backups (docs/FLEET.md) — and the node with the show sounds from its next step. A decoder opens on
 a worker and is handed over on the lane's tick; it reads the item's own file, looked for as the picture's is — the node's store, a
