@@ -200,6 +200,8 @@ The lab checks still to do:
   - The lane asks whether a clip's file is there (`AirAudio.PathOf`, on its tick), and waits at the next hand-over for a decoder that is still
     reading (`AirAudio.Hand` into `AudioOut.Stop`): on a share whose machine has gone each holds every other line until the system gives up.
     The first belongs on the worker that opens the decoder.
+- A frame of LED output that is being read back from the card as `LED OUTPUT OFF` lands waits there, and is the first one sent at the next ON, one
+  frame before the right one: the pass that collects it is not run while output is off (`RenderHost.Led.cs`). Found by reading, not run.
 - **A PANIC that comes while the one before it still sends its lines** (`EngineCore.Panic.cs`). `STATE.show.panic` can say "applied" of the new
   one's line before it ran: `SendSystemLineAsync` writes the stage of the line that ended over that of the one that began since. And the two
   lines of one projector or of FX-OFF can run in the wrong order, so the later PANIC's is undone by the earlier's. A number for each key,

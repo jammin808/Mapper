@@ -442,6 +442,72 @@ public sealed class LedSenderTests
         Assert.Null(sender.Sink.Rent(plan.Rows.Length));
     }
 
+    /// <summary>An Art-Net endpoint that sends nothing and asks a question at each packet: what a reader on another thread finds while the
+    /// sender is in the middle of its work.</summary>
+    private sealed class Asked(Action ask) : IArtNetEndpoint
+    {
+        private ArtNetReceived? _received;
+
+        public event ArtNetReceived? Received
+        {
+            add => _received += value;
+            remove => _received -= value;
+        }
+
+        public IPAddress? Interface => null;
+
+        public string? Problem => null;
+
+        public SocketAddress AddressOf(IPEndPoint to) => to.Serialize();
+
+        public bool Send(ReadOnlySpan<byte> packet, SocketAddress to)
+        {
+            if (ArtNet.OpOf(packet) != ArtOp.Poll)
+                ask();
+            return true;
+        }
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
+    [Fact]
+    public async Task WhatWasAskedIsSaidWhileTheSenderCarriesItOut()
+    {
+        var clock = new ManualClock(1_000_000_000);
+        var said = new List<(bool Master, bool Output, int Nodes)>();
+        LedSender? asked = null;
+        await using var art = new Asked(() => said.Add((asked!.Master, asked.View().Output, asked.View().Nodes.Length)));
+        await using var sender = new LedSender(new LedSenderOptions { ArtNet = art, Bind = IPAddress.Parse(Loopback), Clock = clock });
+        asked = sender;
+        var plan = Plan(Node(LedProtocol.ArtNet, Address(41)), Strip("lf00000001", "builtin:rgb", 20, new LedPatch("ln00000001", 0, 1)));
+        sender.Apply(LedPrograms.Build(plan, Guid.NewGuid(), "PlayMap test"));
+        sender.SetMaster(true, false);
+        Submit(sender, plan, 1_760_000_000_000_000_000L, clock.NowNs, 9);
+        sender.Pump(clock.NowNs);
+        Assert.NotEmpty(said);
+        Assert.All(said, s => Assert.Equal((true, true, 1), s));
+
+        // The stop's black frame is on its way: the machine is off already, so the render thread samples no frame for it.
+        said.Clear();
+        sender.SetMaster(false, blackFirst: true);
+        Assert.False(sender.Master);
+        sender.Pump(clock.NowNs);
+        Assert.NotEmpty(said);
+        Assert.All(said, s => Assert.Equal((false, false, 1), s));
+        Assert.False(sender.Master);
+
+        // A node the rig no longer has is blacked as the new program is taken: it is gone from what is said already.
+        sender.SetMaster(true, false);
+        clock.NowNs += 1_000_000_000;
+        Submit(sender, plan, 1_760_000_001_000_000_000L, clock.NowNs, 9);
+        sender.Pump(clock.NowNs);
+        said.Clear();
+        sender.Apply(LedSendProgram.Empty);
+        sender.Pump(clock.NowNs);
+        Assert.NotEmpty(said);
+        Assert.All(said, s => Assert.Equal((true, true, 0), s));
+    }
+
     /// <summary>The sender's thread takes its gate on its deadlines while verbs and readers take it too, and the render thread meets
     /// the sender at the frame pool: both locks are made with their wait events, so a first wait on either allocates nothing.</summary>
     [Fact]

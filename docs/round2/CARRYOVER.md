@@ -7390,3 +7390,14 @@ Round 2 W1 notes:
   Recordings joined end to end play through, and a seek past a join lands by the file's own times. A share that dropped is asked
   for again by the output's next resync, and a handle the system has given up on needs the item loaded again.
 - Not run: a real sound card, a real network share and a pulled drive.
+
+## Integrator notes from a mend (LED output's OFF, said off from the moment it is asked)
+
+- Seen: run 567 failed on `windows-engine` with `LedHostTests.WithOutputOffNothingIsSampled`, 6 frames sampled where 5 were.
+- Cause, as old as the sender (`LedSender.cs`): its thread took the OFF, sent the rig its black frames, and wrote that it was off only after them.
+  Whoever asked in between was told on: the render thread sampled a frame more, and STATE could say "sending" for that moment. A changed rig was
+  said as the old one for as long in the same way. Nothing wrong was sent: the thread drops what comes after an OFF.
+- Done: what was last asked is kept by itself, written as it is asked, and it is what every reader is told; what the thread does is its own.
+  `LedSenderTests.WhatWasAskedIsSaidWhileTheSenderCarriesItOut` asks at each packet of a stop, and failed on the old source.
+- Open (`RenderHost.Led.cs`, found by reading, not run): a frame that was being read back from the card as output went off is sent first as output
+  comes on again, a moment before the right one.

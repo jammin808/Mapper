@@ -95,10 +95,16 @@ public sealed class LedSender : ILedOutput
     private readonly Socket _socket;
     private readonly byte[] _poll = new byte[LedArtNet.PollLength];
     private Dictionary<string, NodeRun> _nodes = new(StringComparer.Ordinal);
+    // The send thread's own: the program it sends and whether it sends, as last applied (TakeControl).
     private LedSendProgram _program = LedSendProgram.Empty;
+    private bool _sending;
+    // What was last asked, under the gate. Readers are told this, from the moment it is asked and while the send thread carries it out (a
+    // stop sends black frames first), so nothing asked off is said on again.
+    private LedSendProgram _asked = LedSendProgram.Empty;
+    private bool _master;
+    // What the send thread has yet to take, under the gate.
     private LedSendProgram? _incoming;
     private readonly List<(string Node, bool Black)> _stops = [];
-    private bool _master;
     private bool? _masterChange;
     private bool _masterBlack;
     private long _stale;
@@ -142,7 +148,7 @@ public sealed class LedSender : ILedOutput
         get
         {
             lock (_gate)
-                return _masterChange ?? _master;
+                return _master;
         }
     }
 
@@ -150,7 +156,7 @@ public sealed class LedSender : ILedOutput
     {
         ArgumentNullException.ThrowIfNull(program);
         lock (_gate)
-            _incoming = program;
+            _incoming = _asked = program;
         _wake.Set();
     }
 
@@ -158,7 +164,7 @@ public sealed class LedSender : ILedOutput
     {
         lock (_gate)
         {
-            _masterChange = on;
+            _masterChange = _master = on;
             _masterBlack = blackFirst;
         }
         _wake.Set();
@@ -215,7 +221,7 @@ public sealed class LedSender : ILedOutput
             _pool.Return(frame);
         }
         var next = now + 100_000_000;
-        var on = _master && _program.Refused.Length == 0;
+        var on = _sending && _program.Refused.Length == 0;
         foreach (var run in _nodes.Values)
         {
             if (!on || run.Stopped || run.Program.Universes.IsEmpty)
@@ -288,13 +294,13 @@ public sealed class LedSender : ILedOutput
                 Stop(run, black, now);
         if (incoming is not null)
             Swap(incoming, now);
-        if (master is { } m && m != _master)
+        if (master is { } m && m != _sending)
         {
             if (!m)
                 foreach (var run in _nodes.Values)
                     if (!run.Stopped)
                         Stop(run, masterBlack, now);
-            _master = m;
+            _sending = m;
             foreach (var run in _nodes.Values)
             {
                 run.Stopped = !m;
@@ -319,7 +325,7 @@ public sealed class LedSender : ILedOutput
                 RowSeq = new byte[rows],
                 RowAddress = new SocketAddress?[rows],
                 Shown = new byte[rows * LedPlan.SlotsPerRow],
-                Stopped = !_master || (old?.Stopped == true && SameNode(old.Program, p)),
+                Stopped = !_sending || (old?.Stopped == true && SameNode(old.Program, p)),
                 Seen = old?.Seen,
                 NextPoll = now,
                 LastStep = old?.LastStep ?? long.MinValue,
@@ -358,7 +364,7 @@ public sealed class LedSender : ILedOutput
         var refusing = program.Refused.Length > 0 && _program.Refused.Length == 0;
         foreach (var (id, old) in _nodes)
         {
-            if (old.Stopped || !old.EverSent || !_master || _program.Refused.Length > 0)
+            if (old.Stopped || !old.EverSent || !_sending || _program.Refused.Length > 0)
                 continue;
             if (!next.TryGetValue(id, out var kept) || !SameNode(old.Program, kept.Program))
                 Stop(old, true, now);
@@ -641,8 +647,8 @@ public sealed class LedSender : ILedOutput
         lock (_gate)
         {
             seen = new Dictionary<string, LedNodeSeen>(_seen, StringComparer.Ordinal);
-            master = _masterChange ?? _master;
-            program = _incoming ?? _program;
+            master = _master;
+            program = _asked;
         }
         var runs = _nodes;
         foreach (var p in program.Nodes)
@@ -696,8 +702,8 @@ public sealed class LedSender : ILedOutput
         var hash = new HashCode();
         lock (_gate)
         {
-            var master = _masterChange ?? _master;
-            var program = _incoming ?? _program;
+            var master = _master;
+            var program = _asked;
             hash.Add(master);
             foreach (var p in program.Nodes)
             {
@@ -766,7 +772,7 @@ public sealed class LedSender : ILedOutput
         _wake.Set();
         if (thread is not null)
             await Task.Run(() => thread.Join(TimeSpan.FromSeconds(2))).ConfigureAwait(false);
-        if (_master && _program.Refused.Length == 0)
+        if (_sending && _program.Refused.Length == 0)
         {
             var now = _options.Clock.NowNs;
             foreach (var run in _nodes.Values)
