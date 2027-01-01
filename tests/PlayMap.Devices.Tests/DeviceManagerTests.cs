@@ -224,6 +224,7 @@ internal sealed class FakeDriver : IProjectorDriver
     private int _maxConcurrent;
     private int _statusReads;
     private int _shutterCalls;
+    private int _closes;
     private ProjectorLink _link = TestSupport.Link(ProjectorProtocol.PjLink, 1);
 
     public bool Fail { get; init; }
@@ -235,6 +236,9 @@ internal sealed class FakeDriver : IProjectorDriver
     public int StatusReads => Volatile.Read(ref _statusReads);
 
     public int ShutterCalls => Volatile.Read(ref _shutterCalls);
+
+    /// <summary>How often it was closed.</summary>
+    public int Closes => Volatile.Read(ref _closes);
 
     public void Bind(ProjectorLink link) => _link = link;
 
@@ -318,5 +322,9 @@ internal sealed class FakeDriver : IProjectorDriver
 
     public Task<CommandResult> RawAsync(string line, CancellationToken ct) => Task.FromResult(CommandResult.Refused("raw", "no"));
 
-    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    public ValueTask DisposeAsync()
+    {
+        Interlocked.Increment(ref _closes);
+        return ValueTask.CompletedTask;
+    }
 }

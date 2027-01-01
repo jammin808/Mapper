@@ -14,8 +14,8 @@ namespace PlayMap.Engine.Tests.Show;
 /// <summary>Random shows over two projectors, held against a model: PANICs and their clears, now and for an instant, hands' commands, polls that fall
 /// due, and edits of the devices' names, poll intervals and hosts, their removal and UNDO, while the projectors answer at once, late or not until
 /// they are told to. Whatever the order: one command at a time is under way at a projector, the last command given to a device that was not
-/// made another projector since is how it stands, every command is answered once, and every line has one row. What is done is the seed's; how the
-/// threads run is not.</summary>
+/// made another projector since is how it stands, every command is answered once, every line has one row, if a late one, and the node has every device
+/// of the show. What is done is the seed's; how the threads run is not.</summary>
 public sealed class ProjectorOrderTests
 {
     private static readonly TimeSpan Limit = TimeSpan.FromSeconds(20);
@@ -76,6 +76,17 @@ public sealed class ProjectorOrderTests
         }
 
         public IProjectorDriver Create(ProjectorLink link) => new Driver(link, this);
+
+        /// <summary>The row of a projector's line is written at once or some milliseconds late.</summary>
+        public Task HoldRow(WireLine line)
+        {
+            if (line.Verb != "DEVICE")
+                return Task.CompletedTask;
+            int late;
+            lock (_gate)
+                late = _random.NextInt(6);
+            return late > 2 ? Task.Delay(late) : Task.CompletedTask;
+        }
 
         private static TaskCompletionSource Done()
         {
@@ -175,6 +186,7 @@ public sealed class ProjectorOrderTests
             });
             project = project with { Outputs = [project.Outputs[0], project.Outputs[0] with { Id = "op_2", Name = "Two", ProjectorId = "pj_1" }] };
             _rig = new ShowRig(project, s => s with { Devices = _service });
+            _rig.Engine.RowHeldForTests = (line, _) => _room.HoldRow(line);
             _attached = _service.Attach(_rig.Engine);
             NoteHosts();
         }
@@ -200,6 +212,8 @@ public sealed class ProjectorOrderTests
             _room.Answer(true);
             await AdvanceAsync(1000);
             await AnsweredAsync();
+            foreach (var device in Devices)
+                Assert.Equal(_hosts[device], _service.Manager.Driver(device)?.Link.Host ?? "");
             foreach (var (device, closed) in _last)
                 Assert.True(_room.Closed(_hosts[device]) == closed, $"{device} stands {(closed ? "open" : "closed")}, and the last command given closed it: {closed}");
         }
@@ -208,7 +222,7 @@ public sealed class ProjectorOrderTests
         {
             var device = Devices[_random.NextInt(2)];
             var output = _random.NextInt(3) switch { 0 => " ON op_1", 1 => " ON op_2", _ => "" };
-            switch (_random.NextInt(14))
+            switch (_random.NextInt(15))
             {
                 case 0 or 1 or 2:
                     await PanicAsync(output, _random.NextInt(3) == 0 ? 50 : 0);
@@ -240,6 +254,13 @@ public sealed class ProjectorOrderTests
                     break;
                 case 12:
                     await AdvanceAsync(30);
+                    break;
+                case 13:
+                    // Out of the show and back while whoever waited is still told of it.
+                    await EditAsync("DEVICE REMOVE " + device);
+                    _room.Answer(true);
+                    await Task.Delay(_random.NextInt(4));
+                    await EditAsync("UNDO");
                     break;
                 default:
                     await Task.Delay(_random.NextInt(3));

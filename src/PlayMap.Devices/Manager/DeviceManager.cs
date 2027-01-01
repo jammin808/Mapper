@@ -80,6 +80,8 @@ public sealed class DevicePlace : IDisposable
 
     // What follows is the manager's, read and written under its lock.
 
+    /// <summary>The door it waits at or is inside of; null once it was sent away. A place has a door only while that door has the place, and the
+    /// device of such a door is the one the manager has.</summary>
     internal DeviceManager.Door? Door { get; set; }
 
     /// <summary>Where it stands in the door's queue; null once it was let in or sent away.</summary>
@@ -110,8 +112,7 @@ public sealed class DevicePlace : IDisposable
 
     internal void SendAway(string why)
     {
-        if (_turn.Task.IsCompleted)
-            return;
+        (Door, Node) = (null, null);
         Refusal = why;
         _turn.TrySetResult(false);
     }
@@ -444,7 +445,6 @@ public sealed class DeviceManager : IAsyncDisposable
             if (whom(place))
             {
                 door.Waiting.Remove(node);
-                place.Node = null;
                 place.SendAway(why);
             }
             node = next;
@@ -483,15 +483,14 @@ public sealed class DeviceManager : IAsyncDisposable
             if (place.IsLeft)
                 return;
             place.IsLeft = true;
-            if (place.Node is { } node)
-            {
-                node.List!.Remove(node);
-                place.Node = null;
-                place.SendAway("");
-            }
             if (place.Door is { } door)
             {
                 var device = door.Device;
+                if (place.Node is { } node)
+                {
+                    door.Waiting.Remove(node);
+                    place.SendAway("");
+                }
                 if (ReferenceEquals(door.Inside, place))
                 {
                     door.Inside = null;

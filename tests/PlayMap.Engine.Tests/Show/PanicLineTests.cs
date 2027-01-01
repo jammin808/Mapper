@@ -412,6 +412,31 @@ public sealed partial class PanicLineTests
         Assert.False(rig.Projector.HasMore);
     }
 
+    /// <summary>The PANIC's line is refused as the device is taken out, and UNDO puts the device back before the line's row is written: the line that
+    /// leaves the door late takes nothing of the device that is back with it.</summary>
+    [Fact]
+    public async Task ADevicePutBackIsNotTakenOutByALineThatLeavesLate()
+    {
+        await using var rig = new Rig();
+        var hand = rig.Show.Run(Open);
+        var open = await rig.Projector.NextAsync();
+        await rig.Show.Ok("PANIC SHUTTER");
+        var rows = new Rows(rig.Engine, Close);
+        await rig.Show.Ok("DEVICE REMOVE dv_1");
+        open.Answer();
+        await rows.ReachedAsync(Close);
+        Assert.True((await hand).Ok);
+        await rig.Show.Ok("UNDO");
+        Assert.Equal("Box", rig.LinkName);
+        await EndedAsync(rig, rows, Close);
+        Assert.StartsWith("refused: ", rig.Stage("dv_1"), StringComparison.Ordinal);
+        Assert.Equal("Box", rig.LinkName);
+
+        var byHand = rig.Show.Run(Open);
+        (await rig.Projector.NextAsync()).Answer();
+        Assert.True((await byHand).Ok);
+    }
+
     /// <summary>A hand's command given while the CLEAR's line waits goes behind it, so the last command given stands.</summary>
     [Fact]
     public async Task AHandsCommandGoesBehindTheLineThatWaits()

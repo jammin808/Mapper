@@ -233,7 +233,7 @@ The lab checks still to do:
 - `PANIC CLEAR` takes back what the panic sent, and a node that was started again knows that only from what each output is in (`RestorePanic`). After a
   second press every output is HARD, so a node that goes away then, and is cleared after it is back, leaves the effects bypassed and the blades closed
   that the first press had asked for: `FX BYPASS ALL OFF` and `DEVICE SHUTTER <projector> OPEN` bring them back. To mend: the lines that were sent,
-  and for which outputs, in the recovery record (`ShowRecoveryJson` in `EngineCore.ShowMode.cs`). Read, not run.
+  and for which outputs, in the recovery record (`ShowRecoveryJson` in `EngineCore.ShowMode.cs`). Run: effects and blades both stay. Older.
 - A PANIC's line to a projector waits for what stands at that projector's one door before it, a poll or a hand's `DEVICE` command (`DeviceManager`):
   on a dead line up to 3 s to connect and 5 s for each answer. What comes to the door after the press goes behind it. A later PANIC's line, or the
   clear's, waits the same way, for the line before it too, also where the device was set to another address since.

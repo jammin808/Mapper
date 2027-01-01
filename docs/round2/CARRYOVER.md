@@ -7559,6 +7559,9 @@ One door for each projector (`DeviceManager.cs`, `DeviceService.cs`)
   poll of a projector the device left is let go of.
 - As the node stops everyone who waits is told `not sent: the node is stopping`, a command under way is answered as sent without an answer, and the
   manager closes once every place has been left: a panic's line leaves its place after its row, so none goes without one.
+- A place that is sent away stands at no door from then on, however late it is left: a panic's line that was refused as its device was taken out is left
+  only once its row is written, and UNDO may have put the device back by then. While a place sent away still named its door, leaving it took the device that
+  was back out of the manager: in the project, but without state or polls, and every command refused `No projector link`, until the next edit of a projector.
 - The panic's own way (`PanicWay` in `EngineCore.Panic.cs`) is what was left of it: one line of a key under way at most, one waiting, a replaced one gives
   way with its row. That a line stood at two doors, and was tried again on each tick, is gone with the need for it.
 
@@ -7576,8 +7579,9 @@ What `PANIC CLEAR` takes back (`EngineCore.Panic.cs`)
   after that one. `AnEditedDevicesLineKeepsItsPlaceBeforeWhatCameLater`, with another host: the hand's command given for the address before went there and is
   now refused in words. `APanicsLineMakesTheLinksTheProjectsOnceAsAHandsDoes` has a new name, for the queue it was named after is gone; it asserts the same.
 - Tests: `DeviceDoorTests` and `DevicePlaceTests` (Devices), `PanicLineTests` with its part `TakeBack`, and `ProjectorOrderTests`, which runs random shows over
-  two projectors against a model: presses, clears, hands' commands, polls, edits of name, interval and host, removal, UNDO and the node's stop. Forty in
-  the suite, by seed; `PLAYMAP_ORDER_ROUNDS` asks for more.
+  two projectors against a model: presses, clears, hands' commands, polls, edits of name, interval and host, removal, UNDO, late rows and the node's stop.
+  Forty in the suite, by seed; `PLAYMAP_ORDER_ROUNDS` asks for more. `DevicePlaceModelTests` (Devices) does the same to one device's doors a step at a time
+  on one thread, so a seed is always the same run: places taken, asked for their turn and left in any order, the device renamed, moved, taken out and put back.
 - Known: a panic's line still waits behind what stood at the projector before it, and behind the panic's line before it at the address of before.
 - Open (docs/ROADMAP.md): a node started again in a panic after its second press knows no more what the first had sent, for the recovery record does not
   say it (`ShowRecoveryJson` in `EngineCore.ShowMode.cs`).

@@ -99,6 +99,33 @@ public sealed class DevicePlaceTests
             Assert.Equal($"No projector link '{Id}'.", second.Refusal);
     }
 
+    /// <summary>Sent away with the device that was taken out, a place may be left only once the device is back: it takes nothing of it along, and
+    /// the door the device has now lets one in at a time.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task APlaceSentAwayAndLeftLateTakesNothingOfTheDeviceThatIsBack(bool follows)
+    {
+        await using var m = Manager(Link());
+        var first = m.Stand(Id);
+        Assert.True(await Enter(first));
+        var late = m.Stand(Id, follows);
+        m.SetLinks([]);
+        first.Dispose();
+        Assert.False(await Enter(late));
+        m.SetLinks([Link()]);
+        using var inside = m.Stand(Id);
+        Assert.True(await Enter(inside));
+        late.Dispose();
+        Assert.NotNull(m.State(Id));
+        m.SetLinks([Link() with { Name = "Box two" }]);
+        using var next = m.Stand(Id);
+        var nextIn = next.EnterAsync(CancellationToken.None);
+        Assert.False(nextIn.IsCompleted, "two at one projector");
+        inside.Dispose();
+        Assert.True(await nextIn.WaitAsync(Limit));
+    }
+
     /// <summary>A place given up before its turn holds nobody up, nor does one given up twice, and a door nobody is at is forgotten.</summary>
     [Fact]
     public async Task APlaceGivenUpHoldsNobodyUp()
