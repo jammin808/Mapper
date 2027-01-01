@@ -188,15 +188,29 @@ The lab checks still to do:
     end, as before.
   - Where the first time of a TS or MPEG file with sound alone is a wrong one by minutes, the file is heard from its beginning, but a seek may be silent
     to the end. A film is heard from any place then.
-  - A film whose sound ends before its picture is asked for sound once more when it has ended, and then no more while it only goes on. One that was entered
+  - A film whose sound ends before its picture is asked for sound three times more when it has ended, and then no more while it only goes on. One that was entered
     in its middle is asked ever more rarely, each wait twice the one before, since recordings joined into one file may have more. Each ask, and each
     seek to a place past the end, costs a few megabytes read in a TS, but in an MPEG program stream (.mpg, .vob), and in a TS with a recording
     joined before it, as much as the rest of the file or more (`FfmpegAudioDecoder.cs`).
   - Joined recordings (.mpg, .vob) entered by a seek may be silent at a join for a quarter of a second or more, until the next ask. Where only a short
     stretch of places leads on to the rest, the asks may pass over it, and the rest is silent until a seek: one of 272 seeks into eight joined `.vob`
-    files was so, and none of 272 into eight `.ts` (`AudioOut.cs`).
+    files was so, and none of 272 into eight `.ts` (`AudioOut.cs`). After a join the sound of an `.mpg` may also stand one packet (24 ms) off its
+    place until the next seek, since FFmpeg lands a packet beside where it was asked to: at 20 of 50 entries into one file, 16 of which the output
+    before these asks had off too (`FfmpegAudioDecoder.cs`).
   - An Ogg film with Vorbis sound whose sound ends before its picture plays pieces of its own sound again from there on, until the picture ends: a seek
     past the end of the sound lands inside it (`FfmpegAudioDecoder.cs`; found by a test, as before). Opus is right.
+  - On a share where each read takes longer than about 50 ms the sound comes as scraps: a sync stands at the instant before its read, so the next step
+    finds it off and syncs again. At 60 ms a read two thirds of the time were heard, at 300 ms 7 % (`AudioOut.cs`; measured, as before).
+  - A file still being written is heard as it grows, with a gap of about 50 ms where the player catches up with the writer, and of up to a quarter of a
+    second where the file grows without a next piece of sound yet. A copy that has its whole size from its beginning shows only by the time it was
+    written that it grew. On a share slow to answer that, each gap ends up to about 0.3 s after there is more, but the first may last twenty times as
+    long as the answer takes, or more: the system is asked no more than a twentieth of the time. Of a film of 20 s copied second by second, one second
+    ahead of the player, 53 to 64 % was heard at answers of 20 ms to 1.5 s, and 64 and 68 % by the output before these looks; the longest first gap was
+    2.5 s. Where the copy came in steps of 2.5 s it was up to 6.6 s, and at 1.5 s an answer one film stayed silent to its end (`AudioOut.cs`).
+  - On a share slow to say when a file was written, a loop or a seek that leaves the end of the sound about 0.35 s or more after it may find the first such
+    question under way, and is silent until it is answered: once each time the file is opened, and again only after a wait of twenty times the answer.
+  - An Ogg file that is sought backwards is opened again by its path, as before, so each loop round and each seek back waits for that: with 400 ms a call
+    by path each round of a loop began 0.35 s late (`FfmpegAudioDecoder.cs`; measured). The mend is to read it again through the handle that is open.
   - A copy that has its whole size from its beginning is heard as it fills where the system tells when a file was written. Where it tells that late, as
     some shares may, a film heard to where the copy stood stays silent until a seek or the next time the item plays.
   - A seek into the last tenths of a second of the sound of an MPEG program stream plays what is before that place: at 1.97 s of a sound of 2 s three

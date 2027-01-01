@@ -75,8 +75,13 @@ public enum AudioOutMode
 /// <para>Where the file says its sound has ended, as a film's may long before its picture, the output waits, silent and beside the timeline. The end is
 /// known once sound was heard to it from the file's first packet on, and one ask from there or beyond gave nothing: the file is asked nothing more
 /// then. Any other place that gave nothing is asked about again after a quarter of a second, a half, one and so on, always twice as long: in two
-/// recordings joined into one file what a place gives depends on where the file was entered, and sound may follow. Whatever is believed, a jump of
-/// the timeline asks at once, a file that is written to meanwhile is asked again, and one that failed to read is asked as ever.</para>
+/// recordings joined into one file what a place gives depends on where the file was entered, and sound may follow. Where an ask has ended a silence,
+/// or a look has found the file written to, and looks are rare, any place is asked four times a second until it has been silent for twice as long as
+/// then. Whatever is believed, a jump of the timeline asks at once, a file that is written to meanwhile is asked again, and one that failed to read is
+/// asked as ever.</para>
+/// <para>Whether the file is written to is told by its size, asked for through the open file, and by its time, asked for by its path, which a share may
+/// take long to answer though it reads quickly. So both are asked only while the output waits, in a step of its own, and each no more than a twentieth
+/// of the time: never on the way to sound.</para>
 /// <para>The decoder is the caller's; this class only reads it, one step at a time. The caller may dispose it at any time, best once the output was
 /// stopped or plays another.</para></summary>
 public sealed unsafe class AudioOut : IDisposable
@@ -103,8 +108,23 @@ public sealed unsafe class AudioOut : IDisposable
     private const long FeedPeriodNs = 5_000_000;
 
     /// <summary>How long after a place gave nothing it is asked about again, where that is not known to be the sound's end; twice as long each time
-    /// after. A file that is being written to is asked no more often than this.</summary>
+    /// after. A file that is being written to, and goes on giving nothing, is asked no more often than this.</summary>
     private const long FirstAgainNs = 250_000_000;
+
+    /// <summary>How long the output waits at least before it looks whether the file was written to, and from one look to the next.</summary>
+    private const long LookAfterNs = 50_000_000;
+
+    /// <summary>How long the output waits at least before it first asks when the file was written, by its path: a loop or a seek leaves most ends of a
+    /// sound before that, and how long a share takes over such an answer is not known until it has given one.</summary>
+    private const long FirstByPathNs = 300_000_000;
+
+    /// <summary>For how many times as long as the last silence that an ask ended, or a look found the file written to in, a place that gives nothing is
+    /// asked about with no longer waits between, where the system is slow to say when the file was written and so is seldom asked: a file the player
+    /// catches up with time after time may have more as soon as the last time.</summary>
+    private const long GapsLike = 2;
+
+    /// <summary>How many times as long as the last look took the output waits before the next: who seeks out of the end waits for one under way.</summary>
+    private const long LookRests = 20;
 
     /// <summary>How long <see cref="Dispose"/> waits for a read under way: one of a file that answers is over by then.</summary>
     private static readonly TimeSpan ReadEnds = TimeSpan.FromSeconds(1);
@@ -244,8 +264,9 @@ public sealed unsafe class AudioOut : IDisposable
         {
             lock (_gate)
             {
-                _volume = Math.Clamp(value, 0f, 4f);
-                _volumeDirty = true;
+                var volume = Math.Clamp(value, 0f, 4f);
+                _volumeDirty |= volume != _volume;
+                _volume = volume;
             }
         }
     }
@@ -448,13 +469,22 @@ public sealed unsafe class AudioOut : IDisposable
     private sealed class Voice(FfmpegAudioDecoder decoder, IAudioTimeline timeline)
     {
         private bool _heard;                    // something was heard since the last seek
+        private bool _played;                   // something was heard since the timeline last jumped
         private long _ends = long.MaxValue;     // the sample the file's sound ended at, heard from its first packet on
         private bool _ended;                    // an ask from there on gave nothing: that is its end
         private long _nothing = long.MaxValue;  // from here on it gave nothing, and may yet: it is asked again at _againNs
         private long _againNs;
         private long _againInNs;
         private long _askedNs;                  // the instant it was last asked for a place
-        private (long, long) _written;          // the file, as it was then
+        private long _idleNs;                   // how long after that a file that was written to is asked again: nothing, until such asks give nothing
+        private bool _wrote;                    // the next ask is one of a file that was written to, or looked at for the first time
+        private bool _silent;                   // the output waits since _silentNs, and no ask from there on gave anything
+        private long _silentNs;
+        private long _gapNs;                    // how long the last silence was when an ask ended it or a look found the file written to
+        private long? _size;                    // the file's size as the last look found it, and when it was written; null before the first
+        private long? _time;
+        private Rest _sizeRests = new(0, LookAfterNs); // from the last look at its size, or the silence's begin
+        private Rest _timeRests = new(0, FirstByPathNs); // and at its time
         private (long MediaNs, long AtNs, double Rate) _was; // where the timeline was at the last step
 
         public FfmpegAudioDecoder Decoder => decoder;
@@ -468,10 +498,20 @@ public sealed unsafe class AudioOut : IDisposable
         public bool Reading { get; set; }
 
         /// <summary>The output waits at a place the file has no sound at: the decoder stands elsewhere.</summary>
-        public bool Waits { get; set; }
+        public bool Waits { get; private set; }
 
-        /// <summary>When the file was last looked at while the output waits.</summary>
-        public long LookedNs { get; set; }
+        /// <summary>From here on the output waits. An ask in between that gave nothing begins no silence anew: the looks rest on.</summary>
+        public void Wait(long atNs)
+        {
+            Waits = true;
+            if (_silent)
+                return;
+            (_silent, _silentNs) = (true, atNs);
+            (_sizeRests, _timeRests) = (_sizeRests with { SinceNs = atNs }, _timeRests with { SinceNs = atNs });
+        }
+
+        /// <summary>Whether the output has waited long enough for a look at the file, and the last one is long enough ago.</summary>
+        public bool MayLook(long atNs) => _sizeRests.IsOver(atNs) || _timeRests.IsOver(atNs);
 
         /// <summary>Whether the file is asked for nothing at a place, at an instant.</summary>
         public bool NothingAt(long sample, long atNs) => (_ended && sample >= _ends) || (sample >= _nothing && atNs < _againNs);
@@ -484,24 +524,53 @@ public sealed unsafe class AudioOut : IDisposable
         public void At(TimelinePosition now, long atNs, long windowNs)
         {
             if (Math.Abs(now.MediaNs - _was.MediaNs - (atNs - _was.AtNs) * _was.Rate) > windowNs)
+            {
                 AskAgain(atNs, beyond: SampleAt(now.MediaNs) >= _ends);
+                (_played, _silent, _idleNs) = (false, false, 0);
+            }
             _was = (now.MediaNs, atNs, now.Running ? now.Rate : 0);
         }
 
         public void Seek(long mediaNs, long atNs)
         {
             _askedNs = atNs;
-            _written = decoder.Written();
             decoder.Seek(mediaNs);
             _heard = false;
             Waits = false;
         }
 
-        /// <summary>Looks whether the file was written to since it was asked: it may have more sound then.</summary>
-        public void Look()
+        /// <summary>Looks whether the file was written to since the last look: it may have more sound then.</summary>
+        public void Look(long atNs, IMonoClock clock)
         {
-            if (decoder.Written() != _written)
-                AskAgain(_askedNs + FirstAgainNs, beyond: true);
+            // What was written after the last ask and before the first look at either, no look tells: that ask is made once more. A place the timeline was
+            // put at that is asked about again by itself needs none.
+            var first = _ended || _played;
+            var grows = false;
+            var asks = false;
+            var from = atNs;
+            if (_sizeRests.IsOver(atNs))
+            {
+                var size = decoder.Size;
+                (grows, asks) = (_size is { } was && was != size, _size is null && first);
+                _size = size;
+                _sizeRests = Rest.After(from, clock.NowNs);
+                from = clock.NowNs;
+            }
+            if (_timeRests.IsOver(atNs))
+            {
+                var time = decoder.WrittenAt();
+                grows |= _time is { } was && was != time;
+                asks |= _time is null && first;
+                _time = time;
+                _timeRests = Rest.After(from, clock.NowNs);
+            }
+            if (grows)
+                _gapNs = Math.Max(_gapNs, atNs - _silentNs);
+            if (grows || asks)
+            {
+                _wrote = true;
+                AskAgain(_askedNs + _idleNs, beyond: true);
+            }
         }
 
         /// <summary>What a read that gave so many frames says of the sound's end. Silence inside the file is frames too; only an end gives none.</summary>
@@ -510,8 +579,14 @@ public sealed unsafe class AudioOut : IDisposable
             var here = decoder.PositionSamples;
             if (frames > 0)
             {
-                _heard = true;
-                (_nothing, _againInNs) = (long.MaxValue, 0);
+                _heard = _played = true;
+                if (_silent)
+                {
+                    (_silent, _gapNs) = (false, atNs - _silentNs);
+                    // That was no end, so the first look at the time need wait no longer than any other.
+                    _timeRests = _timeRests with { ForNs = _time is null ? LookAfterNs : _timeRests.ForNs };
+                }
+                (_nothing, _againInNs, _idleNs) = (long.MaxValue, 0, 0);
                 // A coder may end a few samples later when it was set down in the file's middle: that is the same end.
                 if (here > _ends && here - _ends > BlockFrames)
                     (_ends, _ended) = (long.MaxValue, false);
@@ -524,13 +599,21 @@ public sealed unsafe class AudioOut : IDisposable
                 _ends = here;
             else if (_heard)
                 (_nothing, _againNs) = (here, atNs);
-            else if (here >= _ends)
-                (_ended, Waits) = (true, true);
             else
             {
-                Waits = true;
+                Wait(atNs);
+                if (_wrote)
+                    _idleNs = Math.Clamp(_idleNs * 2, LookAfterNs, FirstAgainNs);
+                _wrote = false;
+                // Where the looks come often enough they tell it, and cost no read.
+                var soon = _timeRests.ForNs > FirstAgainNs && atNs - _silentNs < _gapNs * GapsLike;
+                if (here >= _ends && !soon)
+                {
+                    _ended = true;
+                    return;
+                }
                 _nothing = Math.Min(_nothing, here);
-                _againInNs = Math.Max(FirstAgainNs, _againInNs * 2);
+                _againInNs = soon ? FirstAgainNs : Math.Max(FirstAgainNs, _againInNs * 2);
                 _againNs = atNs + _againInNs;
             }
         }
@@ -541,6 +624,14 @@ public sealed unsafe class AudioOut : IDisposable
             if (_ended && beyond)
                 (_nothing, _ended) = (Math.Min(_nothing, _ends), false);
             (_againNs, _againInNs) = (fromNs, 0);
+        }
+
+        // How long the system is not asked again after an instant: so many times as long as its last answer took.
+        private readonly record struct Rest(long SinceNs, long ForNs)
+        {
+            public static Rest After(long fromNs, long toNs) => new(toNs, Math.Max(LookAfterNs, (toNs - fromNs) * LookRests));
+
+            public bool IsOver(long atNs) => atNs - SinceNs >= ForNs;
         }
     }
 
@@ -602,16 +693,12 @@ public sealed unsafe class AudioOut : IDisposable
     // What the step does at its one instant, and what it needs of the file for it.
     private Ask PlanLocked(Voice voice)
     {
-        if (_volumeDirty && Mode != AudioOutMode.Null)
-        {
-            OpenAlLibrary.Al.SetSourceProperty(_source, SourceFloat.Gain, _volume);
-            _volumeDirty = false;
-        }
         // The one instant of this step, read right after a device's position and before anything else: the timeline is asked about
         // it, the device's position is compared there, and the null output's playhead is there.
         var played = Mode == AudioOutMode.Null ? 0 : DevicePositionLocked();
         var at = _clock.NowNs;
         var now = voice.Timeline.At(at);
+        ApplyVolumeLocked();
         voice.At(now, at, HardResyncNs);
         if (!now.Running || !Plays(now.Rate))
             return HoldLocked(voice, now, at);
@@ -690,17 +777,15 @@ public sealed unsafe class AudioOut : IDisposable
     // The file has no sound where the timeline is: the output is silent beside it, and only looks now and then whether the file is written to.
     private Ask WaitLocked(Voice voice, long place, double rate, long error, bool off, long at)
     {
-        voice.Waits = true;
+        if (!voice.Waits)
+            voice.Wait(at);
         if (Mode != AudioOutMode.Null && _queued.Count > 0)
             EmptyLocked();
         if (Mode != AudioOutMode.Null || off)
             PlaceLocked(place, rate, at);
         else
             SteerLocked(rate, error);
-        if (at - voice.LookedNs < HardResyncNs)
-            return default;
-        voice.LookedNs = at;
-        return new Ask(at, Look: true);
+        return voice.MayLook(at) ? new Ask(at, Look: true) : default;
     }
 
     // The output stands at a sample from an instant on.
@@ -732,7 +817,7 @@ public sealed unsafe class AudioOut : IDisposable
         var decoder = voice.Decoder;
         if (ask.Look)
         {
-            voice.Look();
+            voice.Look(ask.AtNs, _clock);
             return;
         }
         if (ask.Pass > 0)
@@ -765,10 +850,13 @@ public sealed unsafe class AudioOut : IDisposable
                     return;
                 using (Use())
                 {
+                    // However long the read took: what it gave sounds as loud as the timeline has it now, and not where that has stopped since.
+                    var now = voice.Timeline.At(_clock.NowNs);
+                    ApplyVolumeLocked();
                     if (n > 0)
                         QueueLocked(voice.Block, n);
                     more = n > 0 && _free.Count > 0;
-                    if (!more)
+                    if (!more && now.Running && Plays(now.Rate))
                         StartLocked();
                 }
             }
@@ -797,6 +885,15 @@ public sealed unsafe class AudioOut : IDisposable
             if (voice == _voice)
                 Interlocked.Add(ref _framesFed, done);
         }
+    }
+
+    // The volume as last set, which a timeline may do as it is asked: before anything that is to be at it is queued or begins.
+    private void ApplyVolumeLocked()
+    {
+        if (!_volumeDirty || Mode == AudioOutMode.Null)
+            return;
+        OpenAlLibrary.Al.SetSourceProperty(_source, SourceFloat.Gain, _volume);
+        _volumeDirty = false;
     }
 
     // A new rate from the null output's playhead on: it runs on from where it is at its instant (its step has consumed up to it),

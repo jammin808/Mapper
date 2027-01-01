@@ -74,6 +74,292 @@ public sealed class SoundEndTests : IDisposable
 
     private static long Ns(double seconds) => (long)Math.Round(seconds * 1e9);
 
+    /// <summary>A share that reads quickly and takes so long over every ask for a file by its path. Answers how many asks there were.</summary>
+    private static Func<int> Slow(Player player, double seconds)
+    {
+        var asks = 0;
+        player.Decoder.WriteTimes = path =>
+        {
+            asks++;
+            player.Clock.Advance(Ns(seconds));
+            return File.GetLastWriteTimeUtc(path);
+        };
+        return () => asks;
+    }
+
+    /// <summary>No sound waits for what a share takes long over: a step that is late is off the timeline, and the one after it would be late again.</summary>
+    [Theory]
+    [InlineData(0.08)]
+    [InlineData(1.5)]
+    public void NothingIsAskedForByItsPathOnTheWayToSound(double seconds)
+    {
+        using var player = new Player(Film("film.mkv", sound: 6));
+        var asks = Slow(player, seconds);
+        Assert.Equal(100, player.Play(1));
+        player.Seek(3);
+        Assert.Equal(100, player.Play(1));
+        player.Anchor = player.Anchor.Pause(player.Clock.NowNs);
+        _ = player.Play(0.1);
+        player.Anchor = player.Anchor.Resume(player.Clock.NowNs);
+        Assert.Equal(50, player.Play(0.5));
+        // A step that comes late is one resync.
+        player.Clock.Advance(Ns(0.2));
+        Assert.Equal(50, player.Play(0.5));
+        Assert.Equal((0, 2L), (asks(), player.Output.Resyncs));
+    }
+
+    /// <summary>An end that a loop leaves at once, or up to a quarter of a second later, is passed each time round: the file is not asked for by its path
+    /// there.</summary>
+    [Theory]
+    [InlineData(2.0)]
+    [InlineData(2.04)]
+    [InlineData(2.25)]
+    public void ALoopThatEndsWhereItsSoundEndsLooksAtNothing(double length)
+    {
+        using var player = new Player(Film("film.mkv"));
+        var asks = Slow(player, 1.5);
+        for (var round = 1; round <= 5; round++)
+        {
+            Assert.InRange(player.Play(length), 200, 203);
+            player.Seek(0);
+        }
+        Assert.Equal((0, 5L), (asks(), player.Output.Resyncs + 1));
+    }
+
+    /// <summary>A seek back out of the end waits for a look under way, so a share that is slow to answer is asked ever so often and no more.</summary>
+    [Theory]
+    [InlineData(0.0)]
+    [InlineData(0.08)]
+    [InlineData(1.5)]
+    public void ALookTakesASmallPartOfTheWait(double seconds)
+    {
+        using var player = new Player(Film("film.mkv", sound: 2));
+        _ = player.Play(2);
+        var asks = Slow(player, seconds);
+        var began = player.Clock.NowNs;
+        Assert.InRange(player.Play(120), 0, 3);
+        Assert.InRange(asks(), 3, 120 * 20);
+        Assert.InRange((asks() - 1) * Ns(seconds), 0, (player.Clock.NowNs - began) / 20);
+        // It begins anew with each wait: a loop round that waits for less than that meets no look.
+        for (var round = 0; seconds > 0 && round < 3; round++)
+        {
+            player.Seek(1);
+            var before = asks();
+            Assert.InRange(player.Play(1 + seconds * 19), 100, 103);
+            Assert.Equal(before, asks());
+        }
+    }
+
+    /// <summary>A place that is asked about again and again while the output waits is looked at all the same: an ask that gives nothing begins no wait anew.
+    /// </summary>
+    [Fact]
+    public void AnAskThatGivesNothingPutsNoLookOff()
+    {
+        using var player = new Player(Film("film.mkv"), atSeconds: 2.5);
+        var asks = Slow(player, 0.08);
+        Assert.Equal(0, player.Play(0.25));
+        Assert.Equal(0, asks());
+        Assert.Equal(0, player.Play(0.1));
+        Assert.Equal(1, asks());
+    }
+
+    /// <summary>A silence that a seek ended is no sign that the file has more: its end is asked about once more, and then no more.</summary>
+    [Fact]
+    public void ASilenceThatASeekEndedSaysNothingOfTheFile()
+    {
+        using var player = new Player(Film("film.mkv"));
+        _ = player.Play(3);
+        player.Seek(4);
+        Assert.Equal(0, player.Play(1));
+        player.Seek(1);
+        Assert.InRange(player.Play(1.2), 100, 103);
+        var asks = 0;
+        for (var i = 0; i < 300; i++)
+        {
+            var read = player.Decoder.BytesRead;
+            _ = player.Play(0.01);
+            asks += player.Decoder.BytesRead == read ? 0 : 1;
+        }
+        Assert.InRange(asks, 0, 1);
+    }
+
+    /// <summary>A copy on a quick disk that has its whole size from its beginning: the time it was written is looked at soon, once an ask has found that the
+    /// end was none.</summary>
+    [Theory]
+    [InlineData("copied.ts")]
+    [InlineData("copied.mkv")]
+    public void ACopyOnAQuickDiskIsHeardAtOnceWhenThereIsMore(string name)
+    {
+        var whole = File.ReadAllBytes(Film("whole" + Path.GetExtension(name), sound: 20, picture: 20));
+        var written = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        var part = whole.Length / 10;
+        Copy(name, whole, 2 * part, written);
+        using var player = new Player(At(name));
+        var silences = new List<int>();
+        for (var n = 2; n < 8; n++)
+        {
+            while (player.Play(0.01) == 1)
+            {
+                // It sounds.
+            }
+            Assert.Equal(0, player.Play(0.07));
+            Copy(name, whole, (n + 1) * part, written.AddSeconds(n));
+            var silent = 0;
+            while (silent < 100 && player.Play(0.01) == 0)
+                silent++;
+            silences.Add(silent);
+        }
+        Assert.InRange(silences[0], 0, 30);
+        Assert.All(silences.Skip(1), silent => Assert.InRange(silent, 0, 10));
+    }
+
+    /// <summary>What is written after the last ask that gave nothing and before the first look at the file is heard.</summary>
+    [Theory]
+    [InlineData("copied.ts")]
+    [InlineData("copied.mkv")]
+    public void WhatIsWrittenBeforeTheFirstLookIsHeard(string name)
+    {
+        var whole = File.ReadAllBytes(Film("whole" + Path.GetExtension(name), sound: 20, picture: 20));
+        Copy(name, whole, whole.Length / 4);
+        using var player = new Player(At(name));
+        var asks = Slow(player, 0);
+        while (player.Play(0.01) == 1)
+        {
+            // It sounds.
+        }
+        // The one ask that tells an end from a stop.
+        var read = player.Decoder.BytesRead;
+        for (var i = 0; i < 20 && player.Decoder.BytesRead == read; i++)
+            _ = player.Play(0.01);
+        Assert.NotEqual(read, player.Decoder.BytesRead);
+        Assert.Equal(0, asks());
+        Copy(name, whole, whole.Length);
+        Assert.InRange(player.Play(0.3), 20, 30);
+    }
+
+    /// <summary>So it is where the timeline was put past a sound that had been heard to its end: that end is no longer one.</summary>
+    [Fact]
+    public void WhatIsWrittenBeforeTheFirstLookIsHeardPastTheEndThatWasKnown()
+    {
+        var whole = File.ReadAllBytes(Film("whole.ts", sound: 20, picture: 20));
+        var half = whole.Length / 2 / 188 * 188;
+        File.WriteAllBytes(At("grows.ts"), whole[..half]);
+        double end;
+        using (var first = new Player(At("grows.ts")))
+            end = first.Play(12) / 100.0;
+        using var player = new Player(At("grows.ts"));
+        var asks = Slow(player, 0);
+        // The file is read to its end, and its last blocks are still to be played.
+        _ = player.Play(end - 0.02);
+        player.Seek(12);
+        Assert.InRange(player.Play(0.02), 0, 1);
+        Assert.Equal(0, asks());
+        using (var more = new FileStream(At("grows.ts"), FileMode.Append, FileAccess.Write, FileShare.ReadWrite))
+            more.Write(whole.AsSpan(half));
+        _ = player.Play(0.5);
+        Assert.Equal(100, player.Play(1));
+    }
+
+    /// <summary>A copy that has its whole size from its beginning, on a share slow to say when a file was written: once one silence has ended in sound, each
+    /// that follows ends soon after there is more.</summary>
+    [Theory]
+    [InlineData("copied.ts", 0.02)]
+    [InlineData("copied.ts", 0.08)]
+    [InlineData("copied.ts", 0.3)]
+    [InlineData("copied.ts", 1.5)]
+    [InlineData("copied.mkv", 0.08)]
+    [InlineData("copied.mkv", 0.3)]
+    public void ACopyCaughtUpWithTimeAfterTimeIsHeardSoonAfterThereIsMore(string name, double slow)
+    {
+        var whole = File.ReadAllBytes(Film("whole" + Path.GetExtension(name), sound: 60, picture: 60));
+        var written = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        // Every three seconds it is written to for three seconds of the file, which the player has come to the end of after one and a half.
+        var part = whole.Length / 40;
+        Copy(name, whole, part, written);
+        using var player = new Player(At(name));
+        _ = Slow(player, slow);
+        var wrote = player.Clock.NowNs;
+        var late = new List<long>();
+        var silent = false;
+        for (var n = 1; n < 20;)
+        {
+            if (player.Clock.NowNs - wrote >= Ns(3))
+            {
+                wrote += Ns(3);
+                Copy(name, whole, part * (2 * n + 1), written.AddSeconds(3 * n));
+                n++;
+            }
+            var heard = player.Play(0.01) == 1;
+            // A gap while there is sound, where the player had caught up with the last of it, is no silence that a write ended.
+            if (heard && silent && player.Clock.NowNs - wrote < Ns(1.2))
+                late.Add((player.Clock.NowNs - wrote) / 1_000_000);
+            silent = !heard;
+        }
+        Assert.InRange(late.Count, 14, 20);
+        // A quarter of a second between two asks, and a place may be passed while the player is on its way to it.
+        Assert.All(late.Skip(1), ms => Assert.InRange(ms, 0, 300));
+    }
+
+    /// <summary>A player that catches up with the writer, time after time, is heard again soon after there is more.</summary>
+    [Theory]
+    [InlineData("grows.ts", 0.0, 0.0, 0.07, 0.15)]
+    [InlineData("grows.mkv", 0.0, 0.0, 0.07, 0.15)]
+    [InlineData("grows.mpg", 0.0, 0.0, 0.07, 0.15)]
+    [InlineData("grows.ts", 1.0, 0.0, 0.07, 0.15)]
+    // And where the system answers slowly for the file's path, its size tells.
+    [InlineData("grows.mkv", 0.0, 0.08, 0.07, 0.15)]
+    // The place is asked about a few times in so long a wait, with nothing to hear: those asks put none off that a write makes.
+    [InlineData("grows.ts", 0.0, 0.08, 0.85, 0.85)]
+    [InlineData("grows.mkv", 0.0, 0.08, 0.85, 0.85)]
+    public void EachPlaceThePlayerCatchesUpWithTheWriterIsHeardSoonAfterThereIsMore(string name, double from, double slow, double even, double odd)
+    {
+        var whole = File.ReadAllBytes(Film("whole" + Path.GetExtension(name), sound: 20, picture: 20));
+        var part = whole.Length / 10;
+        File.WriteAllBytes(At(name), whole[..(2 * part)]);
+        using var player = new Player(At(name), from);
+        _ = Slow(player, slow);
+        for (var n = 2; n < 7; n++)
+        {
+            while (player.Play(0.01) == 1)
+            {
+                // It sounds.
+            }
+            // Silent for so long as the writer is behind.
+            Assert.Equal(0, player.Play(n % 2 == 0 ? even : odd));
+            using (var more = new FileStream(At(name), FileMode.Append, FileAccess.Write, FileShare.ReadWrite))
+                more.Write(whole.AsSpan(n * part, part));
+            var silent = 0;
+            while (silent < 100 && player.Play(0.01) == 0)
+                silent++;
+            Assert.InRange(silent, 0, 10);
+        }
+    }
+
+    /// <summary>A film still being written whose sound has ended already: each look finds it written to, and it is asked four times a second at most.</summary>
+    [Fact]
+    public void AFileThatGoesOnGrowingAndGivesNothingIsAskedNoMoreThanFourTimesASecond()
+    {
+        var whole = File.ReadAllBytes(Film("whole.mkv", sound: 2, picture: 20));
+        var cut = whole.Length / 5;
+        File.WriteAllBytes(At("grows.mkv"), whole[..cut]);
+        using var player = new Player(At("grows.mkv"));
+        _ = player.Play(2);
+        var asks = 0;
+        using var writer = new FileStream(At("grows.mkv"), FileMode.Append, FileAccess.Write, FileShare.ReadWrite);
+        for (var i = 0; i < 600; i++)
+        {
+            if (i % 5 == 0)
+            {
+                writer.Write(whole.AsSpan(cut + i / 5 * 1000, 1000));
+                writer.Flush();
+            }
+            var read = player.Decoder.BytesRead;
+            _ = player.Play(0.01);
+            asks += player.Decoder.BytesRead == read ? 0 : 1;
+        }
+        Assert.InRange(asks, 10, 28);
+    }
+
     [Theory]
     [InlineData("film.mpg")]
     [InlineData("film.vob")]
@@ -354,9 +640,10 @@ public sealed class SoundEndTests : IDisposable
         var (fed, read) = (output.FramesFed, decoder.BytesRead);
         Assert.InRange(fed, 96_000, 97_200);
         Steps(100);
-        // A step so late that its frames are passed by a seek, twice: the first finds nothing beyond the end that was heard, the next asks nothing.
+        // A step so late that its frames are passed by a seek, twice: the first finds nothing beyond the end that was heard, the next asks nothing. Between
+        // them the file's size and its time are looked at for the first time.
         clock.Advance(Ns(0.2));
-        Steps(10);
+        Steps(40);
         var once = decoder.BytesRead;
         Assert.NotEqual(read, once);
         clock.Advance(Ns(0.2));

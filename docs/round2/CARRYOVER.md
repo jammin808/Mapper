@@ -7370,8 +7370,8 @@ Round 2 W1 notes:
 - Open (`AudioOut.cs`): OpenAL holds a source's gain to 1, so with the master at full an item's volume above 1
   is heard as 1 and an export has it louder. The mend is
   `SourceFloat.MaxGain` set to 4 where the source is made, or both held to 1; what a show was mixed by ear with would change either way.
-- Open (`AudioOut.cs`): the same item loaded again after its volume was edited begins one step (10 ms) at the old one: the step sets the
-  source's gain before it asks the timeline. The mend is to set it after.
+- Closed since (`AudioOut.cs`): the same item loaded again after its volume was edited began one step (10 ms) at the old one. A step sets the source's
+  gain after it has asked the timeline now.
 - Closed since (`PlaybackLanes.cs`): `Refresh` took an edited item's source and place but not its volume, so the item on the air was heard at its
   new volume from its next load on. The notes on two PANICs, an edited volume and LED output's first frame, below, say how it goes now.
 - Open (`EngineCore.Export.cs`): `SoundFile` says over again what `AirAudio.PathOf` says, without its two checks: a package deleted by hand
@@ -7461,7 +7461,12 @@ LED output's first frame after ON (`RenderHost.Led.cs`)
   person tries in that time. Past it the next item is silent and STATE says why; the lane never waits. Going back to an item whose opening is two
   seconds old or less takes no second place.
 - An opening that hangs may hang after the share is back, so the file is asked for anew beside it: after five seconds and ten more, three asks at most,
-  while fewer than four files are held; and when a person goes back to the item. Why an item is silent is said only once no ask for it is left.
+  while fewer than four files are held; and when a person goes back to the item. Why an item is silent is said only once no ask for it is left, and
+  never of an item that is heard by another ask. The two seconds after which the sound before it is silenced, and STATE says that the file does not
+  answer, are counted from when the item was last wanted anew, whatever older ask for it still hangs.
+- The volume is applied after the timeline was asked and before anything is queued or begins, in the step itself and again at every block a read hands
+  over, however long the read took. So a file that answers after a PANIC, or at MASTER 0, is not heard at the level from before, and one that answers
+  while the item is paused does not begin. Where the gain does not move, the sound is the same sample for sample.
 - The node's end: one second in all for a feeder's read and for files to close, and no wait for a read that has been held for a second already. Then they
   are left. Their memory stays theirs until the read answers or the process is gone.
 - A sound that ended before its item was asked for sound, with a resync, again and again until the item ended: 544 MB were read in 14 s of a small
@@ -7469,13 +7474,43 @@ LED output's first frame after ON (`RenderHost.Led.cs`)
   stop inside the sound is one more ask, and only where the sound was heard from the file's first packet. Elsewhere a place that gave nothing is asked
   again after 0.25 s, 0.5 s, 1 s and so on, with no longest wait: one would read the rest of an `.mpg` again and again until the item ends. The length
   a file states settles nothing: joined recordings state the first one's or none that is right. A jump of the timeline forgets what was believed.
-- The sound heard is the same: 56 runs of 14 kinds of file gave the same samples before and after. One thing differs: in AAC, after a seek back from past
-  the end, by 82 dB below full scale at most, since that decoder's output depends on how often it was asked before. In joined recordings one of 272 seeks into
-  eight `.vob` files lost the rest of a sound that the old source found by asking at every step, and none of 272 into eight `.ts`.
+- A file that is written to is asked again. That is told by its size, asked for through the open file, and by the time it was written, which only its path
+  gives: a share may take a tenth of a second for that though it reads quickly, and one such call before a seek puts every sync beyond its 50 ms, so the
+  sound comes as scraps. So the output makes no call by path on the way to sound: not for a seek, a sync or a fill, nor at an end that a loop or a seek
+  leaves within 0.3 s. One exception is the decoder's own, as before: an Ogg file sought backwards is opened again by its path. Only an output that waits
+  in silence looks (`Voice.Look`), at the size 50 ms into the wait at the earliest and at the time 300 ms into it, or 50 ms once an ask has shown that
+  the end was none. Each of the two then rests for 50 ms or for twenty times as long as its answer took, whichever is longer, counted anew from where the
+  next silence begins; an ask within a silence that gives nothing begins none. A seek out of the wait has to let a look under way end.
+- The rest makes the looks few on a slow share, so they alone would leave a copy with its whole size silent for seconds each time. Where the
+  time's rest is longer than 250 ms (an answer of more than 12.5 ms), a place that gives nothing is asked every 250 ms once an ask has ended a silence
+  or a look has found the file written to, until it has been silent for twice as long as then (`GapsLike`), and only after that with doubled waits or as
+  an ended sound. On a quicker disk the looks tell it and cost no read. A film that is not written to has no such silence, and a silence that a
+  seek ended is none. What the first silence costs is in docs/ROADMAP.md.
+- What was written between the last ask that gave nothing and the first look is told by no look, so the file is asked once more after the first at
+  each of the two. A file seen to have changed is asked at once, and while such asks give nothing after 50, 100, 200 and then 250 ms. Of a 0.3 MB `.mkv`
+  played twelve times while it was written 60 MB were read in all, and 526 MB by the output before these mends; beside the silences both had, it was
+  silent for 90 ms in all, and that output for 60 ms. `.wmv` comes in scraps of 50 ms at each such place, as before.
+- The sound heard is the same: of 2760 random runs (138 files, each played with 20 scripts of seeks, loops, pauses and rates) 2710 gave the same samples
+  before and after. Most of the others were of joined recordings, or the old output was silent for a moment in them. In AAC, after a seek back from past
+  the end, a few blocks differ, since that decoder's output depends on how often it was asked before: by 82 dB below full scale at most in a whole
+  sound, by about 45 dB below it at the peak for some tens of milliseconds where the sound has a hole, and by 31 dB for 10 ms in one damaged file. In
+  joined recordings one of 272 seeks into eight `.vob` files lost the rest of a sound that the old source found by asking at every step, and none of
+  272 into eight `.ts`; and a join may be silent for up to about 0.2 s longer.
+- Joined `.mpg` entered by a seek may stand one packet (24 ms) off its place after a join, as a later ask lands a packet beside the one before. Over 50
+  entries into one file that was so at 4 where the old source was exact; at 16 both were off, and at none the old alone (at 18 the place could not be
+  told from the sound). At which entries it happens depends on the moment of the ask.
+- The tests' HTTP server (`HeldShare`) sends in pieces with a pause after each. At full speed the system's buffer for the line could grow past the way to
+  the place a test goes to; FFmpeg then read on to it on the connection it had and asked for nothing, so a test that held the next ask waited 10 s in vain:
+  13 of 1200 such waits on a loaded machine, in the base's sources too, and none of 800 since.
 - Changed in existing tests: `AudioTests` waits for the last step's read, which now comes after its clock; `HotPathClosureTests` names the method's new
   parameter; `ComputeTests` has other words beside the same count. What each asserts is the same.
-- Tests, failed on the old sources: `FrozenSoundTests` and `SoundEndTests` (Media), `FrozenAirSoundTests` (Engine). The frozen reads are an HTTP
-  server that holds its answer and, on Linux, a pipe nobody writes to, which the system holds as it does a dead share.
+- `AirAudioTests`: an edited volume is at the output one step earlier, so its helper reads the block of the instant itself and one step fewer is waited
+  for; the levels asserted are the same.
+- Tests, failed on the old sources: `FrozenSoundTests`, `SoundEndTests` and `HandOverTests` (Media), `FrozenAirSoundTests` (Engine). The frozen reads
+  are an HTTP server that holds its answer and, on Linux, a pipe nobody writes to, which the system holds as it does a dead share.
 - Open (`FfmpegAudioDecoder.cs`, found here, as before): a seek into the last tenths of a second of an MPEG program stream's sound plays what is before
   that place, and an Ogg film with Vorbis sound plays pieces of its sound again past its end (docs/ROADMAP.md).
+- Run with calls by path delayed by 80 and 1500 ms: the sound is heard all the time after one sync, as by the output before these mends. With each read
+  delayed by 15 to 300 ms both sound alike, and both come as scraps from about 60 ms a read on (docs/ROADMAP.md): a sync stands at the instant
+  before its read.
 - Not run: a real share whose machine goes, a pulled drive, a real sound card, Windows.

@@ -10,6 +10,11 @@ namespace PlayMap.Tests;
 /// </summary>
 internal sealed class HeldShare : IAsyncDisposable
 {
+    /// <summary>What is sent at once, with a pause after it. A player reads on to a place no further than the system's buffer for the line instead of
+    /// asking for it, and the system makes that buffer larger for what comes at full speed: in pieces it stays far smaller than the way to any place a
+    /// test goes to, which is then asked for.</summary>
+    private const int PieceBytes = 32_768;
+
     private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
     private readonly CancellationTokenSource _stop = new();
     private readonly TaskCompletionSource _asked = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -86,7 +91,12 @@ internal sealed class HeldShare : IAsyncDisposable
                 $"HTTP/1.1 206 Partial Content\r\nAccept-Ranges: bytes\r\nContent-Range: bytes {from}-{_file.Length - 1}/{_file.Length}\r\n"
                 + $"Content-Length: {_file.Length - from}\r\nConnection: close\r\n\r\n");
             await stream.WriteAsync(Encoding.ASCII.GetBytes(head), _stop.Token);
-            await stream.WriteAsync(_file.AsMemory(from, Math.Max(0, Math.Min(_file.Length, BreaksAt) - from)), _stop.Token);
+            var end = Math.Min(_file.Length, BreaksAt);
+            for (var at = from; at < end; at += PieceBytes)
+            {
+                await stream.WriteAsync(_file.AsMemory(at, Math.Min(PieceBytes, end - at)), _stop.Token);
+                await Task.Delay(1, _stop.Token);
+            }
         }
         catch (IOException)
         {

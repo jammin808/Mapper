@@ -272,7 +272,8 @@ refused within the commit lead of its instant ("the draft is landing now … —
 The on-air playlist's item (the focused playlist, the one the clip verbs drive) plays through one `AudioOut` slaved to the item's
 own anchor (`AnchorTimeline`), so it follows GO, pause, seek, a rate and a panic's transport outcome as the picture does. Its gain
 is the air's sound gain — master × the darkest panic level, from the same `AirFade`s as the picture — × the volume of the item
-that sounds, read at each service step's leader instant and applied from the next step (≤ one 10 ms block behind the picture). An
+that sounds, read at each service step's leader instant and applied before anything that step hands over. A step whose read took long
+reads it again as the samples come, so a file that answers after a PANIC is not heard. An
 item that comes in over another is at its own volume from its first instant, so the switch changes no level. An edit of the volume
 of the item that sounds, an UNDO of one too, is heard as any other change of the gain is, and moves nothing else, also in a list a
 chase drives; a blind draft's is heard when it lands, and an item that left the list keeps the volume it had. The gain is 0 while the
@@ -296,7 +297,9 @@ nothing else. What was decoded before the read stopped is heard (40 ms at most),
 If the read does answer while its item is still on the air, its sound goes on where the item is by then. A file that does not open is asked for anew
 beside the first ask, since the share may be back while the old ask still hangs: after five seconds, and ten after that, three asks for an item at most,
 and by itself only while fewer than four files are held. Going back to an item asks anew too, where its last ask is older than two seconds. The first
-that answers is heard. What the item before it left sounding falls silent once the next has not answered for two seconds. A file that is let go is
+that answers is heard, and nothing another of them says after that is said of the item. What the item before it left sounding falls silent once the
+next has not answered for two seconds. Those two seconds, and the ones after which STATE says it, are counted from when the item was last wanted
+anew: an old ask for it that still hangs does not count. A file that is let go is
 closed once, by whoever reads it last. Eight files at most are open, opening or closing at once. While eight do not answer the next item is silent,
 with "the sound waits: 8 sound files before it have not answered; it is opened once one of them does: check the drive or network they are on". The
 node's end waits for a read and for files to close for about one second in all, and leaves to the system what has not answered by then.
@@ -337,7 +340,7 @@ Only MKV, WebM, MOV, MP4, TS, MPEG, FLV, OGG, WMV and NUT files have times to go
 are only counted, so the sound runs on from the file's beginning and a hole in it is not seen.
 
 Every output runs one service step — on a device's own thread (OpenAL Soft over WASAPI on Windows, PulseAudio or ALSA on Linux),
-on the loopback's pull, on the null output's thread — and each step reads the output's clock once, right after a device's position
+on the loopback's pull, on the null output's thread — and each step plans by one reading of the output's clock, right after a device's position
 and before anything else it does: the item's position, the gain and the null output's playhead are all taken at that one instant
 (through the network clock, at its leader instant), and a device's position is compared with the item's there, so a step that
 takes time asking (a slow lookup, a thread descheduled inside it) sees no error the device and the item do not have. The null
@@ -349,12 +352,18 @@ rather than decoding them all at once. A step asks its instant first and reads t
 output or gives it another item waits for no read.
 
 Where a sound has ended and its item goes on, a film whose picture is the longer, the output is silent and waits, and no resync is counted. A sound
-that was heard from the file's first packet to its end is asked for once more, which tells an end from a stop inside the sound, and then no more while
-the item only goes on. Anywhere else a place that gives nothing may have sound after it: in recordings joined into one file, what a place gives depends
+that was heard from the file's first packet to its end is asked for once more, which tells an end from a stop inside the sound, again after the
+first look at the file's size and the first at its time (below), and then no more while the item only goes on. Anywhere else a place that gives nothing
+may have sound after it: in recordings joined into one file, what a place gives depends
 on where the file was entered. Such a place is asked again after a quarter of a second, then a half, one, two and so on, each wait twice the one before.
 A seek, a loop or a jump of the leader's time asks at once, whatever was believed of that place. So does a file that is being written, a copy that is
-still under way: when its size or the time it was written changes it is asked again, at most four times a second. A file that could not be read is asked
-again as before.
+still under way: when its size or the time it was written changes it is asked again at once, and while such asks give nothing at most four times a
+second. The file is looked at for that only while the output waits in silence, for its size 50 ms into the wait at the earliest, for the time 300 ms into
+it at first, and for a twentieth of the time at most, since a share may take long to say when a file was written though it reads quickly. Nothing asks
+that before a seek or while sound is fetched. Where the time took so long to answer that it is asked for less than four times a second, a place that
+gives nothing is itself asked four times a second once an ask has ended a silence, or a look has found the file written to, until it has been silent for
+twice as long as then: so a copy is heard soon after it has more though the looks are far apart.
+A file that could not be read is asked again as before.
 
 ## Transitions on a manual GO
 

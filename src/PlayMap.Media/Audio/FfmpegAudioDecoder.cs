@@ -421,20 +421,26 @@ public sealed unsafe class FfmpegAudioDecoder : IDisposable
     /// <summary>The bytes read of the file since it was opened, by its index, its seeks and its sound.</summary>
     internal long BytesRead => _input.Format->pb is null ? 0 : _input.Format->pb->bytes_read;
 
-    /// <summary>The file's size and when it was last written to, as the system says them now; -1 and 0 where it says none. A file that is copied may have
-    /// its whole size from the beginning, and only the other tells that it has more by now. It reads nothing of the file.</summary>
-    internal (long Bytes, long WrittenAt) Written()
+    /// <summary>The file's size as the system says it now, asked through the open file; -1 where it says none. It reads nothing of the file.</summary>
+    internal long Size => _input.Format->pb is null ? -1 : ffmpeg.avio_size(_input.Format->pb);
+
+    /// <summary>When the file was last written to, as the system says it now; 0 where it says nothing. A file that is copied may have its whole size from
+    /// the beginning, and only this tells that it has more by now. It is asked for by its path, which a share may take long to answer though it reads
+    /// quickly: never to be called where sound is waited for.</summary>
+    internal long WrittenAt()
     {
-        var bytes = _input.Format->pb is null ? -1 : ffmpeg.avio_size(_input.Format->pb);
         try
         {
-            return (bytes, File.GetLastWriteTimeUtc(_fullPath).Ticks);
+            return WriteTimes(_fullPath).Ticks;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            return (bytes, 0);
+            return 0;
         }
     }
+
+    /// <summary>How the system is asked when a file was written (tests: one that answers slowly, and says how often it was asked).</summary>
+    internal Func<string, DateTime> WriteTimes { get; set; } = File.GetLastWriteTimeUtc;
 
     /// <summary>Whether what was read since the open or the last seek began with the file's first packet of sound: what was heard to the end then is all
     /// that the file has.</summary>

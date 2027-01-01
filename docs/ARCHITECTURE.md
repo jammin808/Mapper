@@ -222,7 +222,8 @@ through Core's contracts (Render does not know FFmpeg; Media does not know GL). 
   the same fades as the picture) × the item's volume, read at each service step's leader instant. Each step reads the
   output's clock (the node's own) once, right after a device's position, and takes the item's position, the gain and the null
   output's playhead at that one instant; the null output's playhead is a function of its clock, and a step consumes its whole
-  frames and carries the part of a frame after them (docs/SHOW.md). Its file is looked for, opened, read and closed by threads of its own,
+  frames and carries the part of a frame after them (docs/SHOW.md). Each block read of the file is handed over at the gain of
+  that moment, and nothing begins where the item has stopped by then. Its file is looked for, opened, read and closed by threads of its own,
   eight files at most, so a share that does not answer holds neither the lane, nor STATE, nor the next item. Sound comes in: one
   capture per input feeds the analyser and the LTC reader.
 - `Media/Audio/AudioOut` plays through the OpenAL Soft that ships beside PlayMap, found in the app's own native folders before

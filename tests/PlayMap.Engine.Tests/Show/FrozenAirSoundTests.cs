@@ -40,16 +40,16 @@ public sealed class FrozenAirSoundTests
     }
 
     /// <summary>A store on a share: a file that is held is not found, nor said to be missing, until it is let go; or only the first asks for it wait so, and
-    /// those after them are answered, as once the share is back.</summary>
+    /// those after them are answered, as once the share is back. Those that waited may be told of another place than these.</summary>
     private sealed class Share : IMediaBackend, IDisposable
     {
         private readonly Lock _gate = new();
-        private readonly Dictionary<string, (string Path, ManualResetEventSlim LetGo, int Waits)> _files = [];
+        private readonly Dictionary<string, (string Path, ManualResetEventSlim LetGo, int Waits, string Late)> _files = [];
         private readonly List<string> _asked = [];
 
-        public Share Has(int n, string path, bool held = false, int waits = int.MaxValue)
+        public Share Has(int n, string path, bool held = false, int waits = int.MaxValue, string? late = null)
         {
-            _files.Add(Hash(n), (path, new ManualResetEventSlim(!held), waits));
+            _files.Add(Hash(n), (path, new ManualResetEventSlim(!held), waits, late ?? path));
             return this;
         }
 
@@ -69,7 +69,7 @@ public sealed class FrozenAirSoundTests
 
         public void LetGo()
         {
-            foreach (var (_, letGo, _) in _files.Values)
+            foreach (var (_, letGo, _, _) in _files.Values)
                 letGo.Set();
         }
 
@@ -87,7 +87,7 @@ public sealed class FrozenAirSoundTests
             file.LetGo.Wait();
             lock (_gate)
                 Waiting--;
-            return file.Path;
+            return file.Late;
         }
 
         public Task<MediaImport> ImportAsync(string location, IProgress<double>? progress, CancellationToken ct) =>
@@ -100,7 +100,7 @@ public sealed class FrozenAirSoundTests
         public void Dispose()
         {
             LetGo();
-            foreach (var (_, letGo, _) in _files.Values)
+            foreach (var (_, letGo, _, _) in _files.Values)
                 letGo.Dispose();
         }
     }
@@ -291,6 +291,139 @@ public sealed class FrozenAirSoundTests
         finally
         {
             share.LetGo();
+            await End(sound);
+        }
+    }
+
+    /// <summary>The first ask fails as the second's file plays already, before the lane has let go of it: the item is heard, and nothing is said against
+    /// it. The ticks are the test's own, so that it is between two of them.</summary>
+    [Fact]
+    public async Task AnAskThatFailsOnceTheItemIsHeardSaysNothing()
+    {
+        using var share = new Share().Has(0, AirAudioTests.Tone.Value, held: true, waits: 1, late: "/nowhere/gone.wav");
+        await using var rig = new ShowRig(Show(1, seconds: 600), s => s with { Media = share });
+        var sound = new AirAudio(rig.Engine, AudioOut.OpenLoopback(rig.Clock));
+        void Tick() => sound.Follow(rig.Engine.Snapshot, rig.Engine.LeaderNowNs);
+        try
+        {
+            await Go(rig, 0);
+            Tick();
+            Assert.True(await ShowRig.Eventually(() => share.Waiting == 1), "the file was not looked for");
+            rig.Advance(5_100);
+            await rig.Ticked().WaitAsync(Limit);
+            Tick();
+            Assert.True(await ShowRig.Eventually(() =>
+            {
+                if (sound.ItemId is null)
+                    Tick();
+                return sound.ItemId == "it_0";
+            }), sound.Problem);
+            share.LetGo(0);
+            Assert.True(await ShowRig.Eventually(() => share.Waiting == 0), "the file was let go");
+            // It fails as soon as it is looked for where nothing is.
+            await Task.Delay(200);
+            for (var i = 0; i < 5; i++)
+            {
+                rig.Advance(1_000);
+                await rig.Ticked().WaitAsync(Limit);
+                Tick();
+                Assert.Equal(("it_0", ""), (sound.ItemId, sound.Problem));
+            }
+            await rig.Ok("VIDEO SEEK 1s ON pl_show").WaitAsync(Limit);
+            Assert.InRange(await Level(rig, sound), 0.35, 0.36);
+        }
+        finally
+        {
+            share.LetGo();
+            await End(sound);
+        }
+    }
+
+    /// <summary>An ask that was left waiting is taken back when its item is wanted again, but its age is not the item's: the two seconds are counted from
+    /// when the item was wanted anew, for what sounds and for what is said alike.</summary>
+    [Fact]
+    public async Task AnOldAskThatHangsCountsFromWhenItsItemIsWantedAnew()
+    {
+        using var share = new Share().Has(0, AirAudioTests.Tone.Value).Has(1, AirAudioTests.Tone.Value, held: true);
+        var show = Show(2, seconds: 60);
+        show = show with { Playlists = [.. show.Playlists, show.Playlists[0] with { Id = "pl_two", Name = "Two" }] };
+        await using var rig = new ShowRig(show, s => s with { Media = share });
+        var sound = rig.Engine.StartAirAudio(AudioOut.OpenLoopback(rig.Clock));
+        async Task Focus(string playlist)
+        {
+            await rig.Ok($"PLAYLIST FOCUS {playlist}").WaitAsync(Limit);
+            rig.Advance(1);
+            await rig.Ticked().WaitAsync(Limit);
+        }
+        try
+        {
+            await Go(rig, 0);
+            await rig.Ok("PLAYLIST GO pl_two it_1").WaitAsync(Limit);
+            await Focus("pl_two");
+            Assert.True(await ShowRig.Eventually(() => share.Waiting == 1), "the file was not looked for");
+            rig.Advance(2_100);
+            await Focus("pl_show");
+            await Plays(sound, "it_0");
+            Assert.InRange(await Level(rig, sound), 0.35, 0.36);
+
+            await Focus("pl_two");
+            Assert.True(await ShowRig.Eventually(() => share.Waiting == 2), "the file was not asked for anew");
+            Assert.Equal(("it_0", ""), await Said(rig));
+            Assert.InRange(await Level(rig, sound), 0.35, 0.36);
+            rig.Advance(1_500);
+            Assert.Equal(("it_0", ""), await Said(rig));
+            rig.Advance(400);
+            await rig.Ticked().WaitAsync(Limit);
+            Assert.Equal((null, "Tone 1's sound file does not answer: check the drive or network it is on"), await Said(rig));
+            Assert.Equal(0, await Level(rig, sound));
+        }
+        finally
+        {
+            share.LetGo();
+            await End(sound);
+        }
+    }
+
+    /// <summary>A PANIC while a read hangs: what the read gives when the file answers at last is at the air's gain of that instant.</summary>
+    [Fact]
+    public async Task AFileThatAnswersAfterAPanicIsNotHeard()
+    {
+        await using var far = new HeldShare("tone.wav", Wav(20));
+        using var share = new Share().Has(0, far.Url);
+        await using var rig = new ShowRig(Show(1, seconds: 20), s => s with { Media = share });
+        var sound = rig.Engine.StartAirAudio(AudioOut.OpenLoopback(rig.Clock));
+        var held = Task.FromResult(0.0);
+        double Peak()
+        {
+            var block = new float[Samples];
+            sound.Output.Render(block);
+            return block.Max(x => Math.Abs(x));
+        }
+        try
+        {
+            await Go(rig, 0);
+            await Plays(sound, "it_0");
+            Assert.InRange(await Level(rig, sound), 0.35, 0.36);
+            far.Hold();
+            await rig.Ok("VIDEO SEEK 15s ON pl_show").WaitAsync(Limit);
+            held = Task.Run(Peak);
+            await far.Asked.WaitAsync(Limit);
+            await rig.Ok("PANIC RUN FADE 0").WaitAsync(Limit);
+            rig.Advance(2_000);
+            await rig.Ticked().WaitAsync(Limit);
+            far.LetGo();
+            Assert.Equal(0, await held.WaitAsync(Limit));
+            for (var i = 0; i < 20; i++)
+            {
+                rig.Advance(10);
+                Assert.Equal(0, await Task.Run(Peak).WaitAsync(Limit));
+            }
+        }
+        finally
+        {
+            far.LetGo();
+            share.LetGo();
+            _ = await held.WaitAsync(Limit);
             await End(sound);
         }
     }

@@ -57,6 +57,7 @@ public sealed class AirAudio : IAsyncDisposable
     private (string PlaylistId, string ItemId, string MediaId)? _failed;
     private string _problem = "";
     private long _askedNs; // the instant a file was last asked for
+    private long _wantedNs; // the instant the wanted item was last wanted anew
     private bool _disposed;
 
     internal AirAudio(EngineCore engine, AudioOut output)
@@ -94,7 +95,7 @@ public sealed class AirAudio : IAsyncDisposable
                 var now = Output.Clock.NowNs;
                 foreach (var asked in _files)
                 {
-                    if (!asked.IsLeft && !asked.Opened && asked.Item == _wanted && now - asked.SinceNs > AnswersWithinNs)
+                    if (!asked.IsLeft && !asked.Opened && asked.Item == _wanted && now - Math.Max(asked.SinceNs, _wantedNs) > AnswersWithinNs)
                         return DoesNotAnswer(asked);
                 }
                 if (_playing is not { } item)
@@ -122,7 +123,10 @@ public sealed class AirAudio : IAsyncDisposable
             if (_disposed)
                 return;
             _timeline?.NoteVolume();
-            _wanted = Wanted(snap, leaderNs);
+            var now = Output.Clock.NowNs;
+            var wants = Wanted(snap, leaderNs);
+            if (wants != _wanted)
+                (_wanted, _wantedNs) = (wants, now);
             if (_failed is not null && _wanted != _failed)
             {
                 _failed = null;
@@ -158,9 +162,9 @@ public sealed class AirAudio : IAsyncDisposable
                     return;
                 }
             }
-            // A file that cannot sound, and no other ask for it waits: said here, on the tick that silences the item before it, so the item and its
-            // problem move together.
-            if (silent is not null && asks == 0)
+            // A file that cannot sound, and no other ask for it waits or has been heard: said here, on the tick that silences the item before it, so the
+            // item and its problem move together.
+            if (silent is not null && asks == 0 && _wanted != _playing)
                 (_failed, _problem) = (silent.Item, silent.Problem);
             // Nothing wanted, nothing to say: a failure was the item's, and the item has left the air.
             if (_wanted is null)
@@ -172,9 +176,9 @@ public sealed class AirAudio : IAsyncDisposable
                 Silence();
                 return;
             }
-            var now = Output.Clock.NowNs;
-            // What is no longer wanted sounds on while the next one opens, but not over one that does not answer.
-            if (asks > 0 && now - oldest > AnswersWithinNs && _playing is not null)
+            // What is no longer wanted sounds on while the next one opens, but not over one that does not answer. An old ask that hangs says nothing of the
+            // ones made since the item was wanted again.
+            if (asks > 0 && now - Math.Max(oldest, _wantedNs) > AnswersWithinNs && _playing is not null)
                 Silence();
             if (snap.Project.Project.FindMedia(wanted.MediaId) is not { } media)
                 return;
@@ -338,7 +342,8 @@ public sealed class AirAudio : IAsyncDisposable
     }
 
     /// <summary>The item's timeline as the output's service step reads it, at the leader instant of the step's one instant: the
-    /// anchor's position there, and the air's gain × the item's volume there, which the output applies from its next step.</summary>
+    /// anchor's position there, and the air's gain × the item's volume there, which the output applies before
+    /// anything it hands over then.</summary>
     private sealed class AirTimeline(AirAudio owner, string playlistId, string itemId) : IAudioTimeline
     {
         private double _volume = 1;
