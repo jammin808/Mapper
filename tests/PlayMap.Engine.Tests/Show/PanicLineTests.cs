@@ -8,30 +8,21 @@ using PlayMap.Engine.Devices;
 
 namespace PlayMap.Engine.Tests.Show;
 
-/// <summary>A PANIC (or its CLEAR) that comes while the one before it still sends its lines: the room ends as the later one has it, a later
-/// line waits for no earlier one, and STATE says of each key only what became of its last line. The projector answers when the test says so,
-/// and the rows of the journal are held on gates, so nothing depends on how the threads run.</summary>
+/// <summary>A PANIC (or its CLEAR) that comes while the one before it still sends its lines: a line under way is let end, the newest goes as
+/// it does, one between them is never sent, and STATE says of each key only what became of its last line. The projector answers when the test
+/// says so, and the rows of the journal are held on gates, so nothing depends on how the threads run.</summary>
 public sealed class PanicLineTests
 {
     private static readonly TimeSpan Limit = TimeSpan.FromSeconds(20);
 
     /// <summary>One shutter command that reached the projector, unanswered until the test answers it.</summary>
-    private sealed record Ask(bool Closed, CancellationToken CalledBack)
+    private sealed record Ask(bool Closed, string Name, CancellationToken CalledBack)
     {
         private readonly TaskCompletionSource _answer = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public void Answer() => _answer.TrySetResult();
 
         public Task AnswerAsync() => _answer.Task.WaitAsync(CalledBack);
-
-        /// <summary>Gives a call back, which comes at once if it comes, the time to get here.</summary>
-        public async Task NotCalledBackAsync()
-        {
-            var calledBack = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            await using var heard = CalledBack.Register(calledBack.SetResult);
-            await Task.WhenAny(calledBack.Task, Task.Delay(500, CancellationToken.None));
-            Assert.False(CalledBack.IsCancellationRequested, "the line was called back");
-        }
     }
 
     /// <summary>A projector that has a shutter and nothing else.</summary>
@@ -60,7 +51,7 @@ public sealed class PanicLineTests
 
             protected override async Task<CommandResult> ShutterCoreAsync(bool closed, CancellationToken ct)
             {
-                var ask = new Ask(closed, ct);
+                var ask = new Ask(closed, Link.Name, ct);
                 await asks.WriteAsync(ask, ct);
                 await ask.AnswerAsync();
                 return CommandResult.Observed("shutter", closed ? "closed" : "open");
@@ -127,6 +118,9 @@ public sealed class PanicLineTests
 
         public string Stage(string key) => StageOf(Show, key);
 
+        /// <summary>The name of the link the manager works with now; null when it has none.</summary>
+        public string? LinkName => _devices.Manager.Driver("dv_1")?.Link.Name;
+
         public int Ran(string line) => Engine.Journal.Recent(200).Count(r => r.Line == line && r.Kind == "verb");
 
         public bool Said(string line) => Engine.Journal.Recent(200).Any(r => r.Line == line && r.Who == "PlayMap");
@@ -143,21 +137,54 @@ public sealed class PanicLineTests
         }
     }
 
+    /// <summary>A command that has left cannot be taken back, so the CLEAR's waits for the answer to the PANIC's.</summary>
     [Fact]
-    public async Task AClearOpensTheShutterWhileTheProjectorStillOwesThePanicsAnswer()
+    public async Task AClearsLineGoesAsTheProjectorAnswersThePanics()
     {
         await using var rig = new Rig();
         await rig.Show.Ok("PANIC SHUTTER");
         var close = await rig.Projector.NextAsync();
         Assert.True(close.Closed);
-
         await rig.Show.Ok("PANIC CLEAR");
+        close.Answer();
         var open = await rig.Projector.NextAsync();
         Assert.False(open.Closed);
-        Assert.True(close.CalledBack.IsCancellationRequested);
+        Assert.False(close.CalledBack.IsCancellationRequested);
         open.Answer();
-        Assert.True(await ShowRig.Eventually(() => rig.Said("DEVICE SHUTTER dv_1 OPEN") && rig.GaveWay("DEVICE SHUTTER dv_1 CLOSE")));
+        Assert.True(await ShowRig.Eventually(() => rig.Ran("DEVICE SHUTTER dv_1 OPEN") == 1));
+        Assert.Equal(1, rig.Ran("DEVICE SHUTTER dv_1 CLOSE"));
+        Assert.False(rig.GaveWay("DEVICE SHUTTER dv_1 CLOSE"));
         Assert.False(rig.Projector.HasMore);
+    }
+
+    /// <summary>Presses in a row while the projector carries out the first: of those that come since, only the last goes, and each of the
+    /// others is said to have given way, behind the row of the press that took its place.</summary>
+    [Theory]
+    [InlineData(3)]
+    [InlineData(4)]
+    public async Task OfPressesInARowOnlyTheLastGoesBehindTheFirst(int presses)
+    {
+        await using var rig = new Rig();
+        string[] lines = ["PANIC SHUTTER", "PANIC CLEAR", "PANIC SHUTTER", "PANIC CLEAR"];
+        foreach (var line in lines[..presses])
+            await rig.Show.Ok(line);
+        var first = await rig.Projector.NextAsync();
+        Assert.True(first.Closed);
+        first.Answer();
+        var last = await rig.Projector.NextAsync();
+        Assert.Equal(presses % 2 == 1, last.Closed);
+        last.Answer();
+        Assert.True(await ShowRig.Eventually(() => rig.Ran("DEVICE SHUTTER dv_1 OPEN") + rig.Ran("DEVICE SHUTTER dv_1 CLOSE") == 2));
+        Assert.False(rig.Projector.HasMore);
+        var rows = rig.Engine.Journal.Recent(200);
+        var gone = rows.Where(r => r.Kind == "panic" && r.Text.Contains(" gave way unsent ", StringComparison.Ordinal)).ToList();
+        Assert.Equal(presses - 2, gone.Count);
+        for (var i = 0; i < gone.Count; i++)
+        {
+            Assert.StartsWith(i == 0 ? "DEVICE SHUTTER dv_1 OPEN " : "DEVICE SHUTTER dv_1 CLOSE ", gone[i].Text, StringComparison.Ordinal);
+            var took = rows.Where(r => r.Line is "PANIC SHUTTER" or "PANIC CLEAR").ElementAt(i + 2);
+            Assert.True(rows.ToList().IndexOf(took) < rows.ToList().IndexOf(gone[i]), "said before the press that took its place");
+        }
     }
 
     /// <summary>The PANIC has had its turn and its row is late, so its line begins after the CLEAR's has run.</summary>
@@ -180,30 +207,30 @@ public sealed class PanicLineTests
         Assert.False(rig.Projector.HasMore);
     }
 
-    /// <summary>Both lines wait at the projector's door behind a hand's: the later one is let in, the earlier one never.</summary>
+    /// <summary>A PANIC's line stands at the projector's door behind a hand's: nothing of it has been sent, so it gives way too, and only the last
+    /// goes.</summary>
     [Fact]
-    public async Task OnlyTheLaterLineGoesThroughTheProjectorsDoor()
+    public async Task BehindTheLineAtTheProjectorsDoorOnlyTheLastGoes()
     {
         await using var rig = new Rig();
         var hand = rig.Show.Run("DEVICE SHUTTER dv_1 OPEN");
         var byHand = await rig.Projector.NextAsync();
-        await rig.Show.Ok("PANIC SHUTTER");
-        await rig.Show.Ok("PANIC CLEAR");
-        await rig.Show.Ok("PANIC SHUTTER");
-        await rig.Show.Ok("PANIC CLEAR");
+        foreach (var line in new[] { "PANIC SHUTTER", "PANIC CLEAR", "PANIC SHUTTER", "PANIC CLEAR" })
+            await rig.Show.Ok(line);
         byHand.Answer();
         Assert.True((await hand).Ok);
-        var next = await rig.Projector.NextAsync();
-        Assert.False(next.Closed);
-        next.Answer();
+        var last = await rig.Projector.NextAsync();
+        Assert.False(last.Closed);
+        last.Answer();
         Assert.True(await ShowRig.Eventually(() => rig.Ran("DEVICE SHUTTER dv_1 OPEN") == 2));
+        Assert.Equal(0, rig.Ran("DEVICE SHUTTER dv_1 CLOSE"));
         Assert.False(rig.Projector.HasMore);
     }
 
-    /// <summary>A second output of the same projector is panicked while that still carries out the first's: the projector is not made to begin
-    /// again, and the second's goes behind it, so what a hand sent between the two does not stand. The clear calls back whichever is left.</summary>
+    /// <summary>A second output of the same projector is panicked while that still carries out the first's: the second's goes behind it all the
+    /// same, so what a hand sent between the two does not stand.</summary>
     [Fact]
-    public async Task TheSameLineSaidAgainLeavesTheFirstAtTheProjectorAndGoesBehindIt()
+    public async Task TheSameLineSaidAgainGoesBehindTheFirstAndAHandsBetween()
     {
         await using var rig = new Rig(twoOutputs: true);
         await rig.Show.Ok("PANIC SHUTTER ON op_1");
@@ -211,8 +238,7 @@ public sealed class PanicLineTests
         Assert.True(first.Closed);
         var hand = rig.Show.Run("DEVICE SHUTTER dv_1 OPEN");
         await rig.Show.Ok("PANIC SHUTTER ON op_2");
-        await first.NotCalledBackAsync();
-        Assert.Equal("sent", rig.Stage("dv_1"));
+        Assert.Equal("waiting", rig.Stage("dv_1"));
         first.Answer();
 
         var byHand = await rig.Projector.NextAsync();
@@ -221,15 +247,176 @@ public sealed class PanicLineTests
         Assert.True((await hand).Ok);
         var second = await rig.Projector.NextAsync();
         Assert.True(second.Closed);
-        Assert.True(await ShowRig.Eventually(() => rig.Ran("DEVICE SHUTTER dv_1 CLOSE") == 1));
+        second.Answer();
+        Assert.True(await ShowRig.Eventually(() => rig.Ran("DEVICE SHUTTER dv_1 CLOSE") == 2));
         Assert.False(rig.GaveWay("DEVICE SHUTTER dv_1 CLOSE"));
+        Assert.False(rig.Projector.HasMore);
+    }
 
-        await rig.Show.Ok("PANIC CLEAR");
+    /// <summary>The projector's link is edited while a PANIC's line stands at its door behind a hand's: the line goes to the door that is there
+    /// now. One that has given way to the CLEAR's goes nowhere.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ALineWhoseDoorAnEditTookAwayGoesToTheNewOne(bool clearFirst)
+    {
+        await using var rig = new Rig();
+        var hand = rig.Show.Run("DEVICE SHUTTER dv_1 OPEN");
+        var byHand = await rig.Projector.NextAsync();
+        await rig.Show.Ok("PANIC SHUTTER");
+        if (clearFirst)
+            await rig.Show.Ok("PANIC CLEAR");
+        await rig.Show.Ok("SET dv_1 name \"Box two\"");
+        if (!clearFirst)
+        {
+            var close = await rig.Projector.NextAsync();
+            Assert.Equal((true, "Box two"), (close.Closed, close.Name));
+            close.Answer();
+            Assert.True(await ShowRig.Eventually(() => rig.Stage("dv_1") == "applied"), rig.Stage("dv_1"));
+            await rig.Show.Ok("PANIC CLEAR");
+        }
         var open = await rig.Projector.NextAsync();
-        Assert.False(open.Closed);
-        Assert.True(second.CalledBack.IsCancellationRequested);
+        Assert.Equal((false, "Box two"), (open.Closed, open.Name));
         open.Answer();
-        Assert.True(await ShowRig.Eventually(() => rig.Ran("DEVICE SHUTTER dv_1 OPEN") == 2));
+        Assert.True(await ShowRig.Eventually(() => rig.Said("DEVICE SHUTTER dv_1 OPEN")));
+        byHand.Answer();
+        await hand;
+        Assert.Equal(clearFirst ? 0 : 1, rig.Ran("DEVICE SHUTTER dv_1 CLOSE"));
+        Assert.False(rig.Projector.HasMore);
+    }
+
+    /// <summary>The projector's link is edited while it carries out the PANIC's line: the last press's waits for that answer as it would have,
+    /// and goes to the device as it is by then, however often it was edited.</summary>
+    [Fact]
+    public async Task ALineUnderWayAtADoorAnEditTookAwayIsStillWaitedFor()
+    {
+        await using var rig = new Rig();
+        await rig.Show.Ok("PANIC SHUTTER");
+        var close = await rig.Projector.NextAsync();
+        await rig.Show.Ok("PANIC CLEAR");
+        await rig.Show.Ok("PANIC SHUTTER");
+        foreach (var name in new[] { "Box two", "Box three" })
+        {
+            await rig.Show.Ok($"SET dv_1 name \"{name}\"");
+            Assert.True(await ShowRig.Eventually(() => rig.LinkName == name));
+            await rig.Show.Ticked();
+            await rig.Show.Ticked();
+        }
+        Assert.Equal("waiting", rig.Stage("dv_1"));
+        Assert.False(rig.Projector.HasMore);
+
+        close.Answer();
+        var second = await rig.Projector.NextAsync();
+        Assert.Equal((true, "Box three"), (second.Closed, second.Name));
+        second.Answer();
+        Assert.True(await ShowRig.Eventually(() => rig.Ran("DEVICE SHUTTER dv_1 CLOSE") == 2));
+        Assert.True(await ShowRig.Eventually(() => rig.Stage("dv_1") == "applied"), rig.Stage("dv_1"));
+        Assert.False(rig.Projector.HasMore);
+    }
+
+    /// <summary>The device is taken out of the show while it carries out the PANIC's line and the CLEAR's waits. Back by the time the projector has
+    /// answered, it is sent the CLEAR's; gone, the line is refused, and the next PANIC of a device put back goes as ever.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ADeviceTakenOutWhileALineWaitsKeepsNothingWaiting(bool backInTime)
+    {
+        await using var rig = new Rig();
+        await rig.Show.Ok("PANIC SHUTTER");
+        var close = await rig.Projector.NextAsync();
+        await rig.Show.Ok("PANIC CLEAR");
+        await rig.Show.Ok("DEVICE REMOVE dv_1");
+        Assert.True(await ShowRig.Eventually(() => rig.LinkName is null));
+        await rig.Show.Ticked();
+        await rig.Show.Ticked();
+        if (backInTime)
+            await rig.Show.Ok("UNDO");
+        close.Answer();
+        if (!backInTime)
+        {
+            Assert.True(await ShowRig.Eventually(() => rig.Said("DEVICE SHUTTER dv_1 OPEN")));
+            Assert.False(rig.Projector.HasMore);
+            await rig.Show.Ok("UNDO");
+            await rig.Show.Ok("PANIC SHUTTER");
+        }
+        var next = await rig.Projector.NextAsync();
+        Assert.Equal(!backInTime, next.Closed);
+        next.Answer();
+        Assert.True(await ShowRig.Eventually(() => rig.Ran($"DEVICE SHUTTER dv_1 {(backInTime ? "OPEN" : "CLOSE")}") == (backInTime ? 1 : 2)));
+        Assert.False(rig.Projector.HasMore);
+    }
+
+    /// <summary>A hand's command given while the CLEAR's line waits goes behind it, so the last command given stands.</summary>
+    [Fact]
+    public async Task AHandsCommandGoesBehindTheLineThatWaits()
+    {
+        await using var rig = new Rig();
+        await rig.Show.Ok("PANIC SHUTTER");
+        var close = await rig.Projector.NextAsync();
+        await rig.Show.Ok("PANIC CLEAR");
+        var hand = rig.Show.Run("DEVICE SHUTTER dv_1 CLOSE");
+        close.Answer();
+        foreach (var closed in new[] { false, true })
+        {
+            var next = await rig.Projector.NextAsync();
+            Assert.Equal(closed, next.Closed);
+            next.Answer();
+        }
+        Assert.True((await hand).Ok);
+        Assert.False(rig.Projector.HasMore);
+    }
+
+    /// <summary>Whoever listens to STATE fails as the PANIC's line ends: the CLEAR's goes all the same.</summary>
+    [Fact]
+    public async Task AListenerThatFailsKeepsNoLineWaiting()
+    {
+        await using var rig = new Rig();
+        await rig.Show.Ok("PANIC SHUTTER");
+        var close = await rig.Projector.NextAsync();
+        await rig.Show.Ok("PANIC CLEAR");
+        void Fails(long key)
+        {
+            if (!rig.Engine.Lane.IsOnLane)
+                throw new InvalidOperationException("a listener that fails");
+        }
+        rig.Engine.StateChanged += Fails;
+        try
+        {
+            close.Answer();
+            var open = await rig.Projector.NextAsync();
+            Assert.False(open.Closed);
+            open.Answer();
+            Assert.True(await ShowRig.Eventually(() => rig.Said("DEVICE SHUTTER dv_1 OPEN")));
+        }
+        finally
+        {
+            rig.Engine.StateChanged -= Fails;
+        }
+        await rig.Show.Ok("PANIC SHUTTER");
+        (await rig.Projector.NextAsync()).Answer();
+        Assert.True(await ShowRig.Eventually(() => rig.Stage("dv_1") is "applied" or "accepted"));
+    }
+
+    /// <summary>The node stops, its projectors' links closed, while the last PANIC's line waits for the answer to the first's.</summary>
+    [Fact]
+    public async Task ALineThatWaitedUntilTheNodeStoppedSaysItWasNotSent()
+    {
+        var rig = new Rig();
+        Ask close;
+        try
+        {
+            await rig.Show.Ok("PANIC SHUTTER");
+            close = await rig.Projector.NextAsync();
+            await rig.Show.Ok("PANIC CLEAR");
+            await rig.Show.Ok("PANIC SHUTTER");
+            Assert.Equal("waiting", rig.Stage("dv_1"));
+        }
+        finally
+        {
+            await rig.DisposeAsync();
+        }
+        close.Answer();
+        Assert.True(await ShowRig.Eventually(() => rig.Stage("dv_1") == "not sent: the node is stopping"), rig.Stage("dv_1"));
         Assert.False(rig.Projector.HasMore);
     }
 
@@ -297,10 +484,10 @@ public sealed class PanicLineTests
         Assert.True(await ShowRig.Eventually(() => StageOf(show, "fx") == "not sent: the node is stopping"));
     }
 
-    /// <summary>The CLEAR's line has run and its row is late; the next PANIC's line has begun by then. What is said of the effects is that
-    /// PANIC's: sent, though the line before it has just ended.</summary>
+    /// <summary>The CLEAR's line has run and its row is late as the next PANIC comes: what is said of the effects is that PANIC's, waiting until
+    /// the line before it has ended and sent from then on.</summary>
     [Fact]
-    public async Task ALineThatEndsSaysNothingOfTheLineBegunSince()
+    public async Task ALineThatEndsSaysNothingOfTheLineAskedForSince()
     {
         await using var rig = new Rig();
         await rig.Show.Ok("FX ADD op_1 fx.invert");
@@ -310,10 +497,11 @@ public sealed class PanicLineTests
         await rig.Show.Ok("PANIC CLEAR");
         await rows.ReachedAsync("FX BYPASS ALL OFF");
         await rig.Show.Ok("PANIC FX-OFF");
-        await rows.ReachedAsync("FX BYPASS ALL ON");
-        Assert.Equal("sent", rig.Stage("fx"));
+        Assert.Equal("waiting", rig.Stage("fx"));
+        Assert.False(rig.Bypassed);
 
-        await EndedAsync(rig, rows, "FX BYPASS ALL OFF");
+        rows.Open("FX BYPASS ALL OFF");
+        await rows.ReachedAsync("FX BYPASS ALL ON");
         Assert.Equal("sent", rig.Stage("fx"));
         rows.Open("FX BYPASS ALL ON");
         Assert.True(await ShowRig.Eventually(() => rig.Stage("fx") == "applied"));
@@ -342,11 +530,11 @@ public sealed class PanicLineTests
     }
 
     /// <summary>The CLEAR's line is at a projector that is slow to answer as a panic for a later instant is pressed: the room is to be lit until
-    /// then, so that line stays on its way, and is called back as the instant comes.</summary>
+    /// then, so the panic takes its place only as its instant comes, and goes as the projector has answered.</summary>
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task APanicThatWaitsForItsInstantLeavesTheLineAtTheProjectorAlone(bool answers)
+    public async Task APanicTakesItsPlaceOnlyAsItsInstantComes(bool answersBefore)
     {
         await using var rig = new Rig();
         await rig.Show.Ok("PANIC SHUTTER");
@@ -357,20 +545,25 @@ public sealed class PanicLineTests
         Assert.False(open.Closed);
 
         await rig.Show.Ok("PANIC SHUTTER AT +500");
-        await open.NotCalledBackAsync();
-        if (answers)
+        if (answersBefore)
         {
             open.Answer();
             Assert.True(await ShowRig.Eventually(() => rig.Ran("DEVICE SHUTTER dv_1 OPEN") == 1));
         }
+        await rig.Show.Ticked();
         Assert.Equal("scheduled", rig.Stage("dv_1"));
         Assert.False(rig.Projector.HasMore);
 
         rig.Show.Advance(500);
+        await rig.Show.Ticked();
+        if (!answersBefore)
+        {
+            Assert.Equal("waiting", rig.Stage("dv_1"));
+            open.Answer();
+        }
         var close = await rig.Projector.NextAsync();
         Assert.True(close.Closed);
-        if (!answers)
-            Assert.True(open.CalledBack.IsCancellationRequested);
+        Assert.False(open.CalledBack.IsCancellationRequested);
         close.Answer();
         Assert.True(await ShowRig.Eventually(() => rig.Stage("dv_1") is "applied" or "accepted"));
     }

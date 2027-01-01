@@ -219,8 +219,17 @@ The lab checks still to do:
     the shutter's goes the same way and was read, not run. The clear should go by the lines that were sent, not by what the outputs are in now.
   - After `PANIC FX-OFF ON <one output>`, then the same `ON <another> AT +<ms>`, cleared before that instant: the second's line was dropped
     unsent, and with it what was known of the first's, which did go. Run. Two outputs of one projector under SHUTTER go the same way.
-- A PANIC's line to a projector waits for what that projector is answering already, a poll or a hand's `DEVICE` command (`DeviceManager`'s one door
-  for each): on a dead line up to 3 s to connect and 5 s for each answer. Only an earlier panic's own line is called back for it.
+- A PANIC's line to a projector waits for what stands at that projector's one door before it, a poll or a hand's `DEVICE` command (`DeviceManager`):
+  on a dead line up to 3 s to connect and 5 s for each answer. What comes to the door after the press goes behind it. A later PANIC's line, or the
+  clear's, waits the same way, for the line before it too.
+- **A device edited while a hand's command waits at its door loses that command** (`DeviceManager.SetLinksAsync`, whose `Entry.DisposeAsync` does
+  away with the door, a semaphore, under whoever waits at it). Run: a hand's `DEVICE SHUTTER dv_1 OPEN` that the projector is slow to answer, a
+  second hand's `CLOSE` behind it, then `SET dv_1 name "Box two"`: the `CLOSE` never reaches the projector and is never answered. The `OPEN`, which
+  the projector does carry out, answers `the node faulted on this line (ObjectDisposedException)`. Any edit of the device does it. A PANIC's line,
+  and the clear's, is not lost: the node sends it to the new door (`EngineCore.StandAgain`). But the new door knows nothing of a hand's command or a
+  poll still under way at the old one, so a PANIC's line may then reach the projector before that has ended (run), and one that serves a single
+  controller would turn it away (read, not run). To mend: let whoever waits at the old door go to the new one, and let the new one open only as what
+  is under way at the old has ended.
 - A scan's own folder is read back as this node wrote it (`ScanArchive.Load` in `ScanOutcome.cs`): its `mesh.ply` is held to the
   bytes of its file but to no import's rules, and a scan's `dataPath` in a project is followed wherever it leads. A show folder or
   a backup from elsewhere brings both.

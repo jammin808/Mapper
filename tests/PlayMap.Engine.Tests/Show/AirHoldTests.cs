@@ -685,6 +685,37 @@ public sealed class AirHoldTests
         answer.TrySetResult();
     }
 
+    /// <summary>A PANIC's line that waits for the line before it, here a CLEAR's the projector has not answered, has had no answer either: the
+    /// room stays dark for it until that line has gone and come to something.</summary>
+    [Fact]
+    public async Task AShutterThatWaitsForTheLineBeforeItHoldsTheRoomDark()
+    {
+        var project = Projected();
+        project = project.WithStage(s => s with { Devices = [new DeviceLink("dv_1", "Box", DeviceLink.DefaultProtocol, "127.0.0.1", 1, "", "", "op_1", 5000, false)] });
+        await using var rig = new ShowRig(project);
+        string Stage() => rig.State().GetProperty("air").GetProperty("panic").GetProperty("devices")[0].GetProperty("stage").GetString()!;
+        await rig.Ok("PANIC SHUTTER FADE 0");
+        Assert.True(await ShowRig.Eventually(() => Stage().StartsWith("refused", StringComparison.Ordinal)));
+        var opens = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        rig.Engine.RowHeldForTests = (l, _) => l.Raw == "DEVICE SHUTTER dv_1 OPEN" ? opens.Task : Task.CompletedTask;
+        await rig.Ok("PANIC CLEAR FADE 0");
+        await Pass(rig, 1);
+        Assert.Equal(1f, Gain(rig));
+
+        var ticket = await Held(rig, "PANIC SHUTTER FADE 0");
+        await Pass(rig, 1);
+        Assert.True((await Turn(rig, ticket)).Ok);
+        Assert.Equal("waiting", Stage());
+        await Pass(rig, MakeSafe.ShutterBladesMs);
+        await Pass(rig, 5000);
+        Assert.Equal(0f, Gain(rig));
+        opens.SetResult();
+        Assert.True(await ShowRig.Eventually(() => Stage().StartsWith("refused", StringComparison.Ordinal)));
+        await Pass(rig, 200);
+        await Pass(rig, 601);
+        Assert.Equal(1f, Gain(rig));
+    }
+
     /// <summary>STATE and the context are written on whichever thread asks, while the lane lays holds and takes them off: a reader has the
     /// holds whole, as they were before a change or after it. The first line's hold is of many parts, each looked for in a long list of
     /// outputs, so a reader is among the holds for most of its read and every change of theirs falls inside one.</summary>

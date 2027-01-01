@@ -7410,16 +7410,27 @@ Two PANICs and their lines (`EngineCore.Panic.cs`)
   the effects, the earlier could run last, so a cleared room stayed shut or bypassed.
 - Cause: each line went its own way from the moment it was sent, and nothing but chance decided which came first to the projector's door or to the
   lane. The stage was kept by the projector's name, whoever wrote it.
-- Done: a line has its own stage, and STATE says the last line's. Sending a line calls back the one sent before it under that name: it runs no more,
-  and the later does not wait for a projector that is slow to answer the earlier. A line that only waits for its instant calls nothing back until it
-  goes. The journal says which line gave way.
-- Done too: a line that says the same as the one before it (a second output of one projector) calls nothing back, for the projector would only begin
-  again; it still goes behind it, for a hand's `OPEN` may stand between the two. The effects' line is asked whether it was called back in the very turn
-  on the lane that runs it, and one that finds the lane closed says it was not sent.
-- `PanicLineTests`, eleven cases, all failed on the old source. They, LED's twenty below and the burst test ran together 24 times, twelve of them
-  beside six busy workers: no failure. How often the burst test failed before was not measured.
-- Known: a line called back while the projector was carrying it out may have done its work; the later line then undoes it, as it should. A panic's
-  line still waits behind a poll or a hand's `DEVICE` command in flight at that projector.
+- Done: each projector, and the effects, have one way (`PanicWay`) that a panic's lines go one behind the other. One is under way at most and is let
+  end; the newest asked for since goes then; one that had not begun is never sent, and the journal says `gave way unsent`. The place on the way is
+  taken in the panic's own turn on the lane, so the order is the presses'. A line that only waits for its instant takes its place as that comes.
+- Nothing under way is cancelled: a projector moves its blades though the connection is cut, and one that serves one controller at a time drops the
+  next connection meanwhile. So a clear pressed while a shutter closes waits for the answer, or until the driver's own time-outs give it up.
+- Each line stands at the projector's door (`DeviceManager`'s gate) from the moment its PANIC's row is written, and asks its way only as the door
+  lets it in whether it is still the newest. So a poll that falls due after the press, and a hand's command given after it, go behind it. The line
+  runs by the same gate, row and words as a hand's `DEVICE SHUTTER`, with a handler of its own (`SendPanicLineAsync`).
+- A device edited meanwhile gets another door. The line under way is still waited for, whichever door it went through; one that waits goes to the new
+  door, seen at the lane's tick or as the line before it ends, and begins once however many doors it stands at.
+- Done too: a line has its own stage, and STATE says the last one's; `waiting` is new. A line that says the same as the one before it still goes
+  behind it, for a hand's `OPEN` may stand between the two. The effects' line is asked in the very turn on the lane that runs it whether a newer one
+  was asked for. A line that finds the node stopping says it was not sent. Whatever goes wrong with a line, or with a listener to STATE, the next
+  goes.
+- `PanicLineTests`, twenty-one cases, hold the order, the stages, the journal, and a device edited or taken out meanwhile. `PanicProjectorTests`,
+  twenty-two, run the real driver against a PJLink projector on a socket, one that serves a single controller and one that serves several: a clear
+  while the blades close, a PANIC while they open, four presses in a row, a line the driver gives up, a poll that falls due after the press, the
+  device edited while the blades move, and a hand's command after the clear. These, `LedFirstFrameTests` and the burst test ran together
+  twelve times, six of them beside six busy workers: no failure.
+- Known: a panic's line still waits behind a poll or a hand's `DEVICE` command that stood at the projector before it. After an edit of the device one
+  of those may still be under way at the old door as the line goes to the new one (docs/ROADMAP.md).
 - Open, older than this and found on the way (docs/ROADMAP.md): what `PANIC CLEAR` forgets to take back after HARD, and after a second panic that was
   still waiting for its instant.
 
@@ -7438,12 +7449,14 @@ LED output's first frame after ON (`RenderHost.Led.cs`)
 - Cause: while output was off the pass was in no frame, so nobody took the read out; and an OFF and ON between two frames was not seen at all.
 - Done: reads are counted as they are asked for and as they come back, so each is known to be from before the last OFF or after it, and the earlier
   ones are dropped. While off the pass stays in the frame, sampling nothing, only until the card has handed back what it held. The engine's own word
-  that its state moved tells of an OFF that no frame saw. A node that never turned LED on has the pass in no frame, as before.
-- Done too: an OFF and ON inside one frame. The frame under way as the output goes off samples nothing, and a read that is being copied for the sender
-  is not handed over: its buffer goes back to the sender's pool of four, which would run dry without it.
+  that its state moved tells of an OFF that no frame saw; each OFF is noted once, so the state moving while output stays off costs the first frame of
+  the return nothing. A node that never turned LED on has the pass in no frame, as before.
+- Done too: an OFF and ON inside one frame, or inside each of several in a row. The frame under way as the output goes off samples nothing, and a read
+  that is being copied for the sender is not handed over: its buffer goes back to the sender's pool of four, which would run dry without it.
 - `LedFirstFrameTests`, twenty cases over a card that answers when told to: a verb, a hot backup's role and a rig emptied meanwhile; no frame between
   OFF and ON, frames and a card that answers, frames and one that does not; with a slot free and with none; and the two places within a
-  frame. All failed on the old source.
+  frame. All failed on the old source. Three more: an OFF and ON in each of two and of three frames in a row, and that the first frame of an ordinary
+  return is sampled.
 - Open (`LedSender.cs`, by reading, not run): OFF and ON that both come before the sender's thread wakes are one change to it (docs/ROADMAP.md).
 - Known: a read the card fails to give back is counted as still on its way until the context goes: the pass then stays in the frame while output is off,
   and for each such read one good frame more is dropped after an ON.
