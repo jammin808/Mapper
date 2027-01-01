@@ -389,6 +389,26 @@ public sealed class AirAudioTests(ITestOutputHelper log)
         AssertAt(0.75, Levels(rig, sound, shows + 1_500_000_000, "alone"));
     }
 
+    /// <summary>The volume of the item that sounds, edited, is read at the output's next step and reached by the one after, with no tick of the
+    /// lane between, and so is the edit taken back.</summary>
+    [Fact]
+    public async Task AnEditOfTheSoundingItemsVolumeIsHeardAtOnce()
+    {
+        await using var rig = new ShowRig(ToneShow());
+        await using var sound = await Playing(rig);
+        AssertAt(1, Levels(rig, sound, rig.Now + Second / 2, "before"));
+        foreach (var (line, volume) in new[] { ("SET it_tone volume 0.25", 0.25), ("UNDO", 1), ("REDO", 0.25), ("SET it_tone volume 0.5", 0.5) })
+        {
+            await rig.Ok(line);
+            var buffer = new float[Block * FfmpegAudioDecoder.Channels];
+            // The step that reads the volume, then the one that goes to it.
+            Pull(rig, sound.Output, buffer);
+            Pull(rig, sound.Output, buffer);
+            Assert.InRange(Pull(rig, sound.Output, buffer) / Full, volume * 0.99, volume * 1.01);
+        }
+        Assert.Equal(0, sound.Output.Resyncs);
+    }
+
     /// <summary>A show of one file, made of <paramref name="how"/> by the ffmpeg tool.</summary>
     internal static async Task<(Project Show, string File)> FileShowAsync(string name, params string[] how)
     {
