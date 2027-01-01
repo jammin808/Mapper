@@ -7538,3 +7538,26 @@ LED output's first frame after ON (`RenderHost.Led.cs`)
   delayed by 15 to 300 ms both sound alike, and both come as scraps from about 60 ms a read on (docs/ROADMAP.md): a sync stands at the instant
   before its read.
 - Not run: a real share whose machine goes, a pulled drive, a real sound card, Windows.
+
+## Integrator notes from a mend (a sound that breaks off is not read again without end)
+
+- Seen in random runs: where a sound ended with a problem the output asked again at every resync, about 16 times a second, until the item ended
+  (`AudioOut.Voice.Gave` forgot every wait there). In a copy whose second half is zeros each ask searches the file again: 50 MB an ask of an 11 MB FLAC,
+  28 GB in two minutes of an 8 MB one, and 2.7 MB an ask of a 1.5 MB `.wma`. Cut files cost too where the way to a place is long (`.aiff`, 2.3 GB).
+- Done (`AudioOut.cs`): such an end waits as one that gives nothing, doubled each time. Three things are its own. It is never the sound's end. The
+  first wait is 50 ms, the time a playhead takes to be seen off the sound, so the second ask comes when it came before. And no wait is longer than the
+  bytes of the last asks take at a megabyte a second. A share that is gone costs no byte, so it is asked up to 20 times a second and heard as soon as ever.
+- Why by bytes and not by the problem's words: a read error is said both for a share that is gone and for a copy of zeros in `.nut`, `.ogv` or `.wv`. Of two
+  asks one may read to the break and the next, which stands there already, nothing; so the cost goes by halves and not to nothing.
+- Over two minutes beyond the break: at most a megabyte a second, and the first few asks. Of the 60 s files the FLAC of zeros read 0.9 GB in 125 s (0.76 GB
+  in the first 30), `.nut` 0.8, `.aiff` cut 0.4, every other 0.16 GB or less. Waits for a jump, for a look that sees the file written to, and the
+  problem's words in STATE are as they were. These asks are no longer counted as resyncs.
+- Beside the published source, 38 files of 25 kinds, each whole, with its second half zeros, cut, and with a tenth or three tenths of it damaged: 220 runs of up to
+  30 s, and 760 of 20 s with five scripts of seeks and pauses over the smaller ones. All the sound was the same but in `.ogv` with a damaged middle, where a
+  silence of 6 s lasted 1.1 s longer and one of 18 s 0.5 s: each ask there costs 2 MB. That is chosen: as often as before it would be 30 MB a second.
+- Over HTTP, ten kinds of file, the line gone for 0.3, 1 and 9 s: heard within 0.2 s of its return. Where the share still gives the file's beginning but
+  not the place the sound is at, an ask costs 2 to 7 MB and the sound comes later by up to about as long as it was silent (0.4 s after 0.3 s, 3.7 s after 9 s).
+- Tests: `SoundBreakTests`. Six cases failed on the old source (640 MB to 28 GB read where 122 to 466 MB are allowed); the others hold what stays: a share
+  that comes back, a copy that goes on, a jump, a damaged middle.
+- Known: a file that is being copied at its whole size is asked at each look that sees it written, up to four times a second, whatever an ask costs.
+- Not run: a real share whose line drops, a drive with a bad place, a real sound card, Windows.

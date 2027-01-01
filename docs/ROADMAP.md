@@ -225,9 +225,9 @@ The lab checks still to do:
     eight do not answer the next item is silent and STATE says so, and it is heard once one of them does.
   - A file that stops answering while it plays is not opened anew beside itself: its item is heard again when that read returns, or once another item has
     played and this one comes back. Only a file that has not opened yet is asked for anew (`AirAudio.Follow`).
-  - A copy that stopped part way but has its whole size, as FLAC, WMA, NUT or Ogg Theora, is read again about 16 times a second from the break to the
-    item's end: an end that comes with a problem has no wait of its own (`AudioOut.Voice.Gave`). Of a 21 MB FLAC each of them read 81 MB. It is silent
-    there and STATE names the file. As before; found by random runs. It should wait as an end that gives nothing does.
+  - An Ogg film damaged in its middle is heard again up to two seconds later than the damage ends, and up to that much later than before: each ask
+    there reads 2 MB, and asks wait for what they cost. On a machine with no sound device a file that broke off is not asked again until a seek; nothing
+    is heard there, but STATE goes on naming the file after it was copied whole.
 - An `LED OUTPUT OFF` and the ON after it that both come before the sender's thread has woken for the first are one change to it: no black frame
   goes out, and a frame it was handed just before the OFF is sent (`LedSender.TakeControl` keeps only the last request). Found by reading, not run.
 - **What `PANIC CLEAR` forgets to take back** (`EngineCore.Panic.cs`). Effects stay bypassed, or a shutter stays closed, after a clear that says it

@@ -369,7 +369,10 @@ gives nothing is itself asked four times a second once an ask has ended a silenc
 twice as long as then: so a copy is heard soon after it has more though the looks are far apart. The time the item stood paused
 in a silence is no part of its length. Where the system does not say when the file was written, or finds no file by its path for a moment, that is no
 sign of a writing: the last time it said stands.
-A file that could not be read is asked again as before.
+A file that could not be read, or ends before it says, is never taken to have ended. It is asked again at once, then after a twentieth of a second, a
+tenth and so on, each wait twice the one before, but none longer than what the last asks read takes at a megabyte a second. So a share that is gone,
+where an ask reads nothing, is asked up to twenty times a second for as long as it takes and is heard as it comes back; a copy that stopped part way,
+where each ask may read the file to its break, is left alone for longer and longer. A copy that goes on is heard at the next look.
 
 ## Transitions on a manual GO
 

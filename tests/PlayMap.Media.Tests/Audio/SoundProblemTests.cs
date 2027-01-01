@@ -356,7 +356,7 @@ public sealed class SoundProblemTests : IDisposable
 
     /// <summary>One file over HTTP, as a share that drops the line: nothing of it from <see cref="BreaksAt"/> to <see cref="GoesOnAt"/> is sent. Each
     /// connection is answered by itself: a player that goes to another place opens the next before it lets the last one go.</summary>
-    private sealed class Share : IAsyncDisposable
+    internal sealed class Share : IAsyncDisposable
     {
         private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
         private readonly CancellationTokenSource _stop = new();
