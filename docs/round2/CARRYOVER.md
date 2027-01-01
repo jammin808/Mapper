@@ -7370,10 +7370,10 @@ Round 2 W1 notes:
 - Open (`AudioOut.cs`): OpenAL holds a source's gain to 1, so with the master at full an item's volume above 1
   is heard as 1 and an export has it louder. The mend is
   `SourceFloat.MaxGain` set to 4 where the source is made, or both held to 1; what a show was mixed by ear with would change either way.
-- Open (`AudioOut.cs`): the same item loaded again after its volume was edited begins one step (10 ms) at the old one: the step sets the
-  source's gain before it asks the timeline. The mend is to set it after.
-- Open (`PlaybackLanes.cs`): `Refresh` takes an edited item's source and place but not its volume, so the item on the air is heard at its new
-  volume from its next load on.
+- Closed since (`AudioOut.cs`): the same item loaded again after its volume was edited began one step (10 ms) at the old one. A step sets the source's
+  gain after it has asked the timeline now.
+- Closed since (`PlaybackLanes.cs`): `Refresh` took an edited item's source and place but not its volume, so the item on the air was heard at its
+  new volume from its next load on. The notes on two PANICs, an edited volume and LED output's first frame, below, say how it goes now.
 - Open (`EngineCore.Export.cs`): `SoundFile` says over again what `AirAudio.PathOf` says, without its two checks: a package deleted by hand
   stops an export whose clip has a file of its own. One function for both closes it.
 - Open (`MediaBackend.cs`): the picture looks for a clip's relative location in the project's own folder; the sound and an export look in the
@@ -7381,8 +7381,8 @@ Round 2 W1 notes:
 - Open (`HapPieces.cs`): an optimised version's sound is its source's packets as they are. After a hole in PCM sound the rest is early in the
   version, a source with Opus or FLAC sound that begins late is refused, and so is one whose sound overlaps itself. It is heard only where
   the source is not here.
-- Open (`EngineCore.Panic.cs`, `AirAudio.cs`, `FfmpegAudioDecoder.cs`): the PANIC lines' stage and order, a file asked for on the lane, and what
-  the decoder's rules still miss are in docs/ROADMAP.md's open fixes.
+- Open (`FfmpegAudioDecoder.cs`): what the decoder's rules still miss is in docs/ROADMAP.md's open fixes. The PANIC lines' stage and order, and a
+  file asked for on the lane, which stood there too, are closed since (below).
 - Known: wrong times that go on for more than a second and land inside the file are silence up to them, however soon after that they come back; a
   seek past them is heard at once. A file that states no length has no end to hold them against. WMA in an
   AVI is up to 45 ms early, as it was before.
@@ -7399,5 +7399,142 @@ Round 2 W1 notes:
   said as the old one for as long in the same way. Nothing wrong was sent: the thread drops what comes after an OFF.
 - Done: what was last asked is kept by itself, written as it is asked, and it is what every reader is told; what the thread does is its own.
   `LedSenderTests.WhatWasAskedIsSaidWhileTheSenderCarriesItOut` asks at each packet of a stop, and failed on the old source.
-- Open (`RenderHost.Led.cs`, found by reading, not run): a frame that was being read back from the card as output went off is sent first as output
-  comes on again, a moment before the right one.
+- Closed since (`RenderHost.Led.cs`, below): a frame that was being read back from the card as output went off was sent first as output came on
+  again, a moment before the right one.
+
+## Integrator notes from a mend (two PANICs, an edited volume, LED output's first frame)
+
+Two PANICs and their lines (`EngineCore.Panic.cs`)
+- Seen: `HeldTurnTests.ABurstEndsAsStrictOrderEndsItAndTheRoomIsSafeMeanwhile` failed now and then. A line that ended wrote its stage over that of the
+  line a later press had begun since, so STATE could say a shutter was "applied" that had not been sent; and of two lines for one projector, or for
+  the effects, the earlier could run last, so a cleared room stayed shut or bypassed.
+- Cause: each line went its own way from the moment it was sent, and nothing but chance decided which came first to the projector's door or to the
+  lane. The stage was kept by the projector's name, whoever wrote it.
+- Done: each projector, and the effects, have one way (`PanicWay`) that a panic's lines go one behind the other. One is under way at most and is let
+  end; the newest asked for since goes then; one that had not begun is never sent, and the journal says `gave way unsent`. The place on the way is
+  taken in the panic's own turn on the lane, so the order is the presses'. A line that only waits for its instant takes its place as that comes.
+- Nothing under way is cancelled: a projector moves its blades though the connection is cut, and one that serves one controller at a time drops the
+  next connection meanwhile. So a clear pressed while a shutter closes waits for the answer, or until the driver's own time-outs give it up.
+- Each line stands at the projector's door (`DeviceManager`'s gate) from the moment its PANIC's row is written, and asks its way only as the door
+  lets it in whether it is still the newest. So a poll that falls due after the press, and a hand's command given after it, go behind it. The line
+  runs by the same gate, row and words as a hand's `DEVICE SHUTTER`, with a handler of its own (`SendPanicLineAsync`); its row, and its stage where it is
+  refused, mask the secrets the node holds as a hand's row does. On its way to the door it passes the queue in which commands wait for an edit's end
+  (`DeviceService.SyncLinksAsync`) once, as a hand's does: twice put it behind a hand's given later.
+- A device edited meanwhile gets another door. The line under way is still waited for, whichever door it went through; one that waits stands at the new
+  door too, from the lane's tick on or as the line before it ends, and begins once however many doors it stands at. Let in at the old one it goes from
+  there, ahead of what stands behind it, where that still leads to the same projector (a new name, output, projector or poll interval), and the new door
+  stays shut until it has ended. Where the edit changed where or how the projector is reached, it goes by the new door alone.
+- Done too: a line has its own stage, and STATE says the last one's; `waiting` is new. A line that says the same as the one before it still goes
+  behind it, for a hand's `OPEN` may stand between the two. The effects' line is asked in the very turn on the lane that runs it whether a newer one
+  was asked for. A line that finds the node stopping says it was not sent. Whatever goes wrong with a line, or with a listener to STATE, the next
+  goes.
+- `PanicLineTests`, twenty-nine cases, hold the order, the stages, the journal, and a device edited or taken out meanwhile. `PanicProjectorTests`,
+  twenty-two, run the real driver against a PJLink projector on a socket, one that serves a single controller and one that serves several: a clear
+  while the blades close, a PANIC while they open, four presses in a row, a line the driver gives up, a poll that falls due after the press, the
+  device edited while the blades move, and a hand's command after the clear. These, `LedFirstFrameTests` and the burst test ran together
+  twelve times, six of them beside six busy workers: no failure. The eight cases on an edit, the queue and the masked row, added after that, ran forty
+  times in a process of their own, twenty of them beside six busy workers: no failure.
+- Known: a panic's line still waits behind a poll or a hand's `DEVICE` command that stood at the projector before it. After an edit of the device one
+  of those may still be under way at the old door as the line goes to the new one (docs/ROADMAP.md).
+- Open, older than this (docs/ROADMAP.md): commands for every projector wait while an edit waits for one projector's poll, and two that waited there
+  may, rarely, change places at the door. No test holds the order of those two; `PanicLineTests` holds that the line passes the queue once.
+- Open, older than this and found on the way (docs/ROADMAP.md): what `PANIC CLEAR` forgets to take back after HARD, and after a second panic that was
+  still waiting for its instant.
+
+The volume of the item on the air (`PlaybackLanes.cs`)
+- Seen: an edit of the playing item's volume was heard when the item was next loaded.
+- Cause: `Refresh` gave the lane the edited item, and left the lane's own volume, which is the one the sound reads.
+- Done: the lane takes the live list's volume with the item: for SET, the desk's slider and UNDO alike, held or playing, by GO or taken from another
+  node. In a list a chase drives the volume alone is taken. A draft's volume, or that of a commit that waits, is not heard before it lands; an item
+  that left the list keeps the one it had. Nothing else of the lane moves, and an edit that changes no volume still wakes no reader.
+- `ListVolumeTests` and `AirAudioTests.AnEditOfTheSoundingItemsVolumeIsHeardAtOnce`: eight of the nine cases failed on the old source. The ninth
+  (`BLIND COMMIT NEXT`) holds that a draft is not heard early.
+- Cost: a volume edit of an item on the air publishes the lanes once more; the desk's slider sends its edits throttled, as before.
+
+LED output's first frame after ON (`RenderHost.Led.cs`)
+- Seen (by reading, now by test): a frame the card was still reading back as output went off stood in the pass's ring, and was sent first at the next ON.
+- Cause: while output was off the pass was in no frame, so nobody took the read out; and an OFF and ON between two frames was not seen at all.
+- Done: reads are counted as they are asked for and as they come back, so each is known to be from before the last OFF or after it, and the earlier
+  ones are dropped. While off the pass stays in the frame, sampling nothing, only until the card has handed back what it held. The engine's own word
+  that its state moved tells of an OFF that no frame saw; each OFF is noted once, so the state moving while output stays off costs the first frame of
+  the return nothing. A node that never turned LED on has the pass in no frame, as before.
+- Done too: an OFF and ON inside one frame, or inside each of several in a row. The frame under way as the output goes off samples nothing, and a read
+  that is being copied for the sender is not handed over: its buffer goes back to the sender's pool of four, which would run dry without it.
+- `LedFirstFrameTests`, twenty cases over a card that answers when told to: a verb, a hot backup's role and a rig emptied meanwhile; no frame between
+  OFF and ON, frames and a card that answers, frames and one that does not; with a slot free and with none; and the two places within a
+  frame. All failed on the old source. Three more: an OFF and ON in each of two and of three frames in a row, and that the first frame of an ordinary
+  return is sampled.
+- Open (`LedSender.cs`, by reading, not run): OFF and ON that both come before the sender's thread wakes are one change to it (docs/ROADMAP.md).
+- Known: a read the card fails to give back is counted as still on its way until the context goes: the pass then stays in the frame while output is off,
+  and for each such read one good frame more is dropped after an ON.
+- Not run: a projector, a sound card, an LED node or a real card; the browser and desk were not driven by hand.
+
+## Integrator notes from a mend (a sound file that does not answer, and a sound that has ended)
+
+- Seen by reading, then in tests: a sound file on a share whose machine has gone held the show lane. The lane asked on its tick whether the file was
+  there, and at the next hand-over it waited for the old decoder's read (`AirAudio.PathOf`, `AudioOut.Stop`). Every other line waited with it.
+- Done (`AudioOut.cs`, `AirAudio.cs`, `FfmpegAudioDecoder.cs`, `MediaInput.cs`): a service step takes its one instant under the output's lock, reads the
+  file with no lock held, and hands the samples over only if the same item still plays. `Play`, `Stop` and `Dispose` wait for no read: a feeder left in one is
+  replaced by another, and ends by itself when the read does. A decoder is closed once, by `Dispose` or by the read that was under way then, so no
+  memory is freed under a read. A file is looked for and opened on a thread of its own, and closed on one.
+- The bound is eight files open, opening or closing (`AirAudio.MostFiles`). A system gives such a read up in about a minute, and eight is more items than a
+  person tries in that time. Past it the next item is silent and STATE says why; the lane never waits. Going back to an item whose opening is two
+  seconds old or less takes no second place.
+- An opening that hangs may hang after the share is back, so the file is asked for anew beside it: after five seconds and ten more, three asks at most,
+  while fewer than four files are held; and when a person goes back to the item. Why an item is silent is said only once no ask for it is left, and
+  never of an item that is heard by another ask, from the tick that hands that one over on. The two seconds after which
+  the sound before it is silenced, and STATE says that the file does not answer, are counted from when the item was last wanted anew, whatever older ask for it still hangs.
+- The volume is applied after the timeline was asked and before anything is queued or begins, in the step itself and again at every block a read hands
+  over, however long the read took. So a file that answers after a PANIC, or at MASTER 0, is not heard at the level from before, and one that answers
+  while the item is paused does not begin. Where the gain does not move, the sound is the same sample for sample.
+- The node's end: one second in all for a feeder's read and for files to close, and no wait for a read that has been held for a second already. Then they
+  are left. Their memory stays theirs until the read answers or the process is gone.
+- A sound that ended before its item was asked for sound, with a resync, again and again until the item ended: 544 MB were read in 14 s of a small
+  `.mpg` whose sound is 2 s long, and 2 MB are now; over the files tried up to 233 resyncs were counted, and none are now. What tells an end from a
+  stop inside the sound is one more ask, and only where the sound was heard from the file's first packet. Elsewhere a place that gave nothing is asked
+  again after 0.25 s, 0.5 s, 1 s and so on, with no longest wait: one would read the rest of an `.mpg` again and again until the item ends. The length
+  a file states settles nothing: joined recordings state the first one's or none that is right. A jump of the timeline forgets what was believed.
+- A file that is written to is asked again. That is told by its size, asked for through the open file, and by the time it was written, which only its path
+  gives: a share may take a tenth of a second for that though it reads quickly, and one such call before a seek puts every sync beyond its 50 ms, so the
+  sound comes as scraps. So the output makes no call by path on the way to sound: not for a seek, a sync or a fill, nor at an end that a loop or a seek
+  leaves within 0.3 s. One exception is the decoder's own, as before: an Ogg file sought backwards is opened again by its path. Only an output that waits
+  in silence looks (`Voice.Look`), at the size 50 ms into the wait at the earliest and at the time 300 ms into it, or 50 ms once an ask has shown that
+  the end was none. Each of the two then rests for 50 ms or for twenty times as long as its answer took, whichever is longer, counted anew from where the
+  next silence begins; an ask within a silence that gives nothing begins none. A seek out of the wait has to let a look under way end.
+- The rest makes the looks few on a slow share, so they alone would leave a copy with its whole size silent for seconds each time. Where the
+  time's rest is longer than 250 ms (an answer of more than 12.5 ms), a place that gives nothing is asked every 250 ms once an ask has ended a silence
+  or a look has found the file written to, until it has been silent for twice as long as then (`GapsLike`), and only after that with doubled waits or as
+  an ended sound. On a quicker disk the looks tell it and cost no read. A film that is not written to has no such silence, and a silence that a
+  seek ended is none. What the first silence costs is in docs/ROADMAP.md.
+- A review of this found two ways in which an ended sound was asked every 250 ms again for minutes on such a share, with up to the rest of an `.mpg` read
+  each time. An answer by path that failed, or that found no file for a moment, passed for a writing, and so did the next good one: now the system's last
+  word stands until it says another. And the time the item stood paused in a silence counted as its length: now only the time sound could have been heard
+  in does. `SoundEndTests.AnAnswerThatFailsIsNoWriting` and `APauseIsNoPartOfASilence` failed before.
+- What was written between the last ask that gave nothing and the first look is told by no look, so the file is asked once more after the first at
+  each of the two. A file seen to have changed is asked at once, and while such asks give nothing after 50, 100, 200 and then 250 ms. Of a 0.3 MB `.mkv`
+  played twelve times while it was written 60 MB were read in all, and 526 MB by the output before these mends; beside the silences both had, it was
+  silent for 90 ms in all, and that output for 60 ms. `.wmv` comes in scraps of 50 ms at each such place, as before.
+- The sound heard is the same: of 2760 random runs (138 files, each played with 20 scripts of seeks, loops, pauses and rates) 2710 gave the same samples
+  before and after. Most of the others were of joined recordings, or the old output was silent for a moment in them. In AAC, after a seek back from past
+  the end, a few blocks differ, since that decoder's output depends on how often it was asked before: by 82 dB below full scale at most in a whole
+  sound, by about 45 dB below it at the peak for some tens of milliseconds where the sound has a hole, and by 31 dB for 10 ms in one damaged file. In
+  joined recordings one of 272 seeks into eight `.vob` files lost the rest of a sound that the old source found by asking at every step, and none of
+  272 into eight `.ts`; and a join may be silent for up to about 0.2 s longer.
+- Joined `.mpg` entered by a seek may stand one packet (24 ms) off its place after a join, as a later ask lands a packet beside the one before. Over 50
+  entries into one file that was so at 4 where the old source was exact; at 16 both were off, and at none the old alone (at 18 the place could not be
+  told from the sound). At which entries it happens depends on the moment of the ask.
+- The tests' HTTP server (`HeldShare`) sends in pieces with a pause after each. At full speed the system's buffer for the line could grow past the way to
+  the place a test goes to; FFmpeg then read on to it on the connection it had and asked for nothing, so a test that held the next ask waited 10 s in vain:
+  13 of 1200 such waits on a loaded machine, in the base's sources too, and none of 800 since.
+- Changed in existing tests: `AudioTests` waits for the last step's read, which now comes after its clock; `HotPathClosureTests` names the method's new
+  parameter; `ComputeTests` has other words beside the same count. What each asserts is the same.
+- `AirAudioTests`: an edited volume is at the output one step earlier, so its helper reads the block of the instant itself and one step fewer is waited
+  for; the levels asserted are the same.
+- Tests, failed on the old sources: `FrozenSoundTests`, `SoundEndTests` and `HandOverTests` (Media), `FrozenAirSoundTests` (Engine). The frozen reads
+  are an HTTP server that holds its answer and, on Linux, a pipe nobody writes to, which the system holds as it does a dead share.
+- Open (`FfmpegAudioDecoder.cs`, found here, as before): a seek into the last tenths of a second of an MPEG program stream's sound plays what is before
+  that place, and an Ogg film with Vorbis sound plays pieces of its sound again past its end (docs/ROADMAP.md).
+- Run with calls by path delayed by 80 and 1500 ms: the sound is heard all the time after one sync, as by the output before these mends. With each read
+  delayed by 15 to 300 ms both sound alike, and both come as scraps from about 60 ms a read on (docs/ROADMAP.md): a sync stands at the instant
+  before its read.
+- Not run: a real share whose machine goes, a pulled drive, a real sound card, Windows.

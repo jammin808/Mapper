@@ -6,6 +6,10 @@ using PlayMap.Core.Model;
 using PlayMap.Core.Playback;
 using PlayMap.Core.Show;
 using PlayMap.Core.Wire;
+using PlayMap.Devices.Commands;
+using PlayMap.Devices.Drivers;
+using PlayMap.Devices.Model;
+using PlayMap.Engine.Devices;
 using PlayMap.Engine.Playback;
 using PlayMap.Engine.Show;
 using PlayMap.Render.Engine;
@@ -23,7 +27,14 @@ public sealed partial class EngineCore
     private const long NsPerMs = 1_000_000;
     private ImmutableArray<AirReturn> _returns = [];
     private readonly List<PanicStep> _panicSteps = [];
-    private readonly ConcurrentDictionary<string, string> _panicLines = new(StringComparer.Ordinal);
+
+    /// <summary>The line of each key a panic asked for last, or will at its instant: what STATE says of the key is that line's own stage, so
+    /// a line that ends once another was asked for under its key has nothing left to say. Put and taken on the lane, read by any thread.</summary>
+    private readonly ConcurrentDictionary<string, PanicSend> _panicLines = new(StringComparer.Ordinal);
+
+    /// <summary>The way each key's lines go, one behind the other. The table is the lane's; a way keeps itself.</summary>
+    private readonly Dictionary<string, PanicWay> _panicWays = new(StringComparer.Ordinal);
+
     private volatile IAirLevels? _levels;
 
     /// <summary>The air's own levels, without the holds.</summary>
@@ -37,6 +48,134 @@ public sealed partial class EngineCore
 
     /// <summary>A panic's own line waiting for the panic's instant (PANIC … AT).</summary>
     private sealed record PanicLine(long AtLeaderNs, string Text, string Key);
+
+    /// <summary>One line of a panic's own and how far it has come: scheduled, waiting for the one before it, sent, or what it ended
+    /// as.</summary>
+    private sealed class PanicSend(WireLine? line, string stage)
+    {
+        private readonly TaskCompletionSource _over = new();
+        private volatile string _stage = stage;
+        private IProjectorDriver? _door;
+        private volatile bool _stands;
+
+        /// <summary>The line itself; null while it only waits for its instant.</summary>
+        public WireLine? Line => line;
+
+        public string Stage
+        {
+            get => _stage;
+            set => _stage = value;
+        }
+
+        public bool IsAnswered => _stage is not ("scheduled" or "waiting" or "sent");
+
+        public bool IsTaken => _stage is "applied" or "accepted";
+
+        /// <summary>The row of the line that asked for it is written, so it may go (its way's).</summary>
+        public bool MayGo { get; set; }
+
+        /// <summary>The line that might go already and whose place this one took (its way's).</summary>
+        public PanicSend? Replaces { get; set; }
+
+        /// <summary>Ends with the line. Who waits goes on from where it ended, with no further hop.</summary>
+        public Task Over => _over.Task;
+
+        public void End() => _over.TrySetResult();
+
+        /// <summary>The projector's door as the line set out for it, by the driver behind it; null when the node had none yet. The line may
+        /// have come to one put there since, never to one before. An edit of the device puts another there, and whoever still stands at the
+        /// one before may never be let in.</summary>
+        public IProjectorDriver? Door => Volatile.Read(ref _door);
+
+        /// <summary>The line is on its way to a door, or stands at it.</summary>
+        public bool Stands => _stands;
+
+        public void StandAt(IProjectorDriver? door)
+        {
+            Volatile.Write(ref _door, door);
+            _stands = true;
+        }
+
+        public void StandNowhere()
+        {
+            _stands = false;
+            Volatile.Write(ref _door, null);
+        }
+    }
+
+    /// <summary>The way of one key's lines to its projector, or to the effects. One is under way at most, and what is under way is let end:
+    /// a projector that has been sent a command may carry it out whatever becomes of the connection, and one that serves one controller at a
+    /// time drops the next while it does. Each line stands at the projector's door from the moment it may go, so polls and hands' commands that
+    /// come later go behind it; let in, it asks here whether it is still the newest, and if not it gives way, and is never sent.
+    /// Lines are asked for on the lane, in the panics' own order; they begin and end on any thread.</summary>
+    private sealed class PanicWay
+    {
+        private readonly Lock _gate = new();
+        private PanicSend? _underWay;
+        private PanicSend? _next;
+
+        /// <summary>A panic's line in its turn on the lane: from here on it is the next of its key, and one that has not begun gives way.</summary>
+        public PanicSend Ask(WireLine line)
+        {
+            lock (_gate)
+            {
+                var replaced = _next is { MayGo: true } waited ? waited : null;
+                return _next = new PanicSend(line, _underWay is null ? "sent" : "waiting") { Replaces = replaced };
+            }
+        }
+
+        /// <summary>The row of the line that asked for <paramref name="line"/> is written. False when a later line has taken its place.</summary>
+        public bool MayGo(PanicSend line)
+        {
+            lock (_gate)
+            {
+                line.MayGo = true;
+                return ReferenceEquals(_next, line);
+            }
+        }
+
+        /// <summary>The line asked for last, once it may go and until it begins.</summary>
+        public PanicSend? Waiting
+        {
+            get
+            {
+                lock (_gate)
+                    return _next is { MayGo: true } next ? next : null;
+            }
+        }
+
+        /// <summary>The end whoever comes with <paramref name="line"/> waits for: that of the line before it, or the line's own where it went
+        /// from another door meanwhile. Null when neither is under way, or the line has given way.</summary>
+        public Task? Before(PanicSend line)
+        {
+            lock (_gate)
+                return ReferenceEquals(_next, line) || ReferenceEquals(_underWay, line) ? _underWay?.Over : null;
+        }
+
+        /// <summary>True once for each line, and only while no later one has taken its place: from here on it is under way.</summary>
+        public bool Begin(PanicSend line)
+        {
+            lock (_gate)
+            {
+                if (!ReferenceEquals(_next, line) || _underWay is not null)
+                    return false;
+                (_underWay, _next) = (line, null);
+                return true;
+            }
+        }
+
+        /// <summary>The line under way has ended: the one that waits for it goes.</summary>
+        public void End(PanicSend line)
+        {
+            lock (_gate)
+            {
+                _underWay = null;
+                if (_next is { } next)
+                    next.Stage = "sent";
+            }
+            line.End();
+        }
+    }
 
     /// <summary>What let go of a playlist (or will, at its step's instant) so a panic's transport outcome holds: the playlist and
     /// the words.</summary>
@@ -589,42 +728,227 @@ public sealed partial class EngineCore
             SendSystemLine(text, key);
             return;
         }
-        _panicLines[key] = "scheduled";
+        _panicLines[key] = new PanicSend(null, "scheduled");
         _panicLinesDue.Add(new PanicLine(at, text, key));
     }
 
+    /// <summary>A panic's line in its turn on the lane: the next of its key from here on, whenever it goes. One that says the same as the
+    /// one under way goes behind it all the same, for a hand's own line may stand between the two.</summary>
     private void SendSystemLine(string text, string key)
     {
         if (!WireGrammar.TryParse(text, out var line, out _))
             return;
-        _panicLines[key] = "sent";
-        // A line of the node's own is journalled as it runs: sent behind the row of the PANIC that sends it, at once from the tick. Begun
-        // by the PANIC's dispatcher, off the lane, it is sent from there with no further hop; from the lane (a tick, a member's air
-        // line) it leaves the lane first.
-        AfterRow(() => _ = _lane.IsOnLane ? Task.Run(() => SendSystemLineAsync(line, key), CancellationToken.None) : SendSystemLineAsync(line, key));
+        if (!_panicWays.TryGetValue(key, out var way))
+            _panicWays[key] = way = new PanicWay();
+        var asked = way.Ask(line);
+        _panicLines[key] = asked;
+        // A line of the node's own is journalled as it runs: sent behind the row of the PANIC that sends it, at once from the tick.
+        AfterRow(() => LetPanicLineGo(way, asked));
     }
 
-    private async Task SendSystemLineAsync(WireLine line, string key)
+    /// <summary>The line may go now. One that gave way says so here: behind the row of its own PANIC, and behind that of the later one when it
+    /// could have gone before.</summary>
+    private void LetPanicLineGo(PanicWay way, PanicSend asked)
     {
-        string stage;
+        var goes = way.MayGo(asked);
         try
         {
-            var reply = await HandleAsync(line, SystemSession, CancellationToken.None).ConfigureAwait(false);
-            stage = reply.Ok ? (reply.Applied ? "applied" : "accepted") : "refused: " + (reply.Payload ?? "");
+            if (asked.Replaces is { } waited)
+                GaveWay(waited);
+            if (!goes)
+                GaveWay(asked);
         }
-        catch (ObjectDisposedException)
+        finally
         {
-            stage = "not sent: the node is stopping";
+            if (goes)
+                GoPanicLine(way, asked);
         }
-        _panicLines[key] = stage;
-        FactsChanged();
     }
+
+    private void GaveWay(PanicSend line) => Journal.Add("panic", $"{line.Line?.Raw} gave way unsent to the line a later panic asked for");
+
+    /// <summary>Begun by the PANIC's dispatcher, off the lane, a line goes from there with no further hop; from the lane (a tick, a member's
+    /// air line) it leaves the lane first.</summary>
+    private void GoPanicLine(PanicWay way, PanicSend line) =>
+        _ = _lane.IsOnLane ? Task.Run(() => SendPanicLineAsync(way, line), CancellationToken.None) : SendPanicLineAsync(way, line);
+
+    /// <summary>A line that waits at a door an edit of the device has taken away since goes to the one that is there now, for the one before may
+    /// let nobody in any more. It keeps its place there too: it may stand at both, and begins once all the same. On the lane each tick, and as
+    /// a line of the key ends, for a node that stops ticks no more.</summary>
+    private void StandAgain(string key, PanicWay way)
+    {
+        if (way.Waiting is not { Stands: true } line || ReferenceEquals(Services.Devices?.Manager.Driver(key), line.Door))
+            return;
+        line.StandNowhere();
+        GoPanicLine(way, line);
+    }
+
+    /// <summary>A door an edit has taken away still leads to the projector of the one that is there now: what changed is only what the node
+    /// calls the device, which output it belongs to or how often it is read.</summary>
+    private static bool LeadsToTheSame(ProjectorLink before, ProjectorLink now) =>
+        before with { Name = now.Name, ProjectorId = now.ProjectorId, OutputId = now.OutputId, PollIntervalMs = now.PollIntervalMs } == now;
+
+    /// <summary>One line from its going to its end, which is its stage whatever befell it: it throws nothing but what a listener to STATE does.
+    /// The next of its key goes before anyone is told, so nothing a listener does keeps it back.</summary>
+    private async Task SendPanicLineAsync(PanicWay way, PanicSend sent)
+    {
+        var line = sent.Line!;
+        var begun = false;
+        CommandResult? answer = null;
+        try
+        {
+            string stage;
+            try
+            {
+                var reply = VerbCatalog.Match(line) is { } m && line.Verb != "FX"
+                    ? await RunOffLaneAsync(m.Spec, MaskedAsync, [.. line.Words.Skip(m.Words)], line, SystemSession, CancellationToken.None)
+                        .ConfigureAwait(false)
+                    : await EffectsAsync().ConfigureAwait(false);
+                // While the node stops a projector's link goes before the node does: a line that waited until then finds it gone.
+                stage = reply.Ok ? (reply.Applied ? "applied" : "accepted")
+                    : Stopping && line.Verb != "FX" && answer is null && sent.Door is null ? NotSentStopping : "refused: " + (reply.Payload ?? "");
+            }
+            catch (ObjectDisposedException)
+            {
+                stage = NotSentStopping;
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                stage = $"refused: the node faulted on this line ({ex.GetType().Name})";
+            }
+            // What gave way, or went from another door, has nothing to say of the line; what failed before its turn came has it now.
+            if (!begun)
+            {
+                await TurnAsync().ConfigureAwait(false);
+                if (!Begins())
+                    return;
+            }
+            sent.Stage = stage;
+        }
+        finally
+        {
+            if (begun)
+                way.End(sent);
+        }
+        if (line.Verb != "FX")
+            StandAgain(line.Word(2), way);
+        FactsChanged();
+
+        // The line's turn comes as the one before it has ended; one that went from another door meanwhile is waited for too.
+        async Task TurnAsync()
+        {
+            while (way.Before(sent) is { } before)
+                await before.ConfigureAwait(false);
+        }
+
+        // False when the line has given way meanwhile, or went from another door.
+        bool Begins()
+        {
+            begun = way.Begin(sent);
+            return begun;
+        }
+
+        // Nothing of the effects' line is done before its turn on the lane, so it is asked there.
+        async Task<CommandReply> EffectsAsync()
+        {
+            await TurnAsync().ConfigureAwait(false);
+            return await (await _lane.RunAsync(async () => Begins()
+                ? await HandleAsync(line, SystemSession, CancellationToken.None).ConfigureAwait(false)
+                : CommandReply.NoReply()).ConfigureAwait(false)).ConfigureAwait(false);
+        }
+
+        // The row of an off-lane line is written as its words are; an operations line's is masked, and this is one: a device's name or a fault
+        // may carry a secret the node holds.
+        async Task<CommandReply> MaskedAsync(VerbCall call)
+        {
+            try
+            {
+                var reply = await ShutterAsync(call).ConfigureAwait(false);
+                return reply.Ok ? reply with { Effect = Redact(reply.Effect) } : reply with { Payload = Redact(reply.Payload) };
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException && Redact(Journal.Describe(ex)) != Journal.Describe(ex))
+            {
+                throw new InvalidOperationException(Redact(Journal.Describe(ex)));
+            }
+        }
+
+        // DEVICE SHUTTER as a hand's is (the same gate, row and words), but that the projector's door is asked for at once and what is sent is
+        // decided only as it opens. On its way there it passes what a hand's does, once: a hand's given later stays behind it.
+        async Task<CommandReply> ShutterAsync(VerbCall call)
+        {
+            var closed = call.Args[1] == "CLOSE";
+            var words = closed ? "shutter closed" : "shutter open";
+            for (;;)
+            {
+                sent.StandNowhere();
+                var (link, devices) = (ResolveDevice(call.Args[0]), Services.Devices);
+                if (link is null || devices is null || DeviceService.ToProjectorLink(link).Problem.Length > 0)
+                {
+                    // A device taken out of the show may be back by the line's turn.
+                    if (way.Before(sent) is { } before)
+                    {
+                        await before.ConfigureAwait(false);
+                        continue;
+                    }
+                    if (!Begins())
+                        return CommandReply.NoReply();
+                    return CommandReply.Fail(link is null ? $"no projector link {call.Args[0]} — DEVICE LIST names them"
+                        : devices is null ? "projector control is not on this node"
+                        : $"{link.Name}: {DeviceService.ToProjectorLink(link).Problem}");
+                }
+                var door = devices.Manager.Driver(link.Id);
+                sent.StandAt(door);
+                try
+                {
+                    var result = await devices.RunAsync(link.Id, words, async (driver, ct) =>
+                    {
+                        await TurnAsync().ConfigureAwait(false);
+                        // Let in at a door that was taken away meanwhile, the line goes from there, ahead of what stands behind it, unless the
+                        // device is another projector now or is reached in another way. It stands at the new door too, and goes from there if that
+                        // opens first; if not, it keeps that shut until it has ended, and what comes there goes behind it.
+                        var now = devices.Manager.Driver(link.Id);
+                        if (now is null || !LeadsToTheSame(driver.Link, now.Link))
+                            throw new OperationCanceledException();
+                        if (!ReferenceEquals(now, driver))
+                            StandAgain(link.Id, way);
+                        if (!Begins())
+                        {
+                            // Where it went from the other door this very moment, this one stays shut until it has ended.
+                            await TurnAsync().ConfigureAwait(false);
+                            throw new OperationCanceledException();
+                        }
+                        answer = await driver.SetShutterAsync(closed, ct).ConfigureAwait(false);
+                        return answer;
+                    }, CancellationToken.None).ConfigureAwait(false);
+                    if (!begun)
+                        await TurnAsync().ConfigureAwait(false);
+                    return begun || Begins() ? FromDevice(link, words, result) : CommandReply.NoReply();
+                }
+                catch (ObjectDisposedException) when (answer is not null)
+                {
+                    // The door was taken away as the projector carried the line out: its answer stands.
+                    return FromDevice(link, words, answer);
+                }
+                catch (Exception ex) when (!begun && ex is OperationCanceledException or ObjectDisposedException)
+                {
+                    if (!ReferenceEquals(way.Waiting, sent))
+                        return CommandReply.NoReply();
+                    if (ReferenceEquals(devices.Manager.Driver(link.Id), door))
+                        throw;
+                }
+            }
+        }
+    }
+
+    private const string NotSentStopping = "not sent: the node is stopping";
 
     /// <summary>The lane's panic work each tick: transport outcomes whose instant has come, returns that have settled, and one
     /// STATE move when every fade has settled (levels move without revisions while they fade).</summary>
     private void TickPanic(long now)
     {
         TickHolds();
+        foreach (var (key, way) in _panicWays)
+            StandAgain(key, way);
         if (_panicSteps.Count > 0)
             RunDueSteps(now, null, null);
         for (var i = 0; i < _panicLinesDue.Count;)
@@ -767,11 +1091,11 @@ public sealed partial class EngineCore
     private void WritePanicLines(Utf8JsonWriter w)
     {
         w.WriteStartArray("devices");
-        foreach (var (key, stage) in _panicLines.ToArray().OrderBy(kv => kv.Key, StringComparer.Ordinal))
+        foreach (var (key, line) in _panicLines.ToArray().OrderBy(kv => kv.Key, StringComparer.Ordinal))
         {
             w.WriteStartObject();
             w.WriteString("id", key);
-            w.WriteString("stage", stage);
+            w.WriteString("stage", line.Stage);
             w.WriteEndObject();
         }
         w.WriteEndArray();
@@ -1402,9 +1726,9 @@ public sealed partial class EngineCore
     /// instant.</summary>
     private long AnsweredFrom(HeldPart part, string[] keys, OutputPanicAir air, long over, long now)
     {
-        if (part.AnsweredNs is null && !keys.Any(k => _panicLines.TryGetValue(k, out var stage) && stage is "scheduled" or "sent"))
+        if (part.AnsweredNs is null && !keys.Any(k => _panicLines.TryGetValue(k, out var line) && !line.IsAnswered))
         {
-            var taken = part.WaitsFor == HeldFor.PanicShutters && keys.Any(k => _panicLines.TryGetValue(k, out var stage) && stage is "applied" or "accepted");
+            var taken = part.WaitsFor == HeldFor.PanicShutters && keys.Any(k => _panicLines.TryGetValue(k, out var line) && line.IsTaken);
             part.AnsweredNs = taken ? now + MakeSafe.ShutterBladesMs * NsPerMs : now;
         }
         return Math.Min(part.AnsweredNs ?? long.MaxValue, Math.Max(over, air.Level.StartLeaderNs) + MakeSafe.AnswerMs * NsPerMs);

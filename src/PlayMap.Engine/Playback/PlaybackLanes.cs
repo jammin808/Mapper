@@ -137,10 +137,11 @@ public sealed class PlaybackLanes
     }
 
     /// <summary>Every playing playlist whose list changed takes what comes next from the list as it is now: the item, its source, its
-    /// in and out points and its transition. The item on the air stays as it was loaded; what its end does follows the list. Left alone:
-    /// a next item that shows within <see cref="EngineSources.PrepareAheadNs"/> (its decoder is open or its window has begun), which item
-    /// a GO chose and when, and a lane a chase drives. A list is looked at when its record changed, and every list when the library did (a
-    /// clip's length can be known after the clip was put in a list); nothing is published when the lanes stay as they are.</summary>
+    /// in and out points and its transition. The item on the air stays as it was loaded but for its volume, which is the live list's at
+    /// once; what its end does follows the list. Left alone: a next item that shows within <see cref="EngineSources.PrepareAheadNs"/> (its
+    /// decoder is open or its window has begun), which item a GO chose and when, and the transport of a lane a chase drives. A list is
+    /// looked at when its record changed, and every list when the library did (a clip's length can be known after the clip was put in a
+    /// list); nothing is published when the lanes stay as they are.</summary>
     public void Follow(Project project, long nowLeaderNs)
     {
         ArgumentNullException.ThrowIfNull(project);
@@ -248,8 +249,16 @@ public sealed class PlaybackLanes
 
     private bool Refresh(Playlist list, long nowLeaderNs, bool withdrawn, Playlist? was = null)
     {
-        if (_guards.ContainsKey(list.Id) || Lane(list.Id) is not { IsIdle: false } lane)
+        if (Lane(list.Id) is not { IsIdle: false } lane)
             return false;
+        if (_guards.ContainsKey(list.Id))
+        {
+            // The timecode decides what a chased lane shows and when; how loud its items are is the live list's to say there too.
+            var volume = list.Items.Find(lane.ItemId)?.Volume ?? lane.Volume;
+            var coming = lane.NextItem is { } item && list.Items.Find(item.Id) is { } now ? item with { Volume = now.Volume } : lane.NextItem;
+            _lanes[list.Id] = lane with { Volume = volume, NextItem = coming };
+            return volume != lane.Volume;
+        }
         var from = Coming(list.Id) ?? list;
         var next = Measured(lane);
         var left = false;
@@ -259,7 +268,8 @@ public sealed class PlaybackLanes
             left = was is not null && was.Items.IndexOfId(lane.NextItemId) >= 0;
         if (list.Items.IndexOfId(lane.ItemId) is var at and >= 0)
         {
-            next = next with { Index = at, Item = list.Items[at] };
+            // The live list's volume, never that of a commit that waits: the room hears an edit when it lands.
+            next = next with { Index = at, Item = list.Items[at], Volume = list.Items[at].Volume };
             if (lane.Clip.Loop && !LoopsOn(list.Items[at], lane) && EndsThisPass(next.Clip, nowLeaderNs))
                 next = next with { Clip = next.Clip with { Loop = false } };
         }
@@ -280,8 +290,8 @@ public sealed class PlaybackLanes
             next = Schedule(list, next, nowLeaderNs, leave, lane.NextItemId is null ? ready : long.MinValue);
         }
         _lanes[list.Id] = next;
-        // What an item's record says beside what plays is the lane's own to keep: no reader is woken for it until the item, on the air or
-        // next, leaves the list, and the lane's record is all there is of it.
+        // What an item's record says beside what plays and how loud is the lane's own to keep: no reader is woken for it until the item, on
+        // the air or next, leaves the list, and the lane's record is all there is of it.
         return left || next with { Item = lane.Item, NextItem = lane.NextItem } != lane;
     }
 

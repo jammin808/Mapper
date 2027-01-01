@@ -155,7 +155,6 @@ The lab checks still to do:
 - What is left of the sound on the air (docs/SHOW.md):
   - An item's volume above 1 is heard as 1: OpenAL's own limit (`AudioOut.cs`). A file of the show (docs/EXPORT.md) has it up to 4 times, so it
     is louder there. The air holds master × volume to 1, so under a master below full such a volume is heard.
-  - The volume of the item that is on the air, edited, is heard when the item is loaded again (`PlaybackLanes.Refresh`).
   - An optimised version copies its source's sound as it is: it plays what follows a hole in PCM sound early, refuses a source with Opus or FLAC sound that
     begins late, and one whose sound overlaps itself (`HapPieces.cs`). The air and an export read the source while it is there.
   - A WAV, W64, CAF, OGG, AVI, TS, MPEG, WMA, WMV or NUT file, bare AAC, AC-3, DTS or MP2, and a film in MKV, WebM or FLV that was cut short cannot
@@ -189,23 +188,80 @@ The lab checks still to do:
     end, as before.
   - Where the first time of a TS or MPEG file with sound alone is a wrong one by minutes, the file is heard from its beginning, but a seek may be silent
     to the end. A film is heard from any place then.
-  - A film whose sound ends before its picture is asked for sound many times a second from there on (`AudioOut.cs` holds back at no sound's end). Each time
-    costs a few megabytes read in a TS, but in an MPEG program stream (.mpg, .vob), and in a TS with a recording joined before it, as much as the rest of
-    the file or more, as before.
+  - A film whose sound ends before its picture is asked for sound three times more when it has ended, and then no more while it only goes on. One that was entered
+    in its middle is asked ever more rarely, each wait twice the one before, since recordings joined into one file may have more. Each ask, and each
+    seek to a place past the end, costs a few megabytes read in a TS, but in an MPEG program stream (.mpg, .vob), and in a TS with a recording
+    joined before it, as much as the rest of the file or more (`FfmpegAudioDecoder.cs`).
+  - Joined recordings (.mpg, .vob) entered by a seek may be silent at a join for a quarter of a second or more, until the next ask. Where only a short
+    stretch of places leads on to the rest, the asks may pass over it, and the rest is silent until a seek: one of 272 seeks into eight joined `.vob`
+    files was so, and none of 272 into eight `.ts` (`AudioOut.cs`). After a join the sound of an `.mpg` may also stand one packet (24 ms) off its
+    place until the next seek, since FFmpeg lands a packet beside where it was asked to: at 20 of 50 entries into one file, 16 of which the output
+    before these asks had off too (`FfmpegAudioDecoder.cs`).
+  - An Ogg film with Vorbis sound whose sound ends before its picture plays pieces of its own sound again from there on, until the picture ends: a seek
+    past the end of the sound lands inside it (`FfmpegAudioDecoder.cs`; found by a test, as before). Opus is right.
+  - On a share where each read takes longer than about 50 ms the sound comes as scraps: a sync stands at the instant before its read, so the next step
+    finds it off and syncs again. At 60 ms a read two thirds of the time were heard, at 300 ms 7 % (`AudioOut.cs`; measured, as before).
+  - A file still being written is heard as it grows, with a gap of about 50 ms where the player catches up with the writer, and of up to a quarter of a
+    second where the file grows without a next piece of sound yet. A copy that has its whole size from its beginning shows only by the time it was
+    written that it grew. On a share slow to answer that, each gap ends up to about 0.3 s after there is more, but the first may last twenty times as
+    long as the answer takes, or more: the system is asked no more than a twentieth of the time. Of a film of 20 s copied second by second, one second
+    ahead of the player, 53 to 64 % was heard at answers of 20 ms to 1.5 s, and 64 and 68 % by the output before these looks; the longest first gap was
+    2.5 s. Where the copy came in steps of 2.5 s it was up to 6.6 s, and at 1.5 s an answer one film stayed silent to its end (`AudioOut.cs`).
+  - On a share slow to say when a file was written, a loop or a seek that leaves the end of the sound about 0.35 s or more after it may find the first such
+    question under way, and is silent until it is answered: once each time the file is opened, and again only after a wait of twenty times the answer.
+  - An Ogg file that is sought backwards is opened again by its path, as before, so each loop round and each seek back waits for that: with 400 ms a call
+    by path each round of a loop began 0.35 s late (`FfmpegAudioDecoder.cs`; measured). The mend is to read it again through the handle that is open.
+  - A copy that has its whole size from its beginning is heard as it fills where the system tells when a file was written. Where it tells that late, as
+    some shares may, a film heard to where the copy stood stays silent until a seek or the next time the item plays.
+  - A seek into the last tenths of a second of the sound of an MPEG program stream plays what is before that place: at 1.97 s of a sound of 2 s three
+    times what is left was heard. A TS and an MKV are right (`FfmpegAudioDecoder.cs`; found by a test, as before).
   - In a sound alone an advert a second or more longer or shorter than the time it was given is followed by silence for as long as the programme had run
     before it: its times are those of a hole.
   - The second read ahead where times jump, as a file is opened and after a seek costs up to 0.1 s of work at once in the heaviest sound there is
     (WavPack or ALAC of eight channels at 192 kHz), more than the 40 ms an output holds: such a hole may be heard as a drop. Every usual kind
     takes 3 ms or less.
-  - The lane asks whether a clip's file is there (`AirAudio.PathOf`, on its tick), and waits at the next hand-over for a decoder that is still
-    reading (`AirAudio.Hand` into `AudioOut.Stop`): on a share whose machine has gone each holds every other line until the system gives up.
-    The first belongs on the worker that opens the decoder.
-- A frame of LED output that is being read back from the card as `LED OUTPUT OFF` lands waits there, and is the first one sent at the next ON, one
-  frame before the right one: the pass that collects it is not run while output is off (`RenderHost.Led.cs`). Found by reading, not run.
-- **A PANIC that comes while the one before it still sends its lines** (`EngineCore.Panic.cs`). `STATE.show.panic` can say "applied" of the new
-  one's line before it ran: `SendSystemLineAsync` writes the stage of the line that ended over that of the one that began since. And the two
-  lines of one projector or of FX-OFF can run in the wrong order, so the later PANIC's is undone by the earlier's. A number for each key,
-  raised as a line begins and asked before it runs and before its stage is written, closes both.
+  - A sound file that does not answer, on a share whose machine has gone, holds no line and no other item, but it keeps a thread, and its decoder's memory,
+    until the system gives the read up; nothing in a program can end such a read sooner. Eight files at most are held so (`AirAudio.MostFiles`). While
+    eight do not answer the next item is silent and STATE says so, and it is heard once one of them does.
+  - A file that stops answering while it plays is not opened anew beside itself: its item is heard again when that read returns, or once another item has
+    played and this one comes back. Only a file that has not opened yet is asked for anew (`AirAudio.Follow`).
+  - A copy that stopped part way but has its whole size, as FLAC, WMA, NUT or Ogg Theora, is read again about 16 times a second from the break to the
+    item's end: an end that comes with a problem has no wait of its own (`AudioOut.Voice.Gave`). Of a 21 MB FLAC each of them read 81 MB. It is silent
+    there and STATE names the file. As before; found by random runs. It should wait as an end that gives nothing does.
+- An `LED OUTPUT OFF` and the ON after it that both come before the sender's thread has woken for the first are one change to it: no black frame
+  goes out, and a frame it was handed just before the OFF is sent (`LedSender.TakeControl` keeps only the last request). Found by reading, not run.
+- **What `PANIC CLEAR` forgets to take back** (`EngineCore.Panic.cs`). Effects stay bypassed, or a shutter stays closed, after a clear that says it
+  cleared: `FX BYPASS ALL OFF` or `DEVICE SHUTTER <projector> OPEN` by hand brings them back.
+  - After a second press: HARD makes every panicked output black, and the clear then finds no output that was FX-OFF or SHUTTER. Run for FX-OFF;
+    the shutter's goes the same way and was read, not run. The clear should go by the lines that were sent, not by what the outputs are in now.
+  - After `PANIC FX-OFF ON <one output>`, then the same `ON <another> AT +<ms>`, cleared before that instant: the second's line was dropped
+    unsent, and with it what was known of the first's, which did go. Run. Two outputs of one projector under SHUTTER go the same way.
+- A PANIC's line to a projector waits for what stands at that projector's one door before it, a poll or a hand's `DEVICE` command (`DeviceManager`):
+  on a dead line up to 3 s to connect and 5 s for each answer. What comes to the door after the press goes behind it. A later PANIC's line, or the
+  clear's, waits the same way, for the line before it too.
+- **A device edited while a hand's command waits at its door loses that command** (`DeviceManager.SetLinksAsync`, whose `Entry.DisposeAsync` does
+  away with the door, a semaphore, under whoever waits at it). Run: a hand's `DEVICE SHUTTER dv_1 OPEN` that the projector is slow to answer, a
+  second hand's `CLOSE` behind it, then `SET dv_1 name "Box two"`: the `CLOSE` never reaches the projector and is never answered. The `OPEN`, which
+  the projector does carry out, answers `the node faulted on this line (ObjectDisposedException)`. Any edit of the device does it. A PANIC's line,
+  and the clear's, is not lost: it stands at the new door too (`EngineCore.StandAgain`). Where the projector carries such a line out as its door is done
+  away with, the journal and the panic's stage say how it went, and the device's own `command` in STATE keeps the one before (read, not run). And the
+  new door knows nothing of a hand's command or a poll still under way at the old one, so a PANIC's line may then reach the projector before that has
+  ended (run), and one that serves a single controller would turn it away (read, not run). The other way about too: a hand's command given after the
+  edit may pass a PANIC's or the clear's line that is still at the old door, which then lands last and stands (2 of 8830 random rounds, more often
+  before the panics' lines had a way of their own). To mend: let whoever waits at the old door go to the new one, and let the new one open only as
+  what is under way at the old has ended.
+- A PANIC's or the clear's line that waits at a projector as the node stops may end with no row in the journal: the links close under it, and the
+  engine may be gone before its next tick (9 of 441 random stops, 54 before). Each way should be ended once as the node stops. A driver that throws
+  on a command while an edit takes its door away is journalled as `ObjectDisposedException`, not as its own fault (`DeviceManager.RunAsync`), and
+  `DeviceService.SyncLinksAsync` may throw the same, unobserved, as the node stops.
+- **Commands that come while an edit of any projector's link waits for a poll to end** (`DeviceService.SyncLinksAsync`) wait for it too, whichever
+  projector they are for: a PANIC's line for a good projector behind an edit of a dead one, for as long as that one's poll takes. Older than the panics'
+  lines and the same for a hand's commands; seen in a test with a poll that is held. They are let go in the order they came, but each leaves that queue
+  a moment before it stands at its projector's door, and there two may change places: in test runs of a cold node a PANIC's line and the hand's command
+  behind it did so in 1 of 80 and in none of 300 once the node was warm. To mend: an edit that waits outside that queue, and a place at the
+  door taken before the queue is left.
+- A projector link's name is journalled as it is in the rows that say how the projector does (`DeviceManager.Publish`, kind `device`), so a password
+  written into the name can be read there. The rows of the `DEVICE` lines mask it, a panic's too. Older; seen in passing.
 - A scan's own folder is read back as this node wrote it (`ScanArchive.Load` in `ScanOutcome.cs`): its `mesh.ply` is held to the
   bytes of its file but to no import's rules, and a scan's `dataPath` in a project is followed wherever it leads. A show folder or
   a backup from elsewhere brings both.

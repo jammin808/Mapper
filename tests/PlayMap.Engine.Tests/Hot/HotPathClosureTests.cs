@@ -36,7 +36,7 @@ public sealed class HotPathClosureTests
     public void TheAuditSeesAClosureWhereOneIsMade()
     {
         // The helpers hold the lambdas the hot methods let go of: the audit finds each one's closure.
-        Assert.NotEmpty(ClosureAudit.DisplayClassesMade(ClosureAudit.Method(typeof(AirAudio), "StartOpen", typeof(string))));
+        Assert.NotEmpty(ClosureAudit.DisplayClassesMade(ClosureAudit.Method(typeof(AirAudio), "StartOpen", typeof(AirAudio.SoundFile))));
         Assert.NotEmpty(ClosureAudit.DisplayClassesMade(ClosureAudit.Method(typeof(ArtNetEndpoint), "StartReceiving", typeof(System.Net.Sockets.Socket))));
     }
 }

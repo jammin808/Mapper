@@ -73,14 +73,13 @@ public sealed class AirAudioTests(ITestOutputHelper log)
         return Math.Sqrt(sum / buffer.Length);
     }
 
-    /// <summary>Pulls blocks until the show clock reaches <paramref name="atNs"/>; answers the RMS of the block after it, the first
-    /// whose gain was read at that instant.</summary>
+    /// <summary>Pulls blocks until the show clock reaches <paramref name="atNs"/>; answers the RMS of the block of that instant,
+    /// which is at the gain the air has then.</summary>
     private static double At(ShowRig rig, AudioOut output, float[] buffer, long atNs)
     {
         while (rig.Now + (long)(BlockMs * 1e6) <= atNs)
             Pull(rig, output, buffer);
         rig.Clock.NowNs = atNs - (long)(BlockMs * 1e6);
-        Pull(rig, output, buffer);
         return Pull(rig, output, buffer);
     }
 
@@ -109,7 +108,7 @@ public sealed class AirAudioTests(ITestOutputHelper log)
         var half = At(rig, output, buffer, t + 500_000_000);
         log.WriteLine($"+500 ms {half:0.0000} = {half / full:0.0000} of full");
         Assert.InRange(half / full, 0.495, 0.505);
-        // STATE says the air's gain at the clock's instant now (one block past half way).
+        // STATE says the air's gain at the clock's instant now (half way).
         Assert.Equal(1 - (rig.Now - t) / 1e9, rig.Show().GetProperty("sound").GetProperty("gain").GetDouble(), 3);
         var end = At(rig, output, buffer, t + 1_000_000_000);
         Assert.True(end < full * 0.01, $"the fade's end read {end}");
@@ -387,6 +386,25 @@ public sealed class AirAudioTests(ITestOutputHelper log)
         AssertAt(0.75, Levels(rig, sound, shows + 1_100_000_000, "over the switch"));
         Assert.True(await ShowRig.Eventually(() => rig.Engine.Playback.Lane("pl_show")!.ItemId == "it_after"));
         AssertAt(0.75, Levels(rig, sound, shows + 1_500_000_000, "alone"));
+    }
+
+    /// <summary>The volume of the item that sounds, edited, is read at the output's next step and reached within its block, with no tick of the lane
+    /// between, and so is the edit taken back.</summary>
+    [Fact]
+    public async Task AnEditOfTheSoundingItemsVolumeIsHeardAtOnce()
+    {
+        await using var rig = new ShowRig(ToneShow());
+        await using var sound = await Playing(rig);
+        AssertAt(1, Levels(rig, sound, rig.Now + Second / 2, "before"));
+        foreach (var (line, volume) in new[] { ("SET it_tone volume 0.25", 0.25), ("UNDO", 1), ("REDO", 0.25), ("SET it_tone volume 0.5", 0.5) })
+        {
+            await rig.Ok(line);
+            var buffer = new float[Block * FfmpegAudioDecoder.Channels];
+            // The step that reads the volume, in whose block the mix goes to it.
+            Pull(rig, sound.Output, buffer);
+            Assert.InRange(Pull(rig, sound.Output, buffer) / Full, volume * 0.99, volume * 1.01);
+        }
+        Assert.Equal(0, sound.Output.Resyncs);
     }
 
     /// <summary>A show of one file, made of <paramref name="how"/> by the ffmpeg tool.</summary>

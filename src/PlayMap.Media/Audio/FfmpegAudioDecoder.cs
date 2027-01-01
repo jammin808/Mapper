@@ -156,7 +156,8 @@ internal static unsafe class SoundPlace
 /// has a hole, silence of the real length is, counted and never stored. Sound is passed by only to be beside its picture, where the times of both
 /// overlap by less than a second, or to take back silence that wrong times put in. <see cref="PositionNs"/> is the media time of the
 /// next sample <see cref="Read"/> returns, counted in output samples, so it advances exactly with what is read. <see cref="Seek"/> is sample-exact:
-/// back to a packet before the target, decode, and pass by what lies before it. Owned by one thread at a time.</summary>
+/// back to a packet before the target, decode, and pass by what lies before it. Owned by one thread at a time, but for
+/// <see cref="Dispose"/>, <see cref="Interrupt"/>, <see cref="Closed"/> and <see cref="Problem"/>, which any thread may use at any time.</summary>
 public sealed unsafe class FfmpegAudioDecoder : IDisposable
 {
     public const int SampleRate = 48000;
@@ -214,6 +215,13 @@ public sealed unsafe class FfmpegAudioDecoder : IDisposable
     /// <summary>How much of a file's stated length may be missing at its end without a word: an encoder rounds it, and leaves a packet off.</summary>
     private const long ShortNs = 250_000_000;
 
+    private const int Held = 1;
+    private const int LetGo = 2;
+
+    private readonly string _fullPath;
+    private readonly TaskCompletionSource _closed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private int _use;            // Held while an output reads, LetGo once disposed: whoever takes the last of the two away closes the file
+    private volatile bool _interrupted;
     private MediaInput _input;
     private MediaInput? _before; // what was open before the last seek opened an Ogg again, until that is heard
     private long _beforeHead;    // where the sound stood in it
@@ -279,7 +287,8 @@ public sealed unsafe class FfmpegAudioDecoder : IDisposable
     private long _readToNs;     // where what was read of the file ends, on its own times; the place asked for before anything is
     private long _packetNs, _packetLongNs; // the packet read last: its time and its length
     private long _packetGaveNs, _mostGaveNs; // what it gave, and the most a packet has given
-    private long _pageAt = -1;  // where in an Ogg its first page of sound is
+    private long _pageAt = -1;  // where in the file its first packet of sound is; in an Ogg, that packet's page
+    private long _beganAt = -1; // where the first one read since the open or the seek is
     private long _secondTs = ffmpeg.AV_NOPTS_VALUE; // the time its second begins with
     private bool _readAny;      // a packet was read since the open or the seek
     private long _beganNs;      // the first one's time
@@ -301,6 +310,7 @@ public sealed unsafe class FfmpegAudioDecoder : IDisposable
     internal FfmpegAudioDecoder(string path, long until)
     {
         Path = path;
+        _fullPath = path.Contains("://", StringComparison.Ordinal) ? path : System.IO.Path.GetFullPath(path);
         _until = until;
         _input = MediaInput.Open(path);
         try
@@ -391,6 +401,10 @@ public sealed unsafe class FfmpegAudioDecoder : IDisposable
     /// file again takes it back. Read from any thread.</summary>
     public string Problem => _problem;
 
+    /// <summary>Completed once the file is closed and the decoder's memory is freed: at <see cref="Dispose"/>, or at the end of a read that was under
+    /// way then.</summary>
+    public Task Closed => _closed.Task;
+
     /// <summary>The media time of the next sample <see cref="Read"/> returns.</summary>
     public long PositionNs => SampleToNs(_headSample);
 
@@ -406,6 +420,35 @@ public sealed unsafe class FfmpegAudioDecoder : IDisposable
 
     /// <summary>The bytes read of the file since it was opened, by its index, its seeks and its sound.</summary>
     internal long BytesRead => _input.Format->pb is null ? 0 : _input.Format->pb->bytes_read;
+
+    /// <summary>The file's size as the system says it now, asked through the open file; null where it says none. It reads nothing of the file.</summary>
+    internal long? Size => _input.Format->pb is not null && ffmpeg.avio_size(_input.Format->pb) is >= 0 and var size ? size : null;
+
+    /// <summary>When the file was last written to, as the system says it now; null where it says nothing, or that there is no such file. A file that
+    /// is copied may have its whole size from the beginning, and only this tells that it has more by now. It is asked for by its
+    /// path, which a share may take long to answer though it reads quickly: never to be called where sound is waited for.</summary>
+    internal long? WrittenAt()
+    {
+        try
+        {
+            var at = WriteTimes(_fullPath);
+            return at == NoFile ? null : at.Ticks;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>The time the system gives for a path at which it finds no file.</summary>
+    private static readonly DateTime NoFile = DateTime.FromFileTimeUtc(0);
+
+    /// <summary>How the system is asked when a file was written (tests: one that answers slowly, and says how often it was asked).</summary>
+    internal Func<string, DateTime> WriteTimes { get; set; } = File.GetLastWriteTimeUtc;
+
+    /// <summary>Whether what was read since the open or the last seek began with the file's first packet of sound: what was heard to the end then is all
+    /// that the file has.</summary>
+    internal bool FromFirstPacket => _readAny && _beganAt >= 0 && _beganAt == _pageAt;
 
     /// <summary>Whether its file has a picture it is to be beside.</summary>
     internal bool HasPicture { get; }
@@ -490,7 +533,10 @@ public sealed unsafe class FfmpegAudioDecoder : IDisposable
         // FFmpeg finds no way back in a joined Ogg once it has read into the next recording: the file is opened again. In what is opened anew it may find
         // none to a place in a later recording: what was open is kept until that is heard.
         if (_paged && target < _headSample && Reopened() is { } input)
-            (_before, _beforeHead, _beforeProblem, _input) = (_input, _headSample, _problem, input);
+        {
+            (_before, _beforeHead, _beforeProblem) = (_input, _headSample, _problem);
+            ReadOn(input);
+        }
         // A packed sound's first packet may lie before the first time the file states: what it gives there is passed by.
         ReadFrom(TsFor(target), target);
         _cameIn = false;
@@ -502,8 +548,19 @@ public sealed unsafe class FfmpegAudioDecoder : IDisposable
     // Goes back to what was open before an Ogg was opened again and gave nothing.
     private void Back()
     {
-        _input.Dispose();
-        (_input, _before, _headSample, _problem) = (_before!, null, _beforeHead, _beforeProblem);
+        var anew = _input;
+        ReadOn(_before!);
+        anew.Dispose();
+        (_before, _headSample, _problem) = (null, _beforeHead, _beforeProblem);
+    }
+
+    // What is read from now on. An interrupt that comes meanwhile finds it, or is found here.
+    private void ReadOn(MediaInput input)
+    {
+        _input = input;
+        Interlocked.MemoryBarrier();
+        if (_interrupted)
+            input.Interrupt();
     }
 
     // The file opened anew; null where it cannot be, or is another by now: what is open is read on from then, and says what is wrong.
@@ -745,7 +802,7 @@ public sealed unsafe class FfmpegAudioDecoder : IDisposable
         else if (_secondTs == ffmpeg.AV_NOPTS_VALUE && packet->pos != _pageAt)
             _secondTs = ts;
         if (!_readAny)
-            (_beganNs, _readToNs) = (_packetNs, 0);
+            (_beganNs, _beganAt, _readToNs) = (_packetNs, packet->pos, 0);
         _readToNs = Math.Max(_readToNs, _packetNs + _packetLongNs);
         _readAny = true;
     }
@@ -1128,10 +1185,36 @@ public sealed unsafe class FfmpegAudioDecoder : IDisposable
         _fifoCapacity = frames;
     }
 
+    /// <summary>Ends what is being read as soon as FFmpeg can, for a decoder that is being let go: it reads nothing more after it. A wait for the network
+    /// ends at once; a read the system holds, of a share that does not answer, does not. It waits for nothing.</summary>
+    public void Interrupt()
+    {
+        _interrupted = true;
+        Interlocked.MemoryBarrier();
+        _input.Interrupt();
+    }
+
+    /// <summary>Takes the decoder for a read, so that <see cref="Dispose"/> on another thread waits for its end; false while another has it, or once it is
+    /// disposed.</summary>
+    internal bool Hold() => Interlocked.CompareExchange(ref _use, Held, 0) == 0;
+
+    /// <summary>The read is over. Where the decoder was disposed meanwhile its file is closed here, which may take as long as the read did.</summary>
+    internal void Release()
+    {
+        if ((Interlocked.And(ref _use, ~Held) & LetGo) != 0)
+            Close();
+    }
+
+    /// <summary>Lets go of the file: closed here, which waits for the system where the file is on a share that does not answer, or at the end of an
+    /// output's read under way, by that read's thread (<see cref="Closed"/>).</summary>
     public void Dispose()
     {
-        if (_disposed)
-            return;
+        if (Interlocked.Or(ref _use, LetGo) == 0)
+            Close();
+    }
+
+    private void Close()
+    {
         _disposed = true;
         FreeResampler();
         if (_swrInLayout is not null)
@@ -1168,5 +1251,6 @@ public sealed unsafe class FfmpegAudioDecoder : IDisposable
             NativeMemory.Free(_fifo);
             _fifo = null;
         }
+        _closed.SetResult();
     }
 }

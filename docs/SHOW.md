@@ -177,7 +177,16 @@ settled, and never on its own while nothing fades (a node just started included,
 it is runtime, not an undo step.
 
 SHUTTER and FX-OFF send their lines as the node itself (`system`), through the gate like any other line, and keep each line's stage
-(`sent`, `scheduled`, `applied`, `refused: …`) in `STATE.air.panic.devices`; the projector's own report is the fact.
+(`scheduled`, `waiting`, `sent`, `applied`, `refused: …`) in `STATE.air.panic.devices`; the projector's own report is the fact. The stage is always
+the last line's for that projector or for the effects. To each projector, and to the effects, one such line goes at a time. A later press, or the
+clear, waits until the line before it is answered, refused or given up by the driver, and goes then: a command that has left cannot be taken back, and
+some projectors serve one controller at a time. So a shutter that is still closing opens once it has closed. A line that waits keeps its place at the
+projector: a status poll or a hand's `DEVICE` command that comes after the press goes behind it, so the last command given stands, whoever gave it. Of
+several presses meanwhile only the last goes, the same words as the line before it or not; each of the others is never sent, and the journal says
+`gave way unsent`. A new name, output, projector or poll interval of the device changes none of this. An edit of its host, port, protocol, credential or
+leave to send unverified commands sends the line that waits to the device as it is by then, and what stood behind it at the old address may go first.
+docs/ROADMAP.md has what an edit may still do: a hand's command that waited may be lost, and two commands that both wait for an edit to end may, rarely,
+change places. A panic that waits for its instant takes its place only then.
 
 ## Blind edit
 
@@ -267,20 +276,37 @@ refused within the commit lead of its instant ("the draft is landing now … —
 The on-air playlist's item (the focused playlist, the one the clip verbs drive) plays through one `AudioOut` slaved to the item's
 own anchor (`AnchorTimeline`), so it follows GO, pause, seek, a rate and a panic's transport outcome as the picture does. Its gain
 is the air's sound gain — master × the darkest panic level, from the same `AirFade`s as the picture — × the volume of the item
-that sounds, read at each service step's leader instant and applied from the next step (≤ one 10 ms block behind the picture). An
-item that comes in over another is at its own volume from its first instant, so the switch changes no level. The gain is 0 while the
+that sounds, read at each service step's leader instant and applied before anything that step hands over. A step that reads
+the file reads it again as each block comes, however long that took, so a file that answers after a PANIC is not heard. An
+item that comes in over another is at its own volume from its first instant, so the switch changes no level. An edit of the volume
+of the item that sounds, an UNDO of one too, is heard as any other change of the gain is, and moves nothing else, also in a list a
+chase drives; a blind draft's is heard when it lands, and an item that left the list keeps the volume it had. The gain is 0 while the
 node's place in a hot-backup pair keeps what it puts out beside its outputs silent — a hot backup, a fenced node, a primary that has
 just started and listens for its backups (docs/FLEET.md) — and the node with the show sounds from its next step. A decoder opens on
-a worker and is handed over on the lane's tick; it reads the item's own file, looked for as the picture's is — the node's store, a
+a thread of its own and is handed over on the lane's tick; it reads the item's own file, looked for as the picture's is — the node's store, a
 delivery package, then the item's location — or, when none is here and the optimised version the picture plays has sound, the version's
 file. An item that cannot sound says why in `STATE.show.sound.problem`: its file has no sound this node can play; it runs at a rate
 sound does not play; or its file stopped reading before its end, with where ("cut.mp4's sound ends at 0:35, but the file says
 1:10: it may be cut short, copy it again", or the system's own reason and "check the file, and the drive or network it is on"). What was
-read plays, the rest is silent, and a file that reads again is heard again. Sound plays 0.5× to
+read plays, the rest is silent, and a file that reads again is heard again. Or its file does not answer at all (below). Sound plays 0.5× to
 2× (its pitch, with the ±0.5 % correction's room beyond either end); at any other rate the item stays on the air silent, as when
 paused, and from the first step back in range its sound resyncs onto the anchor. The exe's show part opens the machine's output
 (`show.airSound`: `default`, `off` or an OpenAL device's name) on the node's own clock — the one the network clock maps to the
 leader's, so an output on any other is refused; a node with no device plays the null output.
+
+A file that does not answer holds nobody else. A share whose machine has gone may keep a read waiting for a minute, or for good, and nothing in a program
+can end that wait. So no line, no tick and no reading of STATE waits for a sound file: it is looked for, opened, read and closed by threads that do
+nothing else. What was decoded before the read stopped is heard (40 ms at most), then silence, and after two seconds `STATE.show.sound.problem` says
+"clip.mp4's sound file does not answer: check the drive or network it is on". The next item is opened beside it and heard as if the first had answered.
+If the read does answer while its item is still on the air, its sound goes on where the item is by then. A file that does not open is asked for anew
+beside the first ask, since the share may be back while the old ask still hangs: after five seconds, and ten after that, three asks for an item at most,
+and by itself only while fewer than four files are held. Going back to an item asks anew too, where its last ask is older than two seconds. The first
+that answers is heard, and nothing another of them says after that is said of the item. What the item before it left sounding falls silent once the
+next has not answered for two seconds. Those two seconds, and the ones after which STATE says it, are counted from when the item was last wanted
+anew: an old ask for it that still hangs does not count. A file that is let go is
+closed once, by whoever reads it last. Eight files at most are open, opening or closing at once. While eight do not answer the next item is silent,
+with "the sound waits: 8 sound files before it have not answered; it is opened once one of them does: check the drive or network they are on". The
+node's end waits for a read and for files to close for about one second in all, and leaves to the system what has not answered by then.
 
 An item's sound is beside its picture by the file's own times. Media time 0 is the picture's first instant: a sound that begins later is silent
 until then, one that begins earlier is heard from there on, and a hole of a tenth of a second or more is silence of its length. Under a tenth
@@ -318,7 +344,7 @@ Only MKV, WebM, MOV, MP4, TS, MPEG, FLV, OGG, WMV and NUT files have times to go
 are only counted, so the sound runs on from the file's beginning and a hole in it is not seen.
 
 Every output runs one service step — on a device's own thread (OpenAL Soft over WASAPI on Windows, PulseAudio or ALSA on Linux),
-on the loopback's pull, on the null output's thread — and each step reads the output's clock once, right after a device's position
+on the loopback's pull, on the null output's thread — and each step plans by one reading of the output's clock, right after a device's position
 and before anything else it does: the item's position, the gain and the null output's playhead are all taken at that one instant
 (through the network clock, at its leader instant), and a device's position is compared with the item's there, so a step that
 takes time asking (a slow lookup, a thread descheduled inside it) sees no error the device and the item do not have. The null
@@ -326,7 +352,24 @@ output's playhead is a function of its clock: the media time where its rate was 
 run back by a clock read before its last step. A step consumes the whole frames before the playhead and carries the part of a
 frame after them, so no step loses or invents a frame; while the item is paused the playhead holds at the paused media time, and a
 step whose frames span more than the 50 ms hard-resync window (a thread that did not run for that long) passes them by a seek
-rather than decoding them all at once.
+rather than decoding them all at once. A step asks its instant first and reads the file after, holding nothing meanwhile: who stops the
+output or gives it another item waits for no read.
+
+Where a sound has ended and its item goes on, a film whose picture is the longer, the output is silent and waits, and no resync is counted. A sound
+that was heard from the file's first packet to its end is asked for once more, which tells an end from a stop inside the sound, again after the
+first look at the file's size and the first at its time (below), and then no more while the item only goes on. Anywhere else a place that gives nothing
+may have sound after it: in recordings joined into one file, what a place gives depends
+on where the file was entered. Such a place is asked again after a quarter of a second, then a half, one, two and so on, each wait twice the one before.
+A seek, a loop or a jump of the leader's time asks at once, whatever was believed of that place. So does a file that is being written, a copy that is
+still under way: when its size or the time it was written changes it is asked again at once, and while such asks give nothing at most four times a
+second. The file is looked at for that only while the output waits in silence, for its size 50 ms into the wait at the earliest, for the time 300 ms into
+it at first, and for a twentieth of the time at most, since a share may take long to say when a file was written though it reads quickly. Nothing asks
+that before a seek or while sound is fetched. Where the time took so long to answer that it is asked for less than four times a second, a place that
+gives nothing is itself asked four times a second once an ask has ended a silence, or a look has found the file written to, until it has been silent for
+twice as long as then: so a copy is heard soon after it has more though the looks are far apart. The time the item stood paused
+in a silence is no part of its length. Where the system does not say when the file was written, or finds no file by its path for a moment, that is no
+sign of a writing: the last time it said stands.
+A file that could not be read is asked again as before.
 
 ## Transitions on a manual GO
 
@@ -413,4 +456,4 @@ budget leaves its step open: what was not checked is not known to be ready); a s
 | A commit's root | the lane, when the live root moves while it waits | one patch application |
 | The pending root's choice | the render thread | one compare per frame |
 | The draft view | the render thread, while one is shown | a second renderer's frame with no outputs, an editor pass ≤ 30 a second, one copy |
-| The air's sound | the output's own thread (5 ms) | one gain read per service step |
+| The air's sound | the output's own thread (5 ms) | one gain read per service step, and one more per block read |

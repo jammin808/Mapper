@@ -90,7 +90,11 @@ power transition, red = gone or an error fault.
 queries on one connection, which the spec allows (the digest goes in front of the first only). ERR1 *undefined
 command* (also how a class 1 projector answers class 2), ERR2 *out of parameter*, ERR3 *unavailable time* (busy,
 warming, cooling, standby), ERR4 *projector failure*, ERRA *authorization error*. A projector that serves one
-controller at a time may drop a second connection before greeting: the driver retries once after 300 ms. Class 2
+controller at a time may drop a second connection before greeting: the driver retries once after 300 ms. A mute may be
+answered only once the blades have moved, and is carried out though the connection is cut: PlayMap's own commands to one
+projector go one after the other, in the order they came, each once the one before is answered or given up (docs/ROADMAP.md
+says where an edit of the device breaks this), and a PANIC's line that has left is never cut short for the clear's
+(docs/SHOW.md). Class 2
 adds the **search** — `%2SRCH` broadcast to UDP 4352, each projector answers `%2ACKN=<MAC>` to the controller's
 UDP 4352 — and **status notifications** to UDP 4352: `%2LKUP=<MAC>` when its network comes up, `%2ERST=`,
 `%2POWR=`, `%2INPT=` when those change. The answer grammar is verified; the exact timing a projector may take to
