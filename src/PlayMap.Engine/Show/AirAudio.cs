@@ -14,11 +14,11 @@ namespace PlayMap.Engine.Show;
 /// <summary>Sound on the air: the on-air playlist's item (the focused playlist, the one the clip verbs drive) plays through one
 /// <see cref="AudioOut"/> slaved to the item's own anchor, so it follows GO, pause, seek, a rate (within the range sound plays;
 /// beyond it the item is silent and <see cref="Problem"/> says why) and a panic's transport outcome as the picture does. Its gain
-/// is the air's sound gain (master × panic, <see cref="EngineCore.AirAudioGain"/>) × the item's volume, computed at each service
-/// step at the leader instant of the one instant that step reads (the output runs on the node's own clock, which the network
-/// clock maps to the leader's), so PANIC and MASTER fade sound on the same show clock as picture. An item that comes in over another sounds
-/// at the volume the switch will load it with, so the switch changes no level. The lane decides what plays; a file is looked for and
-/// opened on a thread of its own and is handed over once open; the output's thread only reads.
+/// is the air's sound gain (master × panic, <see cref="EngineCore.AirAudioGain"/>) × the item's volume, computed as each service
+/// step begins, and again as each block it read is handed over, at the leader instant of that moment (the output runs on the node's
+/// own clock, which the network clock maps to the leader's), so PANIC and MASTER fade sound on the same show clock as picture. An
+/// item that comes in over another sounds at the volume the switch will load it with, so the switch changes no level.
+/// The lane decides what plays; a file is looked for and opened on a thread of its own and is handed over once open; the output's thread only reads.
 /// <para>No call here waits for a file, and no lock is held over one: a share whose machine has gone may hold whatever asks it for a minute, or for
 /// good. What such a file holds is a thread, the one that opens it, reads it or closes it, and an item elsewhere is opened and heard beside
 /// it. No more than <see cref="MostFiles"/> are open, opening or closing at once, so no more threads than that are held: while that many do
@@ -95,7 +95,9 @@ public sealed class AirAudio : IAsyncDisposable
                 var now = Output.Clock.NowNs;
                 foreach (var asked in _files)
                 {
-                    if (!asked.IsLeft && !asked.Opened && asked.Item == _wanted && now - Math.Max(asked.SinceNs, _wantedNs) > AnswersWithinNs)
+                    // Once the item is heard, nothing of another ask for it is said of it.
+                    if (_wanted != _playing && !asked.IsLeft && !asked.Opened && asked.Item == _wanted
+                        && now - Math.Max(asked.SinceNs, _wantedNs) > AnswersWithinNs)
                         return DoesNotAnswer(asked);
                 }
                 if (_playing is not { } item)
@@ -341,7 +343,7 @@ public sealed class AirAudio : IAsyncDisposable
         return clip?.Anchor ?? TimelineAnchor.Zero;
     }
 
-    /// <summary>The item's timeline as the output's service step reads it, at the leader instant of the step's one instant: the
+    /// <summary>The item's timeline as the output's service step reads it, at the leader instant of each instant the step asks about: the
     /// anchor's position there, and the air's gain × the item's volume there, which the output applies before
     /// anything it hands over then.</summary>
     private sealed class AirTimeline(AirAudio owner, string playlistId, string itemId) : IAudioTimeline

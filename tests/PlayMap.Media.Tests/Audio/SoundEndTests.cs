@@ -360,6 +360,72 @@ public sealed class SoundEndTests : IDisposable
         Assert.InRange(asks, 10, 28);
     }
 
+    /// <summary>How many steps of so long a play read the file.</summary>
+    private static int Asks(Player player, double seconds)
+    {
+        var asks = 0;
+        for (var i = 0; i < (int)Math.Round(seconds * 100); i++)
+        {
+            var read = player.Decoder.BytesRead;
+            _ = player.Play(0.01);
+            asks += player.Decoder.BytesRead == read ? 0 : 1;
+        }
+        return asks;
+    }
+
+    /// <summary>A share that once does not say when the file was written, or for a moment finds none by its path, says nothing of a writing: the sound that
+    /// ended long ago is asked for no more.</summary>
+    [Theory]
+    [InlineData("film.mpg", true)]
+    [InlineData("film.mkv", true)]
+    [InlineData("film.mkv", false)]
+    public void AnAnswerThatFailsIsNoWriting(string name, bool error)
+    {
+        using var player = new Player(Film(name));
+        var fails = 0;
+        player.Decoder.WriteTimes = path =>
+        {
+            player.Clock.Advance(Ns(0.04));
+            if (fails == 0)
+                return File.GetLastWriteTimeUtc(path);
+            fails--;
+            return error ? throw new IOException("the network name is no longer available") : File.GetLastWriteTimeUtc(path + ".none");
+        };
+        _ = player.Play(20);
+        Assert.Equal(0, Asks(player, 10));
+        fails = 1;
+        Assert.Equal((0, 0), (Asks(player, 20), fails));
+    }
+
+    /// <summary>A silence the timeline was paused in was as long as the timeline ran in it: the sound's end after it is asked about no longer than that
+    /// makes it.</summary>
+    [Theory]
+    [InlineData("grows.mpg", 0)]
+    [InlineData("grows.mpg", 300)]
+    [InlineData("grows.mkv", 300)]
+    public void APauseIsNoPartOfASilence(string name, double paused)
+    {
+        var whole = File.ReadAllBytes(Film("whole" + Path.GetExtension(name), sound: 8, picture: 12));
+        File.WriteAllBytes(At(name), whole[..(whole.Length / 4)]);
+        using var player = new Player(At(name));
+        _ = Slow(player, 0.04);
+        while (player.Play(0.01) == 1)
+        {
+            // It sounds.
+        }
+        _ = player.Play(0.5);
+        player.Anchor = player.Anchor.Pause(player.Clock.NowNs);
+        _ = player.Play(0.1);
+        player.Clock.Advance(Ns(paused));
+        _ = player.Play(0.1);
+        using (var more = new FileStream(At(name), FileMode.Append, FileAccess.Write, FileShare.ReadWrite))
+            more.Write(whole.AsSpan(whole.Length / 4));
+        player.Anchor = player.Anchor.Resume(player.Clock.NowNs);
+        Assert.InRange(player.Play(8), 100, 700);
+        // Four times a second at most for as long as the silence is like the one before, and then ever more rarely.
+        Assert.InRange(Asks(player, 60), 0, 12);
+    }
+
     [Theory]
     [InlineData("film.mpg")]
     [InlineData("film.vob")]
