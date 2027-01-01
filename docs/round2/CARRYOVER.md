@@ -7381,8 +7381,8 @@ Round 2 W1 notes:
 - Open (`HapPieces.cs`): an optimised version's sound is its source's packets as they are. After a hole in PCM sound the rest is early in the
   version, a source with Opus or FLAC sound that begins late is refused, and so is one whose sound overlaps itself. It is heard only where
   the source is not here.
-- Open (`AirAudio.cs`, `FfmpegAudioDecoder.cs`): a file asked for on the lane, and what the decoder's rules still miss, are in docs/ROADMAP.md's
-  open fixes. The PANIC lines' stage and order, which stood there too, are closed since (below).
+- Open (`FfmpegAudioDecoder.cs`): what the decoder's rules still miss is in docs/ROADMAP.md's open fixes. The PANIC lines' stage and order, and a
+  file asked for on the lane, which stood there too, are closed since (below).
 - Known: wrong times that go on for more than a second and land inside the file are silence up to them, however soon after that they come back; a
   seek past them is heard at once. A file that states no length has no end to hold them against. WMA in an
   AVI is up to 45 ms early, as it was before.
@@ -7448,3 +7448,34 @@ LED output's first frame after ON (`RenderHost.Led.cs`)
 - Known: a read the card fails to give back is counted as still on its way until the context goes: the pass then stays in the frame while output is off,
   and for each such read one good frame more is dropped after an ON.
 - Not run: a projector, a sound card, an LED node or a real card; the browser and desk were not driven by hand.
+
+## Integrator notes from a mend (a sound file that does not answer, and a sound that has ended)
+
+- Seen by reading, then in tests: a sound file on a share whose machine has gone held the show lane. The lane asked on its tick whether the file was
+  there, and at the next hand-over it waited for the old decoder's read (`AirAudio.PathOf`, `AudioOut.Stop`). Every other line waited with it.
+- Done (`AudioOut.cs`, `AirAudio.cs`, `FfmpegAudioDecoder.cs`, `MediaInput.cs`): a service step takes its one instant under the output's lock, reads the
+  file with no lock held, and hands the samples over only if the same item still plays. `Play`, `Stop` and `Dispose` wait for no read: a feeder left in one is
+  replaced by another, and ends by itself when the read does. A decoder is closed once, by `Dispose` or by the read that was under way then, so no
+  memory is freed under a read. A file is looked for and opened on a thread of its own, and closed on one.
+- The bound is eight files open, opening or closing (`AirAudio.MostFiles`). A system gives such a read up in about a minute, and eight is more items than a
+  person tries in that time. Past it the next item is silent and STATE says why; the lane never waits. Going back to an item whose opening is two
+  seconds old or less takes no second place.
+- An opening that hangs may hang after the share is back, so the file is asked for anew beside it: after five seconds and ten more, three asks at most,
+  while fewer than four files are held; and when a person goes back to the item. Why an item is silent is said only once no ask for it is left.
+- The node's end: one second in all for a feeder's read and for files to close, and no wait for a read that has been held for a second already. Then they
+  are left. Their memory stays theirs until the read answers or the process is gone.
+- A sound that ended before its item was asked for sound, with a resync, again and again until the item ended: 544 MB were read in 14 s of a small
+  `.mpg` whose sound is 2 s long, and 2 MB are now; over the files tried up to 233 resyncs were counted, and none are now. What tells an end from a
+  stop inside the sound is one more ask, and only where the sound was heard from the file's first packet. Elsewhere a place that gave nothing is asked
+  again after 0.25 s, 0.5 s, 1 s and so on, with no longest wait: one would read the rest of an `.mpg` again and again until the item ends. The length
+  a file states settles nothing: joined recordings state the first one's or none that is right. A jump of the timeline forgets what was believed.
+- The sound heard is the same: 56 runs of 14 kinds of file gave the same samples before and after. One thing differs: in AAC, after a seek back from past
+  the end, by 82 dB below full scale at most, since that decoder's output depends on how often it was asked before. In joined recordings one of 272 seeks into
+  eight `.vob` files lost the rest of a sound that the old source found by asking at every step, and none of 272 into eight `.ts`.
+- Changed in existing tests: `AudioTests` waits for the last step's read, which now comes after its clock; `HotPathClosureTests` names the method's new
+  parameter; `ComputeTests` has other words beside the same count. What each asserts is the same.
+- Tests, failed on the old sources: `FrozenSoundTests` and `SoundEndTests` (Media), `FrozenAirSoundTests` (Engine). The frozen reads are an HTTP
+  server that holds its answer and, on Linux, a pipe nobody writes to, which the system holds as it does a dead share.
+- Open (`FfmpegAudioDecoder.cs`, found here, as before): a seek into the last tenths of a second of an MPEG program stream's sound plays what is before
+  that place, and an Ogg film with Vorbis sound plays pieces of its sound again past its end (docs/ROADMAP.md).
+- Not run: a real share whose machine goes, a pulled drive, a real sound card, Windows.

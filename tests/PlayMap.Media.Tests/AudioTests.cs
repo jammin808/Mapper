@@ -302,6 +302,8 @@ public class AudioTests(ITestOutputHelper log)
             Assert.True(timeline.AskedAt(clock.NowNs), $"no step at {i * BlockNs} ns");
             Assert.Equal(i * BlockNs, output.AudioClockNs);
         }
+        // The clock is at the step's instant before the step has read its frames: what the last one read is waited for.
+        Assert.True(SpinWait.SpinUntil(() => output.FramesFed >= 48_000 * 4 / 10, TimeSpan.FromSeconds(30)), $"{output.FramesFed} frames");
         Assert.Equal(48_000 * 4 / 10, output.FramesFed);
         Assert.Equal(19_200, decoder.PositionSamples);
         Assert.Equal(0, output.Resyncs);

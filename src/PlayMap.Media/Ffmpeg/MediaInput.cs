@@ -101,9 +101,10 @@ public sealed record DecoderOptions
 }
 
 /// <summary>An opened demuxer: the format context, its streams, and an interrupt flag that aborts any blocking
-/// read when the owner closes (FFmpeg polls it from inside its I/O). Owned by one thread.</summary>
+/// read when the owner closes (FFmpeg polls it from inside its I/O). Owned by one thread, but for <see cref="Interrupt"/>.</summary>
 internal sealed unsafe class MediaInput : IDisposable
 {
+    private readonly Lock _flag = new(); // the interrupt flag is written and freed under it, and nothing else is done under it
     private AVFormatContext* _format;
     private int* _interrupt;
 
@@ -263,12 +264,15 @@ internal sealed unsafe class MediaInput : IDisposable
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static int OnInterrupt(void* opaque) => opaque is not null && Volatile.Read(ref *(int*)opaque) != 0 ? 1 : 0;
 
-    /// <summary>Aborts blocking reads; safe from any thread while the input is open.</summary>
+    /// <summary>Aborts blocking reads: a wait for the network ends, and a file is read no further than the read under way, which the system alone
+    /// ends. Safe from any thread at any time; it never waits for a read.</summary>
     public void Interrupt()
     {
-        var flag = _interrupt;
-        if (flag is not null)
-            Volatile.Write(ref *flag, 1);
+        lock (_flag)
+        {
+            if (_interrupt is not null)
+                Volatile.Write(ref *_interrupt, 1);
+        }
     }
 
     public bool Interrupted => _interrupt is not null && Volatile.Read(ref *_interrupt) != 0;
@@ -345,8 +349,10 @@ internal sealed unsafe class MediaInput : IDisposable
             ffmpeg.avformat_close_input(&f);
             _format = null;
         }
-        if (_interrupt is not null)
+        lock (_flag)
         {
+            if (_interrupt is null)
+                return;
             NativeMemory.Free(_interrupt);
             _interrupt = null;
         }

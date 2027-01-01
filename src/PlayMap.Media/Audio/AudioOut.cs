@@ -66,7 +66,19 @@ public enum AudioOutMode
 /// by a clock read before its last step — so a step consumes the whole frames up to its instant and carries the part of a frame
 /// after them: no step loses or invents a frame, wherever the clock steps. While the timeline is paused the playhead holds at the
 /// paused media time; a step whose frames span more than the hard-resync window passes them by a seek, so no step decodes more than
-/// the window. The decoder is the caller's; this class only reads it, on the thread that services the output.</summary>
+/// the window.
+/// <para>A step asks the file under no lock: it says under the output's gate what it needs, reads with the gate free, and hands over under the gate
+/// what it read, if that is still what plays. So no caller waits for a file, however long the system holds a read of a share that does not answer. An
+/// output's thread that is in a file as the next sound comes is left there, and a new one serves the output from then on; the one left ends, and
+/// closes its decoder if that was disposed meanwhile, as its read returns. An output leaves no more threads behind than there are decoders
+/// its caller let it play that are not closed (<see cref="FfmpegAudioDecoder.Closed"/>): bounding those bounds the threads.</para>
+/// <para>Where the file says its sound has ended, as a film's may long before its picture, the output waits, silent and beside the timeline. The end is
+/// known once sound was heard to it from the file's first packet on, and one ask from there or beyond gave nothing: the file is asked nothing more
+/// then. Any other place that gave nothing is asked about again after a quarter of a second, a half, one and so on, always twice as long: in two
+/// recordings joined into one file what a place gives depends on where the file was entered, and sound may follow. Whatever is believed, a jump of
+/// the timeline asks at once, a file that is written to meanwhile is asked again, and one that failed to read is asked as ever.</para>
+/// <para>The decoder is the caller's; this class only reads it, one step at a time. The caller may dispose it at any time, best once the output was
+/// stopped or plays another.</para></summary>
 public sealed unsafe class AudioOut : IDisposable
 {
     public const int BlockFrames = 480;
@@ -90,15 +102,20 @@ public sealed unsafe class AudioOut : IDisposable
     /// <summary>How long the feeder waits after one service step before the next (ns, on its cadence clock).</summary>
     private const long FeedPeriodNs = 5_000_000;
 
+    /// <summary>How long after a place gave nothing it is asked about again, where that is not known to be the sound's end; twice as long each time
+    /// after. A file that is being written to is asked no more often than this.</summary>
+    private const long FirstAgainNs = 250_000_000;
+
+    /// <summary>How long <see cref="Dispose"/> waits for a read under way: one of a file that answers is over by then.</summary>
+    private static readonly TimeSpan ReadEnds = TimeSpan.FromSeconds(1);
+
     private static readonly Lock GlobalContextGate = LockWaits.Prepared();
 
-    private readonly Lock _gate = new();
-    private readonly float[] _block = new float[BlockFrames * FfmpegAudioDecoder.Channels];
+    private readonly Lock _gate = new(); // held for no file, ever
     private readonly uint[] _buffers = new uint[QueueBlocks];
     private readonly Queue<uint> _free = new(QueueBlocks);
     private readonly Queue<(uint Buffer, long Frames)> _queued = new(QueueBlocks);
     private readonly ManualResetEventSlim _stopFeeder = new(false);
-    private readonly Thread? _feeder;
     private readonly Device* _device;
     private readonly Context* _context;
     private readonly delegate* unmanaged[Cdecl]<Context*, byte> _setThreadContext;
@@ -109,8 +126,10 @@ public sealed unsafe class AudioOut : IDisposable
     private readonly IMonoClock _cadence;
     private readonly Func<IDeadlineTimer> _timers;
 
-    private FfmpegAudioDecoder? _decoder;
-    private IAudioTimeline? _timeline;
+    private Thread? _feeder;      // the output's thread, or none (the loopback, a pulled null output)
+    private bool _feederReads;    // it is in a file
+    private long _readingSinceNs = -1;
+    private Voice? _voice;        // what plays
     private bool _started;
     private bool _paused;
     private long _headSample;     // output sample index of the first queued buffer's first frame
@@ -161,8 +180,8 @@ public sealed unsafe class AudioOut : IDisposable
         }
         if (mode != AudioOutMode.Loopback && feeder)
         {
-            _feeder = new Thread(Feed) { IsBackground = true, Name = "audio out", Priority = ThreadPriority.AboveNormal };
-            _feeder.Start();
+            lock (_gate)
+                StartFeederLocked();
         }
     }
 
@@ -203,6 +222,10 @@ public sealed unsafe class AudioOut : IDisposable
 
     /// <summary>Frames handed to the output (queued, or consumed by the null output).</summary>
     public long FramesFed => Interlocked.Read(ref _framesFed);
+
+    /// <summary>The instant of the output's clock since which a step is in the file of what plays, or -1 while none is: in one that answers a step is
+    /// for milliseconds. Read from any thread; it waits for nothing.</summary>
+    public long ReadingSinceNs => Interlocked.Read(ref _readingSinceNs);
 
     /// <summary>The window within which the clock is steered by rate; beyond it the output resyncs hard.</summary>
     public long HardResyncNs { get; init; } = 50_000_000;
@@ -295,27 +318,25 @@ public sealed unsafe class AudioOut : IDisposable
     {
         if (Mode != AudioOutMode.Null || _feeder is not null)
             throw new InvalidOperationException("Service steps a pulled null output only");
-        lock (_gate)
-        {
-            ObjectDisposedException.ThrowIf(_disposed, this);
-            ServiceLocked();
-        }
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed), this);
+        Step();
     }
 
     /// <summary>Plays a decoder slaved to a timeline (replacing what played). The first service step syncs
-    /// hard to the timeline.</summary>
+    /// hard to the timeline. It waits for no file: a thread still in the one before is left there.</summary>
     public void Play(FfmpegAudioDecoder decoder, IAudioTimeline timeline)
     {
         lock (_gate)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
             StopLocked();
-            _decoder = decoder;
-            _timeline = timeline;
+            _voice = new Voice(decoder, timeline);
+            if (_feederReads)
+                StartFeederLocked();
         }
     }
 
-    /// <summary>Stops and lets go of the decoder.</summary>
+    /// <summary>Stops and lets go of the decoder; a read of it under way ends by itself, and nothing of it is heard.</summary>
     public void Stop()
     {
         lock (_gate)
@@ -333,10 +354,8 @@ public sealed unsafe class AudioOut : IDisposable
         {
             lock (_gate)
             {
-                if (_decoder is null || !_started)
+                if (_voice is null || !_started)
                     return -1;
-                if (Mode == AudioOutMode.Null)
-                    return ClockLocked();
                 using (Use())
                     return ClockLocked();
             }
@@ -348,12 +367,12 @@ public sealed unsafe class AudioOut : IDisposable
     {
         if (Mode != AudioOutMode.Loopback)
             throw new InvalidOperationException("Render pulls a loopback output only");
+        Step();
         lock (_gate)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
             using (Use())
             {
-                ServiceLocked();
                 fixed (float* p = output)
                     _renderSamples(_device, p, output.Length / FfmpegAudioDecoder.Channels);
             }
@@ -374,16 +393,29 @@ public sealed unsafe class AudioOut : IDisposable
         }
     }
 
+    /// <summary>Silences the output and closes its device. It waits no longer than a second for a file, and not at all for one that has
+    /// not answered for a second already: a thread still in one then ends as its read returns, and touches nothing of the output.</summary>
     public void Dispose()
     {
+        Thread? feeder;
+        bool reads;
+        bool answers;
         lock (_gate)
         {
             if (_disposed)
                 return;
+            answers = ReadingSinceNs is var since && (since < 0 || _clock.NowNs - since <= ReadEnds.Ticks * TimeSpan.NanosecondsPerTick);
+            StopLocked();
             _disposed = true;
+            (feeder, reads) = (_feeder, _feederReads);
         }
         _stopFeeder.Set();
-        _feeder?.Join();
+        // Disposed, the output sends no thread into a file any more: one that is in none ends at once. A read that has already taken longer than one of
+        // a file that answers is waited for no further.
+        if (!reads)
+            feeder?.Join();
+        else if (answers)
+            feeder?.Join(ReadEnds);
         lock (_gate)
         {
             if (Mode != AudioOutMode.Null)
@@ -406,20 +438,170 @@ public sealed unsafe class AudioOut : IDisposable
                 alc.DestroyContext(_context);
                 alc.CloseDevice(_device);
             }
-            _decoder = null;
-            _timeline = null;
         }
         _stopFeeder.Dispose();
     }
 
-    // ---- the service step (under _gate, with the context current) ------------------------------------
+    // ---- the service step: what it needs under _gate with the context current, the file under no lock ----------
 
-    private void ServiceLocked()
+    // What plays. Its plain fields are a step's own, and one step at a time is in it (Reading, under _gate).
+    private sealed class Voice(FfmpegAudioDecoder decoder, IAudioTimeline timeline)
     {
-        var decoder = _decoder;
-        var timeline = _timeline;
-        if (decoder is null || timeline is null)
-            return;
+        private bool _heard;                    // something was heard since the last seek
+        private long _ends = long.MaxValue;     // the sample the file's sound ended at, heard from its first packet on
+        private bool _ended;                    // an ask from there on gave nothing: that is its end
+        private long _nothing = long.MaxValue;  // from here on it gave nothing, and may yet: it is asked again at _againNs
+        private long _againNs;
+        private long _againInNs;
+        private long _askedNs;                  // the instant it was last asked for a place
+        private (long, long) _written;          // the file, as it was then
+        private (long MediaNs, long AtNs, double Rate) _was; // where the timeline was at the last step
+
+        public FfmpegAudioDecoder Decoder => decoder;
+
+        public IAudioTimeline Timeline => timeline;
+
+        /// <summary>One block, its own: a read that returns late writes into nothing that plays.</summary>
+        public float[] Block { get; } = new float[BlockFrames * FfmpegAudioDecoder.Channels];
+
+        /// <summary>A step is in the decoder.</summary>
+        public bool Reading { get; set; }
+
+        /// <summary>The output waits at a place the file has no sound at: the decoder stands elsewhere.</summary>
+        public bool Waits { get; set; }
+
+        /// <summary>When the file was last looked at while the output waits.</summary>
+        public long LookedNs { get; set; }
+
+        /// <summary>Whether the file is asked for nothing at a place, at an instant.</summary>
+        public bool NothingAt(long sample, long atNs) => (_ended && sample >= _ends) || (sample >= _nothing && atNs < _againNs);
+
+        /// <summary>Whether the file had no sound from before a place on when it was last asked: to ask there again is no resync.</summary>
+        public bool PastItsEnd(long sample) => sample >= Math.Min(_ends, _nothing);
+
+        /// <summary>The timeline is here at a step. Where it did not come by going on, a person or the show put it there: the file is asked, whatever is
+        /// believed of its end.</summary>
+        public void At(TimelinePosition now, long atNs, long windowNs)
+        {
+            if (Math.Abs(now.MediaNs - _was.MediaNs - (atNs - _was.AtNs) * _was.Rate) > windowNs)
+                AskAgain(atNs, beyond: SampleAt(now.MediaNs) >= _ends);
+            _was = (now.MediaNs, atNs, now.Running ? now.Rate : 0);
+        }
+
+        public void Seek(long mediaNs, long atNs)
+        {
+            _askedNs = atNs;
+            _written = decoder.Written();
+            decoder.Seek(mediaNs);
+            _heard = false;
+            Waits = false;
+        }
+
+        /// <summary>Looks whether the file was written to since it was asked: it may have more sound then.</summary>
+        public void Look()
+        {
+            if (decoder.Written() != _written)
+                AskAgain(_askedNs + FirstAgainNs, beyond: true);
+        }
+
+        /// <summary>What a read that gave so many frames says of the sound's end. Silence inside the file is frames too; only an end gives none.</summary>
+        public void Gave(long frames, long atNs)
+        {
+            var here = decoder.PositionSamples;
+            if (frames > 0)
+            {
+                _heard = true;
+                (_nothing, _againInNs) = (long.MaxValue, 0);
+                // A coder may end a few samples later when it was set down in the file's middle: that is the same end.
+                if (here > _ends && here - _ends > BlockFrames)
+                    (_ends, _ended) = (long.MaxValue, false);
+            }
+            if (!decoder.EndOfStream)
+                return;
+            if (decoder.Problem.Length > 0)
+                (_ends, _ended, _nothing, _againInNs) = (long.MaxValue, false, long.MaxValue, 0);
+            else if (_heard && _ends == long.MaxValue && decoder.FromFirstPacket)
+                _ends = here;
+            else if (_heard)
+                (_nothing, _againNs) = (here, atNs);
+            else if (here >= _ends)
+                (_ended, Waits) = (true, true);
+            else
+            {
+                Waits = true;
+                _nothing = Math.Min(_nothing, here);
+                _againInNs = Math.Max(FirstAgainNs, _againInNs * 2);
+                _againNs = atNs + _againInNs;
+            }
+        }
+
+        // What gave nothing is asked about once more, from an instant on, and then as if for the first time: what lies beyond the sound's end too, or not.
+        private void AskAgain(long fromNs, bool beyond)
+        {
+            if (_ended && beyond)
+                (_nothing, _ended) = (Math.Min(_nothing, _ends), false);
+            (_againNs, _againInNs) = (fromNs, 0);
+        }
+    }
+
+    // What a step asks of the file, at its instant: to pass so many frames up to a sample (the null output), then to go to a place, then to fill the
+    // queue from there or from where it stands; or only whether it was written to.
+    private readonly record struct Ask(long AtNs, long Pass = 0, long PassTo = 0, bool Sync = false, long MediaNs = 0, double Rate = 1,
+        bool Fill = false, bool Look = false)
+    {
+        public bool IsNone => Pass == 0 && !Sync && !Fill && !Look;
+    }
+
+    // One service step. Answers whether the calling thread goes on serving the output: not once it is disposed, nor one that was replaced.
+    private bool Step()
+    {
+        Voice? voice;
+        Ask ask;
+        lock (_gate)
+        {
+            if (_disposed)
+                return false;
+            voice = _voice;
+            if (voice is null || voice.Reading)
+                return true;
+            using (Use())
+                ask = PlanLocked(voice);
+            if (ask.IsNone)
+                return true;
+            if (!voice.Decoder.Hold())
+            {
+                // Its owner disposed it, or a read it was played for before has not ended: silent, and synced anew once it can be read.
+                if (_started)
+                    SilenceLocked();
+                return true;
+            }
+            voice.Reading = true;
+            _feederReads |= Thread.CurrentThread == _feeder;
+            Interlocked.Exchange(ref _readingSinceNs, ask.AtNs);
+        }
+        try
+        {
+            Carry(voice, ask);
+        }
+        finally
+        {
+            // Before the thread is said to be out of the file: this may close it.
+            voice.Decoder.Release();
+            lock (_gate)
+            {
+                voice.Reading = false;
+                if (Thread.CurrentThread == _feeder)
+                    _feederReads = false;
+                if (voice == _voice)
+                    Interlocked.Exchange(ref _readingSinceNs, -1);
+            }
+        }
+        return !Volatile.Read(ref _disposed) && Thread.CurrentThread == Volatile.Read(ref _feeder);
+    }
+
+    // What the step does at its one instant, and what it needs of the file for it.
+    private Ask PlanLocked(Voice voice)
+    {
         if (_volumeDirty && Mode != AudioOutMode.Null)
         {
             OpenAlLibrary.Al.SetSourceProperty(_source, SourceFloat.Gain, _volume);
@@ -429,17 +611,12 @@ public sealed unsafe class AudioOut : IDisposable
         // it, the device's position is compared there, and the null output's playhead is there.
         var played = Mode == AudioOutMode.Null ? 0 : DevicePositionLocked();
         var at = _clock.NowNs;
-        var now = timeline.At(at);
+        var now = voice.Timeline.At(at);
+        voice.At(now, at, HardResyncNs);
         if (!now.Running || !Plays(now.Rate))
-        {
-            HoldLocked(decoder, now, at);
-            return;
-        }
+            return HoldLocked(voice, now, at);
         if (!_started)
-        {
-            HardSyncLocked(decoder, now.MediaNs, now.Rate, at, counted: false);
-            return;
-        }
+            return SyncLocked(now, at, pass: 0, counted: false);
         if (_paused)
         {
             // The playhead held while the output held: it runs on from here.
@@ -450,29 +627,38 @@ public sealed unsafe class AudioOut : IDisposable
             if (Mode != AudioOutMode.Null)
                 OpenAlLibrary.Al.SourcePlay(_source);
         }
+        var pass = 0L;
         if (Mode == AudioOutMode.Null)
-            played = AdvanceNullLocked(decoder, at);
+        {
+            pass = AdvanceNullLocked(at);
+            played = (long)Math.Round(_nullHeadNs);
+        }
         var error = played - now.MediaNs;
         _lastErrorMs = error / 1e6;
-        if (Math.Abs(error) > HardResyncNs)
-        {
-            HardSyncLocked(decoder, now.MediaNs, now.Rate, at, counted: true);
-            return;
-        }
-        // The rate is in the range sound plays, so the pitch stays within its correction of that range.
-        var correction = Math.Clamp(error / 1e9 * Gain, -MaxCorrection, MaxCorrection);
-        SetPitchLocked(now.Rate * (1 - correction));
-        if (Mode != AudioOutMode.Null)
-            RefillLocked(decoder);
+        var place = SampleAt(now.MediaNs);
+        var off = Math.Abs(error) > HardResyncNs;
+        // What a device holds of the sound's end is played before the output waits.
+        if (voice.NothingAt(place, at)
+            && (voice.Waits || off || (Mode == AudioOutMode.Null ? voice.NothingAt(_nullPosition - pass, at) : _queued.Count == 0)))
+            return WaitLocked(voice, place, now.Rate, error, off, at);
+        if (off || voice.Waits)
+            return SyncLocked(now, at, pass, counted: !voice.PastItsEnd(place));
+        SteerLocked(now.Rate, error);
+        if (Mode == AudioOutMode.Null)
+            return new Ask(at, pass, _nullPosition);
+        if (_free.Count > 0)
+            return new Ask(at, Fill: true);
+        StartLocked();
+        return default;
     }
 
     // The timeline does not run, or runs at a rate sound does not play: the output holds silent. The null output's playhead holds
     // at a paused timeline's media time: a step plays it on to there (consuming the whole frames before it) when that is ahead of
     // it within the hard-resync window, so the step that resumes finds the audio clock on the timeline; it never runs back.
-    private void HoldLocked(FfmpegAudioDecoder decoder, TimelinePosition now, long at)
+    private Ask HoldLocked(Voice voice, TimelinePosition now, long at)
     {
         if (!_started)
-            return;
+            return default;
         if (!_paused)
         {
             _paused = true;
@@ -480,23 +666,49 @@ public sealed unsafe class AudioOut : IDisposable
                 OpenAlLibrary.Al.SourcePause(_source);
         }
         if (Mode != AudioOutMode.Null || now.Running)
-            return;
+            return default;
         var ahead = now.MediaNs - _nullHeadNs;
         if (ahead <= 0 || ahead > HardResyncNs)
-            return;
+            return default;
         _nullHeadNs = now.MediaNs;
         _nullAtNs = Math.Max(at, _nullAtNs);
-        ConsumeNullLocked(decoder);
+        var pass = PassNullLocked();
+        return voice.Waits ? default : new Ask(at, pass, _nullPosition);
     }
 
-    private void HardSyncLocked(FfmpegAudioDecoder decoder, long mediaNs, double rate, long at, bool counted)
+    // The output goes to the timeline's place by a seek: a device's queue once that is made, the null output's playhead at once.
+    private Ask SyncLocked(TimelinePosition now, long at, long pass, bool counted)
     {
         if (counted)
             Interlocked.Increment(ref _resyncs);
-        decoder.Seek(mediaNs);
-        _headSample = decoder.PositionSamples;
-        _nullPosition = _headSample;
-        _nullHeadNs = _headSample * 1e9 / FfmpegAudioDecoder.SampleRate;
+        var passTo = _nullPosition;
+        if (Mode == AudioOutMode.Null)
+            PlaceLocked(SampleAt(now.MediaNs), now.Rate, at);
+        return new Ask(at, pass, passTo, Sync: true, now.MediaNs, now.Rate, Fill: Mode != AudioOutMode.Null);
+    }
+
+    // The file has no sound where the timeline is: the output is silent beside it, and only looks now and then whether the file is written to.
+    private Ask WaitLocked(Voice voice, long place, double rate, long error, bool off, long at)
+    {
+        voice.Waits = true;
+        if (Mode != AudioOutMode.Null && _queued.Count > 0)
+            EmptyLocked();
+        if (Mode != AudioOutMode.Null || off)
+            PlaceLocked(place, rate, at);
+        else
+            SteerLocked(rate, error);
+        if (at - voice.LookedNs < HardResyncNs)
+            return default;
+        voice.LookedNs = at;
+        return new Ask(at, Look: true);
+    }
+
+    // The output stands at a sample from an instant on.
+    private void PlaceLocked(long sample, double rate, long at)
+    {
+        _headSample = sample;
+        _nullPosition = sample;
+        _nullHeadNs = sample * 1e9 / FfmpegAudioDecoder.SampleRate;
         _nullAtNs = at;
         _nullBaseNs = at;
         _nullBaseMediaNs = _nullHeadNs;
@@ -504,16 +716,87 @@ public sealed unsafe class AudioOut : IDisposable
         _paused = false;
         _lastErrorMs = 0;
         SetPitchLocked(rate);
-        if (Mode == AudioOutMode.Null)
+    }
+
+    // The rate is in the range sound plays, so the pitch stays within its correction of that range.
+    private void SteerLocked(double rate, long error) =>
+        SetPitchLocked(rate * (1 - Math.Clamp(error / 1e9 * Gain, -MaxCorrection, MaxCorrection)));
+
+    // The sample a seek to a media time goes to.
+    private static long SampleAt(long mediaNs) => Math.Max(0, FfmpegAudioDecoder.NsToSample(mediaNs));
+
+    // What a step asked of the file, done under no lock: however long it takes, it holds nobody but the thread it runs on. What comes of it is
+    // handed over while its sound still plays, block by block.
+    private void Carry(Voice voice, in Ask ask)
+    {
+        var decoder = voice.Decoder;
+        if (ask.Look)
+        {
+            voice.Look();
             return;
-        var al = OpenAlLibrary.Al;
-        al.SourceStop(_source);
-        // Detaching the buffer list unqueues everything, played or not.
-        al.SetSourceProperty(_source, SourceInteger.Buffer, 0);
-        while (_queued.Count > 0)
-            _free.Enqueue(_queued.Dequeue().Buffer);
-        RefillLocked(decoder);
-        al.SourcePlay(_source);
+        }
+        if (ask.Pass > 0)
+            Pass(voice, ask);
+        if (ask.Sync)
+        {
+            voice.Seek(ask.MediaNs, ask.AtNs);
+            lock (_gate)
+            {
+                if (voice != _voice)
+                    return;
+                if (Mode != AudioOutMode.Null)
+                {
+                    using (Use())
+                    {
+                        PlaceLocked(decoder.PositionSamples, ask.Rate, ask.AtNs);
+                        EmptyLocked();
+                    }
+                }
+            }
+        }
+        var more = ask.Fill;
+        while (more)
+        {
+            var n = decoder.Read(voice.Block);
+            voice.Gave(n, ask.AtNs);
+            lock (_gate)
+            {
+                if (voice != _voice)
+                    return;
+                using (Use())
+                {
+                    if (n > 0)
+                        QueueLocked(voice.Block, n);
+                    more = n > 0 && _free.Count > 0;
+                    if (!more)
+                        StartLocked();
+                }
+            }
+        }
+    }
+
+    // The null output's frames consumed. Frames spanning more than the hard-resync window (a thread that did not step for that long) are passed by
+    // a seek, never decoded inside one step.
+    private void Pass(Voice voice, in Ask ask)
+    {
+        var decoder = voice.Decoder;
+        long done;
+        if (ask.Pass > FfmpegAudioDecoder.NsToSample(HardResyncNs))
+        {
+            voice.Seek(FfmpegAudioDecoder.SampleToNs(ask.PassTo), ask.AtNs);
+            done = decoder.DurationNs > 0
+                ? Math.Clamp(FfmpegAudioDecoder.NsToSample(decoder.DurationNs) - (ask.PassTo - ask.Pass), 0, ask.Pass) : ask.Pass;
+        }
+        else
+        {
+            done = decoder.Skip(ask.Pass);
+            voice.Gave(done, ask.AtNs);
+        }
+        lock (_gate)
+        {
+            if (voice == _voice)
+                Interlocked.Add(ref _framesFed, done);
+        }
     }
 
     // A new rate from the null output's playhead on: it runs on from where it is at its instant (its step has consumed up to it),
@@ -554,60 +837,57 @@ public sealed unsafe class AudioOut : IDisposable
         }
     }
 
-    private void RefillLocked(FfmpegAudioDecoder decoder)
+    private void QueueLocked(float[] block, int frames)
     {
         var al = OpenAlLibrary.Al;
-        while (_free.Count > 0)
-        {
-            var n = decoder.Read(_block);
-            if (n == 0)
-                break;
-            var buffer = _free.Dequeue();
-            fixed (float* p = _block)
-                al.BufferData(buffer, (BufferFormat)AlFormatStereoFloat32, p, n * FfmpegAudioDecoder.Channels * sizeof(float), FfmpegAudioDecoder.SampleRate);
-            al.SourceQueueBuffers(_source, 1, &buffer);
-            _queued.Enqueue((buffer, n));
-            Interlocked.Add(ref _framesFed, n);
-        }
+        var buffer = _free.Dequeue();
+        fixed (float* p = block)
+            al.BufferData(buffer, (BufferFormat)AlFormatStereoFloat32, p, frames * FfmpegAudioDecoder.Channels * sizeof(float), FfmpegAudioDecoder.SampleRate);
+        al.SourceQueueBuffers(_source, 1, &buffer);
+        _queued.Enqueue((buffer, frames));
+        Interlocked.Add(ref _framesFed, frames);
+    }
+
+    // A queue that ran dry plays again once it holds something.
+    private void StartLocked()
+    {
+        var al = OpenAlLibrary.Al;
         al.GetSourceProperty(_source, GetSourceInteger.SourceState, out int state);
         if (state != (int)SourceState.Playing && !_paused && _queued.Count > 0)
             al.SourcePlay(_source);
     }
 
-    // The null output's playhead at instant at: the media time at its base plus the time since at its rate. A clock read at or
-    // before the playhead's instant leaves it where it is. Answers the audio clock.
-    private long AdvanceNullLocked(FfmpegAudioDecoder decoder, long at)
+    // The source stops, its queue dropped: detaching the buffer list unqueues everything, played or not.
+    private void EmptyLocked()
     {
-        if (at > _nullAtNs)
-        {
-            _nullAtNs = at;
-            _nullHeadNs = _nullBaseMediaNs + (at - _nullBaseNs) * _pitch;
-            ConsumeNullLocked(decoder);
-        }
-        return (long)Math.Round(_nullHeadNs);
+        var al = OpenAlLibrary.Al;
+        al.SourceStop(_source);
+        al.SetSourceProperty(_source, SourceInteger.Buffer, 0);
+        while (_queued.Count > 0)
+            _free.Enqueue(_queued.Dequeue().Buffer);
     }
 
-    // The whole frames before the null output's playhead are consumed; what is less than a frame stays in the playhead for the
-    // next step. Frames spanning more than the hard-resync window (a thread that did not step for that long) are passed by a seek,
-    // never decoded inside one step.
-    private void ConsumeNullLocked(FfmpegAudioDecoder decoder)
+    // The null output's playhead at instant at: the media time at its base plus the time since at its rate. A clock read at or
+    // before the playhead's instant leaves it where it is. Answers the frames to consume for it.
+    private long AdvanceNullLocked(long at)
+    {
+        if (at <= _nullAtNs)
+            return 0;
+        _nullAtNs = at;
+        _nullHeadNs = _nullBaseMediaNs + (at - _nullBaseNs) * _pitch;
+        return PassNullLocked();
+    }
+
+    // The whole frames before the null output's playhead, which count as consumed from here on; what is less than a frame stays in the playhead
+    // for the next step.
+    private long PassNullLocked()
     {
         var whole = (long)Math.Floor(_nullHeadNs * FfmpegAudioDecoder.SampleRate / 1e9);
         var gap = whole - _nullPosition;
         if (gap <= 0)
-            return;
-        long done;
-        if (gap > FfmpegAudioDecoder.NsToSample(HardResyncNs))
-        {
-            decoder.Seek(FfmpegAudioDecoder.SampleToNs(whole));
-            done = decoder.DurationNs > 0 ? Math.Clamp(FfmpegAudioDecoder.NsToSample(decoder.DurationNs) - _nullPosition, 0, gap) : gap;
-        }
-        else
-        {
-            done = decoder.Skip(gap);
-        }
+            return 0;
         _nullPosition = whole;
-        Interlocked.Add(ref _framesFed, done);
+        return gap;
     }
 
     // The media time of the sample at the output: the queue head plus the source's offset into the queue, less
@@ -630,75 +910,71 @@ public sealed unsafe class AudioOut : IDisposable
 
     private void StopLocked()
     {
-        if (Mode != AudioOutMode.Null && _started)
+        if (_started)
+            SilenceLocked();
+        _voice = null;
+        Interlocked.Exchange(ref _readingSinceNs, -1);
+    }
+
+    // Nothing sounds: what plays next, or again, syncs anew.
+    private void SilenceLocked()
+    {
+        if (Mode != AudioOutMode.Null)
         {
             using (Use())
-            {
-                var al = OpenAlLibrary.Al;
-                al.SourceStop(_source);
-                al.SetSourceProperty(_source, SourceInteger.Buffer, 0);
-                while (_queued.Count > 0)
-                    _free.Enqueue(_queued.Dequeue().Buffer);
-            }
+                EmptyLocked();
         }
-        _decoder = null;
-        _timeline = null;
         _started = false;
         _paused = false;
     }
 
     // ---- threads and contexts ---------------------------------------------------------------------------
 
+    // The output's thread, or the next one where that is in a file.
+    private void StartFeederLocked()
+    {
+        _feederReads = false;
+        _feeder = new Thread(Feed) { IsBackground = true, Name = "audio out", Priority = ThreadPriority.AboveNormal };
+        _feeder.Start();
+    }
+
+    // The thread has no context current outside a step's locked parts: one that is left in a file holds nothing of the output's.
     private void Feed()
     {
         using var claim = Core.Machine.ThreadClaims.Claim(Core.Machine.ThreadRole.Audio);
         // The feeder's waits are on its cadence clock, never the output's, which only a service step reads.
         using var timer = _timers();
         var stop = _stopFeeder.WaitHandle;
-        if (Mode != AudioOutMode.Null && _setThreadContext is not null)
-            _setThreadContext(_context);
         while (timer.WaitUntil(_cadence.NowNs + FeedPeriodNs, stop))
         {
-            lock (_gate)
-            {
-                if (_disposed)
-                    break;
-                if (Mode == AudioOutMode.Null || _setThreadContext is not null)
-                {
-                    ServiceLocked();
-                }
-                else
-                {
-                    using (Use())
-                        ServiceLocked();
-                }
-            }
+            if (!Step())
+                break;
         }
-        if (Mode != AudioOutMode.Null && _setThreadContext is not null)
-            _setThreadContext(null);
     }
 
     // Makes this output's context current for the calling thread (thread-local where OpenAL Soft offers it,
-    // otherwise process-wide under a global lock) until the scope ends.
+    // otherwise process-wide under a global lock) until the scope ends. The null output has none.
     private ContextScope Use()
     {
+        if (Mode == AudioOutMode.Null)
+            return default;
         if (_setThreadContext is not null)
         {
             _setThreadContext(_context);
-            return new ContextScope(this, global: false);
+            return new ContextScope(this);
         }
         GlobalContextGate.Enter();
         OpenAlLibrary.Alc.MakeContextCurrent(_context);
-        return new ContextScope(this, global: true);
+        return new ContextScope(null, global: true);
     }
 
-    private readonly struct ContextScope(AudioOut owner, bool global) : IDisposable
+    private readonly struct ContextScope(AudioOut? owner, bool global = false) : IDisposable
     {
         public void Dispose()
         {
             if (global)
                 GlobalContextGate.Exit();
-            else if (owner._feeder is null || Thread.CurrentThread != owner._feeder)
+            else if (owner is not null)
                 owner._setThreadContext(null);
         }
     }

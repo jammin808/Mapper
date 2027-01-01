@@ -191,7 +191,7 @@ public sealed partial class ComputeTests
         ["PlayMap.Engine/Scanning/ScanRunner.Views.cs"] = 1, // archive written
         ["PlayMap.Engine/Scanning/ScanRunner.cs"] = 3, // scan read, pictures collected, the scan's async run (its decodes and solves through Compute)
         ["PlayMap.Engine/Scanning/ScanViews.cs"] = 1, // camera pump
-        ["PlayMap.Engine/Show/AirAudio.cs"] = 1, // a sound opened
+        ["PlayMap.Engine/Show/AirAudio.cs"] = 1, // a sound opened or closed, on a thread of its own
         ["PlayMap.Engine/Show/EngineCore.Panic.cs"] = 1, // a wait
         ["PlayMap.Engine/Show/PreflightChecks.cs"] = 1, // checks run (their own CPU through Compute)
         ["PlayMap.Engine/Site/EngineCore.Survey.cs"] = 1, // the import's own long-running thread

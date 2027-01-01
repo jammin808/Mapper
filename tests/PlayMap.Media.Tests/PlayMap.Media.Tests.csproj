@@ -56,4 +56,9 @@
     <ProjectReference Include="..\..\tools\PlayMap.FrameRead\PlayMap.FrameRead.csproj" />
   </ItemGroup>
 
+  <!-- A share of one file that stops answering and goes on when a test says so, shared by the Engine and Media suites. -->
+  <ItemGroup>
+    <Compile Include="..\Shared\HeldShare.cs" Link="Shared\HeldShare.cs" />
+  </ItemGroup>
+
 </Project>
