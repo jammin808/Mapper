@@ -276,8 +276,8 @@ refused within the commit lead of its instant ("the draft is landing now … —
 The on-air playlist's item (the focused playlist, the one the clip verbs drive) plays through one `AudioOut` slaved to the item's
 own anchor (`AnchorTimeline`), so it follows GO, pause, seek, a rate and a panic's transport outcome as the picture does. Its gain
 is the air's sound gain — master × the darkest panic level, from the same `AirFade`s as the picture — × the volume of the item
-that sounds, read at each service step's leader instant and applied before anything that step hands over. A step whose read took long
-reads it again as the samples come, so a file that answers after a PANIC is not heard. An
+that sounds, read at each service step's leader instant and applied before anything that step hands over. A step that reads
+the file reads it again as each block comes, however long that took, so a file that answers after a PANIC is not heard. An
 item that comes in over another is at its own volume from its first instant, so the switch changes no level. An edit of the volume
 of the item that sounds, an UNDO of one too, is heard as any other change of the gain is, and moves nothing else, also in a list a
 chase drives; a blind draft's is heard when it lands, and an item that left the list keeps the volume it had. The gain is 0 while the
@@ -366,7 +366,9 @@ second. The file is looked at for that only while the output waits in silence, f
 it at first, and for a twentieth of the time at most, since a share may take long to say when a file was written though it reads quickly. Nothing asks
 that before a seek or while sound is fetched. Where the time took so long to answer that it is asked for less than four times a second, a place that
 gives nothing is itself asked four times a second once an ask has ended a silence, or a look has found the file written to, until it has been silent for
-twice as long as then: so a copy is heard soon after it has more though the looks are far apart.
+twice as long as then: so a copy is heard soon after it has more though the looks are far apart. The time the item stood paused
+in a silence is no part of its length. Where the system does not say when the file was written, or finds no file by its path for a moment, that is no
+sign of a writing: the last time it said stands.
 A file that could not be read is asked again as before.
 
 ## Transitions on a manual GO
@@ -454,4 +456,4 @@ budget leaves its step open: what was not checked is not known to be ready); a s
 | A commit's root | the lane, when the live root moves while it waits | one patch application |
 | The pending root's choice | the render thread | one compare per frame |
 | The draft view | the render thread, while one is shown | a second renderer's frame with no outputs, an editor pass ≤ 30 a second, one copy |
-| The air's sound | the output's own thread (5 ms) | one gain read per service step |
+| The air's sound | the output's own thread (5 ms) | one gain read per service step, and one more per block read |

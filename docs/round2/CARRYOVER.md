@@ -7482,8 +7482,8 @@ LED output's first frame after ON (`RenderHost.Led.cs`)
   seconds old or less takes no second place.
 - An opening that hangs may hang after the share is back, so the file is asked for anew beside it: after five seconds and ten more, three asks at most,
   while fewer than four files are held; and when a person goes back to the item. Why an item is silent is said only once no ask for it is left, and
-  never of an item that is heard by another ask. The two seconds after which the sound before it is silenced, and STATE says that the file does not
-  answer, are counted from when the item was last wanted anew, whatever older ask for it still hangs.
+  never of an item that is heard by another ask, from the tick that hands that one over on. The two seconds after which
+  the sound before it is silenced, and STATE says that the file does not answer, are counted from when the item was last wanted anew, whatever older ask for it still hangs.
 - The volume is applied after the timeline was asked and before anything is queued or begins, in the step itself and again at every block a read hands
   over, however long the read took. So a file that answers after a PANIC, or at MASTER 0, is not heard at the level from before, and one that answers
   while the item is paused does not begin. Where the gain does not move, the sound is the same sample for sample.
@@ -7506,6 +7506,10 @@ LED output's first frame after ON (`RenderHost.Led.cs`)
   or a look has found the file written to, until it has been silent for twice as long as then (`GapsLike`), and only after that with doubled waits or as
   an ended sound. On a quicker disk the looks tell it and cost no read. A film that is not written to has no such silence, and a silence that a
   seek ended is none. What the first silence costs is in docs/ROADMAP.md.
+- A review of this found two ways in which an ended sound was asked every 250 ms again for minutes on such a share, with up to the rest of an `.mpg` read
+  each time. An answer by path that failed, or that found no file for a moment, passed for a writing, and so did the next good one: now the system's last
+  word stands until it says another. And the time the item stood paused in a silence counted as its length: now only the time sound could have been heard
+  in does. `SoundEndTests.AnAnswerThatFailsIsNoWriting` and `APauseIsNoPartOfASilence` failed before.
 - What was written between the last ask that gave nothing and the first look is told by no look, so the file is asked once more after the first at
   each of the two. A file seen to have changed is asked at once, and while such asks give nothing after 50, 100, 200 and then 250 ms. Of a 0.3 MB `.mkv`
   played twelve times while it was written 60 MB were read in all, and 526 MB by the output before these mends; beside the silences both had, it was

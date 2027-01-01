@@ -421,23 +421,27 @@ public sealed unsafe class FfmpegAudioDecoder : IDisposable
     /// <summary>The bytes read of the file since it was opened, by its index, its seeks and its sound.</summary>
     internal long BytesRead => _input.Format->pb is null ? 0 : _input.Format->pb->bytes_read;
 
-    /// <summary>The file's size as the system says it now, asked through the open file; -1 where it says none. It reads nothing of the file.</summary>
-    internal long Size => _input.Format->pb is null ? -1 : ffmpeg.avio_size(_input.Format->pb);
+    /// <summary>The file's size as the system says it now, asked through the open file; null where it says none. It reads nothing of the file.</summary>
+    internal long? Size => _input.Format->pb is not null && ffmpeg.avio_size(_input.Format->pb) is >= 0 and var size ? size : null;
 
-    /// <summary>When the file was last written to, as the system says it now; 0 where it says nothing. A file that is copied may have its whole size from
-    /// the beginning, and only this tells that it has more by now. It is asked for by its path, which a share may take long to answer though it reads
-    /// quickly: never to be called where sound is waited for.</summary>
-    internal long WrittenAt()
+    /// <summary>When the file was last written to, as the system says it now; null where it says nothing, or that there is no such file. A file that
+    /// is copied may have its whole size from the beginning, and only this tells that it has more by now. It is asked for by its
+    /// path, which a share may take long to answer though it reads quickly: never to be called where sound is waited for.</summary>
+    internal long? WrittenAt()
     {
         try
         {
-            return WriteTimes(_fullPath).Ticks;
+            var at = WriteTimes(_fullPath);
+            return at == NoFile ? null : at.Ticks;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            return 0;
+            return null;
         }
     }
+
+    /// <summary>The time the system gives for a path at which it finds no file.</summary>
+    private static readonly DateTime NoFile = DateTime.FromFileTimeUtc(0);
 
     /// <summary>How the system is asked when a file was written (tests: one that answers slowly, and says how often it was asked).</summary>
     internal Func<string, DateTime> WriteTimes { get; set; } = File.GetLastWriteTimeUtc;

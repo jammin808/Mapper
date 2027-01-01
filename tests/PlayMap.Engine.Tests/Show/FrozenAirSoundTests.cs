@@ -339,6 +339,39 @@ public sealed class FrozenAirSoundTests
         }
     }
 
+    /// <summary>The first ask still hangs as the second's file plays: what is said on that very tick.</summary>
+    [Fact]
+    public async Task AnAskThatHangsOnceTheItemIsHeardSaysNothing()
+    {
+        using var share = new Share().Has(0, AirAudioTests.Tone.Value, held: true, waits: 1);
+        await using var rig = new ShowRig(Show(1, seconds: 600), s => s with { Media = share });
+        var sound = new AirAudio(rig.Engine, AudioOut.OpenLoopback(rig.Clock));
+        void Tick() => sound.Follow(rig.Engine.Snapshot, rig.Engine.LeaderNowNs);
+        try
+        {
+            await Go(rig, 0);
+            Tick();
+            Assert.True(await ShowRig.Eventually(() => share.Waiting == 1), "the file was not looked for");
+            rig.Advance(5_100);
+            await rig.Ticked().WaitAsync(Limit);
+            Tick();
+            Assert.True(await ShowRig.Eventually(() =>
+            {
+                if (sound.ItemId is null)
+                    Tick();
+                return sound.ItemId == "it_0";
+            }), sound.Problem);
+            var said = sound.Problem;
+            Tick();
+            Assert.Equal(("", ""), (said, sound.Problem));
+        }
+        finally
+        {
+            share.LetGo();
+            await End(sound);
+        }
+    }
+
     /// <summary>An ask that was left waiting is taken back when its item is wanted again, but its age is not the item's: the two seconds are counted from
     /// when the item was wanted anew, for what sounds and for what is said alike.</summary>
     [Fact]

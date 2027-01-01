@@ -10,7 +10,8 @@ namespace PlayMap.Media.Audio;
 public readonly record struct TimelinePosition(long MediaNs, bool Running, double Rate);
 
 /// <summary>The timeline an audio output follows (the engine's lane: a transport over the leader's clock). It reads no clock of its
-/// own: the output's service step reads its clock once and asks the timeline where it is at that instant.</summary>
+/// own: the output reads its clock and asks the timeline where it is at that instant, once as a service step begins, and in a step that reads the file
+/// again, later, as each block read is handed over.</summary>
 public interface IAudioTimeline
 {
     /// <summary>The position at <paramref name="localNs"/>, an instant of the output's clock.</summary>
@@ -53,7 +54,7 @@ public enum AudioOutMode
     Null,
 }
 
-/// <summary>Audio slaved to a timeline. Each service step reads the output's clock once — a device's position (the media time of
+/// <summary>Audio slaved to a timeline. Each service step goes by one reading of the output's clock — a device's position (the media time of
 /// the sample at its output) read together with it, before anything else the step does — and compares the audio clock with the
 /// timeline at that one instant: within the hard-resync window the playback rate is nudged by at most ±0.5 % (the source's pitch,
 /// a resample) so the clock converges and stays within ±10 ms; beyond it (a seek, a jump, a resume elsewhere) the output resyncs
@@ -68,7 +69,8 @@ public enum AudioOutMode
 /// paused media time; a step whose frames span more than the hard-resync window passes them by a seek, so no step decodes more than
 /// the window.
 /// <para>A step asks the file under no lock: it says under the output's gate what it needs, reads with the gate free, and hands over under the gate
-/// what it read, if that is still what plays. So no caller waits for a file, however long the system holds a read of a share that does not answer. An
+/// what it read, if that is still what plays: the clock is read again for each block then, and the timeline asked for the volume at that instant. So no
+/// caller waits for a file, however long the system holds a read of a share that does not answer. An
 /// output's thread that is in a file as the next sound comes is left there, and a new one serves the output from then on; the one left ends, and
 /// closes its decoder if that was disposed meanwhile, as its read returns. An output leaves no more threads behind than there are decoders
 /// its caller let it play that are not closed (<see cref="FfmpegAudioDecoder.Closed"/>): bounding those bounds the threads.</para>
@@ -77,8 +79,8 @@ public enum AudioOutMode
 /// then. Any other place that gave nothing is asked about again after a quarter of a second, a half, one and so on, always twice as long: in two
 /// recordings joined into one file what a place gives depends on where the file was entered, and sound may follow. Where an ask has ended a silence,
 /// or a look has found the file written to, and looks are rare, any place is asked four times a second until it has been silent for twice as long as
-/// then. Whatever is believed, a jump of the timeline asks at once, a file that is written to meanwhile is asked again, and one that failed to read is
-/// asked as ever.</para>
+/// then, the time the output held for the timeline not counted. Whatever is believed, a jump of the timeline asks at once, a file that is written to
+/// meanwhile is asked again, and one that failed to read is asked as ever.</para>
 /// <para>Whether the file is written to is told by its size, asked for through the open file, and by its time, asked for by its path, which a share may
 /// take long to answer though it reads quickly. So both are asked only while the output waits, in a step of its own, and each no more than a twentieth
 /// of the time: never on the way to sound.</para>
@@ -210,8 +212,8 @@ public sealed unsafe class AudioOut : IDisposable
     /// <summary>The device's name, or why the output is the null one.</summary>
     public string Status { get; }
 
-    /// <summary>The clock each service step reads once: the instant the timeline is asked about (and, for the null output, the
-    /// instant its playhead is at).</summary>
+    /// <summary>The clock a service step reads as it begins: the instant the timeline is asked about (and, for the null output, the
+    /// instant its playhead is at). A step that reads the file reads it again as it hands over each block.</summary>
     public IMonoClock Clock => _clock;
 
     /// <summary>The playback rate applied now (the timeline's rate × the correction).</summary>
@@ -479,13 +481,13 @@ public sealed unsafe class AudioOut : IDisposable
         private long _idleNs;                   // how long after that a file that was written to is asked again: nothing, until such asks give nothing
         private bool _wrote;                    // the next ask is one of a file that was written to, or looked at for the first time
         private bool _silent;                   // the output waits since _silentNs, and no ask from there on gave anything
-        private long _silentNs;
+        private long _silentNs;                 // moved on by every time the timeline was held since
         private long _gapNs;                    // how long the last silence was when an ask ended it or a look found the file written to
-        private long? _size;                    // the file's size as the last look found it, and when it was written; null before the first
+        private long? _size;                    // the file's size as last said by the system, and when it was written; null before it has said any
         private long? _time;
         private Rest _sizeRests = new(0, LookAfterNs); // from the last look at its size, or the silence's begin
         private Rest _timeRests = new(0, FirstByPathNs); // and at its time
-        private (long MediaNs, long AtNs, double Rate) _was; // where the timeline was at the last step
+        private (long MediaNs, long AtNs, double Rate, bool Held) _was; // where the timeline was at the last step, and whether sound was held for it
 
         public FfmpegAudioDecoder Decoder => decoder;
 
@@ -523,12 +525,15 @@ public sealed unsafe class AudioOut : IDisposable
         /// believed of its end.</summary>
         public void At(TimelinePosition now, long atNs, long windowNs)
         {
+            // While it is held nothing could be heard whatever the file had: that says nothing of how long there was no more of it.
+            if (_was.Held)
+                _silentNs += atNs - _was.AtNs;
             if (Math.Abs(now.MediaNs - _was.MediaNs - (atNs - _was.AtNs) * _was.Rate) > windowNs)
             {
                 AskAgain(atNs, beyond: SampleAt(now.MediaNs) >= _ends);
                 (_played, _silent, _idleNs) = (false, false, 0);
             }
-            _was = (now.MediaNs, atNs, now.Running ? now.Rate : 0);
+            _was = (now.MediaNs, atNs, now.Running ? now.Rate : 0, !now.Running || !Plays(now.Rate));
         }
 
         public void Seek(long mediaNs, long atNs)
@@ -548,20 +553,25 @@ public sealed unsafe class AudioOut : IDisposable
             var grows = false;
             var asks = false;
             var from = atNs;
+            // Where the system does not say, the last it said stands: an answer that failed is no writing, nor is the next one that does not.
             if (_sizeRests.IsOver(atNs))
             {
-                var size = decoder.Size;
-                (grows, asks) = (_size is { } was && was != size, _size is null && first);
-                _size = size;
+                if (decoder.Size is { } size)
+                {
+                    (grows, asks) = (_size is { } was && was != size, _size is null && first);
+                    _size = size;
+                }
                 _sizeRests = Rest.After(from, clock.NowNs);
                 from = clock.NowNs;
             }
             if (_timeRests.IsOver(atNs))
             {
-                var time = decoder.WrittenAt();
-                grows |= _time is { } was && was != time;
-                asks |= _time is null && first;
-                _time = time;
+                if (decoder.WrittenAt() is { } time)
+                {
+                    grows |= _time is { } was && was != time;
+                    asks |= _time is null && first;
+                    _time = time;
+                }
                 _timeRests = Rest.After(from, clock.NowNs);
             }
             if (grows)
