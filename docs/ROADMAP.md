@@ -226,10 +226,19 @@ The lab checks still to do:
   away with the door, a semaphore, under whoever waits at it). Run: a hand's `DEVICE SHUTTER dv_1 OPEN` that the projector is slow to answer, a
   second hand's `CLOSE` behind it, then `SET dv_1 name "Box two"`: the `CLOSE` never reaches the projector and is never answered. The `OPEN`, which
   the projector does carry out, answers `the node faulted on this line (ObjectDisposedException)`. Any edit of the device does it. A PANIC's line,
-  and the clear's, is not lost: the node sends it to the new door (`EngineCore.StandAgain`). But the new door knows nothing of a hand's command or a
-  poll still under way at the old one, so a PANIC's line may then reach the projector before that has ended (run), and one that serves a single
-  controller would turn it away (read, not run). To mend: let whoever waits at the old door go to the new one, and let the new one open only as what
-  is under way at the old has ended.
+  and the clear's, is not lost: it stands at the new door too (`EngineCore.StandAgain`). Where the projector carries such a line out as its door is done
+  away with, the journal and the panic's stage say how it went, and the device's own `command` in STATE keeps the one before (read, not run). And the
+  new door knows nothing of a hand's command or a poll still under way at the old one, so a PANIC's line may then reach the projector before that has
+  ended (run), and one that serves a single controller would turn it away (read, not run). To mend: let whoever waits at the old door go to the new
+  one, and let the new one open only as what is under way at the old has ended.
+- **Commands that come while an edit of any projector's link waits for a poll to end** (`DeviceService.SyncLinksAsync`) wait for it too, whichever
+  projector they are for: a PANIC's line for a good projector behind an edit of a dead one, for as long as that one's poll takes. Older than the panics'
+  lines and the same for a hand's commands; seen in a test with a poll that is held. They are let go in the order they came, but each leaves that queue
+  a moment before it stands at its projector's door, and there two may change places: in test runs of a cold node a PANIC's line and the hand's command
+  behind it did so in 1 of 80 and in none of 300 once the node was warm. To mend: an edit that waits outside that queue, and a place at the
+  door taken before the queue is left.
+- A projector link's name is journalled as it is in the rows that say how the projector does (`DeviceManager.Publish`, kind `device`), so a password
+  written into the name can be read there. The rows of the `DEVICE` lines mask it, a panic's too. Older; seen in passing.
 - A scan's own folder is read back as this node wrote it (`ScanArchive.Load` in `ScanOutcome.cs`): its `mesh.ply` is held to the
   bytes of its file but to no import's rules, and a scan's `dataPath` in a project is followed wherever it leads. A show folder or
   a backup from elsewhere brings both.
