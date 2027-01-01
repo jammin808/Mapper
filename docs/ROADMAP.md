@@ -230,36 +230,19 @@ The lab checks still to do:
     there and STATE names the file. As before; found by random runs. It should wait as an end that gives nothing does.
 - An `LED OUTPUT OFF` and the ON after it that both come before the sender's thread has woken for the first are one change to it: no black frame
   goes out, and a frame it was handed just before the OFF is sent (`LedSender.TakeControl` keeps only the last request). Found by reading, not run.
-- **What `PANIC CLEAR` forgets to take back** (`EngineCore.Panic.cs`). Effects stay bypassed, or a shutter stays closed, after a clear that says it
-  cleared: `FX BYPASS ALL OFF` or `DEVICE SHUTTER <projector> OPEN` by hand brings them back.
-  - After a second press: HARD makes every panicked output black, and the clear then finds no output that was FX-OFF or SHUTTER. Run for FX-OFF;
-    the shutter's goes the same way and was read, not run. The clear should go by the lines that were sent, not by what the outputs are in now.
-  - After `PANIC FX-OFF ON <one output>`, then the same `ON <another> AT +<ms>`, cleared before that instant: the second's line was dropped
-    unsent, and with it what was known of the first's, which did go. Run. Two outputs of one projector under SHUTTER go the same way.
+- `PANIC CLEAR` takes back what the panic sent, and a node that was started again knows that only from what each output is in (`RestorePanic`). After a
+  second press every output is HARD, so a node that goes away then, and is cleared after it is back, leaves the effects bypassed and the blades closed
+  that the first press had asked for: `FX BYPASS ALL OFF` and `DEVICE SHUTTER <projector> OPEN` bring them back. To mend: the lines that were sent,
+  and for which outputs, in the recovery record (`ShowRecoveryJson` in `EngineCore.ShowMode.cs`). Read, not run.
 - A PANIC's line to a projector waits for what stands at that projector's one door before it, a poll or a hand's `DEVICE` command (`DeviceManager`):
   on a dead line up to 3 s to connect and 5 s for each answer. What comes to the door after the press goes behind it. A later PANIC's line, or the
-  clear's, waits the same way, for the line before it too.
-- **A device edited while a hand's command waits at its door loses that command** (`DeviceManager.SetLinksAsync`, whose `Entry.DisposeAsync` does
-  away with the door, a semaphore, under whoever waits at it). Run: a hand's `DEVICE SHUTTER dv_1 OPEN` that the projector is slow to answer, a
-  second hand's `CLOSE` behind it, then `SET dv_1 name "Box two"`: the `CLOSE` never reaches the projector and is never answered. The `OPEN`, which
-  the projector does carry out, answers `the node faulted on this line (ObjectDisposedException)`. Any edit of the device does it. A PANIC's line,
-  and the clear's, is not lost: it stands at the new door too (`EngineCore.StandAgain`). Where the projector carries such a line out as its door is done
-  away with, the journal and the panic's stage say how it went, and the device's own `command` in STATE keeps the one before (read, not run). And the
-  new door knows nothing of a hand's command or a poll still under way at the old one, so a PANIC's line may then reach the projector before that has
-  ended (run), and one that serves a single controller would turn it away (read, not run). The other way about too: a hand's command given after the
-  edit may pass a PANIC's or the clear's line that is still at the old door, which then lands last and stands (2 of 8830 random rounds, more often
-  before the panics' lines had a way of their own). To mend: let whoever waits at the old door go to the new one, and let the new one open only as
-  what is under way at the old has ended.
-- A PANIC's or the clear's line that waits at a projector as the node stops may end with no row in the journal: the links close under it, and the
-  engine may be gone before its next tick (9 of 441 random stops, 54 before). Each way should be ended once as the node stops. A driver that throws
-  on a command while an edit takes its door away is journalled as `ObjectDisposedException`, not as its own fault (`DeviceManager.RunAsync`), and
-  `DeviceService.SyncLinksAsync` may throw the same, unobserved, as the node stops.
-- **Commands that come while an edit of any projector's link waits for a poll to end** (`DeviceService.SyncLinksAsync`) wait for it too, whichever
-  projector they are for: a PANIC's line for a good projector behind an edit of a dead one, for as long as that one's poll takes. Older than the panics'
-  lines and the same for a hand's commands; seen in a test with a poll that is held. They are let go in the order they came, but each leaves that queue
-  a moment before it stands at its projector's door, and there two may change places: in test runs of a cold node a PANIC's line and the hand's command
-  behind it did so in 1 of 80 and in none of 300 once the node was warm. To mend: an edit that waits outside that queue, and a place at the
-  door taken before the queue is left.
+  clear's, waits the same way, for the line before it too, also where the device was set to another address since.
+- A workflow of several commands (`DEVICE PREPARE`, `DEVICE IDENTIFY`, a scan's black frame) gives each of them as the one before has ended, so a device
+  set to another projector in the middle has the rest sent to that one (`WorkflowRunner`). As before; read, not run.
+- A hand's line for the effects given straight after a PANIC's clear can run before the node's own `FX BYPASS ALL OFF` of that clear, which then lands
+  last (`EngineCore.Panic.cs`): that line waits for the end of the panic's ON, which is said off the lane. Seen only as `HeldTurnTests` failing now and
+  then beside busy workers, its history in another order or a line shorter: 1 of 150 runs on the source before the projectors' doors were mended, and
+  1 of about 150 after. Older. To mend: the effects' line ended in its own turn on the lane.
 - A projector link's name is journalled as it is in the rows that say how the projector does (`DeviceManager.Publish`, kind `device`), so a password
   written into the name can be read there. The rows of the `DEVICE` lines mask it, a panic's too. Older; seen in passing.
 - A scan's own folder is read back as this node wrote it (`ScanArchive.Load` in `ScanOutcome.cs`): its `mesh.ply` is held to the

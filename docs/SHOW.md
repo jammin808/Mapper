@@ -134,7 +134,7 @@ no plan uses the show's default, black over one second):
 | SAFE | dips to black over half the fade, shows the planned look, up over the other half | keep running | dips back to the show |
 | SHUTTER | stays | keep running; every projector linked to the output closes its shutter | opens them |
 | FX-OFF | stays | keep running; `FX BYPASS ALL ON` | `FX BYPASS ALL OFF` |
-| HARD | black at once | pause at once | as BLACK |
+| HARD | black at once | pause at once | as BLACK; the shutters and effects of the press before it too |
 
 When outputs showing one playlist disagree, the most conservative transport outcome wins (HARD, BLACK, REWIND, NEXT, RUN).
 From an item taken out of its list, NEXT cues the one now in its place.
@@ -183,10 +183,13 @@ clear, waits until the line before it is answered, refused or given up by the dr
 some projectors serve one controller at a time. So a shutter that is still closing opens once it has closed. A line that waits keeps its place at the
 projector: a status poll or a hand's `DEVICE` command that comes after the press goes behind it, so the last command given stands, whoever gave it. Of
 several presses meanwhile only the last goes, the same words as the line before it or not; each of the others is never sent, and the journal says
-`gave way unsent`. A new name, output, projector or poll interval of the device changes none of this. An edit of its host, port, protocol, credential or
-leave to send unverified commands sends the line that waits to the device as it is by then, and what stood behind it at the old address may go first.
-docs/ROADMAP.md has what an edit may still do: a hand's command that waited may be lost, and two commands that both wait for an edit to end may, rarely,
-change places. A panic that waits for its instant takes its place only then.
+`gave way unsent`. A device that is edited keeps its door, and everyone at it their places, while it is the same projector (docs/PROJECTORS.md). Set to
+another host, port or protocol, its line goes to the projector it is by then, once the line before it has ended. A panic that waits for its instant
+takes its place only then.
+
+`PANIC CLEAR` takes back the lines the panic sent, not what the outputs are in by then: so after the second press too, and from a device that was linked
+to another output since. A line goes back once no output still in the panic asked for it; one that still waits at the projector is replaced; one that only
+waited for its instant is dropped, and nothing is sent for it. Clearing every output clears one that was taken out of the show as well.
 
 ## Blind edit
 

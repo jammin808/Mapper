@@ -92,8 +92,8 @@ command* (also how a class 1 projector answers class 2), ERR2 *out of parameter*
 warming, cooling, standby), ERR4 *projector failure*, ERRA *authorization error*. A projector that serves one
 controller at a time may drop a second connection before greeting: the driver retries once after 300 ms. A mute may be
 answered only once the blades have moved, and is carried out though the connection is cut: PlayMap's own commands to one
-projector go one after the other, in the order they came, each once the one before is answered or given up (docs/ROADMAP.md
-says where an edit of the device breaks this), and a PANIC's line that has left is never cut short for the clear's
+projector go one after the other, in the order they came, each once the one before is answered or given up, whatever is
+edited of the device meanwhile (Where it lives, below), and a PANIC's line that has left is never cut short for the clear's
 (docs/SHOW.md). Class 2
 adds the **search** — `%2SRCH` broadcast to UDP 4352, each projector answers `%2ACKN=<MAC>` to the controller's
 UDP 4352 — and **status notifications** to UDP 4352: `%2LKUP=<MAC>` when its network comes up, `%2ERST=`,
@@ -203,7 +203,15 @@ testing on the model. Both families speak PJLink, which `DriverSuggestion` keeps
   <secret>` fills it from this machine only; no line, journal row, STATE or context carries a secret.
 - **`DeviceService`** owns the `DeviceManager` (the one writer of device state), the PJLink UDP socket (bound once,
   shared by discovery and notifications), the discovery and the store; it keeps the manager's links in step with the
-  project. STATE's `devices` rows and the context's `device:<id>` items (red for an error fault or a projector gone,
+  project, which waits for no projector. Each projector has one door, and a command's place there is taken as it is given.
+  The door outlives the driver behind it: an edit that leads to the same protocol, host and port (a name, an output, a
+  poll interval, a credential, leave to send unverified commands) puts a new driver there at once, the command under way ends
+  by the old one, and who waits keeps its place. An edit that leads elsewhere opens another door, which waits for nothing of
+  the one before: a poll there is let go of, the command under way ends and is answered, and a hand's that still waited is
+  answered `not sent: the device was set to another projector while this waited for the one before`. A PANIC's line goes
+  with the device to what it is now. A device taken out of the show answers what waits the same way, and one put back while
+  its projector still carries a command out waits for that. As the node stops who waits is told so, and a command under way
+  is answered as sent, without an answer. STATE's `devices` rows and the context's `device:<id>` items (red for an error fault or a projector gone,
   amber for a warning, staleness or a power transition) come from `States`.
 - **The verbs**, verb first as the rest of the vocabulary: `DEVICE LIST`, `DEVICE GET <device>`, `DEVICE ADD <name>
   <protocol> <host[:port]> [PROJECTOR <projector>] [OUTPUT <output>]`, `DEVICE REMOVE <device>`, `DEVICE POWER <device>

@@ -7538,3 +7538,49 @@ LED output's first frame after ON (`RenderHost.Led.cs`)
   delayed by 15 to 300 ms both sound alike, and both come as scraps from about 60 ms a read on (docs/ROADMAP.md): a sync stands at the instant
   before its read.
 - Not run: a real share whose machine goes, a pulled drive, a real sound card, Windows.
+
+## Integrator notes from a mend (what PANIC CLEAR takes back, and a projector that is edited while commands wait)
+
+One door for each projector (`DeviceManager.cs`, `DeviceService.cs`)
+- Seen: a hand's `DEVICE` command that waited at a projector was lost as the device was edited, and the one under way answered `ObjectDisposedException`
+  though the projector had carried it out. Commands for every projector waited while an edit waited for one projector's poll, and two that waited
+  there could change places. After an edit two commands could be under way at one projector, and the one given first could land last. A PANIC's line that
+  waited as the node stopped ended now and then with no row, its stage `sent`.
+- Cause: the door was the driver's, a semaphore that went with it under whoever waited, and the new driver's knew nothing of the old one's. The links
+  were made the project's by a task that every command had to pass.
+- Done: a door is the device's and outlives its drivers. A place at it is a number taken as the command is given (`DeviceManager.Stand`), before anything
+  is awaited; the manager hands the door to the lowest under its one lock. An edit puts the new driver behind the door and waits for nothing. Who is
+  inside ends with the driver it was let in to, which is closed once nobody uses it; who waits is given the new one.
+- Same projector means same protocol, host and port. An edit that leads elsewhere opens a door of its own, so a corrected address waits for nothing of
+  the dead one. A hand's command that still waited was given for the projector before, and is answered `not sent: the device was set to another
+  projector while this waited for the one before`. A panic's line goes with the device. A door that is left is kept while somebody is at it: a device that
+  comes back to that address, by UNDO or by hand, finds it with the command under way still inside, and waits for that.
+- A device taken out answers what waits (`not sent: the device was taken out of the show while this waited`); what is under way ends and is answered. A
+  poll of a projector the device left is let go of.
+- As the node stops everyone who waits is told `not sent: the node is stopping`, a command under way is answered as sent without an answer, and the
+  manager closes once every place has been left: a panic's line leaves its place after its row, so none goes without one.
+- The panic's own way (`PanicWay` in `EngineCore.Panic.cs`) is what was left of it: one line of a key under way at most, one waiting, a replaced one gives
+  way with its row. That a line stood at two doors, and was tried again on each tick, is gone with the need for it.
+
+What `PANIC CLEAR` takes back (`EngineCore.Panic.cs`)
+- Seen: the effects stayed bypassed, or a shutter closed, after a clear that said it cleared: after a second press, and after a press on one output, a
+  second `AT +<ms>` on another, and a clear before that instant.
+- Cause: the clear asked which outputs were FX-OFF or SHUTTER by then. HARD had made them HARD. And a line dropped unsent took the line before it, of
+  the same words, out of what was known.
+- Done: for each projector and for the effects the engine keeps which outputs asked for the line, whether one went, and the last. A cleared output is
+  taken off; where none is left and one went, the opposite line goes, and a line that only waits for its instant is dropped with nothing sent. So a
+  shutter opens by the devices that were closed, also where the device belongs to another output, or its output is gone from the show, by then.
+  `PANIC CLEAR` of every output clears one that is gone from the show too; it stood in the panic for good before.
+- Changed in existing tests, all in `PanicLineTests`: `ALineWhoseDriverAnEditTookAwayGoesByTheNewOne` (was `ALineWhoseDoorAnEditTookAwayGoesToTheNewOne`)
+  expected the panic's line to reach a projector beside a hand's command that had not been answered, which is the overlap mended here; it now expects it
+  after that one. `AnEditedDevicesLineKeepsItsPlaceBeforeWhatCameLater`, with another host: the hand's command given for the address before went there and is
+  now refused in words. `APanicsLineMakesTheLinksTheProjectsOnceAsAHandsDoes` has a new name, for the queue it was named after is gone; it asserts the same.
+- Tests: `DeviceDoorTests` and `DevicePlaceTests` (Devices), `PanicLineTests` with its part `TakeBack`, and `ProjectorOrderTests`, which runs random shows over
+  two projectors against a model: presses, clears, hands' commands, polls, edits of name, interval and host, removal, UNDO and the node's stop. Forty in
+  the suite, by seed; `PLAYMAP_ORDER_ROUNDS` asks for more.
+- Known: a panic's line still waits behind what stood at the projector before it, and behind the panic's line before it at the address of before.
+- Open (docs/ROADMAP.md): a node started again in a panic after its second press knows no more what the first had sent, for the recovery record does not
+  say it (`ShowRecoveryJson` in `EngineCore.ShowMode.cs`).
+- Open, older (docs/ROADMAP.md): a hand's effects line given straight after a clear may run before the clear's own. It makes
+  `HeldTurnTests.ABurstEndsAsStrictOrderEndsItAndTheRoomIsSafeMeanwhile` fail about once in 150 runs beside busy workers, in the base's sources too.
+- Not run: a real projector, Windows.
