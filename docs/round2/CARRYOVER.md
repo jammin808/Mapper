@@ -7417,20 +7417,27 @@ Two PANICs and their lines (`EngineCore.Panic.cs`)
   next connection meanwhile. So a clear pressed while a shutter closes waits for the answer, or until the driver's own time-outs give it up.
 - Each line stands at the projector's door (`DeviceManager`'s gate) from the moment its PANIC's row is written, and asks its way only as the door
   lets it in whether it is still the newest. So a poll that falls due after the press, and a hand's command given after it, go behind it. The line
-  runs by the same gate, row and words as a hand's `DEVICE SHUTTER`, with a handler of its own (`SendPanicLineAsync`).
-- A device edited meanwhile gets another door. The line under way is still waited for, whichever door it went through; one that waits goes to the new
-  door, seen at the lane's tick or as the line before it ends, and begins once however many doors it stands at.
+  runs by the same gate, row and words as a hand's `DEVICE SHUTTER`, with a handler of its own (`SendPanicLineAsync`); its row, and its stage where it is
+  refused, mask the secrets the node holds as a hand's row does. On its way to the door it passes the queue in which commands wait for an edit's end
+  (`DeviceService.SyncLinksAsync`) once, as a hand's does: twice put it behind a hand's given later.
+- A device edited meanwhile gets another door. The line under way is still waited for, whichever door it went through; one that waits stands at the new
+  door too, from the lane's tick on or as the line before it ends, and begins once however many doors it stands at. Let in at the old one it goes from
+  there, ahead of what stands behind it, where that still leads to the same projector (a new name, output, projector or poll interval), and the new door
+  stays shut until it has ended. Where the edit changed where or how the projector is reached, it goes by the new door alone.
 - Done too: a line has its own stage, and STATE says the last one's; `waiting` is new. A line that says the same as the one before it still goes
   behind it, for a hand's `OPEN` may stand between the two. The effects' line is asked in the very turn on the lane that runs it whether a newer one
   was asked for. A line that finds the node stopping says it was not sent. Whatever goes wrong with a line, or with a listener to STATE, the next
   goes.
-- `PanicLineTests`, twenty-one cases, hold the order, the stages, the journal, and a device edited or taken out meanwhile. `PanicProjectorTests`,
+- `PanicLineTests`, twenty-nine cases, hold the order, the stages, the journal, and a device edited or taken out meanwhile. `PanicProjectorTests`,
   twenty-two, run the real driver against a PJLink projector on a socket, one that serves a single controller and one that serves several: a clear
   while the blades close, a PANIC while they open, four presses in a row, a line the driver gives up, a poll that falls due after the press, the
   device edited while the blades move, and a hand's command after the clear. These, `LedFirstFrameTests` and the burst test ran together
-  twelve times, six of them beside six busy workers: no failure.
+  twelve times, six of them beside six busy workers: no failure. The eight cases on an edit, the queue and the masked row, added after that, ran forty
+  times in a process of their own, twenty of them beside six busy workers: no failure.
 - Known: a panic's line still waits behind a poll or a hand's `DEVICE` command that stood at the projector before it. After an edit of the device one
   of those may still be under way at the old door as the line goes to the new one (docs/ROADMAP.md).
+- Open, older than this (docs/ROADMAP.md): commands for every projector wait while an edit waits for one projector's poll, and two that waited there
+  may, rarely, change places at the door. No test holds the order of those two; `PanicLineTests` holds that the line passes the queue once.
 - Open, older than this and found on the way (docs/ROADMAP.md): what `PANIC CLEAR` forgets to take back after HARD, and after a second panic that was
   still waiting for its instant.
 

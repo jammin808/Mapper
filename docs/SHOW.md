@@ -183,8 +183,10 @@ clear, waits until the line before it is answered, refused or given up by the dr
 some projectors serve one controller at a time. So a shutter that is still closing opens once it has closed. A line that waits keeps its place at the
 projector: a status poll or a hand's `DEVICE` command that comes after the press goes behind it, so the last command given stands, whoever gave it. Of
 several presses meanwhile only the last goes, the same words as the line before it or not; each of the others is never sent, and the journal says
-`gave way unsent`. A device edited meanwhile changes none of this: the line that waits goes to the device as it is by then. A panic that waits for its
-instant takes its place only then.
+`gave way unsent`. A new name, output, projector or poll interval of the device changes none of this. An edit of its host, port, protocol, credential or
+leave to send unverified commands sends the line that waits to the device as it is by then, and what stood behind it at the old address may go first.
+docs/ROADMAP.md has what an edit may still do: a hand's command that waited may be lost, and two commands that both wait for an edit to end may, rarely,
+change places. A panic that waits for its instant takes its place only then.
 
 ## Blind edit
 

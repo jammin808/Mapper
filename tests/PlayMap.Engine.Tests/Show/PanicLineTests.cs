@@ -16,34 +16,48 @@ public sealed class PanicLineTests
     private static readonly TimeSpan Limit = TimeSpan.FromSeconds(20);
 
     /// <summary>One shutter command that reached the projector, unanswered until the test answers it.</summary>
-    private sealed record Ask(bool Closed, string Name, CancellationToken CalledBack)
+    private sealed record Ask(bool Closed, string Name, CancellationToken CalledBack, string Host = "")
     {
         private readonly TaskCompletionSource _answer = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public void Answer() => _answer.TrySetResult();
 
+        public void Fail(string words) => _answer.TrySetException(new IOException(words));
+
         public Task AnswerAsync() => _answer.Task.WaitAsync(CalledBack);
     }
 
-    /// <summary>A projector that has a shutter and nothing else.</summary>
-    private sealed class Projector : IProjectorDriverFactory
+    /// <summary>A projector that has a shutter and nothing else; with <paramref name="reads"/>, a status too.</summary>
+    private sealed class Projector(bool reads) : IProjectorDriverFactory
     {
         private readonly Channel<Ask> _asks = Channel.CreateUnbounded<Ask>();
+        private readonly Channel<Ask> _polls = Channel.CreateUnbounded<Ask>();
 
-        public IProjectorDriver Create(ProjectorLink link) => new Driver(link, _asks.Writer);
+        private bool Reads => reads;
+
+        public IProjectorDriver Create(ProjectorLink link) => new Driver(link, _asks.Writer, this);
 
         public Task<Ask> NextAsync() => _asks.Reader.ReadAsync().AsTask().WaitAsync(Limit);
 
         public bool HasMore => _asks.Reader.TryPeek(out _);
 
-        private sealed class Driver(ProjectorLink link, ChannelWriter<Ask> asks)
+        /// <summary>The link whose status polls wait until the test answers them; every other's are answered at once.</summary>
+        public string HeldPolls { get; set; } = "";
+
+        /// <summary>What a command of it throws: a fault no driver says in words.</summary>
+        public string Fault { get; set; } = "";
+
+        public Task<Ask> NextPollAsync() => _polls.Reader.ReadAsync().AsTask().WaitAsync(Limit);
+
+        private sealed class Driver(ProjectorLink link, ChannelWriter<Ask> asks, Projector owner)
             : ProjectorDriverBase(link, new InMemoryCredentialStore(), DeviceLog.To(_ => { }), DriverTimings.Fast)
         {
             public override ProjectorProtocol Protocol => ProjectorProtocol.PjLink;
 
             public override DriverProvenance Provenance => DriverProvenance.VendorDocument;
 
-            public override ProjectorCapabilities Capabilities => ProjectorCapabilities.Shutter;
+            public override ProjectorCapabilities Capabilities => owner.Fault.Length > 0 ? throw new IOException(owner.Fault)
+                : owner.Reads ? ProjectorCapabilities.Shutter | ProjectorCapabilities.Status : ProjectorCapabilities.Shutter;
 
             protected override Task<CommandResult> ConnectCoreAsync(CancellationToken ct) => Task.FromResult(CommandResult.Observed("connect", "ok"));
 
@@ -51,10 +65,21 @@ public sealed class PanicLineTests
 
             protected override async Task<CommandResult> ShutterCoreAsync(bool closed, CancellationToken ct)
             {
-                var ask = new Ask(closed, Link.Name, ct);
+                var ask = new Ask(closed, Link.Name, ct, Link.Host);
                 await asks.WriteAsync(ask, ct);
                 await ask.AnswerAsync();
                 return CommandResult.Observed("shutter", closed ? "closed" : "open");
+            }
+
+            protected override async Task<DriverReading> StatusCoreAsync(CancellationToken ct)
+            {
+                if (owner.HeldPolls == Link.Id)
+                {
+                    var poll = new Ask(false, Link.Name, ct, Link.Host);
+                    await owner._polls.Writer.WriteAsync(poll, ct);
+                    await poll.AnswerAsync();
+                }
+                return new DriverReading(CommandResult.Observed("status", "on"), Blank());
             }
 
             public override ValueTask DisposeAsync() => ValueTask.CompletedTask;
@@ -91,16 +116,25 @@ public sealed class PanicLineTests
     {
         private readonly DeviceService _devices;
         private readonly IAsyncDisposable _attached;
+        private readonly PlayMap.Core.Time.ManualClock _clock = new(5_000_000_000);
 
         /// <param name="twoOutputs">The projector shows a second output, op_2, beside op_1.</param>
-        public Rig(bool twoOutputs = false)
+        /// <param name="reads">The projectors are read, and there is a second one, dv_2, that belongs to no output.</param>
+        /// <param name="unfit">There is a link that cannot be one, dv_3: it has no host.</param>
+        /// <param name="name">The name of dv_1.</param>
+        /// <param name="keys">The node's keys; none when the test needs none.</param>
+        public Rig(bool twoOutputs = false, bool reads = false, bool unfit = false, string name = "Box", ICredentialStore? keys = null)
         {
-            var clock = new PlayMap.Core.Time.ManualClock(5_000_000_000);
-            _devices = new DeviceService(new InMemoryCredentialStore(), clock, new DeviceServiceOptions { PjLinkUdpPort = -1, Drivers = Projector });
+            Projector = new Projector(reads);
+            _devices = new DeviceService(keys ?? new InMemoryCredentialStore(), _clock, new DeviceServiceOptions { PjLinkUdpPort = -1, Drivers = Projector });
             var project = ShowRig.OneScreen().WithStage(s => s with
             {
-                Devices = [new DeviceLink("dv_1", "Box", "pjlink", "127.0.0.1", 1, "", twoOutputs ? "pj_1" : "", "op_1", 0, false)],
+                Devices = [new DeviceLink("dv_1", name, "pjlink", "127.0.0.1", 1, "", twoOutputs ? "pj_1" : "", "op_1", 0, false)],
             });
+            if (reads)
+                project = project.WithStage(s => s with { Devices = [.. s.Devices, new DeviceLink("dv_2", "Other", "pjlink", "127.0.0.9", 1, "", "", "", 0, false)] });
+            if (unfit)
+                project = project.WithStage(s => s with { Devices = [.. s.Devices, new DeviceLink("dv_3", "Unfit", "pjlink", "", 1, "", "", "", 0, false)] });
             if (twoOutputs)
             {
                 var one = project.Outputs[0] with { ProjectorId = "pj_1" };
@@ -110,7 +144,7 @@ public sealed class PanicLineTests
             _attached = _devices.Attach(Show.Engine);
         }
 
-        public Projector Projector { get; } = new();
+        public Projector Projector { get; }
 
         public ShowRig Show { get; }
 
@@ -119,7 +153,35 @@ public sealed class PanicLineTests
         public string Stage(string key) => StageOf(Show, key);
 
         /// <summary>The name of the link the manager works with now; null when it has none.</summary>
-        public string? LinkName => _devices.Manager.Driver("dv_1")?.Link.Name;
+        public string? LinkName => Link("dv_1")?.Name;
+
+        public ProjectorLink? Link(string device) => _devices.Manager.Driver(device)?.Link;
+
+        /// <summary>A status poll of the projector is under way, until the test answers it.</summary>
+        public async Task<Ask> PollUnderWayAsync(string device)
+        {
+            Projector.HeldPolls = device;
+            _clock.AdvanceMs(60_000);
+            return await Projector.NextPollAsync();
+        }
+
+        /// <summary>dv_1 is read, and then a poll of it falls due behind whatever stands at its door. The manager starts the polls that are due
+        /// and then judges who has been silent too long, so a pass that began after the first step of the clock has ended once the second step is
+        /// judged.</summary>
+        public async Task PollFallsDueBehindAsync()
+        {
+            foreach (var silent in new[] { DeviceLiveness.Stale, DeviceLiveness.Gone })
+            {
+                _clock.AdvanceMs(30_000);
+                Assert.True(await ShowRig.Eventually(() => _devices.State("dv_1")?.Liveness == silent), "the manager did not judge dv_1 " + silent);
+            }
+        }
+
+        public async Task ReadAsync()
+        {
+            _clock.AdvanceMs(60_000);
+            Assert.True(await ShowRig.Eventually(() => _devices.State("dv_1")?.Liveness == DeviceLiveness.Live), "dv_1 was not read");
+        }
 
         public int Ran(string line) => Engine.Journal.Recent(200).Count(r => r.Line == line && r.Kind == "verb");
 
@@ -286,19 +348,21 @@ public sealed class PanicLineTests
     }
 
     /// <summary>The projector's link is edited while it carries out the PANIC's line: the last press's waits for that answer as it would have,
-    /// and goes to the device as it is by then, however often it was edited.</summary>
-    [Fact]
-    public async Task ALineUnderWayAtADoorAnEditTookAwayIsStillWaitedFor()
+    /// and goes to the projector the device is by then, however often it was edited.</summary>
+    [Theory]
+    [InlineData("name", "Box ")]
+    [InlineData("host", "127.0.0.")]
+    public async Task ALineUnderWayAtADoorAnEditTookAwayIsStillWaitedFor(string field, string value)
     {
         await using var rig = new Rig();
         await rig.Show.Ok("PANIC SHUTTER");
         var close = await rig.Projector.NextAsync();
         await rig.Show.Ok("PANIC CLEAR");
         await rig.Show.Ok("PANIC SHUTTER");
-        foreach (var name in new[] { "Box two", "Box three" })
+        foreach (var edit in new[] { value + "2", value + "3" })
         {
-            await rig.Show.Ok($"SET dv_1 name \"{name}\"");
-            Assert.True(await ShowRig.Eventually(() => rig.LinkName == name));
+            await rig.Show.Ok($"SET dv_1 {field} \"{edit}\"");
+            Assert.True(await ShowRig.Eventually(() => rig.Link("dv_1") is { } link && (field == "name" ? link.Name : link.Host) == edit));
             await rig.Show.Ticked();
             await rig.Show.Ticked();
         }
@@ -307,7 +371,7 @@ public sealed class PanicLineTests
 
         close.Answer();
         var second = await rig.Projector.NextAsync();
-        Assert.Equal((true, "Box three"), (second.Closed, second.Name));
+        Assert.Equal((true, field == "host" ? "127.0.0.3" : "127.0.0.1"), (second.Closed, second.Host));
         second.Answer();
         Assert.True(await ShowRig.Eventually(() => rig.Ran("DEVICE SHUTTER dv_1 CLOSE") == 2));
         Assert.True(await ShowRig.Eventually(() => rig.Stage("dv_1") == "applied"), rig.Stage("dv_1"));
@@ -364,6 +428,130 @@ public sealed class PanicLineTests
         }
         Assert.True((await hand).Ok);
         Assert.False(rig.Projector.HasMore);
+    }
+
+    /// <summary>While an edit waits for a projector's poll, every command that comes waits in one queue until the node's links are the project's
+    /// again. A panic's line passes it once, as a hand's does: one that passed twice would end behind a hand's given later. Each pass writes a row
+    /// for a link that cannot be one, and that tells how many there were.</summary>
+    [Fact]
+    public async Task APanicsLinePassesTheLinksQueueOnceAsAHandsDoes()
+    {
+        await using var rig = new Rig(unfit: true);
+        int Passes() => rig.Engine.Journal.Recent(200).Count(r => r.Kind == "device" && r.Text.StartsWith("Unfit: ", StringComparison.Ordinal));
+        var before = Passes();
+        foreach (var line in new[] { "DEVICE SHUTTER dv_1 OPEN", "PANIC SHUTTER", "PANIC CLEAR" })
+        {
+            var went = rig.Show.Run(line);
+            var ask = await rig.Projector.NextAsync();
+            Assert.Equal(++before, Passes());
+            ask.Answer();
+            Assert.True((await went).Ok);
+        }
+    }
+
+    /// <summary>A PANIC's line, a hand's later command and a poll stand at the projector's door behind a slow command as the device is edited. Where
+    /// the door still leads to the same projector the line keeps its place there; where it does not, the line goes to the projector the device is
+    /// now.</summary>
+    [Theory]
+    [InlineData("name \"Box two\"")]
+    [InlineData("pollIntervalMs 20000")]
+    [InlineData("host \"127.0.0.2\"")]
+    public async Task AnEditedDevicesLineKeepsItsPlaceBeforeWhatCameLater(string edit)
+    {
+        await using var rig = new Rig(reads: true);
+        await rig.ReadAsync();
+        var first = rig.Show.Run("DEVICE SHUTTER dv_1 OPEN");
+        var slow = await rig.Projector.NextAsync();
+        await rig.Show.Ok("PANIC SHUTTER");
+        var hand = rig.Show.Run("DEVICE SHUTTER dv_1 OPEN");
+        await rig.PollFallsDueBehindAsync();
+        await rig.Show.Ok("SET dv_1 " + edit);
+        await rig.Show.Ticked();
+        await rig.Show.Ticked();
+        slow.Answer();
+        var moved = edit.StartsWith("host", StringComparison.Ordinal);
+        foreach (var closed in new[] { !moved, moved })
+        {
+            var next = await rig.Projector.NextAsync();
+            Assert.Equal((closed, closed && moved ? "127.0.0.2" : "127.0.0.1"), (next.Closed, next.Host));
+            next.Answer();
+        }
+        Assert.True((await first).Ok);
+        Assert.True((await hand).Ok);
+        Assert.True(await ShowRig.Eventually(() => rig.Stage("dv_1") == "applied"), rig.Stage("dv_1"));
+        Assert.False(rig.Projector.HasMore);
+    }
+
+    /// <summary>The PANIC's line stands behind a poll as the device is edited, and goes from the door the edit took away. A hand's command given
+    /// after the edit stands at the new one, and goes only as the line has ended, also where the lane had no tick in between to see the edit.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task WhatComesToTheNewDoorWaitsForTheLineThatWentFromTheOld(bool ticks)
+    {
+        await using var rig = new Rig(reads: true);
+        var poll = await rig.PollUnderWayAsync("dv_1");
+        await rig.Show.Ok("PANIC SHUTTER");
+        await rig.Show.Ok("SET dv_1 name \"Box two\"");
+        using var busy = new ManualResetEventSlim(ticks);
+        rig.Engine.Lane.Post(() => busy.Wait(Limit));
+        Assert.True(await ShowRig.Eventually(() => rig.LinkName == "Box two"));
+        await Task.Delay(ticks ? 200 : 0);
+        rig.Projector.HeldPolls = "";
+        poll.Answer();
+        var close = await rig.Projector.NextAsync();
+        Assert.True(close.Closed);
+        // What stands there for the line has come to the door by now; no word of the node's says so.
+        await Task.Delay(200);
+        var hand = rig.Show.Run("DEVICE SHUTTER dv_1 OPEN");
+        await Task.Delay(200);
+        Assert.False(rig.Projector.HasMore, "the hand's command went beside the line under way");
+        busy.Set();
+        close.Answer();
+        var open = await rig.Projector.NextAsync();
+        Assert.False(open.Closed);
+        open.Answer();
+        Assert.True((await hand).Ok);
+        Assert.False(rig.Projector.HasMore);
+    }
+
+    /// <summary>A link's name carries a secret the node keeps: the row of a panic's line masks it as the row of a hand's does, and so does what
+    /// STATE says of a line that was refused.</summary>
+    [Fact]
+    public async Task ThePanicsRowMasksWhatAHandsDoes()
+    {
+        const string secret = "Hall9Secret"; // a made-up password
+        var keys = new NodeCredentialStore(null);
+        keys.Set("cr_1", new Credential("", secret));
+        await using var rig = new Rig(name: "Box " + secret, keys: keys);
+        var hand = rig.Show.Run("DEVICE SHUTTER dv_1 CLOSE");
+        (await rig.Projector.NextAsync()).Answer();
+        Assert.True((await hand).Ok);
+        await rig.Show.Ok("PANIC SHUTTER");
+        (await rig.Projector.NextAsync()).Answer();
+        Assert.True(await ShowRig.Eventually(() => rig.Said("DEVICE SHUTTER dv_1 CLOSE")));
+        var rows = rig.Engine.Journal.Recent(200).Where(r => r.Line == "DEVICE SHUTTER dv_1 CLOSE").ToList();
+        Assert.Equal(2, rows.Count);
+        Assert.StartsWith("Box [secret]: shutter closed", rows[0].Text, StringComparison.Ordinal);
+        Assert.Equal(rows[0].Text, rows[1].Text);
+
+        // Pressed again, so that STATE still has a panic to speak of.
+        await rig.Show.Ok("PANIC CLEAR");
+        (await rig.Projector.NextAsync()).Answer();
+        await rig.Show.Ok("PANIC SHUTTER");
+        (await rig.Projector.NextAsync()).Fail("no answer from " + secret);
+        Assert.True(await ShowRig.Eventually(() => rig.Stage("dv_1").StartsWith("refused: ", StringComparison.Ordinal)));
+        Assert.Contains("no answer from [secret]", rig.Stage("dv_1"), StringComparison.Ordinal);
+        var refused = rig.Engine.Journal.Recent(200).Single(r => r.Kind == "refused");
+        Assert.Contains("no answer from [secret]", refused.Text, StringComparison.Ordinal);
+        Assert.DoesNotContain(secret, rig.Stage("dv_1") + refused.Text, StringComparison.Ordinal);
+
+        rig.Projector.Fault = "the cable of " + secret;
+        Assert.False((await rig.Show.Run("DEVICE SHUTTER dv_1 CLOSE")).Ok);
+        await rig.Show.Ok("PANIC CLEAR");
+        List<JournalRow> Faults() => [.. rig.Engine.Journal.Recent(200).Where(r => r.Kind == "fault")];
+        Assert.True(await ShowRig.Eventually(() => Faults().Count == 2));
+        Assert.All(Faults(), f => Assert.EndsWith("IOException: the cable of [secret]", f.Text, StringComparison.Ordinal));
     }
 
     /// <summary>Whoever listens to STATE fails as the PANIC's line ends: the CLEAR's goes all the same.</summary>
