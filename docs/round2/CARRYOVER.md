@@ -7307,3 +7307,97 @@ Round 2 W1 notes:
   `WindowsSuiteJobTests` hold the workflow to it.
 - Not changed: every test runs on every push, as before; the Direct3D 12 leg stays in the `windows` job and still asks
   every project, the Engine's among them (it has no such test today).
+
+## Integrator notes from a mend (three older faults of the air's sound)
+
+- Seen: while an item faded in over another its sound was at the other's volume, and jumped to its own at the switch. A clip whose file
+  only a delivery package has was silent. A film whose sound begins after its picture was heard early by that much, and so was all that
+  follows a hole, for good.
+- Done (`AirAudio.cs`): the item that sounds is at its own volume from its first block. The lane notes an incoming item's volume at each
+  tick, so an edit while it fades in is heard; the one before is stopped before the new one's volume is set, or the output's thread put the
+  old one back (207 of 1000 hand-overs under load). A clip's sound is looked for where its picture is, packages included, and a package's
+  place counts only where the file is. `problem` says a file that stopped reading.
+- Done (`FfmpegAudioDecoder.cs`): each frame's time is held against the place the sound has reached. A tenth of a second or more moves it at
+  once, with silence, by what lasts of it over the next second; less is eased at 0.4 %, a second at a time, after each second it has stayed on one side.
+  A first rule moved anything over 10 ms at once and cut healthy files: the times of Vorbis from other muxers swing by 11 ms, of WMA by 26, of recordings
+  stamped as packets came in by 80. Over 418 whole files made here and 261 of FFmpeg's own samples no healthy one is cut, and nothing is
+  said that is not so.
+- Done, found on the way: a file whose drive or share comes back is heard again, MP4 and MOV too (after a seek to a file's very first byte
+  FFmpeg 9's reader of them finds nothing more); a trimmed ALAC film keeps all its sound (FFmpeg's frame threads give nothing for a good
+  packet beside one that the edit list leaves out, so sound is decoded on one thread); a damaged stretch of a transport stream is read past.
+- Done (`SoundSurvey.cs`): an export's survey reads with that decoder, so what it says of a clip is what is heard. `SoundTrack.cs`: a written
+  file whose sound begins 20 ms late is refused.
+- Found by a second reading of that mend and mended (`FfmpegAudioDecoder.cs`): an easing once begun ran to its end though the times had come
+  back, and a clock that stood still could ask for one so long that memory was written outside its bounds. An easing is now a second long,
+  of 192 samples at most, and is measured again after it. One wrong time silenced the rest of a file: a time past the end the file states
+  moves nothing, one that proves wrong is undone, and a seek always reads the file again. Which files have times is a list of those that do,
+  and no longer of those that do not (a WAV with WMA in it and bare AC-3 and DTS were eased by times FFmpeg only counts). Vorbis in an AVI
+  was 20 to 145 ms late, Opus of 8 kHz in an MKA lost its first 32 ms. A whole part cut from a recording was called cut short, and is not;
+  the words for a file that ends early say what is known: where it ends, and what the file says. A hole is named to an export by the longest
+  that its item plays.
+- Found by a third reading and mended (`FfmpegAudioDecoder.cs`): one following frame was asked to bear a jump out, but in a transport stream one time
+  stands for several frames, so a single damaged bit bore itself out: up to 46 s of silence, or the rest of the file late by as much where a packet
+  was lost beside it. Up to a second is now decoded ahead (2048 frames at most) and the sound moves by the least the times are off by all through it; nothing
+  is read ahead in a file whose times are in their place. The same rule fills holes followed by lone packets or by packets stamped in groups, which stayed early.
+  A hole past the end a joined file states is filled: that length is one part's.
+- Found by a fourth reading and mended (`FfmpegAudioDecoder.cs`, `SoundSurvey.cs`): what lasts of a jump over the next second was still believed
+  where the times had only begun again or went on as no sound does, so files that played whole before the first of these mends lost sound: short Ogg
+  parts joined end to end, films whose clock ran at another speed, sound alone that overlapped itself. The rule is turned round: the sound plays on
+  unless the times that follow say one thing for a whole second, and it is passed by only beside a picture, or to take back silence that wrong times
+  had put in. The place of a file's or a seek's first frame is weighed the same way. An export no longer refuses a clip for damage past the part it
+  plays.
+- Found by a fifth reading and mended (`FfmpegAudioDecoder.cs`, `SoundSurvey.cs`): a second is read ahead as a file is opened and after a seek too, or
+  the first wrong time was believed by itself. A clock that began again at a join was up to a day of silence (MPEG's runs over after 26 hours); in a
+  sound alone a minute or more is another clock, as where recordings of a running stream are joined. A recording that others were put into goes on after
+  them, and an MKV or WebM cluster whose time reads as the file's first, or an OGG recorded from a running stream, no longer adds silence. A share or
+  drive that comes back is opened anew, over HTTP too (FFmpeg answers a short seek from what it had buffered, on the dead connection). A recording in
+  fragments that was joined from its middle is not called cut short, and one that was broken off is. An export stops where a clip's sound cannot be
+  read to its end, also where the damage reaches that end.
+- Found by a sixth reading and mended (`FfmpegAudioDecoder.cs`): a recording into which an advert was put was silent after it for as long as the
+  recording had run by then, unless the advert's clock began within 10 ms of the recording's own first time, or where the recording's clock ran on
+  under it. Every line left by times that go back by more than a second is kept now, and a tenth of a second for each join since is allowed for what
+  the coders put in there. A seek to the end of a recording joined to one with an earlier clock skipped seconds of the other or played nothing to
+  the end of the file: it is read from a second before its landing now, and a wrong time is told from a join by that. In a sound alone a seek into
+  the first tenth of a recording whose clock begins a minute or more on played nothing.
+- Found by a seventh reading and mended (`FfmpegAudioDecoder.cs`): an advert a few tenths longer or shorter than the time it was given was followed by
+  silence for as long as the programme had run, and beside a picture the sound stayed late by that to the end of the file. The picture goes by the file's
+  own times whatever was joined, so no jump puts the sound later than those beside one now; in a sound alone the programme's line is found within a
+  second. Of more than 16 parts put in one after the other the recording's own line was the first forgotten: it is kept. The second read of a seek asked
+  for a time before the file's first where a recording begins with a moment of another whose clock is far ahead, or found the time it asked for in a
+  recording after the landing: it ran to the end of the file then, and nothing was heard. The landing itself is read where that happens.
+- A seek to the place the decoder already stands at, with nothing taken from it, reads nothing.
+- Tests, each failed on the old sources: `AirAudioTests`, `PackageSoundTests`, `SoundPlaceTests`, `SoundProblemTests`, `ExportSoundTests`.
+- Open (`AudioOut.cs`): OpenAL holds a source's gain to 1, so with the master at full an item's volume above 1
+  is heard as 1 and an export has it louder. The mend is
+  `SourceFloat.MaxGain` set to 4 where the source is made, or both held to 1; what a show was mixed by ear with would change either way.
+- Open (`AudioOut.cs`): the same item loaded again after its volume was edited begins one step (10 ms) at the old one: the step sets the
+  source's gain before it asks the timeline. The mend is to set it after.
+- Open (`PlaybackLanes.cs`): `Refresh` takes an edited item's source and place but not its volume, so the item on the air is heard at its new
+  volume from its next load on.
+- Open (`EngineCore.Export.cs`): `SoundFile` says over again what `AirAudio.PathOf` says, without its two checks: a package deleted by hand
+  stops an export whose clip has a file of its own. One function for both closes it.
+- Open (`MediaBackend.cs`): the picture looks for a clip's relative location in the project's own folder; the sound and an export look in the
+  folder a mirror backup keeps for the show too (`ProjectFolderForFiles`), so there a clip can be heard and not seen.
+- Open (`HapPieces.cs`): an optimised version's sound is its source's packets as they are. After a hole in PCM sound the rest is early in the
+  version, a source with Opus or FLAC sound that begins late is refused, and so is one whose sound overlaps itself. It is heard only where
+  the source is not here.
+- Open (`EngineCore.Panic.cs`, `AirAudio.cs`, `FfmpegAudioDecoder.cs`): the PANIC lines' stage and order, a file asked for on the lane, and what
+  the decoder's rules still miss are in docs/ROADMAP.md's open fixes.
+- Known: wrong times that go on for more than a second and land inside the file are silence up to them, however soon after that they come back; a
+  seek past them is heard at once. A file that states no length has no end to hold them against. WMA in an
+  AVI is up to 45 ms early, as it was before.
+- Known: a sound file of WMA, without a picture, begins with 43 to 92 ms of silence, which is what its times say; a WMV film is exact.
+  Recordings joined end to end play through, and a seek past a join lands by the file's own times. A share that dropped is asked
+  for again by the output's next resync, and a handle the system has given up on needs the item loaded again.
+- Not run: a real sound card, a real network share and a pulled drive.
+
+## Integrator notes from a mend (LED output's OFF, said off from the moment it is asked)
+
+- Seen: run 567 failed on `windows-engine` with `LedHostTests.WithOutputOffNothingIsSampled`, 6 frames sampled where 5 were.
+- Cause, as old as the sender (`LedSender.cs`): its thread took the OFF, sent the rig its black frames, and wrote that it was off only after them.
+  Whoever asked in between was told on: the render thread sampled a frame more, and STATE could say "sending" for that moment. A changed rig was
+  said as the old one for as long in the same way. Nothing wrong was sent: the thread drops what comes after an OFF.
+- Done: what was last asked is kept by itself, written as it is asked, and it is what every reader is told; what the thread does is its own.
+  `LedSenderTests.WhatWasAskedIsSaidWhileTheSenderCarriesItOut` asks at each packet of a stop, and failed on the old source.
+- Open (`RenderHost.Led.cs`, found by reading, not run): a frame that was being read back from the card as output went off is sent first as output
+  comes on again, a moment before the right one.

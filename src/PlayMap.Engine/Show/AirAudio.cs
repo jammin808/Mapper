@@ -1,6 +1,9 @@
 using System.Globalization;
+using PlayMap.Core.Media;
+using PlayMap.Core.Media.Optimise;
 using PlayMap.Core.Model;
 using PlayMap.Core.Playback;
+using PlayMap.Engine.Host;
 using PlayMap.Engine.Playback;
 using PlayMap.Media;
 using PlayMap.Media.Audio;
@@ -13,7 +16,8 @@ namespace PlayMap.Engine.Show;
 /// beyond it the item is silent and <see cref="Problem"/> says why) and a panic's transport outcome as the picture does. Its gain
 /// is the air's sound gain (master × panic, <see cref="EngineCore.AirAudioGain"/>) × the item's volume, computed at each service
 /// step at the leader instant of the one instant that step reads (the output runs on the node's own clock, which the network
-/// clock maps to the leader's), so PANIC and MASTER fade sound on the same show clock as picture. The lane decides what plays; a
+/// clock maps to the leader's), so PANIC and MASTER fade sound on the same show clock as picture. An item that comes in over another sounds
+/// at the volume the switch will load it with, so the switch changes no level. The lane decides what plays; a
 /// decoder opens on a worker and is handed over once open; the output's thread only reads. Disposing it stops the sound and lets
 /// go of the output.</summary>
 public sealed class AirAudio : IAsyncDisposable
@@ -28,6 +32,7 @@ public sealed class AirAudio : IAsyncDisposable
     private string _openProblem = "";
     private (string PlaylistId, string ItemId, string MediaId)? _openingFor;
     private FfmpegAudioDecoder? _decoder;
+    private AirTimeline? _timeline;
     private (string PlaylistId, string ItemId, string MediaId)? _failed;
     private string _problem = "";
     private bool _disposed;
@@ -52,21 +57,24 @@ public sealed class AirAudio : IAsyncDisposable
     }
 
     /// <summary>Why the wanted item has no sound ("" when it plays or nothing is wanted): its file cannot sound, or its anchor runs
-    /// at a rate sound does not play (<see cref="AudioOut.Plays"/>).</summary>
+    /// at a rate sound does not play (<see cref="AudioOut.Plays"/>), or its file stopped reading before its end
+    /// (<see cref="FfmpegAudioDecoder.Problem"/>).</summary>
     public string Problem
     {
         get
         {
             (string PlaylistId, string ItemId, string MediaId) playing;
+            string read;
             lock (_gate)
             {
                 if (_problem.Length > 0 || _playing is not { } item)
                     return _problem;
                 playing = item;
+                read = _decoder?.Problem ?? "";
             }
             var rate = AnchorOf(playing.PlaylistId, playing.ItemId).Rate;
             return AudioOut.Plays(rate)
-                ? ""
+                ? read
                 : string.Create(CultureInfo.InvariantCulture,
                     $"sound plays at {AudioOut.MinRate:0.###}× to {AudioOut.MaxRate:0.###}×: the item runs at {rate:0.###}×, so it is silent");
         }
@@ -79,6 +87,7 @@ public sealed class AirAudio : IAsyncDisposable
         {
             if (_disposed)
                 return;
+            _timeline?.NoteVolume();
             _wanted = Wanted(snap, leaderNs);
             if (_failed is not null && _wanted != _failed)
             {
@@ -133,20 +142,21 @@ public sealed class AirAudio : IAsyncDisposable
     /// every tick of the show lane while sound is attached.</summary>
     private Task StartOpen(string path) => Task.Run(() => Open(path));
 
-    /// <summary>The bytes the item names on this machine, as the picture finds them: the file fetched by its hash, else its location
-    /// (a relative one against the project's folder).</summary>
+    /// <summary>Where the item's sound is on this machine, as the picture finds its own and as a file of the show does: the node's store, a delivery
+    /// package, the item's location (a relative one against the show's folder), then the version the picture plays, when that one has sound.</summary>
     private string PathOf(MediaItem media)
     {
-        if (ContentHasher.IsValid(media.ContentHash) && _engine.Services.Media?.PathForHash(media.ContentHash) is { } stored)
+        var node = _engine.Services.Media as MediaBackend;
+        string? Kept(string hash) => !ContentHasher.IsValid(hash) ? null
+            : _engine.Services.Media?.PathForHash(hash) ?? (node?.Packages.TryFind(hash, out var packaged) == true && File.Exists(packaged) ? packaged : null);
+        if (Kept(media.ContentHash) is { } stored)
             return stored;
-        var folder = _engine.ProjectPath is { } project ? Path.GetDirectoryName(Path.GetFullPath(project)) : _engine.Services.ProjectFolder;
-        var path = MediaLibrary.ResolvePath(media, folder);
-        // The source first; when it does not resolve here, the version the picture plays (wp2-optimise), when that one has sound.
-        if (File.Exists(path) || _engine.Services.Media is not { } backend)
+        var path = MediaLibrary.ResolvePath(media, _engine.ProjectFolderForFiles);
+        if (File.Exists(path))
             return path;
-        var formats = (backend as Host.MediaBackend)?.Formats ?? Core.Media.BlockFormats.Bc1 | Core.Media.BlockFormats.Bc3 | Core.Media.BlockFormats.Bc4;
-        var played = Core.Media.Optimise.VersionChoice.Played(media, formats, h => backend.PathForHash(h) is not null);
-        return !ReferenceEquals(played, media) && played.Info.AudioChannels > 0 && backend.PathForHash(played.ContentHash) is { } version ? version : path;
+        var formats = node?.Formats ?? BlockFormats.Bc1 | BlockFormats.Bc3 | BlockFormats.Bc4;
+        var played = VersionChoice.Played(media, formats, h => Kept(h) is not null);
+        return !ReferenceEquals(played, media) && played.Info.AudioChannels > 0 && Kept(played.ContentHash) is { } version ? version : path;
     }
 
     /// <summary>The focused playlist's item on the air at this instant — the incoming one from the instant it first shows, as the
@@ -196,8 +206,13 @@ public sealed class AirAudio : IAsyncDisposable
     private void Hand(FfmpegAudioDecoder decoder, (string PlaylistId, string ItemId, string MediaId) item)
     {
         // The first service step plays at the air's gain now, never at what the output last had (a panic or MASTER 0 while idle).
-        Output.Volume = GainAt(item.PlaylistId, _engine.LeaderNowNs);
-        Output.Play(decoder, new AirTimeline(this, item.PlaylistId, item.ItemId));
+        var timeline = new AirTimeline(this, item.PlaylistId, item.ItemId);
+        timeline.NoteVolume();
+        // The one before, stopped first, cannot put its own volume in this one's place.
+        Output.Stop();
+        Output.Volume = timeline.GainAt(_engine.LeaderNowNs);
+        Output.Play(decoder, timeline);
+        _timeline = timeline;
         _decoder?.Dispose();
         _decoder = decoder;
         _playing = item;
@@ -207,6 +222,7 @@ public sealed class AirAudio : IAsyncDisposable
     private void Silence()
     {
         Output.Stop();
+        _timeline = null;
         _decoder?.Dispose();
         _decoder = null;
         _playing = null;
@@ -221,21 +237,37 @@ public sealed class AirAudio : IAsyncDisposable
         return clip?.Anchor ?? TimelineAnchor.Zero;
     }
 
-    /// <summary>The air's gain × the playlist's volume at a leader instant.</summary>
-    private float GainAt(string playlistId, long leaderNs)
-    {
-        var volume = _engine.Snapshot.Playback.Playlists.TryGetValue(playlistId, out var lane) ? lane.Volume : 1;
-        return (float)(_engine.AirAudioGain(leaderNs) * Math.Clamp(volume, 0, 4));
-    }
-
     /// <summary>The item's timeline as the output's service step reads it, at the leader instant of the step's one instant: the
-    /// anchor's position there, and the air's gain × the playlist's volume there, which the output applies from its next step.</summary>
+    /// anchor's position there, and the air's gain × the item's volume there, which the output applies from its next step.</summary>
     private sealed class AirTimeline(AirAudio owner, string playlistId, string itemId) : IAudioTimeline
     {
+        private double _volume = 1;
+
+        /// <summary>On the lane's tick: the volume the item is loaded with or, while it is still the next, will be at the switch. Read from the lane
+        /// itself, for a next item's volume that is edited is published to nobody before the switch.</summary>
+        public void NoteVolume()
+        {
+            if (owner._engine.Playback.Lane(playlistId) is not { } lane)
+                return;
+            if (lane.ItemId == itemId)
+                Volatile.Write(ref _volume, lane.Volume);
+            else if (lane.NextItemId == itemId)
+                Volatile.Write(ref _volume, lane.NextItem?.Volume ?? lane.Volume);
+        }
+
+        /// <summary>The air's gain × the item's volume at a leader instant. The item on the air has its volume from the snapshot its anchor is
+        /// from; one that is not has what the lane last had for it.</summary>
+        public float GainAt(long leaderNs)
+        {
+            var volume = owner._engine.Snapshot.Playback.Playlists.TryGetValue(playlistId, out var lane) && lane.ItemId == itemId
+                ? lane.Volume : Volatile.Read(ref _volume);
+            return (float)(owner._engine.AirAudioGain(leaderNs) * Math.Clamp(volume, 0, 4));
+        }
+
         public TimelinePosition At(long localNs)
         {
             var leaderNs = owner._engine.Services.Clock.ToLeader(localNs);
-            owner.Output.Volume = owner.GainAt(playlistId, leaderNs);
+            owner.Output.Volume = GainAt(leaderNs);
             return AnchorTimeline.Position(owner.AnchorOf(playlistId, itemId), leaderNs);
         }
     }

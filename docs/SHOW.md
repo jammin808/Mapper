@@ -266,17 +266,56 @@ refused within the commit lead of its instant ("the draft is landing now … —
 
 The on-air playlist's item (the focused playlist, the one the clip verbs drive) plays through one `AudioOut` slaved to the item's
 own anchor (`AnchorTimeline`), so it follows GO, pause, seek, a rate and a panic's transport outcome as the picture does. Its gain
-is the air's sound gain — master × the darkest panic level, from the same `AirFade`s as the picture — × the playlist's volume, read
-at each service step's leader instant and applied from the next step (≤ one 10 ms block behind the picture). The gain is 0 while the
+is the air's sound gain — master × the darkest panic level, from the same `AirFade`s as the picture — × the volume of the item
+that sounds, read at each service step's leader instant and applied from the next step (≤ one 10 ms block behind the picture). An
+item that comes in over another is at its own volume from its first instant, so the switch changes no level. The gain is 0 while the
 node's place in a hot-backup pair keeps what it puts out beside its outputs silent — a hot backup, a fenced node, a primary that has
 just started and listens for its backups (docs/FLEET.md) — and the node with the show sounds from its next step. A decoder opens on
-a worker and is handed over on the lane's tick; it reads the item's own file, or — when that does not resolve on this node and the
-optimised version the picture plays has sound — the version's file. An item that cannot sound says why in
-`STATE.show.sound.problem`: its file has no sound this node can play, or it runs at a rate sound does not play. Sound plays 0.5× to
+a worker and is handed over on the lane's tick; it reads the item's own file, looked for as the picture's is — the node's store, a
+delivery package, then the item's location — or, when none is here and the optimised version the picture plays has sound, the version's
+file. An item that cannot sound says why in `STATE.show.sound.problem`: its file has no sound this node can play; it runs at a rate
+sound does not play; or its file stopped reading before its end, with where ("cut.mp4's sound ends at 0:35, but the file says
+1:10: it may be cut short, copy it again", or the system's own reason and "check the file, and the drive or network it is on"). What was
+read plays, the rest is silent, and a file that reads again is heard again. Sound plays 0.5× to
 2× (its pitch, with the ±0.5 % correction's room beyond either end); at any other rate the item stays on the air silent, as when
 paused, and from the first step back in range its sound resyncs onto the anchor. The exe's show part opens the machine's output
 (`show.airSound`: `default`, `off` or an OpenAL device's name) on the node's own clock — the one the network clock maps to the
 leader's, so an output on any other is refused; a node with no device plays the null output.
+
+An item's sound is beside its picture by the file's own times. Media time 0 is the picture's first instant: a sound that begins later is silent
+until then, one that begins earlier is heard from there on, and a hole of a tenth of a second or more is silence of its length. Under a tenth
+nothing is cut or filled, because the times of whole files swing that far: a place that stays off on one side for a second is eased away at 0.4 %
+and measured again each second, so a lost packet's 21 ms are made up for within seven seconds.
+
+A tenth or more is weighed over the second that follows, read ahead (2048 frames at most), and so is the second after a file's beginning and after a
+seek; nothing is read ahead while the times are in their place. The sound moves only where the times stay off all through that second and go on as
+sound does, and then by the least they are off by. In every other case it plays on as if nothing had been said, so a damaged field that makes up to a
+second of times wrong moves nothing. Times that go back begin again: recordings joined end to end are all heard, one after the other, and a recording
+that others were put into, adverts for one, goes on after them with no silence for the time they took (docs/ROADMAP.md names the clocks nothing tells
+from a hole). An advert need not be as long as the time it was given: beside a picture, times that jump on never put the sound later than the file has
+them, which is where the picture is; in a sound alone the programme goes on after an advert that is less than a second longer or shorter than its
+time, and what it falls short is silent.
+In a sound alone in a TS, MPEG or OGG file times that jump on by
+a minute or more are another recording's clock, and it plays on. Sound is passed by in two cases only: beside a picture, sound that overlaps what was
+just heard by less than a second; and where wrong times had put silence in and come back to where they were, as much sound as that silence took. A
+time more than a second past the end its file states moves nothing, unless the sound is itself past that end.
+
+The first frame of a file, and the one a seek lands on, is weighed the same way: where its time is wrong, the sound goes where the times after it
+have it. Where they go back after a seek's landing by more than a second it is read from a second before that place, which tells a wrong time from a
+join (from the landing after all, where what has that time lies after it in the file): a seek to the end of a recording is heard on into the one after it, and a seek past that end plays the other from as far in. After more than a
+second of wrong times that second may hold no right one: a seek onto the last of them plays from before them.
+
+What it does not mend plays on, early or late by what is missing, until the next hole or seek: a hole that begins within a second of a join or of
+another wrong time; one with less than half a second of the file after it where the file states no length (TS, MPEG, NUT, OGG, and a recording that
+was never closed); one after a join, beside a picture as much of it as the sound was later than the file's times by then, in a sound alone one that ends within
+a second of where the clock would be without the join; sound that loses every other packet. A clock up to about 6 % off its sound's speed is followed: under half a per
+cent by easing, above it by silences of a tenth of a second and, beside a picture, by cuts of as much; one further off plays on. Wrong times that last
+for longer than a second and lie within the file are silence until they come back. A sound file without a picture whose first packets alone say a time
+too early has that much silence after them, as after a hole there. Where the file states no length that is only up to a second of it: over that they
+are taken for wrong, and so is a true hole that long in the first half second. An OGG recorded from a running stream is heard from its first sample.
+
+Only MKV, WebM, MOV, MP4, TS, MPEG, FLV, OGG, WMV and NUT files have times to go by: in every other kind (AVI, WAV, bare AC-3, DTS, AAC or MP3) they
+are only counted, so the sound runs on from the file's beginning and a hole in it is not seen.
 
 Every output runs one service step — on a device's own thread (OpenAL Soft over WASAPI on Windows, PulseAudio or ALSA on Linux),
 on the loopback's pull, on the null output's thread — and each step reads the output's clock once, right after a device's position

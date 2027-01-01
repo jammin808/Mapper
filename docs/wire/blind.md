@@ -66,7 +66,8 @@ the playlist's anchor does both). `SHOW DISARM ALL` is the desk's only.
 owner's as WHOAMI says them, so a client knows the draft is its own; `when` is the boundary in the words an owner's edit is refused
 with while the commit waits ("with the next GO on Show", "at 20:31:05.120").
 `show.rules.commitLeadMs` (34). `show.sound`: `null | {"output":"device|loopback|null","status":"…","item":"it…"|null,
-"gain":0.5,"problem":""}`. Fixture: tests/fixtures/state/show.json (cards: show.cards.json, "Blind" and "Sound").
+"gain":0.5,"problem":""}`. `gain` is the air's, without the item's volume; `problem` is why the item is silent, or from where on
+its file cannot be read (docs/SHOW.md, "Sound on the air"). Fixture: tests/fixtures/state/show.json (cards: show.cards.json, "Blind" and "Sound").
 
 **Events.** `show.blind` (`{"on":true,"owner"}`, `{"on":true,"owner","takenFrom"}` on a takeover, `{"on":false}`), `show.commit` (`{"changes","by","boundary"}`, at the commit's
 instant).

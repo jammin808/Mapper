@@ -152,6 +152,60 @@ The lab checks still to do:
   a node that restarts has forgotten it (`ExportService.cs`).
 - An export's worker that hangs, in a driver or on a lost disk, stays "drawing" at its last speed until a person cancels it or the show is
   armed: nothing looks at how long ago it last said something (`ExportService.cs`).
+- What is left of the sound on the air (docs/SHOW.md):
+  - An item's volume above 1 is heard as 1: OpenAL's own limit (`AudioOut.cs`). A file of the show (docs/EXPORT.md) has it up to 4 times, so it
+    is louder there. The air holds master × volume to 1, so under a master below full such a volume is heard.
+  - The volume of the item that is on the air, edited, is heard when the item is loaded again (`PlaybackLanes.Refresh`).
+  - An optimised version copies its source's sound as it is: it plays what follows a hole in PCM sound early, refuses a source with Opus or FLAC sound that
+    begins late, and one whose sound overlaps itself (`HapPieces.cs`). The air and an export read the source while it is there.
+  - A WAV, W64, CAF, OGG, AVI, TS, MPEG, WMA, WMV or NUT file, bare AAC, AC-3, DTS or MP2, and a film in MKV, WebM or FLV that was cut short cannot
+    be told from a whole one (a sound alone in MKV, WebM or FLV can): its end is silent and nothing is said.
+  - A film whose times go back by a little over a second is taken for a recording that begins again, so the sound after it is late by that much. A
+    film should ask for more than a second unless the times go back to its first (`FfmpegAudioDecoder.cs`).
+  - A hole that begins within a second of a join or of another wrong time, or that has less than half a second of the file after it
+    where the file states no length, is closed up: what follows is early by it
+    (`FfmpegAudioDecoder.cs`, docs/SHOW.md says each case, with those after a join).
+  - After a seek the sound of AC-3 in an MPEG file is one packet (32 ms) late, and that of FLAC in an OGG up to 0.9 s from its place:
+    FFmpeg's own seek in such a file, as before (`FfmpegAudioDecoder.cs`).
+  - Two films joined in one file, the second's clock a later one, have silence of the time between the two, as the picture's times are that far apart
+    (`FfmpegAudioDecoder.cs` plays on in a sound alone of a TS, MPEG or OGG). A clock that falls is no hole in either: FFmpeg has it go on as one that
+    ran over, a day later in a TS, and there the picture alone stands for that long. A film goes on after an advert whose clock is far ahead where its
+    file states a length the advert lies past: an MKV written by a recorder states none, and is silent for as long as the clocks are apart. A TS that
+    ends within its last quarter of a megabyte after an advert has that advert's times for its length, as FFmpeg states it: where the advert's clock
+    is a later one a film is silent from it on then, and a sound alone after two adverts as long as their clocks are apart.
+  - An OGG of several recordings (a web radio's, with one to each song) is heard whole from its beginning. After a seek to a place past its first
+    moments it is heard to the end of the recording the place is in, and a place in a later one may not be found when the file was just opened, in
+    which case it is silent: FFmpeg's own seek in such a file, as before (`FfmpegAudioDecoder.cs`).
+  - An FLV states a length, and one that had another recording put after it states the first one's alone. What begins more than a second and less than
+    a minute after that length is taken for a hole of the one recording, and is silence until then; a minute or more is another clock's and is closed up.
+  - The clock of a TS or MPEG file runs over after 26.5 hours. A hole of more than an hour across that moment is closed up
+    beside a picture; a sound alone plays on over one of a minute, there as anywhere.
+  - Where two recordings joined in one file have the same clock for a while, a seek to a time both have may land in either, and in an MP4 written in
+    fragments one to a time only the earlier has may land at the later one's end. One that lands in an advert plays to the advert's end, and is silent then
+    until the time the programme's clock goes on from: nothing says there that it is one.
+  - Where two recordings joined in one TS have the same clock and one with an earlier clock follows them, a seek into the later part of the first or into
+    the second is silent, as before.
+  - Where the last time of a TS or MPEG file's sound is a wrong one, a seek to a place after that time is silent: FFmpeg takes it for the file's
+    end, as before.
+  - Where the first time of a TS or MPEG file with sound alone is a wrong one by minutes, the file is heard from its beginning, but a seek may be silent
+    to the end. A film is heard from any place then.
+  - A film whose sound ends before its picture is asked for sound many times a second from there on (`AudioOut.cs` holds back at no sound's end). Each time
+    costs a few megabytes read in a TS, but in an MPEG program stream (.mpg, .vob), and in a TS with a recording joined before it, as much as the rest of
+    the file or more, as before.
+  - In a sound alone an advert a second or more longer or shorter than the time it was given is followed by silence for as long as the programme had run
+    before it: its times are those of a hole.
+  - The second read ahead where times jump, as a file is opened and after a seek costs up to 0.1 s of work at once in the heaviest sound there is
+    (WavPack or ALAC of eight channels at 192 kHz), more than the 40 ms an output holds: such a hole may be heard as a drop. Every usual kind
+    takes 3 ms or less.
+  - The lane asks whether a clip's file is there (`AirAudio.PathOf`, on its tick), and waits at the next hand-over for a decoder that is still
+    reading (`AirAudio.Hand` into `AudioOut.Stop`): on a share whose machine has gone each holds every other line until the system gives up.
+    The first belongs on the worker that opens the decoder.
+- A frame of LED output that is being read back from the card as `LED OUTPUT OFF` lands waits there, and is the first one sent at the next ON, one
+  frame before the right one: the pass that collects it is not run while output is off (`RenderHost.Led.cs`). Found by reading, not run.
+- **A PANIC that comes while the one before it still sends its lines** (`EngineCore.Panic.cs`). `STATE.show.panic` can say "applied" of the new
+  one's line before it ran: `SendSystemLineAsync` writes the stage of the line that ended over that of the one that began since. And the two
+  lines of one projector or of FX-OFF can run in the wrong order, so the later PANIC's is undone by the earlier's. A number for each key,
+  raised as a line begins and asked before it runs and before its stage is written, closes both.
 - A scan's own folder is read back as this node wrote it (`ScanArchive.Load` in `ScanOutcome.cs`): its `mesh.ply` is held to the
   bytes of its file but to no import's rules, and a scan's `dataPath` in a project is followed wherever it leads. A show folder or
   a backup from elsewhere brings both.
@@ -868,7 +922,7 @@ Decisions where the lenses disagreed are in docs/COMPETITIVE.md §8. In short: f
 | R4.1 | Mirror redundancy **for deterministic sources**: the backup renders the identical frame; fenced leader election; frame-health auto-takeover with a timeout; `FAILOVER` verb; routing by projector input or router; no automatic switch-back mid-show; live editing continues after failover. Non-deterministic sources are flagged in preflight. **Built for a manual takeover** (docs/FLEET.md): the hot backup draws the primary's frame to the byte, `FAILOVER` takes the show by epoch (kept on disk, the rename flushed, before the backup serves) and the old primary fences itself (one that comes back after the takeover sends nothing before it does), routes switch a projector's input with its read-back, `FAILBACK CONFIRM` swaps the two, only the node with the show sends LED data, video and sound; automatic takeover on silence and a succession list are next round, and WARM and COLD backups, frame keys and a router step after them. **Lab only:** the drill on real projectors and a second machine, and a power cut just after a takeover | ★★★ | L | R2.7, R1.3 |
 | R4.2 | Hardware frame lock where the hardware allows it; a per-output chip (house-locked, framelocked or grouped, else free with its tier "software" and its measured phase); counter-wrap handling; sync-card firmware caveats in preflight. **Built in part:** the per-output lock machine, `SYNC APPLY/LEAVE/REJOIN`, wrap-safe counters, a sync group's members joining and leaving the leader's lock with its counter anchor through the anchor feed; the NVAPI tier is compile-only and locks no output yet. Next (wp3-framelock): on professional GPUs with RTX PRO Sync, NVAPI's present barrier on Direct3D 12 and the `WGL_NV_swap_group` swap group on OpenGL, each output locked only by its own evidence. The DXGI path (`PRESENT PATH DXGI`) has no hardware tier: a node with a board there is to be amber, with `PRESENT PATH D3D12` or `GL` as the fix; every other output is to run the software lock and report its measured phase, never a locked state (docs/round3/PLAN.md D5). **Lab only:** a sync board | ★★★ | M | R2.1 |
 | R4.3 | Fleet view in the Network drawer with 24 h history; `/metrics`, syslog, webhooks; one-click diagnostics bundle. **Built in part:** `HEALTH`, the fleet board (`FLEET`) and the `/health` and `/fleet` feeds on the web port (docs/FLEET.md); not the drawer, the history, `/metrics`, syslog, webhooks or the bundle | ★★ | M | R2.6 |
-| R4.4 | Audio device seam (WASAPI exclusive, ASIO), per-playlist channel matrix, LTC out, audio clock as master. **Built in part:** the input side, one capture per input shared by the analyser and the LTC reader (docs/AUDIO.md); the air's sound — the on-air item through one OpenAL Soft output slaved to its anchor, its gain the master × the darkest panic × the playlist's volume, on the picture's show clock (docs/SHOW.md); not WASAPI exclusive, ASIO, the channel matrix, LTC out or the audio clock as master | ★★ | M | R3.7 |
+| R4.4 | Audio device seam (WASAPI exclusive, ASIO), per-playlist channel matrix, LTC out, audio clock as master. **Built in part:** the input side, one capture per input shared by the analyser and the LTC reader (docs/AUDIO.md); the air's sound — the on-air item through one OpenAL Soft output slaved to its anchor, its gain the master × the darkest panic × the item's volume, on the picture's show clock and beside its picture by the file's own times (docs/SHOW.md); not WASAPI exclusive, ASIO, the channel matrix, LTC out or the audio clock as master | ★★ | M | R3.7 |
 | R4.5 | Scheduler (time of day, holidays, sunset-relative, evaluated by the leader), projector power sequencing with warm-up, boot-to-show service. **Built in part** (round 3's wp3-installer): the supervising service starts the engine in the auto-logged-on show user's session after a boot and restarts it after an exit; no scheduler and no projector power sequencing; L11 not run | ★★ | S | R1.3 |
 | R4.6 | Versioned wire (capabilities in HELLO) and project format with migrations; N-1 interop in CI; LTS show-safe channel with pinned FFmpeg and a driver matrix; never auto-update an armed node. **Built in part** (round 3's wp3-installer): an install, an upgrade or an uninstall is refused while the node answers armed or while a live engine does not answer; there is no updater | ★★★ | M | — |
 | R4.7 | Rescan retargeting when the mesh changes: NRICP mesh deform with crease stiffness; deviation and lattice-residual heat maps | ★★★ | L | R1.4 |

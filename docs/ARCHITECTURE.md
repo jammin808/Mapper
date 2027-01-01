@@ -219,7 +219,7 @@ through Core's contracts (Render does not know FFmpeg; Media does not know GL). 
 - The on-air item's sound (the focused playlist's) plays through one `AudioOut` slaved to the item's anchor: its rate nudged
   by at most ±0.5 % to stay within 10 ms, resynced hard on a jump; it plays rates 0.5× to 2× and is silent at any other, as
   when paused, with `STATE.show.sound.problem` saying why. Its gain is the air's sound gain (master × the darkest panic, from
-  the same fades as the picture) × the playlist's volume, read at each service step's leader instant. Each step reads the
+  the same fades as the picture) × the item's volume, read at each service step's leader instant. Each step reads the
   output's clock (the node's own) once, right after a device's position, and takes the item's position, the gain and the null
   output's playhead at that one instant; the null output's playhead is a function of its clock, and a step consumes its whole
   frames and carries the part of a frame after them (docs/SHOW.md). Sound comes in: one capture per input feeds the analyser and
