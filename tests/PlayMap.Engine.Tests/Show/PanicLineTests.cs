@@ -11,7 +11,7 @@ namespace PlayMap.Engine.Tests.Show;
 /// <summary>A PANIC (or its CLEAR) that comes while the one before it still sends its lines: a line under way is let end, the newest goes as
 /// it does, one between them is never sent, and STATE says of each key only what became of its last line. The projector answers when the test
 /// says so, and the rows of the journal are held on gates, so nothing depends on how the threads run.</summary>
-public sealed class PanicLineTests
+public sealed partial class PanicLineTests
 {
     private static readonly TimeSpan Limit = TimeSpan.FromSeconds(20);
 
@@ -315,12 +315,12 @@ public sealed class PanicLineTests
         Assert.False(rig.Projector.HasMore);
     }
 
-    /// <summary>The projector's link is edited while a PANIC's line stands at its door behind a hand's: the line goes to the door that is there
-    /// now. One that has given way to the CLEAR's goes nowhere.</summary>
+    /// <summary>The projector's link is edited while a PANIC's line stands at its door behind a hand's: it is the same projector, so the line goes as
+    /// that has answered the hand's, by the link that is there now. One that has given way to the CLEAR's goes nowhere.</summary>
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task ALineWhoseDoorAnEditTookAwayGoesToTheNewOne(bool clearFirst)
+    public async Task ALineWhoseDriverAnEditTookAwayGoesByTheNewOne(bool clearFirst)
     {
         await using var rig = new Rig();
         var hand = rig.Show.Run("DEVICE SHUTTER dv_1 OPEN");
@@ -329,6 +329,10 @@ public sealed class PanicLineTests
         if (clearFirst)
             await rig.Show.Ok("PANIC CLEAR");
         await rig.Show.Ok("SET dv_1 name \"Box two\"");
+        await rig.Show.Ticked();
+        Assert.False(rig.Projector.HasMore, "the line went beside the hand's");
+        byHand.Answer();
+        Assert.True((await hand).Ok);
         if (!clearFirst)
         {
             var close = await rig.Projector.NextAsync();
@@ -341,8 +345,6 @@ public sealed class PanicLineTests
         Assert.Equal((false, "Box two"), (open.Closed, open.Name));
         open.Answer();
         Assert.True(await ShowRig.Eventually(() => rig.Said("DEVICE SHUTTER dv_1 OPEN")));
-        byHand.Answer();
-        await hand;
         Assert.Equal(clearFirst ? 0 : 1, rig.Ran("DEVICE SHUTTER dv_1 CLOSE"));
         Assert.False(rig.Projector.HasMore);
     }
@@ -430,11 +432,10 @@ public sealed class PanicLineTests
         Assert.False(rig.Projector.HasMore);
     }
 
-    /// <summary>While an edit waits for a projector's poll, every command that comes waits in one queue until the node's links are the project's
-    /// again. A panic's line passes it once, as a hand's does: one that passed twice would end behind a hand's given later. Each pass writes a row
-    /// for a link that cannot be one, and that tells how many there were.</summary>
+    /// <summary>Before its place is taken each command makes the node's links the project's, a panic's line once as a hand's does. Each time writes a
+    /// row for a link that cannot be one, and that tells how many there were.</summary>
     [Fact]
-    public async Task APanicsLinePassesTheLinksQueueOnceAsAHandsDoes()
+    public async Task APanicsLineMakesTheLinksTheProjectsOnceAsAHandsDoes()
     {
         await using var rig = new Rig(unfit: true);
         int Passes() => rig.Engine.Journal.Recent(200).Count(r => r.Kind == "device" && r.Text.StartsWith("Unfit: ", StringComparison.Ordinal));
@@ -450,8 +451,8 @@ public sealed class PanicLineTests
     }
 
     /// <summary>A PANIC's line, a hand's later command and a poll stand at the projector's door behind a slow command as the device is edited. Where
-    /// the door still leads to the same projector the line keeps its place there; where it does not, the line goes to the projector the device is
-    /// now.</summary>
+    /// it still is the same projector each keeps its place; where it is another, the line goes to that one at once, and the hand's, given for the one
+    /// before, is refused.</summary>
     [Theory]
     [InlineData("name \"Box two\"")]
     [InlineData("pollIntervalMs 20000")]
@@ -467,18 +468,89 @@ public sealed class PanicLineTests
         await rig.PollFallsDueBehindAsync();
         await rig.Show.Ok("SET dv_1 " + edit);
         await rig.Show.Ticked();
-        await rig.Show.Ticked();
-        slow.Answer();
         var moved = edit.StartsWith("host", StringComparison.Ordinal);
-        foreach (var closed in new[] { !moved, moved })
+        if (!moved)
+        {
+            Assert.False(rig.Projector.HasMore, "the line went beside the slow command");
+            slow.Answer();
+        }
+        foreach (var closed in moved ? new[] { true } : [true, false])
         {
             var next = await rig.Projector.NextAsync();
-            Assert.Equal((closed, closed && moved ? "127.0.0.2" : "127.0.0.1"), (next.Closed, next.Host));
+            Assert.Equal((closed, moved ? "127.0.0.2" : "127.0.0.1"), (next.Closed, next.Host));
             next.Answer();
         }
+        slow.Answer();
         Assert.True((await first).Ok);
-        Assert.True((await hand).Ok);
+        var byHand = await hand;
+        Assert.Equal(!moved, byHand.Ok);
+        if (moved)
+            Assert.Contains("not sent: the device was set to another projector", byHand.Payload, StringComparison.Ordinal);
         Assert.True(await ShowRig.Eventually(() => rig.Stage("dv_1") == "applied"), rig.Stage("dv_1"));
+        Assert.False(rig.Projector.HasMore);
+    }
+
+    /// <summary>A projector on a dead line is being read as it is edited: the lines to the others, a PANIC's and a hand's, do not wait for it.</summary>
+    [Fact]
+    public async Task AnEditOfOneProjectorHoldsNoLineToAnother()
+    {
+        await using var rig = new Rig(reads: true);
+        var poll = await rig.PollUnderWayAsync("dv_2");
+        await rig.Show.Ok("SET dv_2 name \"Other two\"");
+        await rig.Show.Ok("PANIC SHUTTER");
+        var close = await rig.Projector.NextAsync();
+        Assert.Equal((true, "127.0.0.1"), (close.Closed, close.Host));
+        close.Answer();
+        var hand = rig.Show.Run("DEVICE SHUTTER dv_1 OPEN");
+        (await rig.Projector.NextAsync()).Answer();
+        Assert.True((await hand).Ok);
+        rig.Projector.HeldPolls = "";
+        poll.Answer();
+    }
+
+    /// <summary>A hand's commands wait at a projector as its device is edited, and one is under way: each is answered with what became of it, and has its
+    /// row.</summary>
+    [Fact]
+    public async Task AHandsCommandIsAnsweredThoughTheDeviceWasEdited()
+    {
+        await using var rig = new Rig();
+        var (close, open) = (rig.Show.Run("DEVICE SHUTTER dv_1 CLOSE"), rig.Show.Run("DEVICE SHUTTER dv_1 OPEN"));
+        var first = await rig.Projector.NextAsync();
+        Assert.True(first.Closed);
+        await rig.Show.Ok("SET dv_1 name \"Box two\"");
+        first.Answer();
+        Assert.True((await close.WaitAsync(Limit)).Ok);
+        var second = await rig.Projector.NextAsync();
+        Assert.Equal((false, "Box two"), (second.Closed, second.Name));
+        second.Answer();
+        Assert.True((await open.WaitAsync(Limit)).Ok);
+        Assert.Equal((1, 1), (rig.Ran("DEVICE SHUTTER dv_1 CLOSE"), rig.Ran("DEVICE SHUTTER dv_1 OPEN")));
+    }
+
+    /// <summary>The node stops while a PANIC's line stands at the projector's door behind a hand's: the line has its row, and its stage is its
+    /// end.</summary>
+    [Fact]
+    public async Task ALineAtTheDoorAsTheNodeStopsHasItsRow()
+    {
+        var rig = new Rig();
+        Ask byHand;
+        Task<CommandReply> hand;
+        try
+        {
+            hand = rig.Show.Run("DEVICE SHUTTER dv_1 OPEN");
+            byHand = await rig.Projector.NextAsync();
+            await rig.Show.Ok("PANIC SHUTTER");
+        }
+        finally
+        {
+            await rig.DisposeAsync();
+        }
+        Assert.Equal("not sent: the node is stopping", rig.Stage("dv_1"));
+        var row = Assert.Single(rig.Engine.Journal.Recent(200), r => r.Line == "DEVICE SHUTTER dv_1 CLOSE");
+        Assert.Equal(("refused", "not sent: the node is stopping", "PlayMap"), (row.Kind, row.Text, row.Who));
+        Assert.True((await hand.WaitAsync(Limit)).Ok);
+        Assert.Contains("the node stopped before the projector answered", (await hand).Payload, StringComparison.Ordinal);
+        byHand.Answer();
         Assert.False(rig.Projector.HasMore);
     }
 

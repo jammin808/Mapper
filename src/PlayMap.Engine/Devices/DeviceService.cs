@@ -51,7 +51,10 @@ public sealed class DeviceService : IAsyncDisposable
 {
     private readonly DeviceServiceOptions _options;
     private readonly Lock _gate = new();
-    private readonly SemaphoreSlim _sync = new(1, 1);
+
+    /// <summary>Held while the manager's links are made the project's: two threads that do it at once leave the later project's.</summary>
+    private readonly Lock _sync = new();
+
     private readonly Dictionary<string, DeviceCommandView> _last = new(StringComparer.Ordinal);
     private ImmutableArray<ProjectorLink> _links = [];
     private EngineCore? _engine;
@@ -119,9 +122,9 @@ public sealed class DeviceService : IAsyncDisposable
         }
         BindUdp();
         Manager.Start();
-        void OnProject(long revision) => _ = SyncLinksAsync();
+        void OnProject(long revision) => FollowProject();
         engine.ProjectChanged += OnProject;
-        _ = SyncLinksAsync();
+        FollowProject();
         return new Detach(() =>
         {
             engine.ProjectChanged -= OnProject;
@@ -149,51 +152,73 @@ public sealed class DeviceService : IAsyncDisposable
     }
 
     /// <summary>Makes the manager's links the project's (latest wins; a link that cannot be one is journalled and
-    /// left out).</summary>
-    public async Task SyncLinksAsync()
+    /// left out). It waits for no projector.</summary>
+    private void FollowProject()
     {
         EngineCore? engine;
         lock (_gate)
             engine = _engine;
         if (engine is null)
             return;
-        await _sync.WaitAsync().ConfigureAwait(false);
         try
         {
-            var links = ImmutableArray.CreateBuilder<ProjectorLink>();
-            foreach (var d in engine.Store.Project.Stage.Devices)
+            lock (_sync)
             {
-                var (link, problem) = ToProjectorLink(d);
-                if (link is not null)
-                    links.Add(link);
-                else
-                    Journal("device", $"{d.Name}: {problem}", false);
+                var links = ImmutableArray.CreateBuilder<ProjectorLink>();
+                foreach (var d in engine.Store.Project.Stage.Devices)
+                {
+                    var (link, problem) = ToProjectorLink(d);
+                    if (link is not null)
+                        links.Add(link);
+                    else
+                        Journal("device", $"{d.Name}: {problem}", false);
+                }
+                var next = links.ToImmutable();
+                if (next.SequenceEqual(_links))
+                    return;
+                Manager.SetLinks(next);
+                _links = next;
             }
-            var next = links.ToImmutable();
-            if (next.SequenceEqual(_links))
-                return;
-            _links = next;
-            await Manager.SetLinksAsync(next).ConfigureAwait(false);
             engine.FactsChanged();
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            // A link change that fails (a driver that will not close) is the journal's to say; the next edit tries again.
-            _links = [];
+            // A link change that fails is the journal's to say; the next command or edit tries again.
+            lock (_sync)
+                _links = [];
             Journal("device", "the projector links could not be updated — " + ex.Message, false);
-        }
-        finally
-        {
-            _sync.Release();
         }
     }
 
-    /// <summary>One command through the link's gate; the outcome is remembered for STATE and journalled.</summary>
+    /// <summary><see cref="FollowProject"/>, for a caller that awaits: it is done as this returns.</summary>
+    public Task SyncLinksAsync()
+    {
+        FollowProject();
+        return Task.CompletedTask;
+    }
+
+    /// <summary>A place at the door of the projector the project names now (<see cref="DeviceManager.Stand"/>), for a command that is decided
+    /// only as it is let in.</summary>
+    public DevicePlace Stand(string linkId, bool follows)
+    {
+        FollowProject();
+        return Manager.Stand(linkId, follows);
+    }
+
+    /// <summary>One command through the link's door; the outcome is remembered for STATE and journalled. Its place there is taken before this
+    /// returns to who called: a command given later goes later.</summary>
     public async Task<CommandResult> RunAsync(string linkId, string words, Func<IProjectorDriver, CancellationToken, Task<CommandResult>> command, CancellationToken ct)
     {
-        await SyncLinksAsync().ConfigureAwait(false);
-        var result = await Manager.RunAsync(linkId, command, ct).ConfigureAwait(false);
-        Remember(linkId, words, result);
+        using var place = Stand(linkId, follows: false);
+        return await RunAsync(place, words, command, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>One command from a place at the link's door; the outcome is remembered for STATE.</summary>
+    public async Task<CommandResult> RunAsync(DevicePlace place, string words, Func<IProjectorDriver, CancellationToken, Task<CommandResult>> command, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(place);
+        var result = await place.RunAsync(command, ct).ConfigureAwait(false);
+        Remember(place.LinkId, words, result);
         return result;
     }
 
@@ -205,7 +230,7 @@ public sealed class DeviceService : IAsyncDisposable
     /// the lens read and recorded; instructions for what its protocol lacks.</summary>
     public async Task<WorkflowOutcome> PrepareForScanAsync(string linkId, CancellationToken ct)
     {
-        await SyncLinksAsync().ConfigureAwait(false);
+        FollowProject();
         var driver = Manager.Driver(linkId) ?? throw new InvalidOperationException($"no projector link {linkId}");
         var outcome = await new WorkflowRunner().RunAsync(Manager, MappingWorkflows.PrepareForScan(driver, _options.Shutter), null, ct).ConfigureAwait(false);
         Remember(linkId, "prepare for scan", Outcome("prepare for scan", outcome));
@@ -216,7 +241,7 @@ public sealed class DeviceService : IAsyncDisposable
     /// (video black without a shutter).</summary>
     public async Task<WorkflowOutcome> BlackFrameAsync(string linkId, Func<CancellationToken, Task>? capture, CancellationToken ct)
     {
-        await SyncLinksAsync().ConfigureAwait(false);
+        FollowProject();
         var driver = Manager.Driver(linkId) ?? throw new InvalidOperationException($"no projector link {linkId}");
         var outcome = await new WorkflowRunner().RunAsync(Manager, MappingWorkflows.BlackFrame(driver, _options.Shutter), capture, ct).ConfigureAwait(false);
         Remember(linkId, "black frame", Outcome("black frame", outcome));
@@ -226,7 +251,7 @@ public sealed class DeviceService : IAsyncDisposable
     /// <summary>The projector's own identify pattern for <paramref name="hold"/>, then patterns off.</summary>
     public async Task<WorkflowOutcome> IdentifyAsync(string linkId, TimeSpan hold, CancellationToken ct)
     {
-        await SyncLinksAsync().ConfigureAwait(false);
+        FollowProject();
         var driver = Manager.Driver(linkId) ?? throw new InvalidOperationException($"no projector link {linkId}");
         var outcome = await new WorkflowRunner().RunAsync(Manager, MappingWorkflows.Identify(driver, hold), null, ct).ConfigureAwait(false);
         Remember(linkId, "identify", Outcome("identify", outcome));
@@ -296,7 +321,6 @@ public sealed class DeviceService : IAsyncDisposable
         await Manager.DisposeAsync().ConfigureAwait(false);
         if (_udp is not null)
             await _udp.DisposeAsync().ConfigureAwait(false);
-        _sync.Dispose();
     }
 
     private sealed class Detach(Action detach) : IAsyncDisposable
