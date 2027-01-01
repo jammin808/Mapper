@@ -354,7 +354,8 @@ public sealed class SoundProblemTests : IDisposable
         Assert.Matches("^cut\\.m(p4|4a)'s sound ends at 0:04, but the file says 0:05", decoder.Problem);
     }
 
-    /// <summary>One file over HTTP, as a share that drops the line: nothing of it from <see cref="BreaksAt"/> to <see cref="GoesOnAt"/> is sent.</summary>
+    /// <summary>One file over HTTP, as a share that drops the line: nothing of it from <see cref="BreaksAt"/> to <see cref="GoesOnAt"/> is sent. Each
+    /// connection is answered by itself: a player that goes to another place opens the next before it lets the last one go.</summary>
     private sealed class Share : IAsyncDisposable
     {
         private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
@@ -367,6 +368,8 @@ public sealed class SoundProblemTests : IDisposable
         public Share(string name, byte[] file)
         {
             (_name, _file) = (name, file);
+            // What a player has not read holds the server's writing, as on a slow line, and not by this machine's buffers.
+            _listener.Server.SendBufferSize = 8192;
             _listener.Start();
             _serving = ServeAsync();
         }
@@ -379,24 +382,25 @@ public sealed class SoundProblemTests : IDisposable
 
         private async Task ServeAsync()
         {
+            var answers = new List<Task>();
             try
             {
                 while (true)
-                {
-                    using var client = await _listener.AcceptTcpClientAsync(_stop.Token);
-                    await AnswerAsync(client.GetStream());
-                }
+                    answers.Add(AnswerAsync(await _listener.AcceptTcpClientAsync(_stop.Token)));
             }
             catch (OperationCanceledException)
             {
                 // Disposed.
             }
+            await Task.WhenAll(answers);
         }
 
-        private async Task AnswerAsync(NetworkStream stream)
+        private async Task AnswerAsync(TcpClient client)
         {
+            using var held = client;
             try
             {
+                var stream = client.GetStream();
                 using var reader = new StreamReader(stream, Encoding.ASCII, leaveOpen: true);
                 var from = 0;
                 while (await reader.ReadLineAsync(_stop.Token) is { Length: > 0 } line)
@@ -412,6 +416,10 @@ public sealed class SoundProblemTests : IDisposable
             catch (IOException)
             {
                 // The player went to another place: its next connection asks for it.
+            }
+            catch (OperationCanceledException)
+            {
+                // Disposed.
             }
         }
 
