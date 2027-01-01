@@ -225,6 +225,9 @@ The lab checks still to do:
     eight do not answer the next item is silent and STATE says so, and it is heard once one of them does.
   - A file that stops answering while it plays is not opened anew beside itself: its item is heard again when that read returns, or once another item has
     played and this one comes back. Only a file that has not opened yet is asked for anew (`AirAudio.Follow`).
+  - A copy that stopped part way but has its whole size, as FLAC, WMA, NUT or Ogg Theora, is read again about 16 times a second from the break to the
+    item's end: an end that comes with a problem has no wait of its own (`AudioOut.Voice.Gave`). Of a 21 MB FLAC each of them read 81 MB. It is silent
+    there and STATE names the file. As before; found by random runs. It should wait as an end that gives nothing does.
 - An `LED OUTPUT OFF` and the ON after it that both come before the sender's thread has woken for the first are one change to it: no black frame
   goes out, and a frame it was handed just before the OFF is sent (`LedSender.TakeControl` keeps only the last request). Found by reading, not run.
 - **What `PANIC CLEAR` forgets to take back** (`EngineCore.Panic.cs`). Effects stay bypassed, or a shutter stays closed, after a clear that says it
@@ -243,8 +246,14 @@ The lab checks still to do:
   and the clear's, is not lost: it stands at the new door too (`EngineCore.StandAgain`). Where the projector carries such a line out as its door is done
   away with, the journal and the panic's stage say how it went, and the device's own `command` in STATE keeps the one before (read, not run). And the
   new door knows nothing of a hand's command or a poll still under way at the old one, so a PANIC's line may then reach the projector before that has
-  ended (run), and one that serves a single controller would turn it away (read, not run). To mend: let whoever waits at the old door go to the new
-  one, and let the new one open only as what is under way at the old has ended.
+  ended (run), and one that serves a single controller would turn it away (read, not run). The other way about too: a hand's command given after the
+  edit may pass a PANIC's or the clear's line that is still at the old door, which then lands last and stands (2 of 8830 random rounds, more often
+  before the panics' lines had a way of their own). To mend: let whoever waits at the old door go to the new one, and let the new one open only as
+  what is under way at the old has ended.
+- A PANIC's or the clear's line that waits at a projector as the node stops may end with no row in the journal: the links close under it, and the
+  engine may be gone before its next tick (9 of 441 random stops, 54 before). Each way should be ended once as the node stops. A driver that throws
+  on a command while an edit takes its door away is journalled as `ObjectDisposedException`, not as its own fault (`DeviceManager.RunAsync`), and
+  `DeviceService.SyncLinksAsync` may throw the same, unobserved, as the node stops.
 - **Commands that come while an edit of any projector's link waits for a poll to end** (`DeviceService.SyncLinksAsync`) wait for it too, whichever
   projector they are for: a PANIC's line for a good projector behind an edit of a dead one, for as long as that one's poll takes. Older than the panics'
   lines and the same for a hand's commands; seen in a test with a poll that is held. They are let go in the order they came, but each leaves that queue
