@@ -23,7 +23,15 @@ public sealed partial class EngineCore
     private const long NsPerMs = 1_000_000;
     private ImmutableArray<AirReturn> _returns = [];
     private readonly List<PanicStep> _panicSteps = [];
-    private readonly ConcurrentDictionary<string, string> _panicLines = new(StringComparer.Ordinal);
+
+    /// <summary>The line of each key a panic sent last, or will: what STATE says of the key is that line's own stage, so a line that ends
+    /// once another has begun under its key has nothing left to say. Put and taken on the lane, read by any thread.</summary>
+    private readonly ConcurrentDictionary<string, PanicSend> _panicLines = new(StringComparer.Ordinal);
+
+    /// <summary>What was sent last under each key, and what calls it back: done as a line that says otherwise is sent, not while that one
+    /// only waits for its instant. On the lane.</summary>
+    private readonly Dictionary<string, PanicWay> _panicSent = new(StringComparer.Ordinal);
+
     private volatile IAirLevels? _levels;
 
     /// <summary>The air's own levels, without the holds.</summary>
@@ -37,6 +45,25 @@ public sealed partial class EngineCore
 
     /// <summary>A panic's own line waiting for the panic's instant (PANIC … AT).</summary>
     private sealed record PanicLine(long AtLeaderNs, string Text, string Key);
+
+    /// <summary>What the lines last sent under a key say, one or the same said again, and what calls them back together.</summary>
+    private sealed record PanicWay(string Text, CancellationTokenSource Back);
+
+    /// <summary>One line of a panic's own and how far it has come: scheduled, sent, or what it ended as.</summary>
+    private sealed class PanicSend(string stage)
+    {
+        private volatile string _stage = stage;
+
+        public string Stage
+        {
+            get => _stage;
+            set => _stage = value;
+        }
+
+        public bool IsAnswered => _stage is not ("scheduled" or "sent");
+
+        public bool IsTaken => _stage is "applied" or "accepted";
+    }
 
     /// <summary>What let go of a playlist (or will, at its step's instant) so a panic's transport outcome holds: the playlist and
     /// the words.</summary>
@@ -589,34 +616,63 @@ public sealed partial class EngineCore
             SendSystemLine(text, key);
             return;
         }
-        _panicLines[key] = "scheduled";
+        _panicLines[key] = new PanicSend("scheduled");
         _panicLinesDue.Add(new PanicLine(at, text, key));
     }
 
+    /// <summary>A panic's line on its way: from here on the key is its own, and a line sent before it under that key that says otherwise
+    /// runs no more. The order is the one the panics have on the lane, kept where a line takes hold: one for the effects in its turn on the
+    /// lane, one for a projector at that projector's own door, where one at a time is let in. The line before is called back from wherever
+    /// it is, so it either has left the door or never goes through it, and a projector that does not answer it keeps nothing waiting. One
+    /// that says the same is left on its way, for calling it back would only have the projector begin again; the new one still goes behind
+    /// it, for a hand's own line may stand between the two.</summary>
     private void SendSystemLine(string text, string key)
     {
         if (!WireGrammar.TryParse(text, out var line, out _))
             return;
-        _panicLines[key] = "sent";
+        if (!_panicSent.TryGetValue(key, out var way) || way.Text != text)
+        {
+            if (way is not null)
+                _ = CallBackAsync(way.Back);
+            _panicSent[key] = way = new PanicWay(text, new CancellationTokenSource());
+        }
+        var calledBack = way.Back.Token;
+        var sent = new PanicSend("sent");
+        _panicLines[key] = sent;
+        var effects = key == FxLineKey;
         // A line of the node's own is journalled as it runs: sent behind the row of the PANIC that sends it, at once from the tick. Begun
         // by the PANIC's dispatcher, off the lane, it is sent from there with no further hop; from the lane (a tick, a member's air
         // line) it leaves the lane first.
-        AfterRow(() => _ = _lane.IsOnLane ? Task.Run(() => SendSystemLineAsync(line, key), CancellationToken.None) : SendSystemLineAsync(line, key));
+        AfterRow(() => _ = _lane.IsOnLane ? Task.Run(() => SendSystemLineAsync(line, effects, sent, calledBack), CancellationToken.None)
+            : SendSystemLineAsync(line, effects, sent, calledBack));
     }
 
-    private async Task SendSystemLineAsync(WireLine line, string key)
+    /// <summary>Calls a line back: from this call on it begins nothing more; what waits for it is woken off the lane.</summary>
+    private static async Task CallBackAsync(CancellationTokenSource line)
+    {
+        await line.CancelAsync().ConfigureAwait(false);
+        line.Dispose();
+    }
+
+    /// <summary>Sends one line and keeps what became of it. The effects' line is asked whether it was called back in the very turn on the
+    /// lane that runs it, so no line sent since stands between the two; a projector's is asked at its door.</summary>
+    private async Task SendSystemLineAsync(WireLine line, bool effects, PanicSend sent, CancellationToken calledBack)
     {
         string stage;
         try
         {
-            var reply = await HandleAsync(line, SystemSession, CancellationToken.None).ConfigureAwait(false);
+            var answer = effects ? await _lane.RunAsync(() => HandleAsync(line, SystemSession, calledBack).AsTask()).ConfigureAwait(false)
+                : HandleAsync(line, SystemSession, calledBack).AsTask();
+            var reply = await answer.ConfigureAwait(false);
             stage = reply.Ok ? (reply.Applied ? "applied" : "accepted") : "refused: " + (reply.Payload ?? "");
+            if (!reply.Ok && calledBack.IsCancellationRequested)
+                Journal.Add("panic", $"{line.Raw} gave way to the line a later panic sent in its place");
         }
         catch (ObjectDisposedException)
         {
             stage = "not sent: the node is stopping";
         }
-        _panicLines[key] = stage;
+        sent.Stage = stage;
         FactsChanged();
     }
 
@@ -767,11 +823,11 @@ public sealed partial class EngineCore
     private void WritePanicLines(Utf8JsonWriter w)
     {
         w.WriteStartArray("devices");
-        foreach (var (key, stage) in _panicLines.ToArray().OrderBy(kv => kv.Key, StringComparer.Ordinal))
+        foreach (var (key, line) in _panicLines.ToArray().OrderBy(kv => kv.Key, StringComparer.Ordinal))
         {
             w.WriteStartObject();
             w.WriteString("id", key);
-            w.WriteString("stage", stage);
+            w.WriteString("stage", line.Stage);
             w.WriteEndObject();
         }
         w.WriteEndArray();
@@ -1402,9 +1458,9 @@ public sealed partial class EngineCore
     /// instant.</summary>
     private long AnsweredFrom(HeldPart part, string[] keys, OutputPanicAir air, long over, long now)
     {
-        if (part.AnsweredNs is null && !keys.Any(k => _panicLines.TryGetValue(k, out var stage) && stage is "scheduled" or "sent"))
+        if (part.AnsweredNs is null && !keys.Any(k => _panicLines.TryGetValue(k, out var line) && !line.IsAnswered))
         {
-            var taken = part.WaitsFor == HeldFor.PanicShutters && keys.Any(k => _panicLines.TryGetValue(k, out var stage) && stage is "applied" or "accepted");
+            var taken = part.WaitsFor == HeldFor.PanicShutters && keys.Any(k => _panicLines.TryGetValue(k, out var line) && line.IsTaken);
             part.AnsweredNs = taken ? now + MakeSafe.ShutterBladesMs * NsPerMs : now;
         }
         return Math.Min(part.AnsweredNs ?? long.MaxValue, Math.Max(over, air.Level.StartLeaderNs) + MakeSafe.AnswerMs * NsPerMs);
