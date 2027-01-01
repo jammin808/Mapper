@@ -34,6 +34,9 @@ public sealed partial class EngineCore
     /// <summary>The way each key's lines go, one behind the other. The table is the lane's; a way keeps itself.</summary>
     private readonly Dictionary<string, PanicWay> _panicWays = new(StringComparer.Ordinal);
 
+    /// <summary>By key, what the panic in force did that <c>PANIC CLEAR</c> has to take back. The lane's.</summary>
+    private readonly Dictionary<string, PanicHeld> _panicHeld = new(StringComparer.Ordinal);
+
     private volatile IAirLevels? _levels;
 
     /// <summary>The air's own levels, without the holds.</summary>
@@ -45,8 +48,22 @@ public sealed partial class EngineCore
     /// <summary>A transport outcome waiting for its fade's end: the playlist and what happens to it.</summary>
     private sealed record PanicStep(long AtLeaderNs, string PlaylistId, PanicOutcome Outcome);
 
-    /// <summary>A panic's own line waiting for the panic's instant (PANIC … AT).</summary>
-    private sealed record PanicLine(long AtLeaderNs, string Text, string Key);
+    /// <summary>A panic's own line waiting for the panic's instant (PANIC … AT), and the outputs it is for.</summary>
+    private sealed record PanicLine(long AtLeaderNs, string Text, string Key, ImmutableArray<string> Outputs);
+
+    /// <summary>What a panic did to one key, until it is taken back: kept as it was pressed, whatever the outputs are in, or the devices
+    /// belong to, since.</summary>
+    private sealed class PanicHeld
+    {
+        /// <summary>The outputs still in the panic that asked for the key's line, sent or scheduled.</summary>
+        public HashSet<string> Outputs { get; } = new(StringComparer.Ordinal);
+
+        /// <summary>A line of it was sent, whatever came of it: there is something to take back.</summary>
+        public bool Went { get; set; }
+
+        /// <summary>The line sent last; null when none was, or by the node before it was started again.</summary>
+        public PanicSend? Last { get; set; }
+    }
 
     /// <summary>One line of a panic's own and how far it has come: scheduled, waiting for the one before it, sent, or what it ended
     /// as.</summary>
@@ -216,7 +233,7 @@ public sealed partial class EngineCore
         var released = Releases(p, entries, SchedulePanicSteps(p, entries, now, refused));
         notes.AddRange(released.Select(ReleaseNote));
         notes.AddRange(refused);
-        RunPanicLines(p, entries, clear: false, start);
+        RunPanicLines(p, entries, start);
         RebuildLevels();
         RaiseEvent("panic", start, w =>
         {
@@ -286,7 +303,9 @@ public sealed partial class EngineCore
             return CommandReply.Fail(error);
         if (_air.Panic is not { } panic)
             return CommandReply.Fail("not in panic — the air is the show's");
-        var cleared = panic.Outputs.Where(o => targets.Any(t => t.Id == o.OutputId)).ToList();
+        // An output taken out of the show while in panic has no name left to clear it by: clearing every output clears it too.
+        var every = targets.Count == p.Outputs.Length;
+        var cleared = panic.Outputs.Where(o => targets.Any(t => t.Id == o.OutputId) || (every && p.FindOutput(o.OutputId) is null)).ToList();
         if (cleared.Count == 0)
             return CommandReply.Fail($"{string.Join(", ", targets.Select(t => t.Name))} {(targets.Count == 1 ? "is" : "are")} not in panic");
         var now = LeaderNowNs;
@@ -305,17 +324,8 @@ public sealed partial class EngineCore
         var still = remaining.IsEmpty ? null : panic with { Outputs = remaining, Seq = ++_panicSeq };
         _returns = [.. _returns.Where(r => !returns.Any(n => n.OutputId == r.OutputId)), .. returns];
         DropStepsNotShownBy(p, remaining);
-        // A line an output still in panic needs stays as it is; a line the cleared outputs were still waiting to send is dropped
-        // (it never went, so nothing is sent to take it back).
-        var untouched = PanicLineKeys(p, remaining);
-        foreach (var due in _panicLinesDue.Where(d => !untouched.Contains(d.Key)).ToList())
-        {
-            _panicLinesDue.Remove(due);
-            _panicLines.TryRemove(due.Key, out _);
-            untouched.Add(due.Key);
-        }
         SetAir(a => a with { Panic = still });
-        RunPanicLines(p, cleared, clear: true, now, untouched);
+        TakeBackPanicLines(cleared);
         RebuildLevels();
         RaiseEvent("panic.clear", now, w =>
         {
@@ -644,24 +654,72 @@ public sealed partial class EngineCore
     }
 
     /// <summary>The lines a panic sends as the node itself, through the gate like any other: every projector linked to a SHUTTER
-    /// output closes (opens on clear); FX-OFF bypasses every effect (and lets them back on clear). Each answer is kept as that
-    /// device's or the effects' stage in STATE.</summary>
-    private void RunPanicLines(Project p, IEnumerable<OutputPanicAir> entries, bool clear, long at, IReadOnlySet<string>? untouched = null)
+    /// output closes; FX-OFF bypasses every effect. Each answer is kept as that device's or the effects' stage in STATE.</summary>
+    private void RunPanicLines(Project p, IEnumerable<OutputPanicAir> entries, long at)
     {
-        var sent = new HashSet<string>(StringComparer.Ordinal);
+        var lines = new List<(string Key, string Text, List<string> Outputs)>();
         foreach (var e in entries)
         {
-            if (e.Outcome == PanicOutcome.Shutter && p.FindOutput(e.OutputId) is { } o)
+            if (e.Outcome == PanicOutcome.FxOff)
+                Add(FxLineKey, "FX BYPASS ALL ON", e.OutputId);
+            else
+                foreach (var key in ShutterKeys(p, e))
+                    Add(key, $"DEVICE SHUTTER {key} CLOSE", e.OutputId);
+        }
+        foreach (var (key, text, outputs) in lines)
+        {
+            HeldOf(key).Outputs.UnionWith(outputs);
+            SendSystemLineAt(at, text, key, [.. outputs]);
+        }
+
+        void Add(string key, string text, string output)
+        {
+            var known = lines.Find(l => l.Key == key);
+            if (known.Outputs is { } outputs)
+                outputs.Add(output);
+            else
+                lines.Add((key, text, [output]));
+        }
+    }
+
+    private PanicHeld HeldOf(string key)
+    {
+        if (!_panicHeld.TryGetValue(key, out var held))
+            _panicHeld[key] = held = new PanicHeld();
+        return held;
+    }
+
+    /// <summary>The cleared outputs need nothing any more. A key no output still in panic asked for is let go: what was sent is taken back,
+    /// waiting or under way as it may be, and what only waited for its instant is dropped. A key another output asked for stays as it is.</summary>
+    private void TakeBackPanicLines(List<OutputPanicAir> cleared)
+    {
+        for (var i = _panicLinesDue.Count - 1; i >= 0; i--)
+        {
+            var due = _panicLinesDue[i];
+            var left = due.Outputs.RemoveAll(id => cleared.Any(o => o.OutputId == id));
+            if (left.IsEmpty)
+                _panicLinesDue.RemoveAt(i);
+            else
+                _panicLinesDue[i] = due with { Outputs = left };
+        }
+        foreach (var (key, held) in _panicHeld.ToList())
+        {
+            held.Outputs.ExceptWith(cleared.Select(o => o.OutputId));
+            if (held.Outputs.Count == 0)
             {
-                foreach (var d in LinkedDevices(p, o))
-                {
-                    if (untouched?.Contains(d.Id) != true && sent.Add(d.Id))
-                        SendSystemLineAt(at, $"DEVICE SHUTTER {d.Id} {(clear ? "OPEN" : "CLOSE")}", d.Id);
-                }
+                _panicHeld.Remove(key);
+                if (held.Went)
+                    SendSystemLine(key == FxLineKey ? "FX BYPASS ALL OFF" : $"DEVICE SHUTTER {key} OPEN", key);
+                else
+                    _panicLines.TryRemove(key, out _);
             }
-            else if (e.Outcome == PanicOutcome.FxOff && untouched?.Contains(FxLineKey) != true && sent.Add(FxLineKey))
+            else if (!_panicLinesDue.Exists(d => d.Key == key))
             {
-                SendSystemLineAt(at, clear ? "FX BYPASS ALL OFF" : "FX BYPASS ALL ON", FxLineKey);
+                // The line that waited for its instant is dropped: what there is to say of the key is what became of the one before it.
+                if (held.Last is { } last)
+                    _panicLines[key] = last;
+                else
+                    _panicLines.TryRemove(key, out _);
             }
         }
     }
@@ -669,24 +727,20 @@ public sealed partial class EngineCore
     /// <summary>The key of the effects' line in a panic's lines (a device's key is its id).</summary>
     private const string FxLineKey = "fx";
 
-    /// <summary>The keys of the lines these outputs' panic holds: each projector linked to a SHUTTER output, and the effects' line
-    /// for FX-OFF.</summary>
-    private static HashSet<string> PanicLineKeys(Project p, IEnumerable<OutputPanicAir> entries)
+    /// <summary>The keys of the lines a SHUTTER output asks for: the projectors linked to it.</summary>
+    private static IEnumerable<string> ShutterKeys(Project p, OutputPanicAir e) =>
+        e.Outcome == PanicOutcome.Shutter && p.FindOutput(e.OutputId) is { } o ? LinkedDevices(p, o).Select(d => d.Id) : [];
+
+    /// <summary>The projectors a panic closed, or will, for an output: as they were linked to it then.</summary>
+    private string[] ShuttersHeldFor(string outputId)
     {
-        var keys = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var e in entries)
+        var keys = new List<string>();
+        foreach (var (key, held) in _panicHeld)
         {
-            if (e.Outcome == PanicOutcome.Shutter && p.FindOutput(e.OutputId) is { } o)
-            {
-                foreach (var d in LinkedDevices(p, o))
-                    keys.Add(d.Id);
-            }
-            else if (e.Outcome == PanicOutcome.FxOff)
-            {
-                keys.Add(FxLineKey);
-            }
+            if (key != FxLineKey && held.Outputs.Contains(outputId))
+                keys.Add(key);
         }
-        return keys;
+        return [.. keys];
     }
 
     /// <summary>The projectors linked to an output: by the output itself or by the projector it drives.</summary>
@@ -695,7 +749,7 @@ public sealed partial class EngineCore
 
     /// <summary>A panic's line now, or waiting for the panic's instant on the show clock (a projector's shutter cannot be scheduled
     /// in the projector, so the node sends it when the instant comes).</summary>
-    private void SendSystemLineAt(long at, string text, string key)
+    private void SendSystemLineAt(long at, string text, string key, ImmutableArray<string> outputs)
     {
         if (at <= LeaderNowNs)
         {
@@ -703,7 +757,7 @@ public sealed partial class EngineCore
             return;
         }
         _panicLines[key] = new PanicSend(null, "scheduled");
-        _panicLinesDue.Add(new PanicLine(at, text, key));
+        _panicLinesDue.Add(new PanicLine(at, text, key, outputs));
     }
 
     /// <summary>A panic's line in its turn on the lane: the next of its key from here on, whenever it goes. One that says the same as the
@@ -716,6 +770,8 @@ public sealed partial class EngineCore
             _panicWays[key] = way = new PanicWay();
         var asked = way.Ask(line);
         _panicLines[key] = asked;
+        if (_panicHeld.TryGetValue(key, out var held))
+            (held.Went, held.Last) = (true, asked);
         // A line of the node's own is journalled as it runs: sent behind the row of the PANIC that sends it, at once from the tick.
         AfterRow(() => LetPanicLineGo(way, asked));
     }
@@ -947,6 +1003,17 @@ public sealed partial class EngineCore
         var outcome = PanicMath.TryParse(e.GetProperty("outcome").GetString() ?? "", out var parsed) ? parsed : outputs[0].Outcome;
         var panic = new PanicAir(outcome, e.GetProperty("by").GetString() ?? "", e.GetProperty("since").GetInt64(), now,
             e.TryGetProperty("hard", out var hard) && hard.GetBoolean(), [.. outputs], ++_panicSeq);
+        // The node that went away sent its lines: the clear takes them back. What a HARD outcome had sent before it was one, the record does not say.
+        foreach (var o in outputs)
+        {
+            string[] keys = o.Outcome == PanicOutcome.FxOff ? [FxLineKey] : [.. ShutterKeys(p, o)];
+            foreach (var key in keys)
+            {
+                var held = HeldOf(key);
+                held.Went = true;
+                held.Outputs.Add(o.OutputId);
+            }
+        }
         SetAir(a => a with { Panic = panic });
         RebuildLevels();
         Journal.Add("recovery", $"in panic again: {Plural(outputs.Count, "output")} at {PanicMath.Json(outcome)} as when the node went away");
@@ -1611,8 +1678,7 @@ public sealed partial class EngineCore
         long? from = air switch
         {
             { Outcome: PanicOutcome.Safe, Safe: not null } => air.SafeFromLeaderNs,
-            { Outcome: PanicOutcome.Shutter } when part.WaitsFor == HeldFor.PanicShutters && Store.Project.FindOutput(id) is { } o =>
-                AnsweredFrom(part, [.. LinkedDevices(Store.Project, o).Select(d => d.Id)], air, over, now),
+            { Outcome: PanicOutcome.Shutter } when part.WaitsFor == HeldFor.PanicShutters => AnsweredFrom(part, ShuttersHeldFor(id), air, over, now),
             not null when PanicMath.Darkens(air.Outcome) => air.Level.StartLeaderNs + air.Level.DurationNs,
             _ => null,
         };
