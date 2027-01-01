@@ -228,8 +228,6 @@ The lab checks still to do:
   - An Ogg film damaged in its middle is heard again up to two seconds later than the damage ends, and up to that much later than before: each ask
     there reads 2 MB, and asks wait for what they cost. On a machine with no sound device a file that broke off is not asked again until a seek; nothing
     is heard there, but STATE goes on naming the file after it was copied whole.
-- An `LED OUTPUT OFF` and the ON after it that both come before the sender's thread has woken for the first are one change to it: no black frame
-  goes out, and a frame it was handed just before the OFF is sent (`LedSender.TakeControl` keeps only the last request). Found by reading, not run.
 - **What `PANIC CLEAR` forgets to take back** (`EngineCore.Panic.cs`). Effects stay bypassed, or a shutter stays closed, after a clear that says it
   cleared: `FX BYPASS ALL OFF` or `DEVICE SHUTTER <projector> OPEN` by hand brings them back.
   - After a second press: HARD makes every panicked output black, and the clear then finds no output that was FX-OFF or SHUTTER. Run for FX-OFF;

@@ -7464,7 +7464,7 @@ LED output's first frame after ON (`RenderHost.Led.cs`)
   OFF and ON, frames and a card that answers, frames and one that does not; with a slot free and with none; and the two places within a
   frame. All failed on the old source. Three more: an OFF and ON in each of two and of three frames in a row, and that the first frame of an ordinary
   return is sampled.
-- Open (`LedSender.cs`, by reading, not run): OFF and ON that both come before the sender's thread wakes are one change to it (docs/ROADMAP.md).
+- Open then, closed since (the entry on LED output's OFF and ON, below): OFF and ON that both come before the sender's thread wakes.
 - Known: a read the card fails to give back is counted as still on its way until the context goes: the pass then stays in the frame while output is off,
   and for each such read one good frame more is dropped after an ON.
 - Not run: a projector, a sound card, an LED node or a real card; the browser and desk were not driven by hand.
@@ -7561,3 +7561,22 @@ LED output's first frame after ON (`RenderHost.Led.cs`)
   that comes back, a copy that goes on, a jump, a damaged middle.
 - Known: a file that is being copied at its whole size is asked at each look that sees it written, up to four times a second, whatever an ask costs.
 - Not run: a real share whose line drops, a drive with a bad place, a real sound card, Windows.
+
+## Integrator notes from a mend (LED output's OFF and the ON that comes at once after it)
+
+- Seen by reading, then in tests: the sender kept one waiting word for the master, the last. An OFF and an ON that both came before its thread woke
+  were no change: no black frame, no sACN termination, and a frame handed in before the OFF went out after the ON. One node turned off and on so
+  (`StopNode`, then two programs) was left stopped until the master was turned off and on.
+- Done (`LedSender.cs`): what is asked, a program, the master, a node's stop, waits in one list and is carried out in its order. An OFF, a node's OFF and an
+  ON drop the frames handed in so far, under the lock the thread takes a frame under, and it takes none while a request waits. What a node was sent before a
+  `HOLD` is not sent again by the 900 ms repeat after the ON.
+- One waking blacks a node once, however many OFFs it takes, since nothing goes to it in between. Of two programs in a row only the later waits, unless the
+  earlier lets a node go, which stops it. Past 64 waiting requests they are folded to what they come to: a stop for each node, the last program, the
+  master. So the list is bounded by the nodes, and the ordinary pump allocates nothing.
+- A master's word that changes nothing is none, and so is a node's stop while the output is off. So an OFF after an `OFF HOLD` blacks nothing, woken in
+  between or not; before, that hung on the moment. A node let go with `HOLD` that comes back and is turned off before a frame of its own now goes dark.
+- The end of the node carries out what still waits before it blacks the rest: an `OFF HOLD` just before it keeps its look.
+- The engine needed no change: it drops what it was drawing or reading back across an OFF already.
+- Tests: `LedSenderOrderTests`, 26 cases, 18 of which failed on the old source. One compares 400 random lists of requests, woken after each, woken once,
+  and folded after every third; 1500 such lists of up to 90 requests gave no difference either.
+- Not run: an LED node, a real network, Windows.
