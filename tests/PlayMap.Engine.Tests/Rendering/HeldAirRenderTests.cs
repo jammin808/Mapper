@@ -4,6 +4,7 @@ using PlayMap.Core.Model;
 using PlayMap.Core.Numerics;
 using PlayMap.Core.Show;
 using PlayMap.Core.Wire;
+using PlayMap.Engine.Rendering;
 using PlayMap.Engine.Tests.Led;
 using PlayMap.Engine.Tests.VideoIo;
 
@@ -230,6 +231,339 @@ public sealed class HeldAirRenderTests
         await rig.Ok("OUTPUT SOURCE op_1 color:#0000FF");
         await Pass(rig, 100);
         Assert.Equal(Green, await Centre(rig));
+    }
+
+    /// <summary>Runs a body while the render thread draws nothing.</summary>
+    private static async Task WithNoFrame(RenderHost host, Func<Task> body)
+    {
+        using var begun = new SemaphoreSlim(0);
+        using var go = new ManualResetEventSlim();
+        var blocked = host.InvokeAsync(_ =>
+        {
+            begun.Release();
+            return go.Wait(HostRig.Patience);
+        });
+        Assert.True(await begun.WaitAsync(HostRig.Patience), "the render thread did not take the work");
+        try
+        {
+            await body();
+        }
+        finally
+        {
+            go.Set();
+            Assert.True(await blocked.WaitAsync(HostRig.Patience), "the render thread was held too long");
+        }
+    }
+
+    /// <summary>Moves the clock on and waits for the lane's tick, never for a frame.</summary>
+    private static async Task Tick(EngineCore engine, PlayMap.Core.Time.ManualClock clock, double ms)
+    {
+        clock.AdvanceMs(ms);
+        var now = engine.LeaderNowNs;
+        Assert.True(await OpsRig.Eventually(() => engine.ShowTickedNs >= now), "the lane did not tick");
+        // The next frame is for an instant behind that tick, as on a clock that runs.
+        clock.AdvanceMs(1);
+    }
+
+    /// <summary>A freeze is let go of and a second one's hold begins before a frame is drawn between them: the hold keeps the picture the
+    /// room was let go to, never the first freeze's. A hold that lay before the first was let go of keeps what it lay over.</summary>
+    [Theory]
+    [InlineData("PANIC FREEZE", "PANIC FREEZE", true, true)]
+    [InlineData("PANIC FREEZE", "PANIC FREEZE", false, true)]
+    [InlineData("PANIC FREEZE", "FREEZE ON", false, true)]
+    [InlineData("FREEZE ON", "FREEZE ON", false, true)]
+    [InlineData("FREEZE ON", "PANIC FREEZE", false, true)]
+    [InlineData("PANIC FREEZE", "FREEZE ON", true, false)]
+    [InlineData("FREEZE ON", "FREEZE ON", true, false)]
+    [InlineData("FREEZE ON", "PANIC FREEZE", true, false)]
+    public async Task AHoldThatBeginsBehindAFreezesEndKeepsWhatTheRoomWasLetGoTo(string first, string second, bool laidBefore, bool own)
+    {
+        await using var rig = One();
+        Assert.Equal(Red, await Centre(rig));
+        await rig.Ok(first);
+        await Pass(rig, 100);
+        await rig.Ok("OUTPUT SOURCE op_1 color:#00FF00");
+        await Pass(rig, 100);
+        Assert.Equal(Red, await Centre(rig));
+        var still = Hear(rig.Engine, second);
+        await Pass(rig, laidBefore ? 110 : 50);
+        await WithNoFrame(rig.Host, async () =>
+        {
+            await rig.Ok(Off(first));
+            await Tick(rig.Engine, rig.Clock, 60);
+        });
+        await Pass(rig, 50);
+        Assert.Equal(own ? Green : Red, await Centre(rig));
+        await rig.Ok("OUTPUT SOURCE op_1 color:#0000FF");
+        await Pass(rig, 50);
+        Assert.Equal(own ? Green : Red, await Centre(rig));
+        // Let go of without its turn, the show is back.
+        still.Dispose();
+        await Pass(rig, 300);
+        Assert.Equal((0, 0, 255), await Centre(rig));
+    }
+
+    /// <summary>Two outputs, one let go of: it keeps what it was let go to, and the one still frozen what it had, also where more is sent
+    /// before a frame is drawn.</summary>
+    [Theory]
+    [InlineData("")]
+    [InlineData("MASTER 50; MASTER 100")]
+    [InlineData("SET op_2 name \"Side\"")]
+    [InlineData("FREEZE ON; FREEZE OFF")]
+    public async Task AHoldBehindOneOutputsEndLeavesTheOtherAsItWas(string behind)
+    {
+        await using var rig = HostRig.Start(HostRig.WithOutputs(HostRig.Screen("op_1", SourceRef.Solid("#FF0000"), 64, 48), HostRig.Screen("op_2", SourceRef.Solid("#FF0000"), 64, 48)));
+        Assert.Equal(Red, await Centre(rig));
+        await rig.Ok("PANIC FREEZE");
+        await Pass(rig, 100);
+        await rig.Ok("OUTPUT SOURCE op_1 color:#00FF00");
+        await rig.Ok("OUTPUT SOURCE op_2 color:#00FF00");
+        var still = Hear(rig.Engine, "PANIC FREEZE");
+        await Pass(rig, 110);
+        await WithNoFrame(rig.Host, async () =>
+        {
+            await rig.Ok("PANIC CLEAR ON op_1 FADE 0");
+            await Tick(rig.Engine, rig.Clock, 10);
+            foreach (var line in behind.Split("; ", StringSplitOptions.RemoveEmptyEntries))
+                await rig.Ok(line);
+        });
+        await Pass(rig, 50);
+        Assert.Equal(Green, await Centre(rig));
+        Assert.Equal(Red, await Centre(rig, "op_2"));
+        await Turn(rig, still);
+        await Pass(rig, 300);
+        Assert.Equal(Green, await Centre(rig));
+    }
+
+    /// <summary>A PANIC FREEZE at an instant of its own, which comes before a frame is drawn since the last freeze's end.</summary>
+    [Theory]
+    [InlineData("FREEZE ON")]
+    [InlineData("PANIC FREEZE")]
+    public async Task AFreezeAtItsOwnInstantBehindAFreezesEndKeepsWhatTheRoomWasLetGoTo(string first)
+    {
+        await using var rig = One();
+        Assert.Equal(Red, await Centre(rig));
+        await rig.Ok(first);
+        await Pass(rig, 100);
+        await rig.Ok("OUTPUT SOURCE op_1 color:#00FF00");
+        await Pass(rig, 100);
+        Assert.Equal(Red, await Centre(rig));
+        await WithNoFrame(rig.Host, async () =>
+        {
+            await rig.Ok(Off(first));
+            await rig.Ok("PANIC FREEZE AT +30");
+            await Tick(rig.Engine, rig.Clock, 60);
+        });
+        await Pass(rig, 50);
+        await rig.Ok("OUTPUT SOURCE op_1 color:#0000FF");
+        await Pass(rig, 100);
+        Assert.Equal(Green, await Centre(rig));
+    }
+
+    /// <summary>A strip on a canvas with two outputs: it stays with an output that is still frozen, and once none is it keeps what the room
+    /// was let go to, whichever output the hold behind is over. The same with a frame drawn in between and with none.</summary>
+    [Theory]
+    [InlineData("PANIC FREEZE", "PANIC FREEZE", "PANIC CLEAR ON op_1 FADE 0", false)]
+    [InlineData("PANIC FREEZE", "PANIC FREEZE", "PANIC CLEAR FADE 0", true)]
+    [InlineData("PANIC FREEZE ON op_2", "PANIC FREEZE ON op_1", "PANIC CLEAR FADE 0", true)]
+    [InlineData("PANIC FREEZE ON op_2", "PANIC FREEZE ON op_1", "OUTPUT ENABLE op_2 OFF", true)]
+    [InlineData("PANIC FREEZE ON op_2", "FREEZE ON", "PANIC CLEAR FADE 0", true)]
+    public async Task AStripOnACanvasFollowsTheLastOutputLetGoOf(string first, string second, string clear, bool own)
+    {
+        foreach (var paced in (bool[])[true, false])
+        {
+            await using var leds = await Strips.Start(two: true);
+            var rig = leds.Rig;
+            await LedVerbTests.Ok(rig.Engine, first);
+            await leds.Step(100);
+            await LedVerbTests.Ok(rig.Engine, Green1);
+            await leds.Step(100);
+            Assert.Equal([255, 0, 0], (await leds.Slots())[12..15]);
+            using var still = Hear(rig.Engine, second);
+            await leds.Step(50);
+            if (paced)
+            {
+                await LedVerbTests.Ok(rig.Engine, clear);
+                await leds.Step(60);
+            }
+            else
+            {
+                await WithNoFrame(rig.Host, async () =>
+                {
+                    await LedVerbTests.Ok(rig.Engine, clear);
+                    await Tick(rig.Engine, rig.Clock, 60);
+                });
+            }
+            await leds.Step(50);
+            await LedVerbTests.Ok(rig.Engine, Blue1);
+            await leds.Step(100);
+            byte[] colour = own ? [0, 255, 0] : [255, 0, 0];
+            Assert.Equal(colour, (await leds.Slots())[12..15]);
+        }
+    }
+
+    /// <summary>A send that follows two outputs, one of them let go of or switched off, a test pattern on both or none: what it keeps behind
+    /// a freeze's end is the same whether a frame was drawn before the next hold began or not.</summary>
+    [Theory]
+    [InlineData("PANIC FREEZE", "", "PANIC CLEAR FADE 0", true)]
+    [InlineData("PANIC FREEZE", "", "PANIC CLEAR ON op_1 FADE 0", true)]
+    [InlineData("PANIC FREEZE ON op_1", "PATTERN GRID", "PANIC CLEAR FADE 0", true)]
+    [InlineData("FREEZE ON", "", "FREEZE OFF; OUTPUT ENABLE op_1 OFF", true)]
+    public async Task ASendKeepsTheSameBehindAFreezesEndWithAFrameOrWithout(string first, string over, string clear, bool moves)
+    {
+        var kept = new List<byte>();
+        foreach (var paced in (bool[])[true, false])
+        {
+            await using var send = new SendRig(two: true);
+            var rig = send.Rig;
+            await rig.Ok(first);
+            await Pass(rig, 100);
+            await rig.Ok("SET cv_main background \"#606060\"");
+            if (over.Length > 0)
+                await rig.Ok(over);
+            var before = await send.Luma();
+            using var still = Hear(rig.Engine, "FREEZE ON");
+            await Pass(rig, 50);
+            async Task End()
+            {
+                foreach (var line in clear.Split("; "))
+                    await rig.Ok(line);
+            }
+            if (paced)
+            {
+                await End();
+                await Pass(rig, 60);
+            }
+            else
+            {
+                await WithNoFrame(rig.Host, async () =>
+                {
+                    await End();
+                    await Tick(rig.Engine, rig.Clock, 60);
+                });
+            }
+            await Pass(rig, 50);
+            await rig.Ok("SET cv_main background \"#000000\"");
+            kept.Add(await send.Luma());
+            Assert.Equal(moves, Math.Abs(kept[^1] - before) > 20);
+        }
+        Assert.Equal(kept[0], kept[1]);
+    }
+
+    /// <summary>A send stays on what it has while every output is still, one by the air's freeze and one by a line that waits, whatever
+    /// else of the air is let go of meanwhile.</summary>
+    [Theory]
+    [InlineData("PANIC FREEZE ON op_2; PATTERN GRID", "PANIC FREEZE ON op_1", "PATTERN OFF")]
+    [InlineData("PANIC FREEZE", "PANIC FX-OFF ON op_1", "PANIC CLEAR ON op_1 FADE 0")]
+    public async Task ASendStaysWhereEveryOutputIsStillOneWayOrTheOther(string first, string second, string clear)
+    {
+        await using var send = new SendRig(two: true);
+        var rig = send.Rig;
+        foreach (var line in first.Split("; "))
+        {
+            await rig.Ok(line);
+            await Pass(rig, 100);
+        }
+        var before = await send.Luma();
+        using var still = Hear(rig.Engine, second);
+        await Pass(rig, 110);
+        await rig.Ok("SET cv_main background \"#000000\"");
+        await rig.Ok(clear);
+        await Pass(rig, 100);
+        Assert.Equal(before, await send.Luma());
+    }
+
+    /// <summary>A look sent behind the freeze's end, before the next hold begins and before a frame is drawn, is what the hold keeps.</summary>
+    [Theory]
+    [InlineData("FREEZE ON")]
+    [InlineData("PANIC FREEZE")]
+    public async Task ALookSentBehindAFreezesEndIsWhatTheHoldKeeps(string first)
+    {
+        await using var rig = One();
+        Assert.Equal(Red, await Centre(rig));
+        await rig.Ok(first);
+        await Pass(rig, 100);
+        using var still = Hear(rig.Engine, "FREEZE ON");
+        await Pass(rig, 50);
+        await WithNoFrame(rig.Host, async () =>
+        {
+            await rig.Ok(Off(first));
+            await rig.Ok("OUTPUT SOURCE op_1 color:#00FF00");
+            await Tick(rig.Engine, rig.Clock, 60);
+        });
+        await Pass(rig, 50);
+        Assert.Equal(Green, await Centre(rig));
+    }
+
+    /// <summary>An output that was off as the freeze was let go of and is on again before a frame is drawn.</summary>
+    [Fact]
+    public async Task AnOutputOffAsTheFreezeEndsKeepsNothingOfItEither()
+    {
+        await using var rig = One();
+        Assert.Equal(Red, await Centre(rig));
+        await rig.Ok("FREEZE ON");
+        await Pass(rig, 100);
+        await rig.Ok("OUTPUT ENABLE op_1 OFF");
+        await rig.Ok("OUTPUT SOURCE op_1 color:#00FF00");
+        await Pass(rig, 100);
+        using var still = Hear(rig.Engine, "FREEZE ON");
+        await Pass(rig, 50);
+        await WithNoFrame(rig.Host, async () =>
+        {
+            await rig.Ok("FREEZE OFF");
+            await rig.Ok("OUTPUT ENABLE op_1 ON");
+            await Tick(rig.Engine, rig.Clock, 60);
+        });
+        await Pass(rig, 50);
+        Assert.Equal(Green, await Centre(rig));
+    }
+
+    /// <summary>The send that follows the air and the strips keep the same as the output does there.</summary>
+    [Theory]
+    [InlineData("PANIC FREEZE", "PANIC FREEZE", true, true)]
+    [InlineData("FREEZE ON", "FREEZE ON", false, true)]
+    [InlineData("FREEZE ON", "FREEZE ON", true, false)]
+    public async Task TheSendAndTheLedsKeepWhatTheRoomWasLetGoToAsWell(string first, string second, bool laidBefore, bool own)
+    {
+        await using (var send = new SendRig())
+        {
+            var rig = send.Rig;
+            var lit = await send.Luma();
+            await rig.Ok(first);
+            await Pass(rig, 100);
+            await rig.Ok("SET cv_main background \"#606060\"");
+            Assert.Equal(lit, await send.Luma());
+            using var still = Hear(rig.Engine, second);
+            await Pass(rig, laidBefore ? 110 : 50);
+            await WithNoFrame(rig.Host, async () =>
+            {
+                await rig.Ok(Off(first));
+                await Tick(rig.Engine, rig.Clock, 60);
+            });
+            await Pass(rig, 50);
+            await rig.Ok("SET cv_main background \"#000000\"");
+            var kept = await send.Luma();
+            Assert.InRange(kept, own ? 60 : lit, own ? lit - 40 : lit);
+        }
+        await using var leds = await Strips.Start();
+        await LedVerbTests.Ok(leds.Rig.Engine, first);
+        await leds.Step(100);
+        await LedVerbTests.Ok(leds.Rig.Engine, Green1);
+        await leds.Step(100);
+        using var waits = Hear(leds.Rig.Engine, second);
+        await leds.Step(laidBefore ? 110 : 50);
+        await WithNoFrame(leds.Rig.Host, async () =>
+        {
+            await LedVerbTests.Ok(leds.Rig.Engine, Off(first));
+            await Tick(leds.Rig.Engine, leds.Rig.Clock, 60);
+        });
+        await leds.Step(50);
+        await LedVerbTests.Ok(leds.Rig.Engine, Blue1);
+        await leds.Step(100);
+        byte[] colour = own ? [0, 255, 0] : [255, 0, 0];
+        var slots = await leds.Slots();
+        Assert.Equal(colour, slots[..3]);
+        Assert.Equal(colour, slots[12..15]);
     }
 
     /// <summary>Lines that run one right behind the other, no frame drawn between them, end as they do with frames between.</summary>

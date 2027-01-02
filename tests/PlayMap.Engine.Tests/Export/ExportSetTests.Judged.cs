@@ -26,18 +26,18 @@ public sealed partial class ExportSetTests
         var folder = Path.Combine(Exports, await Made());
         Assert.Equal("current", Set.State);
         byte[] was = [];
-        async Task Rewrite(string name)
+        async Task Another(string name)
         {
             was = await File.ReadAllBytesAsync(Path.Combine(folder, name));
-            await File.WriteAllBytesAsync(Path.Combine(folder, name), [.. was[..^1], (byte)(was[^1] ^ 1)]);
+            await Rewrite(Path.Combine(folder, name), [.. was[..^1], (byte)(was[^1] ^ 1)]);
         }
-        await Rewrite("01-Opening--day-1-Stage-left.mp4");
+        await Another("01-Opening--day-1-Stage-left.mp4");
         await Look();
         Assert.Equal(("unknown", "1 of 4 files was written since and not read yet. A full preflight reads it"), (Set.State, Set.Words));
         var said = Rig.State().GetProperty("export").GetProperty("sets")[0];
         Assert.Equal(("unknown", Set.Words), (said.GetProperty("state").GetString(), said.GetProperty("words").GetString()));
         Assert.Equal((Core.Bus.Light.Amber, "unknown", Line), await Row(PreflightDepth.Quick));
-        await Rewrite("02-Slide-Stage-right.mp4");
+        await Another("02-Slide-Stage-right.mp4");
         await Look();
         Assert.Equal(("unknown", "2 of 4 files were written since and not read yet. A full preflight reads them"), (Set.State, Set.Words));
         Assert.Equal((Core.Bus.Light.Amber, "changed", Line), await Row(PreflightDepth.Full));
@@ -185,20 +185,20 @@ public sealed partial class ExportSetTests
         await Look();
         Assert.Equal("current", Set.State);
         var bytes = await File.ReadAllBytesAsync(version);
-        await File.WriteAllBytesAsync(version, bytes);
+        await Rewrite(version, bytes);
         await Look();
         Assert.Equal("unknown", Set.State);
         Assert.Equal("current", (await Preflight(PreflightDepth.Full)).Value);
         bytes[^1] ^= 1;
-        await File.WriteAllBytesAsync(version, bytes);
+        await Rewrite(version, bytes);
         Assert.StartsWith("backup files of Main: stale: the media changed since it was made (clip.mp4", (await Preflight(PreflightDepth.Full)).Note, StringComparison.Ordinal);
         // The source is where its sound comes from: it counts as it did.
         bytes[^1] ^= 1;
-        await File.WriteAllBytesAsync(version, bytes);
+        await Rewrite(version, bytes);
         Assert.Equal("current", (await Preflight(PreflightDepth.Full)).Value);
         bytes = await File.ReadAllBytesAsync(source);
         bytes[^1] ^= 1;
-        await File.WriteAllBytesAsync(source, bytes);
+        await Rewrite(source, bytes);
         Assert.Equal("stale", (await Preflight(PreflightDepth.Full)).Value);
     }
 

@@ -134,7 +134,7 @@ no plan uses the show's default, black over one second):
 | SAFE | dips to black over half the fade, shows the planned look, up over the other half | keep running | dips back to the show |
 | SHUTTER | stays | keep running; every projector linked to the output closes its shutter | opens them |
 | FX-OFF | stays | keep running; `FX BYPASS ALL ON` | `FX BYPASS ALL OFF` |
-| HARD | black at once | pause at once | as BLACK |
+| HARD | black at once | pause at once | as BLACK; the shutters and effects of the press before it too |
 
 When outputs showing one playlist disagree, the most conservative transport outcome wins (HARD, BLACK, REWIND, NEXT, RUN).
 From an item taken out of its list, NEXT cues the one now in its place.
@@ -183,10 +183,13 @@ clear, waits until the line before it is answered, refused or given up by the dr
 some projectors serve one controller at a time. So a shutter that is still closing opens once it has closed. A line that waits keeps its place at the
 projector: a status poll or a hand's `DEVICE` command that comes after the press goes behind it, so the last command given stands, whoever gave it. Of
 several presses meanwhile only the last goes, the same words as the line before it or not; each of the others is never sent, and the journal says
-`gave way unsent`. A new name, output, projector or poll interval of the device changes none of this. An edit of its host, port, protocol, credential or
-leave to send unverified commands sends the line that waits to the device as it is by then, and what stood behind it at the old address may go first.
-docs/ROADMAP.md has what an edit may still do: a hand's command that waited may be lost, and two commands that both wait for an edit to end may, rarely,
-change places. A panic that waits for its instant takes its place only then.
+`gave way unsent`. A device that is edited keeps its door, and everyone at it their places, while it is the same projector (docs/PROJECTORS.md). Set to
+another host, port or protocol, its line goes to the projector it is by then, once the line before it has ended. A panic that waits for its instant
+takes its place only then.
+
+`PANIC CLEAR` takes back the lines the panic sent, not what the outputs are in by then: so after the second press too, and from a device that was linked
+to another output since. A line goes back once no output still in the panic asked for it; one that still waits at the projector is replaced; one that only
+waited for its instant is dropped, and nothing is sent for it. Clearing every output clears one that was taken out of the show as well.
 
 ## Blind edit
 
@@ -369,7 +372,22 @@ gives nothing is itself asked four times a second once an ask has ended a silenc
 twice as long as then: so a copy is heard soon after it has more though the looks are far apart. The time the item stood paused
 in a silence is no part of its length. Where the system does not say when the file was written, or finds no file by its path for a moment, that is no
 sign of a writing: the last time it said stands.
-A file that could not be read is asked again as before.
+A file that could not be read, or ends before it says, is never taken to have ended. It is asked again at once, then after a twentieth of a second, a
+tenth and so on, each wait twice the one before, but none longer than what the last asks read takes at a megabyte a second, nor than a sixty-fourth of
+the silence so far, a second at most. So a share that is gone, where an ask reads nothing, is asked up to twenty times a second for as long as it takes
+and is heard as it comes back; a copy that stopped part way, where each ask may read the file to its break, is asked ever more seldom, down to once a
+second. Where the last ask broke off so, the file is not looked at, neither for its size nor for its time: a share that was gone may take seconds to say
+when a file was written though it reads again, and the asks find by themselves that it is back, or that a copy goes on. Such a copy is heard within a
+second of having its sound, or, where each ask reads tens of megabytes of it, within an eighth of the silence.
+
+Where a file can be read in part, a stretch of zeros or of noise, or a place the drive cannot read, is a silence about as long as itself. The sound after it
+is heard within a few tenths of a second of its place in most kinds of file, and within two seconds in `.ogg`, `.opus`, `.ogv` and `.tta`. In an `.mka` it
+was five seconds late at the most. Where an ask gets further into the file than every one before it, the next four come at once, since not every ask close
+behind the damage finds a way in. The rest of an `.mp3`, `.mp2`, `.aac`, `.ac3`, `.wv`, `.mkv` or `.flv` stays silent behind a place that cannot be read,
+and that of a `.wv` behind zeros too: put a whole copy in its place. A place that can be read again after it could not is heard soon in every kind: after
+fifteen seconds of silence within a quarter of a second, and within two seconds in a long FLAC. An ask that reads tens of megabytes, as the way to a place
+far into a long file without an index may, makes it later: such asks read no more than fifty megabytes a second, so one of 100 MB is made every two seconds,
+though no wait is longer than an eighth of the silence.
 
 ## Transitions on a manual GO
 

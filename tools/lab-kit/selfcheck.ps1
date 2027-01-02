@@ -964,8 +964,9 @@ Check 'a probe whose order is another is refused' {
 }
 
 # A made-up probe: it answers order, calibrate, leg and read as the real one does, from the hand-made legs, and writes down where its
-# temporary files would go. It starts no node, so K2 finds no wire to open the desk on. <InTheWay> has it leave a folder where K2's raw folder
-# goes once it has read K1's legs; <Slow> has a leg take ten seconds.
+# temporary files would go: a line for each start, added to what is there, so that one the kit stops as it writes takes no other's line.
+# It starts no node, so K2 finds no wire to open the desk on. <InTheWay> has it leave a folder where K2's raw folder goes once it has read
+# K1's legs; <Slow> has a leg take ten seconds.
 function New-Probe([string] $Legs, [switch] $InTheWay, [switch] $Slow) {
     $at = New-Place
     [void] (New-Item -ItemType Directory -Path $at)
@@ -973,7 +974,7 @@ function New-Probe([string] $Legs, [switch] $InTheWay, [switch] $Slow) {
     [System.IO.File]::WriteAllLines($order, [string[]] @(foreach ($place in @((Get-LabPlaceKinds).Keys | Sort-Object)) { "$place $((Get-LabPlaceKinds)[$place]) $($legFolders[$place])" }))
     if ($windows) {
         $probe = Join-Path $at 'probe.cmd'
-        $lines = '@echo off', "echo %TEMP%> `"$at\temp.txt`"", "if `"%1`"==`"order`" type `"$order`"", "if `"%1`"==`"calibrate`" mkdir %3",
+        $lines = '@echo off', "echo %TEMP%>> `"$at\temp.txt`"", "if `"%1`"==`"order`" type `"$order`"", "if `"%1`"==`"calibrate`" mkdir %3",
         "if `"%1`"==`"leg`" for /d %%d in (`"$Legs\leg-%5-*`" `"$Legs\leg-0%5-*`") do xcopy /e /i /q `"%%d`" %3\%%~nxd > nul", "if `"%1`"==`"read`" copy `"$Legs\summary.csv`" %3 > nul"
         if ($InTheWay) { $lines += "if `"%1`"==`"read`" mkdir %3\..\..\K2" }
         if ($Slow) { $lines += "if `"%1`"==`"leg`" ping -n 11 127.0.0.1 > nul" }
@@ -985,10 +986,19 @@ function New-Probe([string] $Legs, [switch] $InTheWay, [switch] $Slow) {
         $more = ''
         if ($InTheWay) { $more += "[ `$1 = read ] && mkdir `"`$3/../../K2`"`n" }
         if ($Slow) { $more += "[ `$1 = leg ] && sleep 10`n" }
-        [System.IO.File]::WriteAllText($probe, "#!/bin/sh`necho `"`$TMPDIR`" > '$at/temp.txt'`ncase `$1 in order) cat '$order' ;; calibrate) mkdir -p `"`$3`" ;; leg) cp -r '$Legs'/leg-`$(printf %02d `$5)-* `"`$3`" ;; read) cp '$Legs/summary.csv' `"`$3`" ;; esac`n${more}exit 0`n")
+        [System.IO.File]::WriteAllText($probe, "#!/bin/sh`necho `"`$TMPDIR`" >> '$at/temp.txt'`ncase `$1 in order) cat '$order' ;; calibrate) mkdir -p `"`$3`" ;; leg) cp -r '$Legs'/leg-`$(printf %02d `$5)-* `"`$3`" ;; read) cp '$Legs/summary.csv' `"`$3`" ;; esac`n${more}exit 0`n")
         [System.IO.File]::SetUnixFileMode($probe, [System.IO.UnixFileMode] 'UserRead,UserWrite,UserExecute')
     }
     return @{ Path = $probe; Temp = (Join-Path $at 'temp.txt') }
+}
+# Every temporary folder those programs were given is one of the kit's, and is gone.
+function Assert-TempGone($Probe) {
+    $used = @([System.IO.File]::ReadAllLines($Probe.Temp) | ForEach-Object { $_.Trim() } | Select-Object -Unique)
+    Assert ($used.Count -gt 0) 'no program wrote down its temporary folder'
+    foreach ($at in $used) {
+        Assert ($at -match 'lab-kit-[0-9a-f]{8}$') "the programs' temporary folder was '$at'"
+        Assert (-not (Test-Path -LiteralPath $at)) 'the programs'' temporary folder is still there'
+    }
 }
 
 Check 'what a program wrote is whole in its file once the kit has waited for it' {
@@ -1032,9 +1042,7 @@ Check 'the command runs K1 and K2 to a folder that holds, with K1''s answer, its
     Assert-Same ($k1.argv[1..5] -join ' ') 'leg --out <raw>/K1/legs --run 34' 'its last command'
     $k2 = @($lines | Where-Object { $_.id -eq 'K2' })[0]
     Assert-Same "$($k2.result): $($k2.reason)" 'BLOCKED: On reading 10 PlayMap''s window was not open and connected in time.' 'K2'
-    $used = (Read-Text $probe.Temp).Trim()
-    Assert ($used -match 'lab-kit-[0-9a-f]{8}$') "the programs' temporary folder was '$used'"
-    Assert (-not (Test-Path -LiteralPath $used)) 'the programs'' temporary folder is still there'
+    Assert-TempGone $probe
 }
 
 # A desk that Windows is already ending: it refuses to be ended again. A broken one cannot even be waited for.
@@ -1044,11 +1052,11 @@ $mains = { @{ read = $true; source = 'mains' } }
 function New-Raw { $at = New-Place; [void] (New-Item -ItemType Directory -Path $at); return $at }
 
 Check 'a show that arms while the desk is open is the line''s reason though ending the desk is refused, and the node''s keys are deleted all the same' {
-    $probe = New-Probe $legsFixture -Slow
     $stopped = 'The kit could no longer be sure that no show runs (PlayMap), so it stopped this.'
     # The last of them breaks as it opens, so that it is still there when the line cleans up after itself.
     foreach ($case in @(@($false, $true, $stopped), @($true, $true, $stopped), @($true, $false, 'The kit met a fault of its own in this line. The raw folder has it.'))) {
         $broken = $case[0]
+        $probe = New-Probe $legsFixture -Slow
         $desk = New-Object LabKitCheck.EndingDesk
         $desk.Broken = $broken
         $node = Get-Module LabKit.Node
@@ -1067,7 +1075,7 @@ Check 'a show that arms while the desk is open is the line''s reason though endi
         Assert-Blocked $answer $case[2] "K2 ($($looks.Count) looks)"
         Assert ($desk.Kills -gt 0) 'the desk was not ended'
         Assert-Same ([Environment]::GetEnvironmentVariable('TMPDIR')) $before 'the temporary folder of this program'
-        Assert (-not (Test-Path -LiteralPath (Read-Text $probe.Temp).Trim())) 'the programs'' temporary folder is still there'
+        Assert-TempGone $probe
         Assert-Same (Test-Path -LiteralPath (Join-Path $raw 'kit-fault.txt')) $broken 'whether a fault was written down'
     }
 }

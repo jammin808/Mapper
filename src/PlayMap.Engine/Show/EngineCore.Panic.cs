@@ -7,8 +7,7 @@ using PlayMap.Core.Playback;
 using PlayMap.Core.Show;
 using PlayMap.Core.Wire;
 using PlayMap.Devices.Commands;
-using PlayMap.Devices.Drivers;
-using PlayMap.Devices.Model;
+using PlayMap.Devices.Manager;
 using PlayMap.Engine.Devices;
 using PlayMap.Engine.Playback;
 using PlayMap.Engine.Show;
@@ -35,6 +34,9 @@ public sealed partial class EngineCore
     /// <summary>The way each key's lines go, one behind the other. The table is the lane's; a way keeps itself.</summary>
     private readonly Dictionary<string, PanicWay> _panicWays = new(StringComparer.Ordinal);
 
+    /// <summary>By key, what the panic in force did that <c>PANIC CLEAR</c> has to take back. The lane's.</summary>
+    private readonly Dictionary<string, PanicHeld> _panicHeld = new(StringComparer.Ordinal);
+
     private volatile IAirLevels? _levels;
 
     /// <summary>The air's own levels, without the holds.</summary>
@@ -46,8 +48,22 @@ public sealed partial class EngineCore
     /// <summary>A transport outcome waiting for its fade's end: the playlist and what happens to it.</summary>
     private sealed record PanicStep(long AtLeaderNs, string PlaylistId, PanicOutcome Outcome);
 
-    /// <summary>A panic's own line waiting for the panic's instant (PANIC … AT).</summary>
-    private sealed record PanicLine(long AtLeaderNs, string Text, string Key);
+    /// <summary>A panic's own line waiting for the panic's instant (PANIC … AT), and the outputs it is for.</summary>
+    private sealed record PanicLine(long AtLeaderNs, string Text, string Key, ImmutableArray<string> Outputs);
+
+    /// <summary>What a panic did to one key, until it is taken back: kept as it was pressed, whatever the outputs are in, or the devices
+    /// belong to, since.</summary>
+    private sealed class PanicHeld
+    {
+        /// <summary>The outputs still in the panic that asked for the key's line, sent or scheduled.</summary>
+        public HashSet<string> Outputs { get; } = new(StringComparer.Ordinal);
+
+        /// <summary>A line of it was sent, whatever came of it: there is something to take back.</summary>
+        public bool Went { get; set; }
+
+        /// <summary>The line sent last; null when none was, or by the node before it was started again.</summary>
+        public PanicSend? Last { get; set; }
+    }
 
     /// <summary>One line of a panic's own and how far it has come: scheduled, waiting for the one before it, sent, or what it ended
     /// as.</summary>
@@ -55,8 +71,6 @@ public sealed partial class EngineCore
     {
         private readonly TaskCompletionSource _over = new();
         private volatile string _stage = stage;
-        private IProjectorDriver? _door;
-        private volatile bool _stands;
 
         /// <summary>The line itself; null while it only waits for its instant.</summary>
         public WireLine? Line => line;
@@ -81,31 +95,11 @@ public sealed partial class EngineCore
         public Task Over => _over.Task;
 
         public void End() => _over.TrySetResult();
-
-        /// <summary>The projector's door as the line set out for it, by the driver behind it; null when the node had none yet. The line may
-        /// have come to one put there since, never to one before. An edit of the device puts another there, and whoever still stands at the
-        /// one before may never be let in.</summary>
-        public IProjectorDriver? Door => Volatile.Read(ref _door);
-
-        /// <summary>The line is on its way to a door, or stands at it.</summary>
-        public bool Stands => _stands;
-
-        public void StandAt(IProjectorDriver? door)
-        {
-            Volatile.Write(ref _door, door);
-            _stands = true;
-        }
-
-        public void StandNowhere()
-        {
-            _stands = false;
-            Volatile.Write(ref _door, null);
-        }
     }
 
     /// <summary>The way of one key's lines to its projector, or to the effects. One is under way at most, and what is under way is let end:
     /// a projector that has been sent a command may carry it out whatever becomes of the connection, and one that serves one controller at a
-    /// time drops the next while it does. Each line stands at the projector's door from the moment it may go, so polls and hands' commands that
+    /// time drops the next while it does. Each line has its place at the projector's door from the moment it may go, so polls and hands' commands that
     /// come later go behind it; let in, it asks here whether it is still the newest, and if not it gives way, and is never sent.
     /// Lines are asked for on the lane, in the panics' own order; they begin and end on any thread.</summary>
     private sealed class PanicWay
@@ -134,26 +128,23 @@ public sealed partial class EngineCore
             }
         }
 
-        /// <summary>The line asked for last, once it may go and until it begins.</summary>
-        public PanicSend? Waiting
-        {
-            get
-            {
-                lock (_gate)
-                    return _next is { MayGo: true } next ? next : null;
-            }
-        }
-
-        /// <summary>The end whoever comes with <paramref name="line"/> waits for: that of the line before it, or the line's own where it went
-        /// from another door meanwhile. Null when neither is under way, or the line has given way.</summary>
+        /// <summary>The end <paramref name="line"/> waits for: that of the line before it. Null when none is under way, or the line has given way.</summary>
         public Task? Before(PanicSend line)
         {
             lock (_gate)
-                return ReferenceEquals(_next, line) || ReferenceEquals(_underWay, line) ? _underWay?.Over : null;
+                return ReferenceEquals(_next, line) ? _underWay?.Over : null;
+        }
+
+        /// <summary><see cref="TryBegin"/> once the line before it has ended.</summary>
+        public async Task<bool> BeginAsync(PanicSend line)
+        {
+            while (Before(line) is { } before)
+                await before.ConfigureAwait(false);
+            return TryBegin(line);
         }
 
         /// <summary>True once for each line, and only while no later one has taken its place: from here on it is under way.</summary>
-        public bool Begin(PanicSend line)
+        public bool TryBegin(PanicSend line)
         {
             lock (_gate)
             {
@@ -242,7 +233,7 @@ public sealed partial class EngineCore
         var released = Releases(p, entries, SchedulePanicSteps(p, entries, now, refused));
         notes.AddRange(released.Select(ReleaseNote));
         notes.AddRange(refused);
-        RunPanicLines(p, entries, clear: false, start);
+        RunPanicLines(p, entries, start);
         RebuildLevels();
         RaiseEvent("panic", start, w =>
         {
@@ -312,7 +303,9 @@ public sealed partial class EngineCore
             return CommandReply.Fail(error);
         if (_air.Panic is not { } panic)
             return CommandReply.Fail("not in panic — the air is the show's");
-        var cleared = panic.Outputs.Where(o => targets.Any(t => t.Id == o.OutputId)).ToList();
+        // An output taken out of the show while in panic has no name left to clear it by: clearing every output clears it too.
+        var every = targets.Count == p.Outputs.Length;
+        var cleared = panic.Outputs.Where(o => targets.Any(t => t.Id == o.OutputId) || (every && p.FindOutput(o.OutputId) is null)).ToList();
         if (cleared.Count == 0)
             return CommandReply.Fail($"{string.Join(", ", targets.Select(t => t.Name))} {(targets.Count == 1 ? "is" : "are")} not in panic");
         var now = LeaderNowNs;
@@ -331,17 +324,8 @@ public sealed partial class EngineCore
         var still = remaining.IsEmpty ? null : panic with { Outputs = remaining, Seq = ++_panicSeq };
         _returns = [.. _returns.Where(r => !returns.Any(n => n.OutputId == r.OutputId)), .. returns];
         DropStepsNotShownBy(p, remaining);
-        // A line an output still in panic needs stays as it is; a line the cleared outputs were still waiting to send is dropped
-        // (it never went, so nothing is sent to take it back).
-        var untouched = PanicLineKeys(p, remaining);
-        foreach (var due in _panicLinesDue.Where(d => !untouched.Contains(d.Key)).ToList())
-        {
-            _panicLinesDue.Remove(due);
-            _panicLines.TryRemove(due.Key, out _);
-            untouched.Add(due.Key);
-        }
         SetAir(a => a with { Panic = still });
-        RunPanicLines(p, cleared, clear: true, now, untouched);
+        TakeBackPanicLines(cleared);
         RebuildLevels();
         RaiseEvent("panic.clear", now, w =>
         {
@@ -670,24 +654,72 @@ public sealed partial class EngineCore
     }
 
     /// <summary>The lines a panic sends as the node itself, through the gate like any other: every projector linked to a SHUTTER
-    /// output closes (opens on clear); FX-OFF bypasses every effect (and lets them back on clear). Each answer is kept as that
-    /// device's or the effects' stage in STATE.</summary>
-    private void RunPanicLines(Project p, IEnumerable<OutputPanicAir> entries, bool clear, long at, IReadOnlySet<string>? untouched = null)
+    /// output closes; FX-OFF bypasses every effect. Each answer is kept as that device's or the effects' stage in STATE.</summary>
+    private void RunPanicLines(Project p, IEnumerable<OutputPanicAir> entries, long at)
     {
-        var sent = new HashSet<string>(StringComparer.Ordinal);
+        var lines = new List<(string Key, string Text, List<string> Outputs)>();
         foreach (var e in entries)
         {
-            if (e.Outcome == PanicOutcome.Shutter && p.FindOutput(e.OutputId) is { } o)
+            if (e.Outcome == PanicOutcome.FxOff)
+                Add(FxLineKey, "FX BYPASS ALL ON", e.OutputId);
+            else
+                foreach (var key in ShutterKeys(p, e))
+                    Add(key, $"DEVICE SHUTTER {key} CLOSE", e.OutputId);
+        }
+        foreach (var (key, text, outputs) in lines)
+        {
+            HeldOf(key).Outputs.UnionWith(outputs);
+            SendSystemLineAt(at, text, key, [.. outputs]);
+        }
+
+        void Add(string key, string text, string output)
+        {
+            var known = lines.Find(l => l.Key == key);
+            if (known.Outputs is { } outputs)
+                outputs.Add(output);
+            else
+                lines.Add((key, text, [output]));
+        }
+    }
+
+    private PanicHeld HeldOf(string key)
+    {
+        if (!_panicHeld.TryGetValue(key, out var held))
+            _panicHeld[key] = held = new PanicHeld();
+        return held;
+    }
+
+    /// <summary>The cleared outputs need nothing any more. A key no output still in panic asked for is let go: what was sent is taken back,
+    /// waiting or under way as it may be, and what only waited for its instant is dropped. A key another output asked for stays as it is.</summary>
+    private void TakeBackPanicLines(List<OutputPanicAir> cleared)
+    {
+        for (var i = _panicLinesDue.Count - 1; i >= 0; i--)
+        {
+            var due = _panicLinesDue[i];
+            var left = due.Outputs.RemoveAll(id => cleared.Any(o => o.OutputId == id));
+            if (left.IsEmpty)
+                _panicLinesDue.RemoveAt(i);
+            else
+                _panicLinesDue[i] = due with { Outputs = left };
+        }
+        foreach (var (key, held) in _panicHeld.ToList())
+        {
+            held.Outputs.ExceptWith(cleared.Select(o => o.OutputId));
+            if (held.Outputs.Count == 0)
             {
-                foreach (var d in LinkedDevices(p, o))
-                {
-                    if (untouched?.Contains(d.Id) != true && sent.Add(d.Id))
-                        SendSystemLineAt(at, $"DEVICE SHUTTER {d.Id} {(clear ? "OPEN" : "CLOSE")}", d.Id);
-                }
+                _panicHeld.Remove(key);
+                if (held.Went)
+                    SendSystemLine(key == FxLineKey ? "FX BYPASS ALL OFF" : $"DEVICE SHUTTER {key} OPEN", key);
+                else
+                    _panicLines.TryRemove(key, out _);
             }
-            else if (e.Outcome == PanicOutcome.FxOff && untouched?.Contains(FxLineKey) != true && sent.Add(FxLineKey))
+            else if (!_panicLinesDue.Exists(d => d.Key == key))
             {
-                SendSystemLineAt(at, clear ? "FX BYPASS ALL OFF" : "FX BYPASS ALL ON", FxLineKey);
+                // The line that waited for its instant is dropped: what there is to say of the key is what became of the one before it.
+                if (held.Last is { } last)
+                    _panicLines[key] = last;
+                else
+                    _panicLines.TryRemove(key, out _);
             }
         }
     }
@@ -695,24 +727,20 @@ public sealed partial class EngineCore
     /// <summary>The key of the effects' line in a panic's lines (a device's key is its id).</summary>
     private const string FxLineKey = "fx";
 
-    /// <summary>The keys of the lines these outputs' panic holds: each projector linked to a SHUTTER output, and the effects' line
-    /// for FX-OFF.</summary>
-    private static HashSet<string> PanicLineKeys(Project p, IEnumerable<OutputPanicAir> entries)
+    /// <summary>The keys of the lines a SHUTTER output asks for: the projectors linked to it.</summary>
+    private static IEnumerable<string> ShutterKeys(Project p, OutputPanicAir e) =>
+        e.Outcome == PanicOutcome.Shutter && p.FindOutput(e.OutputId) is { } o ? LinkedDevices(p, o).Select(d => d.Id) : [];
+
+    /// <summary>The projectors a panic closed, or will, for an output: as they were linked to it then.</summary>
+    private string[] ShuttersHeldFor(string outputId)
     {
-        var keys = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var e in entries)
+        var keys = new List<string>();
+        foreach (var (key, held) in _panicHeld)
         {
-            if (e.Outcome == PanicOutcome.Shutter && p.FindOutput(e.OutputId) is { } o)
-            {
-                foreach (var d in LinkedDevices(p, o))
-                    keys.Add(d.Id);
-            }
-            else if (e.Outcome == PanicOutcome.FxOff)
-            {
-                keys.Add(FxLineKey);
-            }
+            if (key != FxLineKey && held.Outputs.Contains(outputId))
+                keys.Add(key);
         }
-        return keys;
+        return [.. keys];
     }
 
     /// <summary>The projectors linked to an output: by the output itself or by the projector it drives.</summary>
@@ -721,7 +749,7 @@ public sealed partial class EngineCore
 
     /// <summary>A panic's line now, or waiting for the panic's instant on the show clock (a projector's shutter cannot be scheduled
     /// in the projector, so the node sends it when the instant comes).</summary>
-    private void SendSystemLineAt(long at, string text, string key)
+    private void SendSystemLineAt(long at, string text, string key, ImmutableArray<string> outputs)
     {
         if (at <= LeaderNowNs)
         {
@@ -729,7 +757,7 @@ public sealed partial class EngineCore
             return;
         }
         _panicLines[key] = new PanicSend(null, "scheduled");
-        _panicLinesDue.Add(new PanicLine(at, text, key));
+        _panicLinesDue.Add(new PanicLine(at, text, key, outputs));
     }
 
     /// <summary>A panic's line in its turn on the lane: the next of its key from here on, whenever it goes. One that says the same as the
@@ -742,6 +770,8 @@ public sealed partial class EngineCore
             _panicWays[key] = way = new PanicWay();
         var asked = way.Ask(line);
         _panicLines[key] = asked;
+        if (_panicHeld.TryGetValue(key, out var held))
+            (held.Went, held.Last) = (true, asked);
         // A line of the node's own is journalled as it runs: sent behind the row of the PANIC that sends it, at once from the tick.
         AfterRow(() => LetPanicLineGo(way, asked));
     }
@@ -767,34 +797,22 @@ public sealed partial class EngineCore
 
     private void GaveWay(PanicSend line) => Journal.Add("panic", $"{line.Line?.Raw} gave way unsent to the line a later panic asked for");
 
-    /// <summary>Begun by the PANIC's dispatcher, off the lane, a line goes from there with no further hop; from the lane (a tick, a member's
-    /// air line) it leaves the lane first.</summary>
-    private void GoPanicLine(PanicWay way, PanicSend line) =>
-        _ = _lane.IsOnLane ? Task.Run(() => SendPanicLineAsync(way, line), CancellationToken.None) : SendPanicLineAsync(way, line);
-
-    /// <summary>A line that waits at a door an edit of the device has taken away since goes to the one that is there now, for the one before may
-    /// let nobody in any more. It keeps its place there too: it may stand at both, and begins once all the same. On the lane each tick, and as
-    /// a line of the key ends, for a node that stops ticks no more.</summary>
-    private void StandAgain(string key, PanicWay way)
+    /// <summary>The line takes its place at the projector's door here, before anything is awaited: what comes later stays behind it. Begun by the
+    /// PANIC's dispatcher, off the lane, it goes from there with no further hop; from the lane (a tick, a member's air line) it leaves the lane
+    /// first.</summary>
+    private void GoPanicLine(PanicWay way, PanicSend line)
     {
-        if (way.Waiting is not { Stands: true } line || ReferenceEquals(Services.Devices?.Manager.Driver(key), line.Door))
-            return;
-        line.StandNowhere();
-        GoPanicLine(way, line);
+        var place = line.Line!.Verb == "FX" ? null : Services.Devices?.Stand(line.Line.Word(2), follows: true);
+        _ = _lane.IsOnLane ? Task.Run(() => SendPanicLineAsync(way, line, place), CancellationToken.None) : SendPanicLineAsync(way, line, place);
     }
 
-    /// <summary>A door an edit has taken away still leads to the projector of the one that is there now: what changed is only what the node
-    /// calls the device, which output it belongs to or how often it is read.</summary>
-    private static bool LeadsToTheSame(ProjectorLink before, ProjectorLink now) =>
-        before with { Name = now.Name, ProjectorId = now.ProjectorId, OutputId = now.OutputId, PollIntervalMs = now.PollIntervalMs } == now;
-
     /// <summary>One line from its going to its end, which is its stage whatever befell it: it throws nothing but what a listener to STATE does.
-    /// The next of its key goes before anyone is told, so nothing a listener does keeps it back.</summary>
-    private async Task SendPanicLineAsync(PanicWay way, PanicSend sent)
+    /// It leaves its place at the door once its row is written. The next of its key goes before anyone is told, so nothing a listener does
+    /// keeps it back.</summary>
+    private async Task SendPanicLineAsync(PanicWay way, PanicSend sent, DevicePlace? place)
     {
         var line = sent.Line!;
-        var begun = false;
-        CommandResult? answer = null;
+        var (begun, stopped) = (false, false);
         try
         {
             string stage;
@@ -804,9 +822,7 @@ public sealed partial class EngineCore
                     ? await RunOffLaneAsync(m.Spec, MaskedAsync, [.. line.Words.Skip(m.Words)], line, SystemSession, CancellationToken.None)
                         .ConfigureAwait(false)
                     : await EffectsAsync().ConfigureAwait(false);
-                // While the node stops a projector's link goes before the node does: a line that waited until then finds it gone.
-                stage = reply.Ok ? (reply.Applied ? "applied" : "accepted")
-                    : Stopping && line.Verb != "FX" && answer is null && sent.Door is null ? NotSentStopping : "refused: " + (reply.Payload ?? "");
+                stage = reply.Ok ? (reply.Applied ? "applied" : "accepted") : stopped ? NotSentStopping : "refused: " + (reply.Payload ?? "");
             }
             catch (ObjectDisposedException)
             {
@@ -816,45 +832,31 @@ public sealed partial class EngineCore
             {
                 stage = $"refused: the node faulted on this line ({ex.GetType().Name})";
             }
-            // What gave way, or went from another door, has nothing to say of the line; what failed before its turn came has it now.
+            // What gave way has nothing to say of the line; what failed before its turn came has it now.
             if (!begun)
-            {
-                await TurnAsync().ConfigureAwait(false);
-                if (!Begins())
-                    return;
-            }
+                begun = await way.BeginAsync(sent).ConfigureAwait(false);
+            if (!begun)
+                return;
             sent.Stage = stage;
         }
         finally
         {
             if (begun)
                 way.End(sent);
+            place?.Dispose();
         }
-        if (line.Verb != "FX")
-            StandAgain(line.Word(2), way);
         FactsChanged();
-
-        // The line's turn comes as the one before it has ended; one that went from another door meanwhile is waited for too.
-        async Task TurnAsync()
-        {
-            while (way.Before(sent) is { } before)
-                await before.ConfigureAwait(false);
-        }
-
-        // False when the line has given way meanwhile, or went from another door.
-        bool Begins()
-        {
-            begun = way.Begin(sent);
-            return begun;
-        }
 
         // Nothing of the effects' line is done before its turn on the lane, so it is asked there.
         async Task<CommandReply> EffectsAsync()
         {
-            await TurnAsync().ConfigureAwait(false);
-            return await (await _lane.RunAsync(async () => Begins()
-                ? await HandleAsync(line, SystemSession, CancellationToken.None).ConfigureAwait(false)
-                : CommandReply.NoReply()).ConfigureAwait(false)).ConfigureAwait(false);
+            while (way.Before(sent) is { } before)
+                await before.ConfigureAwait(false);
+            return await (await _lane.RunAsync(async () =>
+            {
+                begun = way.TryBegin(sent);
+                return begun ? await HandleAsync(line, SystemSession, CancellationToken.None).ConfigureAwait(false) : CommandReply.NoReply();
+            }).ConfigureAwait(false)).ConfigureAwait(false);
         }
 
         // The row of an off-lane line is written as its words are; an operations line's is masked, and this is one: a device's name or a fault
@@ -872,71 +874,27 @@ public sealed partial class EngineCore
             }
         }
 
-        // DEVICE SHUTTER as a hand's is (the same gate, row and words), but that the projector's door is asked for at once and what is sent is
-        // decided only as it opens. On its way there it passes what a hand's does, once: a hand's given later stays behind it.
+        // DEVICE SHUTTER as a hand's is (the same door, row and words), but that it goes to whatever projector the device is as its turn comes,
+        // and that only then it is decided whether it is still to be sent.
         async Task<CommandReply> ShutterAsync(VerbCall call)
         {
+            var isIn = place is not null && await place.EnterAsync(CancellationToken.None).ConfigureAwait(false);
+            begun = await way.BeginAsync(sent).ConfigureAwait(false);
+            if (!begun)
+                return CommandReply.NoReply();
+            if (Services.Devices is not { } devices || place is null)
+                return CommandReply.Fail("projector control is not on this node");
+            stopped = !isIn && devices.Manager.IsClosed;
+            if (stopped)
+                return CommandReply.Fail(NotSentStopping);
+            if (ResolveDevice(call.Args[0]) is not { } link)
+                return CommandReply.Fail($"no projector link {call.Args[0]} — DEVICE LIST names them");
+            if (!isIn)
+                return CommandReply.Fail($"{link.Name}: {(DeviceService.ToProjectorLink(link).Problem is { Length: > 0 } problem ? problem : place.Refusal)}");
             var closed = call.Args[1] == "CLOSE";
             var words = closed ? "shutter closed" : "shutter open";
-            for (;;)
-            {
-                sent.StandNowhere();
-                var (link, devices) = (ResolveDevice(call.Args[0]), Services.Devices);
-                if (link is null || devices is null || DeviceService.ToProjectorLink(link).Problem.Length > 0)
-                {
-                    // A device taken out of the show may be back by the line's turn.
-                    if (way.Before(sent) is { } before)
-                    {
-                        await before.ConfigureAwait(false);
-                        continue;
-                    }
-                    if (!Begins())
-                        return CommandReply.NoReply();
-                    return CommandReply.Fail(link is null ? $"no projector link {call.Args[0]} — DEVICE LIST names them"
-                        : devices is null ? "projector control is not on this node"
-                        : $"{link.Name}: {DeviceService.ToProjectorLink(link).Problem}");
-                }
-                var door = devices.Manager.Driver(link.Id);
-                sent.StandAt(door);
-                try
-                {
-                    var result = await devices.RunAsync(link.Id, words, async (driver, ct) =>
-                    {
-                        await TurnAsync().ConfigureAwait(false);
-                        // Let in at a door that was taken away meanwhile, the line goes from there, ahead of what stands behind it, unless the
-                        // device is another projector now or is reached in another way. It stands at the new door too, and goes from there if that
-                        // opens first; if not, it keeps that shut until it has ended, and what comes there goes behind it.
-                        var now = devices.Manager.Driver(link.Id);
-                        if (now is null || !LeadsToTheSame(driver.Link, now.Link))
-                            throw new OperationCanceledException();
-                        if (!ReferenceEquals(now, driver))
-                            StandAgain(link.Id, way);
-                        if (!Begins())
-                        {
-                            // Where it went from the other door this very moment, this one stays shut until it has ended.
-                            await TurnAsync().ConfigureAwait(false);
-                            throw new OperationCanceledException();
-                        }
-                        answer = await driver.SetShutterAsync(closed, ct).ConfigureAwait(false);
-                        return answer;
-                    }, CancellationToken.None).ConfigureAwait(false);
-                    if (!begun)
-                        await TurnAsync().ConfigureAwait(false);
-                    return begun || Begins() ? FromDevice(link, words, result) : CommandReply.NoReply();
-                }
-                catch (ObjectDisposedException) when (answer is not null)
-                {
-                    // The door was taken away as the projector carried the line out: its answer stands.
-                    return FromDevice(link, words, answer);
-                }
-                catch (Exception ex) when (!begun && ex is OperationCanceledException or ObjectDisposedException)
-                {
-                    if (!ReferenceEquals(way.Waiting, sent))
-                        return CommandReply.NoReply();
-                    if (ReferenceEquals(devices.Manager.Driver(link.Id), door))
-                        throw;
-                }
-            }
+            return FromDevice(link, words, await devices.RunAsync(place, words, (driver, ct) => driver.SetShutterAsync(closed, ct), CancellationToken.None)
+                .ConfigureAwait(false));
         }
     }
 
@@ -947,8 +905,6 @@ public sealed partial class EngineCore
     private void TickPanic(long now)
     {
         TickHolds();
-        foreach (var (key, way) in _panicWays)
-            StandAgain(key, way);
         if (_panicSteps.Count > 0)
             RunDueSteps(now, null, null);
         for (var i = 0; i < _panicLinesDue.Count;)
@@ -1021,6 +977,11 @@ public sealed partial class EngineCore
             _takeDue = null;
             PublishTake(due);
         }
+        if (_letGoDue is { } letGo)
+        {
+            _letGoDue = null;
+            _letGo = letGo;
+        }
     }
 
     /// <summary>A panic put back after a restart: each output at its outcome at once (SAFE showing its look, FREEZE holding).</summary>
@@ -1047,6 +1008,17 @@ public sealed partial class EngineCore
         var outcome = PanicMath.TryParse(e.GetProperty("outcome").GetString() ?? "", out var parsed) ? parsed : outputs[0].Outcome;
         var panic = new PanicAir(outcome, e.GetProperty("by").GetString() ?? "", e.GetProperty("since").GetInt64(), now,
             e.TryGetProperty("hard", out var hard) && hard.GetBoolean(), [.. outputs], ++_panicSeq);
+        // The node that went away sent its lines: the clear takes them back. What a HARD outcome had sent before it was one, the record does not say.
+        foreach (var o in outputs)
+        {
+            string[] keys = o.Outcome == PanicOutcome.FxOff ? [FxLineKey] : [.. ShutterKeys(p, o)];
+            foreach (var key in keys)
+            {
+                var held = HeldOf(key);
+                held.Went = true;
+                held.Outputs.Add(o.OutputId);
+            }
+        }
         SetAir(a => a with { Panic = panic });
         RebuildLevels();
         Journal.Add("recovery", $"in panic again: {Plural(outputs.Count, "output")} at {PanicMath.Json(outcome)} as when the node went away");
@@ -1711,8 +1683,7 @@ public sealed partial class EngineCore
         long? from = air switch
         {
             { Outcome: PanicOutcome.Safe, Safe: not null } => air.SafeFromLeaderNs,
-            { Outcome: PanicOutcome.Shutter } when part.WaitsFor == HeldFor.PanicShutters && Store.Project.FindOutput(id) is { } o =>
-                AnsweredFrom(part, [.. LinkedDevices(Store.Project, o).Select(d => d.Id)], air, over, now),
+            { Outcome: PanicOutcome.Shutter } when part.WaitsFor == HeldFor.PanicShutters => AnsweredFrom(part, ShuttersHeldFor(id), air, over, now),
             not null when PanicMath.Darkens(air.Outcome) => air.Level.StartLeaderNs + air.Level.DurationNs,
             _ => null,
         };
@@ -1742,12 +1713,19 @@ public sealed partial class EngineCore
     /// <summary>What a panic froze by the change of the air under way: said to the render thread once the levels hold it.</summary>
     private FrozenTake? _takeDue;
 
+    /// <summary>What a freeze let go of and no frame has drawn since: drawn live once more on the next frame, whatever holds it still by
+    /// then, so what begins to hold it right behind the freeze's end keeps what it was let go to and never the freeze's own picture.</summary>
+    private volatile FreezeTake? _letGo;
+
+    /// <summary>The same where the change of a panic under way let go: said to the render thread once the levels have let go too.</summary>
+    private FreezeTake? _letGoDue;
+
     /// <summary>The outputs whose picture the air's freeze keeps, or will once it is drawn, and the size it is kept at. One switched off
     /// meanwhile keeps its own; one that was off as the freeze began has none until it is on.</summary>
     private readonly Dictionary<string, (int Width, int Height)> _frozenOutputs = new(StringComparer.Ordinal);
 
     /// <summary>The freeze whose picture is to be drawn next (null: none). Read by the render thread before it reads the snapshot, so the
-    /// snapshot it then reads is never older than the freeze.</summary>
+    /// snapshot it then reads is never older than the freeze. What was let go of comes behind the freezes, with the show as it is now.</summary>
     internal FreezeTake? TakeNow
     {
         get
@@ -1755,7 +1733,7 @@ public sealed partial class EngineCore
             foreach (var take in _takes)
                 if (!take.IsDone)
                     return take;
-            return null;
+            return _letGo is { IsDone: false } letGo ? letGo.Live(_snapshot, _airLevels) : null;
         }
     }
 
@@ -1774,7 +1752,8 @@ public sealed partial class EngineCore
         foreach (var o in from.Outputs)
             if (o.Enabled && IsFrozen(before, o.Id, now))
                 _frozenOutputs.TryAdd(o.Id, (o.Width, o.Height));
-        foreach (var id in _frozenOutputs.Keys.Where(id => !IsFrozen(_air, id, now)).ToList())
+        var gone = _frozenOutputs.Keys.Where(id => !IsFrozen(_air, id, now)).ToList();
+        foreach (var id in gone)
             _frozenOutputs.Remove(id);
         var taken = ImmutableArray.CreateBuilder<string>();
         foreach (var o in project.Outputs)
@@ -1791,18 +1770,67 @@ public sealed partial class EngineCore
             Rig = rig && !RigFrozen(before, from, now),
             Sends = sends && !SendsFrozen(before, from, now),
         };
+        // A freeze let go of before its picture was drawn owes one still.
+        var undrawn = _takes.Where(t => !t.IsDone).Select(t => t.Left(id => !IsFrozen(_air, id, now), !rig, !sends).Picture).ToList();
         _takes =
         [
             .. _takes.Where(t => !t.IsDone)
                 .Select(t => t.Left(id => !taken.Contains(id) && IsFrozen(_air, id, now), rig && !took.Rig, sends && !took.Sends))
                 .Where(t => !t.Picture.IsEmpty),
         ];
+        LetGoOf(took, undrawn, gone, gone.Count > 0 || (!rig && RigFrozen(before, from, now)) || (!sends && SendsFrozen(before, from, now)),
+            !ReferenceEquals(before.Panic, _air.Panic), now);
         if (took.IsEmpty)
             return;
         if (ReferenceEquals(before.Panic, _air.Panic))
             PublishTake(took);
         else
             _takeDue = took;
+    }
+
+    /// <summary>What is still to be drawn live since a freeze let go of it: what the change under way let go of, with what was so before and
+    /// has not been drawn and what froze and was let go of undrawn, less what a freeze takes its own picture of now. An output a waiting line
+    /// holds still already is not let go of: it stays as it is, as do the LED rig while any output does and the sends while every one
+    /// does.</summary>
+    private void LetGoOf(FrozenTake took, List<FrozenTake> undrawn, List<string> gone, bool any, bool withLevels, long now)
+    {
+        var before = _letGoDue ?? _letGo;
+        if (before is { IsDone: false })
+            undrawn.Add(before.Picture);
+        else
+            before = null;
+        var project = Store.Project;
+        var outputs = ImmutableArray.CreateBuilder<string>();
+        var (held, free) = (false, false);
+        foreach (var o in project.Outputs)
+        {
+            if (!o.Enabled)
+            {
+                // One that is off draws nothing: it is told to forget what it held, or draws once more if it is on by then.
+                if (gone.Contains(o.Id) || undrawn.Exists(t => t.Covers(o.Id)))
+                    outputs.Add(o.Id);
+                continue;
+            }
+            var still = _holds.Exists(h => h.Parts.Exists(x => x.Hold.Still && x.Hold.Lies(now) && x.Hold.Covers(o.Id)));
+            var live = !still && !IsFrozen(_air, o.Id, now);
+            held |= still;
+            free |= live;
+            if (!took.Covers(o.Id) && (undrawn.Exists(t => t.Covers(o.Id)) || (any && live)))
+                outputs.Add(o.Id);
+        }
+        var owed = new FrozenTake(outputs.ToImmutable(), null)
+        {
+            Rig = !took.Rig && (undrawn.Exists(t => t.Rig) || (any && !held && !RigFrozen(_air, project, now))),
+            Sends = !took.Sends && (undrawn.Exists(t => t.Sends) || (any && free && !SendsFrozen(_air, project, now))),
+        };
+        // The same one while nothing of it moved, so the render thread's word that it is drawn is not lost.
+        if (before is not null && owed.Rig == before.Picture.Rig && owed.Sends == before.Picture.Sends && owed.Outputs.SequenceEqual(before.Picture.Outputs))
+            return;
+        var next = owed.IsEmpty ? null : new FreezeTake(_snapshot, owed);
+        if (withLevels || _letGoDue is not null)
+            (_letGo, _letGoDue) = (null, next);
+        else
+            _letGo = next;
     }
 
     private void PublishTake(FrozenTake took) => _takes = [.. _takes, new FreezeTake(_snapshot, took with { Look = _airLevels })];
@@ -1874,7 +1902,7 @@ public sealed partial class EngineCore
 }
 
 /// <summary>The show as a freeze met it, for the one frame that draws the picture the freeze keeps.</summary>
-internal sealed class FreezeTake(EngineSnapshot snapshot, FrozenTake picture)
+internal sealed class FreezeTake(EngineSnapshot snapshot, FrozenTake picture, FreezeTake? of = null)
 {
     private volatile bool _done;
 
@@ -1885,7 +1913,14 @@ internal sealed class FreezeTake(EngineSnapshot snapshot, FrozenTake picture)
     public bool IsDone => _done;
 
     /// <summary>The frame is drawn (render thread).</summary>
-    public void Done() => _done = true;
+    public void Done()
+    {
+        _done = true;
+        of?.Done();
+    }
+
+    /// <summary>The same outputs for a frame of the show as it is now: once that is drawn, so is this.</summary>
+    public FreezeTake Live(EngineSnapshot now, IAirLevels? look) => new(now, Picture with { Look = look }, this);
 
     /// <summary>What is left of the take: the outputs that still keep its picture, and whether the LED rig and the sends do. The same one
     /// while all do, so the render thread's word that it is drawn is not lost.</summary>

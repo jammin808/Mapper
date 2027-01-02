@@ -44,7 +44,12 @@ public sealed record LedSenderOptions
 /// <see cref="Pump"/>, which a test drives on a hand-moved clock; <see cref="Start"/> runs it on its own thread, waiting on its deadline
 /// timer (<see cref="LedSenderOptions.Timer"/>) until a millisecond before the next instant, woken early by whatever hands it work, and
 /// spinning the rest. Once warm the send path allocates nothing: packets are written into per-node buffers and sent to cached socket
-/// addresses.</summary>
+/// addresses.
+///
+/// What is asked of the sender, a program, the master, a node's stop, is carried out in the order it was asked: an OFF and the ON after it are
+/// an OFF and then an ON, however close. A node is blacked once for all the OFFs that one waking takes, since nothing is sent to it between
+/// them. No frame handed in before an OFF is sent after it. Only where more requests wait than <see cref="MostAsks"/> are they not gone through:
+/// every look that is up goes dark, a held one too, and the rig begins anew with what was asked for in the end.</summary>
 public sealed class LedSender : ILedOutput
 {
     private const int Ring = 256;
@@ -56,6 +61,8 @@ public sealed class LedSender : ILedOutput
     private sealed class NodeRun
     {
         public required LedNodeProgram Program;
+        /// <summary>The program its rows belong to: its black frame is read there.</summary>
+        public required LedSendProgram By;
         public byte[] Pending = [];
         public byte[] DdpScratch = [];
         /// <summary>A copy of what was last sent, for LED MONITOR (read and written under the sender's gate).</summary>
@@ -73,6 +80,11 @@ public sealed class LedSender : ILedOutput
         public byte DdpSeq;
         public bool Stopped;
         public bool EverSent;
+        /// <summary>It was stopped as it was, with no black frame: what was last sent to it is from before that stop and is not sent again.</summary>
+        public bool Held;
+        /// <summary>The waking (<see cref="_waking"/>) in which it was blacked, until something else is sent to it or it has a universe more; 0: it
+        /// may have a look up.</summary>
+        public long BlackedIn;
         public SocketAddress? Address;
         public SocketAddress?[] RowAddress = [];
         public SocketAddress? SyncAddress;
@@ -95,6 +107,9 @@ public sealed class LedSender : ILedOutput
     private readonly Socket _socket;
     private readonly byte[] _poll = new byte[LedArtNet.PollLength];
     private Dictionary<string, NodeRun> _nodes = new(StringComparer.Ordinal);
+    // The send thread's own: nodes the program no longer has that were stopped with their look up.
+    private const int MostHolding = 256;
+    private readonly Dictionary<string, NodeRun> _holding = new(StringComparer.Ordinal);
     // The send thread's own: the program it sends and whether it sends, as last applied (TakeControl).
     private LedSendProgram _program = LedSendProgram.Empty;
     private bool _sending;
@@ -102,11 +117,15 @@ public sealed class LedSender : ILedOutput
     // stop sends black frames first), so nothing asked off is said on again.
     private LedSendProgram _asked = LedSendProgram.Empty;
     private bool _master;
-    // What the send thread has yet to take, under the gate.
-    private LedSendProgram? _incoming;
-    private readonly List<(string Node, bool Black)> _stops = [];
-    private bool? _masterChange;
-    private bool _masterBlack;
+    // The nodes of that program that were stopped one by one and are to stay so, while the master is on.
+    private readonly List<string> _off = [];
+    // The program asked for before that one.
+    private LedSendProgram _askedBefore = LedSendProgram.Empty;
+    // What the send thread has yet to take, in the order it was asked, under the gate.
+    private List<Ask> _asks = [];
+    // The send thread's own: what it took and carries out, and how many times it took something.
+    private List<Ask> _taken = [];
+    private long _waking;
     private long _stale;
     private Thread? _thread;
     private volatile bool _disposed;
@@ -152,11 +171,46 @@ public sealed class LedSender : ILedOutput
         }
     }
 
+    /// <summary>One request: a program, a node's stop, or else the master. One with <paramref name="Anew"/> stands for all before it: whatever has a look
+    /// up goes dark, and the sender begins with the program, the master and these nodes stopped.</summary>
+    private readonly record struct Ask(LedSendProgram? Program, string? Node, bool On, bool Black, string[]? Anew = null)
+    {
+        public bool IsMaster(bool on) => Program is null && Node is null && On == on;
+    }
+
+    /// <summary>How many requests may wait for the send thread one by one.</summary>
+    internal int MostAsks { get; init; } = 256;
+
+    /// <summary>How many requests wait for the send thread.</summary>
+    internal int Waiting
+    {
+        get
+        {
+            lock (_gate)
+                return _asks.Count;
+        }
+    }
+
     public void Apply(LedSendProgram program)
     {
         ArgumentNullException.ThrowIfNull(program);
         lock (_gate)
-            _incoming = _asked = program;
+        {
+            // Of two programs in a row the later does for both: while the master is off any, for nothing is sent at either.
+            var later = _asks.Count > 0 && _asks[^1] is { Program: not null, Anew: null } && (!_master || DoesForBoth(_askedBefore, _asked, program));
+            // A node stays stopped for as long as each program has it, at the same target.
+            for (var i = _off.Count - 1; i >= 0; i--)
+                if (Find(_asked, _off[i]) is not { } stopped || !Has(program, stopped))
+                    _off.RemoveAt(i);
+            if (!later)
+                _askedBefore = _asked;
+            _asked = program;
+            var ask = new Ask(program, null, false, false);
+            if (later)
+                _asks[^1] = ask;
+            else
+                AddLocked(ask);
+        }
         _wake.Set();
     }
 
@@ -164,8 +218,22 @@ public sealed class LedSender : ILedOutput
     {
         lock (_gate)
         {
-            _masterChange = _master = on;
-            _masterBlack = blackFirst;
+            if (on != _master)
+            {
+                DropFrames();
+                _master = on;
+                _off.Clear();
+                // An ON, an OFF and an ON in a row leave every node on with nothing sent to it since: one OFF more is that OFF again, black where either is.
+                if (!on && _asks.Count > 2 && _asks[^1].IsMaster(true) && _asks[^2].IsMaster(false) && _asks[^3].IsMaster(true))
+                {
+                    _asks[^2] = new Ask(null, null, false, blackFirst || _asks[^2].Black);
+                    _asks.RemoveAt(_asks.Count - 1);
+                }
+                else
+                {
+                    AddLocked(new Ask(null, null, on, blackFirst));
+                }
+            }
         }
         _wake.Set();
     }
@@ -173,8 +241,60 @@ public sealed class LedSender : ILedOutput
     public void StopNode(string nodeId, bool blackFirst)
     {
         lock (_gate)
-            _stops.Add((nodeId, blackFirst));
+        {
+            // While the master is off every node is stopped already, as one is that was stopped before.
+            if (_master && Find(_asked, nodeId) is not null && !_off.Contains(nodeId))
+            {
+                DropFrames();
+                _off.Add(nodeId);
+                AddLocked(new Ask(null, nodeId, false, blackFirst));
+            }
+        }
         _wake.Set();
+    }
+
+    /// <summary>The frames handed in so far are from before a stop, or from while the output was off: none of them is sent. Under the gate, as
+    /// the send thread takes them (<see cref="NextFrame"/>).</summary>
+    private void DropFrames()
+    {
+        while (_pool.Take() is { } frame)
+            _pool.Return(frame);
+    }
+
+    private static LedNodeProgram? Find(LedSendProgram program, string node)
+    {
+        foreach (var p in program.Nodes)
+            if (p.Id == node)
+                return p;
+        return null;
+    }
+
+    /// <summary>Whether a program has a node at the same target.</summary>
+    private static bool Has(LedSendProgram program, LedNodeProgram node) => Find(program, node.Id) is { } p && SameNode(p, node);
+
+    /// <summary>Whether a program that waits may go uncarried for the next: it has the nodes of the one before, no fewer, for one let go of is stopped,
+    /// and no more, for one that is back may have its look up; and the next lets none go and does not begin to refuse, which makes them dark.</summary>
+    private static bool DoesForBoth(LedSendProgram before, LedSendProgram waits, LedSendProgram next) =>
+        LetsNoneGo(before, waits) && LetsNoneGo(waits, before) && LetsNoneGo(waits, next) && (next.Refused.Length == 0 || waits.Refused.Length > 0);
+
+    private static bool LetsNoneGo(LedSendProgram before, LedSendProgram program)
+    {
+        foreach (var p in before.Nodes)
+            if (!Has(program, p))
+                return false;
+        return true;
+    }
+
+    /// <summary>One request more, which what was last asked has in it already. Past the most that wait, that is all there is to carry out.</summary>
+    private void AddLocked(in Ask ask)
+    {
+        if (_asks.Count < MostAsks)
+        {
+            _asks.Add(ask);
+            return;
+        }
+        _asks.Clear();
+        _asks.Add(new Ask(_asked, null, _master, false, [.. _off]));
     }
 
     /// <summary>Starts the send thread (a node; tests call <see cref="Pump"/> themselves instead).</summary>
@@ -215,7 +335,7 @@ public sealed class LedSender : ILedOutput
     public long Pump(long now)
     {
         TakeControl(now);
-        while (_pool.Take() is { } frame)
+        while (NextFrame() is { } frame)
         {
             Accept(frame);
             _pool.Return(frame);
@@ -247,7 +367,7 @@ public sealed class LedSender : ILedOutput
                     next = Math.Min(next, run.Due);
                 }
             }
-            if (run.EverSent)
+            if (run.EverSent && !run.Held)
             {
                 var oldest = long.MaxValue;
                 foreach (var t in run.RowSent)
@@ -271,112 +391,166 @@ public sealed class LedSender : ILedOutput
         return Math.Max(next, now);
     }
 
-    /// <summary>Applies a waiting program, master change and node stops (black frames and terminations go out now).</summary>
+    /// <summary>The next frame handed in, while nothing asked waits: what is asked meanwhile is carried out before any frame after it is taken.
+    /// </summary>
+    private LedFrame? NextFrame()
+    {
+        lock (_gate)
+            return _asks.Count == 0 ? _pool.Take() : null;
+    }
+
+    /// <summary>Carries out what was asked, in its order (black frames and terminations go out now).</summary>
     private void TakeControl(long now)
     {
-        LedSendProgram? incoming;
-        bool? master;
-        bool masterBlack;
-        (string Node, bool Black)[] stops;
         lock (_gate)
         {
-            incoming = _incoming;
-            _incoming = null;
-            master = _masterChange;
-            _masterChange = null;
-            masterBlack = _masterBlack;
-            stops = _stops.Count == 0 ? [] : [.. _stops];
-            _stops.Clear();
+            if (_asks.Count == 0)
+                return;
+            (_asks, _taken) = (_taken, _asks);
         }
-        // Stops first: a node stopped and then dropped by the program that follows (LED OUTPUT OFF <node>) keeps its HOLD.
-        foreach (var (node, black) in stops)
-            if (_nodes.TryGetValue(node, out var run) && !run.Stopped)
-                Stop(run, black, now);
-        if (incoming is not null)
-            Swap(incoming, now);
-        if (master is { } m && m != _sending)
+        _waking++;
+        foreach (var ask in _taken)
         {
-            if (!m)
-                foreach (var run in _nodes.Values)
-                    if (!run.Stopped)
-                        Stop(run, masterBlack, now);
-            _sending = m;
-            foreach (var run in _nodes.Values)
+            if (ask is { Anew: { } off, Program: { } last })
             {
-                run.Stopped = !m;
-                run.LastStep = long.MinValue;
+                BeginAnew(last, ask.On, off, now);
             }
+            // A node stopped and then dropped by the program that follows (LED OUTPUT OFF <node>) keeps its HOLD.
+            else if (ask.Node is { } node)
+            {
+                if (_nodes.TryGetValue(node, out var run) && !run.Stopped)
+                    Stop(run, ask.Black, now);
+            }
+            else if (ask.Program is { } program)
+            {
+                Swap(program, now);
+            }
+            else
+            {
+                Switch(ask.On, ask.Black, now);
+            }
+        }
+        _taken.Clear();
+    }
+
+    /// <summary>Makes dark whatever has a look up, held or not, and begins with a program, the master and the nodes that stay stopped, as if nothing
+    /// had been asked before.</summary>
+    private void BeginAnew(LedSendProgram program, bool on, string[] off, long now)
+    {
+        foreach (var run in _nodes.Values)
+            if (run.BlackedIn == 0)
+                Blank(run, now);
+        foreach (var run in _holding.Values)
+            Blank(run, now);
+        _holding.Clear();
+        _sending = false;
+        Swap(program, now);
+        Switch(on, false, now);
+        foreach (var node in off)
+            if (_nodes.TryGetValue(node, out var run))
+                run.Stopped = true;
+    }
+
+    private void Switch(bool on, bool black, long now)
+    {
+        if (on == _sending)
+            return;
+        if (!on)
+            foreach (var run in _nodes.Values)
+                if (!run.Stopped)
+                    Stop(run, black, now);
+        _sending = on;
+        foreach (var run in _nodes.Values)
+        {
+            run.Stopped = !on;
+            run.LastStep = long.MinValue;
         }
     }
 
     private void Swap(LedSendProgram program, long now)
     {
-        var next = new Dictionary<string, NodeRun>(StringComparer.Ordinal);
-        foreach (var p in program.Nodes)
-        {
-            _nodes.TryGetValue(p.Id, out var old);
-            var rows = p.Universes.Length;
-            var run = new NodeRun
-            {
-                Program = p,
-                Pending = new byte[rows * LedPlan.SlotsPerRow],
-                Last = new byte[rows * LedPlan.SlotsPerRow],
-                RowSent = new long[rows],
-                RowSeq = new byte[rows],
-                RowAddress = new SocketAddress?[rows],
-                Shown = new byte[rows * LedPlan.SlotsPerRow],
-                Stopped = !_sending || (old?.Stopped == true && SameNode(old.Program, p)),
-                Seen = old?.Seen,
-                NextPoll = now,
-                LastStep = old?.LastStep ?? long.MinValue,
-            };
-            if (old is not null && SameNode(old.Program, p))
-            {
-                // The same node and rows: its sequence numbers and last payload carry over.
-                for (var r = 0; r < rows; r++)
-                {
-                    var o = old.Program.Universes.IndexOf(p.Universes[r]);
-                    if (o < 0)
-                    {
-                        // A universe new to the node waits for its first frame, not for a keep-alive of nothing.
-                        run.RowSent[r] = now;
-                        continue;
-                    }
-                    old.Last.AsSpan(o * LedPlan.SlotsPerRow, LedPlan.SlotsPerRow).CopyTo(run.Last.AsSpan(r * LedPlan.SlotsPerRow));
-                    run.RowSeq[r] = old.RowSeq[o];
-                    run.RowSent[r] = old.RowSent[o];
-                }
-                run.EverSent = old.EverSent;
-                run.SyncSeq = old.SyncSeq;
-                run.DdpSeq = old.DdpSeq;
-                run.LastLeader = old.LastLeader;
-                run.Frames = old.Frames;
-                run.Packets = old.Packets;
-                Array.Copy(old.SentAt, run.SentAt, Ring);
-                Array.Copy(old.LateMs, run.LateMs, Ring);
-                run.SentHead = old.SentHead;
-            }
-            Address(run);
-            next[p.Id] = run;
-        }
         // What leaves the air is blacked, never left holding its last look: a node dropped or moved to another target, a node
-        // whose universes the new program no longer has, every node when the bandwidth guard starts refusing.
+        // whose universes the new program no longer has, every node when the bandwidth guard starts refusing. A node goes on from there: what it
+        // was sent before is not sent again.
         var refusing = program.Refused.Length > 0 && _program.Refused.Length == 0;
         foreach (var (id, old) in _nodes)
         {
             if (old.Stopped || !old.EverSent || !_sending || _program.Refused.Length > 0)
                 continue;
-            if (!next.TryGetValue(id, out var kept) || !SameNode(old.Program, kept.Program))
+            if (Find(program, id) is not { } kept || !SameNode(old.Program, kept))
                 Stop(old, true, now);
-            else if (refusing || old.Program.Protocol == LedProtocol.Ddp && !old.Program.Universes.SequenceEqual(kept.Program.Universes))
+            else if (refusing || old.Program.Protocol == LedProtocol.Ddp && !old.Program.Universes.SequenceEqual(kept.Universes))
                 Blank(old, now);
             else
                 for (var r = 0; r < old.Program.Universes.Length; r++)
-                    if (!kept.Program.Universes.Contains(old.Program.Universes[r]))
+                    if (!kept.Universes.Contains(old.Program.Universes[r]))
                         BlankRow(old, r);
         }
+        var next = new Dictionary<string, NodeRun>(StringComparer.Ordinal);
+        foreach (var p in program.Nodes)
+        {
+            var runs = _nodes.TryGetValue(p.Id, out var old);
+            var run = Follow(program, p, runs ? old : Unheld(p), now);
+            run.Stopped = !_sending || (runs && old!.Stopped && SameNode(old.Program, p));
+            run.LastStep = runs ? old!.LastStep : long.MinValue;
+            next[p.Id] = run;
+        }
+        foreach (var (id, old) in _nodes)
+            if (old is { EverSent: true, BlackedIn: 0 } && !next.ContainsKey(id) && _holding.Count < MostHolding)
+                _holding[id] = old;
         _nodes = next;
         _program = program;
+    }
+
+    /// <summary>A node that was let go of holding its look, and is there again, has that look up: what is asked of it next counts for it.</summary>
+    private NodeRun? Unheld(LedNodeProgram p) => _holding.Remove(p.Id, out var held) && SameNode(held.Program, p) ? held : null;
+
+    /// <summary>A node as a program has it from now on; where it is the one it was, its sequence numbers and last payload carry over.</summary>
+    private NodeRun Follow(LedSendProgram by, LedNodeProgram p, NodeRun? old, long now)
+    {
+        var rows = p.Universes.Length;
+        var run = new NodeRun
+        {
+            Program = p,
+            By = by,
+            Pending = new byte[rows * LedPlan.SlotsPerRow],
+            Last = new byte[rows * LedPlan.SlotsPerRow],
+            RowSent = new long[rows],
+            RowSeq = new byte[rows],
+            RowAddress = new SocketAddress?[rows],
+            Shown = new byte[rows * LedPlan.SlotsPerRow],
+            Seen = old?.Seen,
+            NextPoll = now,
+        };
+        Address(run);
+        if (old is null || !SameNode(old.Program, p))
+            return run;
+        run.BlackedIn = old.BlackedIn;
+        for (var r = 0; r < rows; r++)
+        {
+            var o = old.Program.Universes.IndexOf(p.Universes[r]);
+            if (o < 0)
+            {
+                // A universe new to the node waits for its first frame, not for a keep-alive of nothing; the black frame so far was not for it.
+                run.RowSent[r] = now;
+                run.BlackedIn = 0;
+                continue;
+            }
+            old.Last.AsSpan(o * LedPlan.SlotsPerRow, LedPlan.SlotsPerRow).CopyTo(run.Last.AsSpan(r * LedPlan.SlotsPerRow));
+            run.RowSeq[r] = old.RowSeq[o];
+            run.RowSent[r] = old.RowSent[o];
+        }
+        run.EverSent = old.EverSent;
+        run.Held = old.Held;
+        run.SyncSeq = old.SyncSeq;
+        run.DdpSeq = old.DdpSeq;
+        run.LastLeader = old.LastLeader;
+        run.Frames = old.Frames;
+        run.Packets = old.Packets;
+        Array.Copy(old.SentAt, run.SentAt, Ring);
+        Array.Copy(old.LateMs, run.LateMs, Ring);
+        run.SentHead = old.SentHead;
+        return run;
     }
 
     private static bool SameNode(LedNodeProgram a, LedNodeProgram b) =>
@@ -425,30 +599,33 @@ public sealed class LedSender : ILedOutput
 
     private void Stop(NodeRun run, bool black, long now)
     {
-        if (black)
+        if (!black)
+            run.Held = true;
+        else if (run.BlackedIn != _waking)
             Blank(run, now);
         run.Stopped = true;
         run.HasPending = false;
     }
 
-    /// <summary>The node's black frame (the current program's: colour and dimmer slots 0, constants kept), latched; sACN then
+    /// <summary>The node's black frame (its own program's: colour and dimmer slots 0, constants kept), latched; sACN then
     /// terminates each universe three times.</summary>
     private void Blank(NodeRun run, long now)
     {
         if (!run.EverSent)
             return;
-        _program.Black.AsSpan(run.Program.FirstRow * LedPlan.SlotsPerRow, run.Program.Universes.Length * LedPlan.SlotsPerRow).CopyTo(run.Last);
+        run.By.Black.AsSpan(run.Program.FirstRow * LedPlan.SlotsPerRow, run.Program.Universes.Length * LedPlan.SlotsPerRow).CopyTo(run.Last);
         SendAll(run, now, run.Last);
         if (run.Program.Protocol == LedProtocol.Sacn)
             for (var k = 0; k < 3; k++)
                 for (var r = 0; r < run.Program.Universes.Length; r++)
                     SendSacn(run, r, run.Last, terminated: true);
+        run.BlackedIn = _waking;
     }
 
     /// <summary>One universe a node leaves: its black row, latched (sACN: terminated three times).</summary>
     private void BlankRow(NodeRun run, int r)
     {
-        _program.Black.AsSpan((run.Program.FirstRow + r) * LedPlan.SlotsPerRow, LedPlan.SlotsPerRow).CopyTo(run.Last.AsSpan(r * LedPlan.SlotsPerRow));
+        run.By.Black.AsSpan((run.Program.FirstRow + r) * LedPlan.SlotsPerRow, LedPlan.SlotsPerRow).CopyTo(run.Last.AsSpan(r * LedPlan.SlotsPerRow));
         if (run.Program.Protocol == LedProtocol.ArtNet)
         {
             SendArtDmx(run, r, run.Last);
@@ -486,6 +663,8 @@ public sealed class LedSender : ILedOutput
         for (var r = 0; r < p.Universes.Length; r++)
             run.RowSent[r] = now;
         run.EverSent = true;
+        run.Held = false;
+        run.BlackedIn = 0;
         lock (_gate)
         {
             payload.AsSpan(0, Math.Min(payload.Length, run.Shown.Length)).CopyTo(run.Shown);
@@ -530,7 +709,7 @@ public sealed class LedSender : ILedOutput
         }
         run.RowSeq[r] = unchecked((byte)(run.RowSeq[r] + 1));
         var seq = run.RowSeq[r];
-        var header = new SacnData(_program.Cid, _program.SourceName, p.SacnPriority, p.Latch ? p.SacnSyncUniverse : 0, seq, false, terminated, false,
+        var header = new SacnData(run.By.Cid, run.By.SourceName, p.SacnPriority, p.Latch ? p.SacnSyncUniverse : 0, seq, false, terminated, false,
             p.Universes[r], 0, p.Used[r]);
         var n = Sacn.WriteData(run.Packet, header, payload.AsSpan(r * LedPlan.SlotsPerRow, p.Used[r]));
         Count(run, SendTo(run.Packet.AsSpan(0, n), to), null);
@@ -541,7 +720,7 @@ public sealed class LedSender : ILedOutput
         if (run.SyncAddress is not { } to)
             return;
         run.SyncSeq = unchecked((byte)(run.SyncSeq + 1));
-        var n = Sacn.WriteSync(run.Packet, new SacnSync(_program.Cid, run.SyncSeq, run.Program.SacnSyncUniverse));
+        var n = Sacn.WriteSync(run.Packet, new SacnSync(run.By.Cid, run.SyncSeq, run.Program.SacnSyncUniverse));
         Count(run, SendTo(run.Packet.AsSpan(0, n), to), null);
     }
 
@@ -770,8 +949,9 @@ public sealed class LedSender : ILedOutput
             thread = _thread;
         }
         _wake.Set();
-        if (thread is not null)
-            await Task.Run(() => thread.Join(TimeSpan.FromSeconds(2))).ConfigureAwait(false);
+        // What was asked and not yet taken is carried out first: a node asked to stop as it is stays so.
+        if (thread is null || await Task.Run(() => thread.Join(TimeSpan.FromSeconds(2))).ConfigureAwait(false))
+            TakeControl(_options.Clock.NowNs);
         if (_sending && _program.Refused.Length == 0)
         {
             var now = _options.Clock.NowNs;
