@@ -150,7 +150,7 @@ public sealed partial class ComputeTests
     private static readonly Dictionary<string, int> ReviewedPoolJobs = new(StringComparer.Ordinal)
     {
         ["PlayMap.Devices/Drivers/PjLink/PjLinkUdp.cs"] = 1, // receive loop
-        ["PlayMap.Devices/Manager/DeviceManager.cs"] = 1, // device loop
+        ["PlayMap.Devices/Manager/DeviceManager.cs"] = 2, // device loop, a driver nobody uses any more closed
         ["PlayMap.Engine/Align/AlignParts.cs"] = 1, // files read
         ["PlayMap.Engine/Align/AlignRunner.cs"] = 1, // the run's async steps (its solves through Compute)
         ["PlayMap.Engine/Align/DisplayShooter.cs"] = 1, // camera pictures collected

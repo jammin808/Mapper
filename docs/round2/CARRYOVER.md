@@ -7578,6 +7578,7 @@ What `PANIC CLEAR` takes back (`EngineCore.Panic.cs`)
   expected the panic's line to reach a projector beside a hand's command that had not been answered, which is the overlap mended here; it now expects it
   after that one. `AnEditedDevicesLineKeepsItsPlaceBeforeWhatCameLater`, with another host: the hand's command given for the address before went there and is
   now refused in words. `APanicsLineMakesTheLinksTheProjectsOnceAsAHandsDoes` has a new name, for the queue it was named after is gone; it asserts the same.
+  `ComputeTests` (Core) counts a second job `DeviceManager.cs` hands the pool, read and found to be no CPU job: a driver nobody uses any more is closed.
 - Tests: `DeviceDoorTests` and `DevicePlaceTests` (Devices), `PanicLineTests` with its part `TakeBack`, and `ProjectorOrderTests`, which runs random shows over
   two projectors against a model: presses, clears, hands' commands, polls, edits of name, interval and host, removal, UNDO, late rows and the node's stop.
   Forty in the suite, by seed; `PLAYMAP_ORDER_ROUNDS` asks for more. `DevicePlaceModelTests` (Devices) does the same to one device's doors a step at a time
