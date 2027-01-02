@@ -437,6 +437,108 @@ public sealed class LedSenderOrderTests
         }
     }
 
+    /// <summary>A node let go of with its look up is brought back and told to go dark, among more requests than wait: it goes dark, and is not lit by
+    /// what else is asked.</summary>
+    [Theory]
+    [InlineData("node")]
+    [InlineData("master")]
+    [InlineData("dropped")]
+    public async Task ANodeThatHoldsItsLookGoesDarkHoweverManyRequestsWait(string off)
+    {
+        await using var rig = Lit();
+        rig.Sender.StopNode(One, blackFirst: false);
+        rig.Apply(Two);
+        Assert.Equal("", rig.Pump());
+        rig.Apply(One, Two);
+        switch (off)
+        {
+            case "node":
+                rig.Sender.StopNode(One, blackFirst: true);
+                break;
+            case "master":
+                rig.Sender.SetMaster(false, blackFirst: true);
+                rig.Sender.SetMaster(true, false);
+                break;
+            default:
+                // An edit alone takes the node away, after something else was asked.
+                rig.Sender.StopNode(Two, blackFirst: true);
+                break;
+        }
+        rig.Apply(Two);
+        for (var i = 0; i < 200; i++)
+        {
+            rig.Sender.SetMaster(false, blackFirst: false);
+            rig.Sender.SetMaster(true, false);
+        }
+        Assert.InRange(rig.Sender.Waiting, 1, 80);
+        Assert.Equal(off == "node" ? "1.1=0" : "1.1=0 2.2=0", string.Join(' ', rig.Pump().Split(' ').Order(StringComparer.Ordinal)));
+        rig.Frame(70);
+        Assert.Equal("2.2=70", rig.Pump());
+    }
+
+    /// <summary>Random requests after nodes were let go of with their looks up and the thread has taken that: woken after each, woken once, and folded
+    /// after every one or few, each universe ends at the same value.</summary>
+    [Theory]
+    [InlineData(1)]
+    [InlineData(3)]
+    [InlineData(7)]
+    public async Task WhatIsHeldGoesDarkTheSameHoweverOftenTheThreadWakes(int mostAsks)
+    {
+        for (var seed = 1UL; seed <= 400; seed++)
+        {
+            await using var each = Lit();
+            await using var once = Lit();
+            await using var folds = Lit(mostAsks);
+            var rigs = new[] { each, once, folds };
+            var random = new Pcg32(seed);
+            var (on, one, two) = (true, true, true);
+            var asked = new List<string>();
+            var shown = rigs.Select(_ => new SortedDictionary<string, string>(StringComparer.Ordinal) { ["1.1"] = "50", ["2.2"] = "50" }).ToArray();
+            void Take(int rig)
+            {
+                foreach (var sent in rigs[rig].Pump().Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(v => v.Split('=')))
+                    shown[rig][sent[0]] = sent[1];
+            }
+            for (var i = 0; i < 24; i++)
+            {
+                var (what, black, stops) = (random.NextUInt() % 3, random.NextUInt() % 2 == 0, random.NextUInt() % 4 != 0);
+                var is1 = what == 1;
+                var goes = what != 0 && (is1 ? one : two);
+                (on, one, two) = (what == 0 ? !on : on, is1 ? !one : one, what == 2 ? !two : two);
+                foreach (var rig in rigs)
+                {
+                    if (what == 0)
+                    {
+                        rig.Sender.SetMaster(on, black);
+                        continue;
+                    }
+                    // A node goes by the verb, which stops it, or by an edit alone.
+                    if (goes && stops)
+                        rig.Sender.StopNode(is1 ? One : Two, black);
+                    rig.Apply([.. one ? new[] { One } : [], .. two ? new[] { Two } : []]);
+                }
+                asked.Add(what == 0 ? $"master {on} {black}" : goes ? $"{what} goes {(stops ? black : "by an edit")}" : $"{what} comes");
+                Take(0);
+                // The first six are taken one by one by all: some of what they held waits with the thread then.
+                if (i < 6)
+                {
+                    Take(1);
+                    Take(2);
+                }
+            }
+            Take(1);
+            Take(2);
+            var words = $"{seed}: {string.Join(", ", asked)}";
+            Assert.True(shown[0].SequenceEqual(shown[1]), $"{words}: woken each time {string.Join(' ', shown[0])}, woken once {string.Join(' ', shown[1])}");
+            Assert.True(shown[0].SequenceEqual(shown[2]), $"{words}: woken each time {string.Join(' ', shown[0])}, folded {string.Join(' ', shown[2])}");
+            foreach (var rig in rigs)
+                if (one || two)
+                    rig.Frame(99);
+            var last = rigs.Select(r => r.Pump()).ToArray();
+            Assert.True(last[0] == last[1] && last[0] == last[2], $"{words}: a frame after is {last[0]}, {last[1]}, {last[2]}");
+        }
+    }
+
     /// <summary>The stream terminations of sACN go with each black frame, and the frames after it begin the stream anew.</summary>
     [Fact]
     public async Task SacnTerminatesItsStreamsBetweenAnOffAndTheOnAfterIt()

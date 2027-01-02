@@ -167,7 +167,8 @@ public sealed class LedSender : ILedOutput
         }
     }
 
-    /// <summary>One request: a program, a node's stop, or else the master.</summary>
+    /// <summary>One request: a program, a node's stop, or else the master. One with a program and a node, which only folding makes, is that node's black
+    /// frame as that program has it, where the node was let go of with its look up, and whether it sends after it (<see cref="Darken"/>).</summary>
     private readonly record struct Ask(LedSendProgram? Program, string? Node, bool On, bool Black);
 
     /// <summary>How many requests may wait for the send thread before they are folded to what they come to.</summary>
@@ -188,8 +189,8 @@ public sealed class LedSender : ILedOutput
         ArgumentNullException.ThrowIfNull(program);
         lock (_gate)
         {
-            // Of two programs in a row the later does for both, unless the earlier one lets a node go: that stops it.
-            if (_asks.Count > 0 && _asks[^1].Program is not null && LetsNoneGo(_askedBefore, _asked))
+            // Of two programs in a row the later does for both, unless one of them lets a node go: that stops it, one that came back with its look up too.
+            if (_asks.Count > 0 && _asks[^1] is { Program: not null, Node: null } && LetsNoneGo(_askedBefore, _asked) && LetsNoneGo(_asked, program))
             {
                 _asks[^1] = new Ask(program, null, false, false);
             }
@@ -268,15 +269,16 @@ public sealed class LedSender : ILedOutput
         _asks.Add(ask);
     }
 
-    // What a node the send thread has is to be told, as the requests are gone through: whether they stop it at all and with a black frame, and
-    // whether the last program so far has it, and it sends then.
-    private record struct End(LedNodeProgram Node, bool Stops, bool Black, bool Has, bool On)
+    // What a node is to be told, as the requests are gone through: whether they stop it at all and with a black frame, and whether the last program so
+    // far has it, and it sends then. One the send thread has no more may be held there with its look up: By is the program that brought it back.
+    private record struct End(LedNodeProgram Node, LedSendProgram? By, bool Stops, bool Black, bool Has, bool On)
     {
         public readonly End Stopped(bool black) => On ? this with { Stops = true, Black = Black || black, On = false } : this;
     }
 
     /// <summary>The waiting requests as few: nothing is sent between them, so each node is stopped once, with a black frame where any of its stops
-    /// asks for one, then the last program goes in, and the master and the nodes end as they were last asked to.</summary>
+    /// asks for one, a node that only came back to be stopped too, then the last program goes in, and the master and the nodes end as they were last
+    /// asked to.</summary>
     private void FoldLocked()
     {
         var on = _master;
@@ -288,13 +290,21 @@ public sealed class LedSender : ILedOutput
             break;
         }
         var began = on;
-        var ends = new End[_took.Nodes.Length];
-        for (var i = 0; i < ends.Length; i++)
-            ends[i] = new End(_took.Nodes[i], false, false, true, on);
+        var ends = new List<End>();
+        foreach (var node in _took.Nodes)
+            ends.Add(new End(node, null, false, false, true, on));
         LedSendProgram? last = null;
         var stopped = new List<string>();
         foreach (var ask in _asks)
         {
+            if (ask is { Program: { } by, Node: { } dark })
+            {
+                ends.Add(new End(Find(by, dark)!, by, true, true, false, false));
+                continue;
+            }
+            foreach (var node in ask.Program is null ? [] : ask.Program.Nodes)
+                if (!ends.Exists(e => e.Node.Id == node.Id))
+                    ends.Add(new End(node, ask.Program, false, false, false, false));
             if (ask.Node is { } id)
             {
                 if (!stopped.Contains(id))
@@ -306,14 +316,16 @@ public sealed class LedSender : ILedOutput
                 on = ask.Program is null ? ask.On : on;
                 last = ask.Program ?? last;
             }
-            for (var i = 0; i < ends.Length; i++)
+            for (var i = 0; i < ends.Count; i++)
             {
-                ref var end = ref ends[i];
+                var end = ends[i];
                 if (ask.Program is { } program)
                 {
                     var has = Has(program, end.Node);
                     if (has != end.Has)
                         end = (has ? end : end.Stopped(true)) with { Has = has, On = has && on };
+                    if (has && end is { By: not null, Black: false })
+                        end = end with { Node = Find(program, end.Node.Id)!, By = program };
                 }
                 else if (ask.Node is { } node ? node == end.Node.Id && end.Has : !ask.On)
                 {
@@ -323,19 +335,24 @@ public sealed class LedSender : ILedOutput
                 {
                     end.On = end.Has;
                 }
+                ends[i] = end;
             }
         }
-        var stops = Array.FindAll(ends, e => e.Stops);
+        var stops = ends.FindAll(e => e is { By: null, Stops: true });
+        // What the send thread holds the look of stays as it is where no stop asks for black.
+        var darks = ends.FindAll(e => e is { By: not null, Black: true });
         _asks.Clear();
-        if (stops.Length > 0 && !began)
+        if (stops.Count > 0 && !began)
             _asks.Add(new Ask(null, null, true, false));
         foreach (var end in stops)
             _asks.Add(new Ask(null, end.Node.Id, false, end.Black));
+        foreach (var end in darks)
+            _asks.Add(new Ask(end.By, end.Node.Id, end.On, true));
         if (last is not null)
             _asks.Add(new Ask(last, null, false, false));
-        var sends = began || stops.Length > 0;
+        var sends = began || stops.Count > 0;
         // The master off and on again begins the nodes anew that were stopped on the way.
-        var over = sends && (stops.Length > 0 || !on);
+        var over = sends && (stops.Count > 0 || !on);
         if (over)
             _asks.Add(new Ask(null, null, false, false));
         if (on && (over || !sends))
@@ -460,8 +477,12 @@ public sealed class LedSender : ILedOutput
         _waking++;
         foreach (var ask in _taken)
         {
+            if (ask is { Program: { } by, Node: { } dark })
+            {
+                Darken(by, dark, ask.On, now);
+            }
             // A node stopped and then dropped by the program that follows (LED OUTPUT OFF <node>) keeps its HOLD.
-            if (ask.Node is { } node)
+            else if (ask.Node is { } node)
             {
                 if (_nodes.TryGetValue(node, out var run) && !run.Stopped)
                     Stop(run, ask.Black, now);
@@ -500,53 +521,9 @@ public sealed class LedSender : ILedOutput
         foreach (var p in program.Nodes)
         {
             var runs = _nodes.TryGetValue(p.Id, out var old);
-            // A node that was let go of holding its look, and is there again, has that look up: what is asked of it next counts for it.
-            if (!runs && _holding.Remove(p.Id, out var held) && SameNode(held.Program, p))
-                old = held;
-            var rows = p.Universes.Length;
-            var run = new NodeRun
-            {
-                Program = p,
-                Pending = new byte[rows * LedPlan.SlotsPerRow],
-                Last = new byte[rows * LedPlan.SlotsPerRow],
-                RowSent = new long[rows],
-                RowSeq = new byte[rows],
-                RowAddress = new SocketAddress?[rows],
-                Shown = new byte[rows * LedPlan.SlotsPerRow],
-                Stopped = !_sending || (runs && old!.Stopped && SameNode(old.Program, p)),
-                Seen = old?.Seen,
-                NextPoll = now,
-                LastStep = runs ? old!.LastStep : long.MinValue,
-            };
-            if (old is not null && SameNode(old.Program, p))
-            {
-                // The same node and rows: its sequence numbers and last payload carry over.
-                for (var r = 0; r < rows; r++)
-                {
-                    var o = old.Program.Universes.IndexOf(p.Universes[r]);
-                    if (o < 0)
-                    {
-                        // A universe new to the node waits for its first frame, not for a keep-alive of nothing.
-                        run.RowSent[r] = now;
-                        continue;
-                    }
-                    old.Last.AsSpan(o * LedPlan.SlotsPerRow, LedPlan.SlotsPerRow).CopyTo(run.Last.AsSpan(r * LedPlan.SlotsPerRow));
-                    run.RowSeq[r] = old.RowSeq[o];
-                    run.RowSent[r] = old.RowSent[o];
-                }
-                run.EverSent = old.EverSent;
-                run.Held = old.Held;
-                run.BlackedIn = old.BlackedIn;
-                run.SyncSeq = old.SyncSeq;
-                run.DdpSeq = old.DdpSeq;
-                run.LastLeader = old.LastLeader;
-                run.Frames = old.Frames;
-                run.Packets = old.Packets;
-                Array.Copy(old.SentAt, run.SentAt, Ring);
-                Array.Copy(old.LateMs, run.LateMs, Ring);
-                run.SentHead = old.SentHead;
-            }
-            Address(run);
+            var run = Follow(p, runs ? old : Unheld(p), now);
+            run.Stopped = !_sending || (runs && old!.Stopped && SameNode(old.Program, p));
+            run.LastStep = runs ? old!.LastStep : long.MinValue;
             next[p.Id] = run;
         }
         // What leaves the air is blacked, never left holding its last look: a node dropped or moved to another target, a node
@@ -570,6 +547,70 @@ public sealed class LedSender : ILedOutput
                 _holding[id] = old;
         _nodes = next;
         _program = program;
+    }
+
+    /// <summary>A node that was let go of holding its look, and is there again, has that look up: what is asked of it next counts for it.</summary>
+    private NodeRun? Unheld(LedNodeProgram p) => _holding.Remove(p.Id, out var held) && SameNode(held.Program, p) ? held : null;
+
+    /// <summary>A node as a program has it from now on; where it is the one it was, its sequence numbers and last payload carry over.</summary>
+    private NodeRun Follow(LedNodeProgram p, NodeRun? old, long now)
+    {
+        var rows = p.Universes.Length;
+        var run = new NodeRun
+        {
+            Program = p,
+            Pending = new byte[rows * LedPlan.SlotsPerRow],
+            Last = new byte[rows * LedPlan.SlotsPerRow],
+            RowSent = new long[rows],
+            RowSeq = new byte[rows],
+            RowAddress = new SocketAddress?[rows],
+            Shown = new byte[rows * LedPlan.SlotsPerRow],
+            Seen = old?.Seen,
+            NextPoll = now,
+        };
+        Address(run);
+        if (old is null || !SameNode(old.Program, p))
+            return run;
+        for (var r = 0; r < rows; r++)
+        {
+            var o = old.Program.Universes.IndexOf(p.Universes[r]);
+            if (o < 0)
+            {
+                // A universe new to the node waits for its first frame, not for a keep-alive of nothing.
+                run.RowSent[r] = now;
+                continue;
+            }
+            old.Last.AsSpan(o * LedPlan.SlotsPerRow, LedPlan.SlotsPerRow).CopyTo(run.Last.AsSpan(r * LedPlan.SlotsPerRow));
+            run.RowSeq[r] = old.RowSeq[o];
+            run.RowSent[r] = old.RowSent[o];
+        }
+        run.EverSent = old.EverSent;
+        run.Held = old.Held;
+        run.BlackedIn = old.BlackedIn;
+        run.SyncSeq = old.SyncSeq;
+        run.DdpSeq = old.DdpSeq;
+        run.LastLeader = old.LastLeader;
+        run.Frames = old.Frames;
+        run.Packets = old.Packets;
+        Array.Copy(old.SentAt, run.SentAt, Ring);
+        Array.Copy(old.LateMs, run.LateMs, Ring);
+        run.SentHead = old.SentHead;
+        return run;
+    }
+
+    /// <summary>Blacks a node that was let go of holding its look, as a program that has it says, and leaves it among the nodes for the program that
+    /// follows, sending or stopped. One that holds nothing is left alone.</summary>
+    private void Darken(LedSendProgram program, string node, bool on, long now)
+    {
+        if (Find(program, node) is not { } p || Unheld(p) is not { } held)
+            return;
+        var run = Follow(p, held, now);
+        var sends = _program;
+        _program = program;
+        Stop(run, true, now);
+        run.Stopped = !on;
+        _program = sends;
+        _nodes = new Dictionary<string, NodeRun>(_nodes, StringComparer.Ordinal) { [node] = run };
     }
 
     private static bool SameNode(LedNodeProgram a, LedNodeProgram b) =>
