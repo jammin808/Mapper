@@ -7765,3 +7765,14 @@ What `PANIC CLEAR` takes back (`EngineCore.Panic.cs`)
 - Known, older: a hold that lay over the freeze's end and is itself given up, with another freeze behind it, all before one frame is drawn, still
   keeps the first freeze's picture.
 - Not run: real screens, sends and LED nodes.
+
+## Integrator notes from a CI mend (three checks that now and then failed by themselves)
+
+- The product is as it was: each of these was in the check. Every one was red once online.
+- FFmpeg's log (`LoaderTests`): the log's ring holds the process's last 64 lines, and a test beside it that read damaged files filled it before
+  it was read. Those tests now run in a collection of their own, with none beside them.
+- A playlist's backup files (`ExportSetTests`): a file is known by its size and time, and on Windows two writings within one tick of the file
+  clock have one time, so the second counted as the first. The tests' writings now each have a time no other has. The same holds of the
+  product: a file written over at the same length within one tick of its last reading counts as unchanged.
+- The lab kit's self-check: a made-up program emptied the file it writes its temporary folder into at every start, and the kit could stop it in
+  between. Each start now adds a line, and every line is judged, an empty one too.

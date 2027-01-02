@@ -3,7 +3,9 @@ using PlayMap.Media.Ffmpeg;
 namespace PlayMap.Media.Tests;
 
 /// <summary>The loader finds FFmpeg 9 by the documented folders, checks the majors against the binding, and
-/// says in words what is wrong with a folder that will not do; FFmpeg's log reaches the app, not stderr.</summary>
+/// says in words what is wrong with a folder that will not do; FFmpeg's log reaches the app, not stderr. The log's ring holds the
+/// process's last lines, which a test beside it that reads damaged files fills in a moment: these run with none beside them.</summary>
+[Collection(FfmpegLogCollection.Name)]
 public class LoaderTests
 {
     [Fact]
@@ -78,4 +80,11 @@ public class LoaderTests
             FfmpegLog.Message -= OnMessage;
         }
     }
+}
+
+/// <summary>Tests that read the process's own FFmpeg log, run with nothing else writing to it.</summary>
+[CollectionDefinition(Name, DisableParallelization = true)]
+public sealed class FfmpegLogCollection
+{
+    public const string Name = "ffmpeg-log";
 }
