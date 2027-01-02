@@ -104,18 +104,16 @@ public static class MeshDecimator
             else
                 live++;
         }
-        var adj = new List<int>[nw];
         var degree = new int[nw];
         for (var t = 0; t < before; t++)
             if (!dead[t])
                 for (var k = 0; k < 3; k++)
                     degree[weldOf[faces[t * 3 + k]]]++;
-        for (var w = 0; w < nw; w++)
-            adj[w] = new List<int>(degree[w]);
+        var about = new Fans(nw, before);
         for (var t = 0; t < before; t++)
             if (!dead[t])
                 for (var k = 0; k < 3; k++)
-                    adj[weldOf[faces[t * 3 + k]]].Add(t);
+                    about.Add(weldOf[faces[t * 3 + k]], t * 3 + k);
 
         int W(int t, int k) => weldOf[faces[t * 3 + k]];
 
@@ -131,15 +129,15 @@ public static class MeshDecimator
                 locked[w] = true;
                 continue;
             }
-            foreach (var t in adj[w])
+            for (var c = about.First(w); c >= 0; c = about.Next(c))
                 for (var k = 0; k < 3; k++)
-                    counts[W(t, k)]++;
+                    counts[W(c / 3, k)]++;
             counts[w] = 0;
             // Each neighbour's count is taken back as it is read, so every vertex costs its own faces and begins at nought.
-            foreach (var t in adj[w])
+            for (var c = about.First(w); c >= 0; c = about.Next(c))
                 for (var k = 0; k < 3; k++)
                 {
-                    var u = W(t, k);
+                    var u = W(c / 3, k);
                     locked[w] |= counts[u] is not (0 or 2);
                     counts[u] = 0;
                 }
@@ -233,29 +231,30 @@ public static class MeshDecimator
             // points along a triangle that lies there twice, it has a face more than neighbours, and may stay though the cap would let it go.
             if (degree[remove] > MaxValence + 1 || degree[keep] > MaxFaces)
                 continue;
-            Prune(adj[remove], degree[remove], dead);
-            Prune(adj[keep], degree[keep], dead);
+            about.Prune(remove, degree[remove], dead);
+            about.Prune(keep, degree[keep], dead);
             // The faces on the edge, and the link condition: the two fans share exactly the edge's two opposite vertices.
             var shared = 0;
-            foreach (var t in adj[remove])
-                if (W(t, 0) == keep || W(t, 1) == keep || W(t, 2) == keep)
+            for (var c = about.First(remove); c >= 0; c = about.Next(c))
+                if (W(c / 3, 0) == keep || W(c / 3, 1) == keep || W(c / 3, 2) == keep)
                     shared++;
             if (shared != 2)
                 continue;
-            Neighbours(adj[remove], remove, neighboursA, W);
-            Neighbours(adj[keep], keep, neighboursB, W);
+            Neighbours(about, remove, neighboursA, W);
+            Neighbours(about, keep, neighboursB, W);
             var common = 0;
             foreach (var u in neighboursA)
                 if (neighboursB.Contains(u))
                     common++;
             if (common != 2 || neighboursA.Count + neighboursB.Count - 4 > MaxValence)
                 continue;
-            if (!FacesHold(adj[remove], remove, keep, pos, W))
+            if (!FacesHold(about, remove, keep, pos, W))
                 continue;
 
             var keepAttr = attrOf[keep];
-            foreach (var t in adj[remove])
+            for (var c = about.First(remove); c >= 0; c = about.Next(c))
             {
+                var t = c / 3;
                 if (W(t, 0) == keep || W(t, 1) == keep || W(t, 2) == keep)
                 {
                     dead[t] = true;
@@ -267,17 +266,16 @@ public static class MeshDecimator
                 for (var k = 0; k < 3; k++)
                     if (W(t, k) == remove)
                         faces[t * 3 + k] = keepAttr;
-                adj[keep].Add(t);
                 degree[keep]++;
             }
-            adj[remove].Clear();
+            about.Join(keep, remove);
             gone[remove] = true;
             mergedInto[remove] = keep;
             for (var i = 0; i < 10; i++)
                 q[keep * 10 + i] += q[remove * 10 + i];
             stamp[keep]++;
-            Prune(adj[keep], degree[keep], dead);
-            Neighbours(adj[keep], keep, neighboursB, W);
+            about.Prune(keep, degree[keep], dead);
+            Neighbours(about, keep, neighboursB, W);
             foreach (var u in neighboursB)
                 Push(Math.Min(keep, u), Math.Max(keep, u));
             if (++collapses % 4096 == 0)
@@ -458,6 +456,68 @@ public static class MeshDecimator
         }
     }
 
+    /// <summary>The faces about each vertex, in the order they were added, in four arrays of numbers however many the vertices are: a
+    /// list of its own for each would be millions of objects, which every collection that meets them stops the process to copy. A
+    /// face's corner is about one vertex at a time, so each corner holds the next one about its vertex, and two vertices' faces are
+    /// joined by one link.</summary>
+    private sealed class Fans
+    {
+        private readonly int[] _first, _last, _count, _next;
+
+        public Fans(int vertices, int faces)
+        {
+            (_first, _last, _count, _next) = (new int[vertices], new int[vertices], new int[vertices], new int[faces * 3]);
+            Array.Fill(_first, -1);
+            Array.Fill(_last, -1);
+        }
+
+        /// <summary>The first corner about a vertex, −1 where it has none; a corner's face is a third of it.</summary>
+        public int First(int vertex) => _first[vertex];
+
+        /// <summary>The corner after one about the same vertex, −1 after the last.</summary>
+        public int Next(int corner) => _next[corner];
+
+        public void Add(int vertex, int corner)
+        {
+            _next[corner] = -1;
+            Link(vertex, corner, corner, 1);
+        }
+
+        /// <summary>The faces of <paramref name="from"/> go after those of <paramref name="to"/>, and it keeps none.</summary>
+        public void Join(int to, int from)
+        {
+            if (_first[from] >= 0)
+                Link(to, _first[from], _last[from], _count[from]);
+            (_first[from], _last[from], _count[from]) = (-1, -1, 0);
+        }
+
+        /// <summary>Takes the dead faces from about a vertex, which are walked only when there are more than the live.</summary>
+        public void Prune(int vertex, int live, bool[] dead)
+        {
+            if (_count[vertex] <= live)
+                return;
+            var corner = _first[vertex];
+            (_first[vertex], _last[vertex], _count[vertex]) = (-1, -1, 0);
+            while (corner >= 0)
+            {
+                var next = _next[corner];
+                if (!dead[corner / 3])
+                    Add(vertex, corner);
+                corner = next;
+            }
+        }
+
+        private void Link(int vertex, int first, int last, int count)
+        {
+            if (_last[vertex] < 0)
+                _first[vertex] = first;
+            else
+                _next[_last[vertex]] = first;
+            _last[vertex] = last;
+            _count[vertex] += count;
+        }
+    }
+
     /// <summary>A mesh's faces and the faces about each of its welded vertices, to walk over it.</summary>
     private sealed class Surface
     {
@@ -563,24 +623,17 @@ public static class MeshDecimator
         return Math.Max(c, 0);
     }
 
-    /// <summary>Takes the dead faces out of a vertex's list, which is walked only when it holds more than the live.</summary>
-    private static void Prune(List<int> faces, int live, bool[] dead)
-    {
-        if (faces.Count > live)
-            faces.RemoveAll(t => dead[t]);
-    }
-
     /// <summary>The vertices around one, or enough of them to refuse a collapse by.</summary>
-    private static void Neighbours(List<int> faces, int self, List<int> into, Func<int, int, int> w)
+    private static void Neighbours(Fans about, int self, List<int> into, Func<int, int, int> w)
     {
         into.Clear();
-        foreach (var t in faces)
+        for (var c = about.First(self); c >= 0; c = about.Next(c))
         {
             if (into.Count > MaxValence + 4)
                 return;
             for (var k = 0; k < 3; k++)
             {
-                var u = w(t, k);
+                var u = w(c / 3, k);
                 if (u != self && !into.Contains(u))
                     into.Add(u);
             }
@@ -588,10 +641,11 @@ public static class MeshDecimator
     }
 
     /// <summary>Every face of <paramref name="remove"/> that survives the collapse keeps its facing (within 60°) and an area.</summary>
-    private static bool FacesHold(List<int> faces, int remove, int keep, Vec3d[] pos, Func<int, int, int> w)
+    private static bool FacesHold(Fans about, int remove, int keep, Vec3d[] pos, Func<int, int, int> w)
     {
-        foreach (var t in faces)
+        for (var corner = about.First(remove); corner >= 0; corner = about.Next(corner))
         {
+            var t = corner / 3;
             int a = w(t, 0), b = w(t, 1), c = w(t, 2);
             if (a == keep || b == keep || c == keep)
                 continue;

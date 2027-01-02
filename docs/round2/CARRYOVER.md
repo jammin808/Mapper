@@ -7801,3 +7801,17 @@ What `PANIC CLEAR` takes back (`EngineCore.Panic.cs`)
 - Each pipe is now read on a thread of its own (`WorkerPipe`, in `OptimiseSupervisor.cs`): two for each worker, gone as its pipes close. The
   order of its lines, its end after them and what an error does are as they were.
 - `WorkerPipeTests` fails where a line of any of the three is heard on the pool, and, on Windows, where a worker holds a thread of it.
+- With the fix on the Windows job (run 580): no pool thread held and no wait for one in the 5 s looked at.
+
+## Integrator notes from fix N.24 (a survey's import no longer stops the node's frames)
+
+- Found by measuring an import beside a thread that wakes every millisecond, in a Release build on Linux, four processors: a PLY of 2 million
+  triangles stopped the whole process for 338 ms at once, one of 10 million for 245 ms and seventeen times over a 60 Hz frame in 32 s. Each
+  stop was a collection. `GC SHOW` (sustained low latency) changed nothing: these were not full ones.
+- `MeshDecimator` kept a list for the faces about each vertex, two objects each, all held until it ended, and a collection that meets them
+  copies them with every thread stopped. The links are now numbers in four arrays (`Fans`), each corner holding the next about its vertex.
+- After: the longest stop 6.5 ms and 6.1 ms (7.3 ms under `GC SHOW`), none over a frame; an import of 2 million triangles as OBJ, glTF or
+  points 5.3 ms at most. The thinning takes the same collapses in the same order: 600 meshes (flat, rough, with holes, seams, fans and faces
+  no surface has) came out bit for bit as before, words and deviation too.
+- `DecimatorMemoryTests.ADecimationHoldsNoObjectForEachVertex` fails on the lists (37 MB of small objects held for 491 401 vertices).
+- Not run: Windows, and an import beside outputs on a graphics card.
