@@ -7658,6 +7658,11 @@ LED output's first frame after ON (`RenderHost.Led.cs`)
   after 12 to 18 s, which hangs on where in the wait it comes back and was the same before. Zeros inside a file: no difference in twelve kinds.
 - Tests: twelve cases in `SoundBreakTests` that failed on the source before. `AFileCopiedOnIsHeardAtTheNextLook` is `AFileCopiedOnIsHeardSoon` now, its
   expectation as it was.
+- Found in the next review: that a silence ends shows that it began at no end, and the first look at the time then comes 50 ms into the next one instead
+  of 300 ms. A drop-out counted for that too. So a clip whose sound ended 0.15 or 0.25 s before its loop asked there when the file was written, and with a
+  share that took 2 s to say so the loop was heard 2 s late. Done (`_breaks`): only a silence in which no ask broke off makes that look earlier. So after
+  a break the first look at the time, one per file, may come a quarter of a second later than it did, in a copy that goes on too. Test:
+  `ALoopAfterADropOutThatIsOverWaitsForNoAnswer`, four cases, all failed before.
 - Known: the same question in a silence that is no break, where a sound has ended or a place gives nothing, still holds the output's step for as long as
   the system takes, and a seek meanwhile with it. It is asked for a twentieth of the time at most.
 - Not run: a real share that is slow to answer, a drive with a bad place, a real sound card, Windows.

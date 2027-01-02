@@ -515,6 +515,7 @@ public sealed unsafe class AudioOut : IDisposable
         private long _idleNs;                   // how long after that a file that was written to is asked again: nothing, until such asks give nothing
         private bool _wrote;                    // the next ask is one of a file that was written to, or looked at for the first time
         private bool _broke;                    // the last read broke off: what is there by now the asks themselves find
+        private bool _breaks;                   // this silence began so, or had an ask that broke off: that sound came after it does not say that the file grows
         private bool _silent;                   // the output waits since _silentNs, and no ask from there on gave anything
         private long _silentNs;                 // moved on by every time the timeline was held since
         private long _gapNs;                    // how long the last silence was when an ask ended it or a look found the file written to
@@ -543,7 +544,7 @@ public sealed unsafe class AudioOut : IDisposable
             Waits = true;
             if (_silent)
                 return;
-            (_silent, _silentNs) = (true, atNs);
+            (_silent, _silentNs, _breaks) = (true, atNs, _broke);
             (_most, _gotOnNs, _shortly) = (0, 0, 0);
             (_sizeRests, _timeRests) = (_sizeRests with { SinceNs = atNs }, _timeRests with { SinceNs = atNs });
         }
@@ -631,8 +632,10 @@ public sealed unsafe class AudioOut : IDisposable
                 if (_silent)
                 {
                     (_silent, _gapNs) = (false, atNs - _silentNs);
-                    // That was no end, so the first look at the time need wait no longer than any other.
-                    _timeRests = _timeRests with { ForNs = _time is null ? LookAfterNs : _timeRests.ForNs };
+                    // A file that gave nothing and then more is being written to: the first look at the time need wait no longer than any other. Of one
+                    // that broke off and reads again that is not known, and its next end is most likely left by a loop or a seek.
+                    if (_time is null && !_breaks)
+                        _timeRests = _timeRests with { ForNs = LookAfterNs };
                 }
                 (_nothing, _againInNs, _idleNs, _cost) = (long.MaxValue, 0, 0, 0);
                 // A coder may end a few samples later when it was set down in the file's middle: that is the same end.
@@ -645,6 +648,7 @@ public sealed unsafe class AudioOut : IDisposable
             if (_broke && !broke)
                 (_sizeRests, _timeRests) = (_sizeRests.NotBefore(atNs + LookAfterNs), _timeRests.NotBefore(atNs + FirstByPathNs));
             _broke = broke;
+            _breaks |= broke;
             if (!decoder.EndOfStream)
                 return;
             if (broke)

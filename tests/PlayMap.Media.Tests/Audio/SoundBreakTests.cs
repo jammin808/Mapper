@@ -256,6 +256,36 @@ public sealed class SoundBreakTests : IDisposable
         Assert.Equal("", player.Decoder.Problem);
     }
 
+    /// <summary>A share that was gone for a moment says nothing of how soon its file may be asked about: a clip whose sound ends shortly before its loop
+    /// begins at its loop, though the share takes long to say when the file was written.</summary>
+    [Theory]
+    [InlineData("sound.wav", 0.15)]
+    [InlineData("sound.wav", 0.25)]
+    [InlineData("sound.flac", 0.15)]
+    [InlineData("film.ts", 0.25)]
+    public async Task ALoopAfterADropOutThatIsOverWaitsForNoAnswer(string name, double after)
+    {
+        await using var share = new SoundProblemTests.Share(name, Sound(name, seconds: 12)) { BreaksAt = int.MaxValue };
+        using var player = new SoundEndTests.Player(share.Url, atSeconds: 2);
+        var asked = 0;
+        player.Decoder.WriteTimes = _ =>
+        {
+            asked++;
+            player.Clock.Advance(2_000_000_000);
+            return new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        };
+        Assert.Equal(100, player.Play(1));
+        share.BreaksAt = 0;
+        player.Seek(5);
+        Assert.InRange(player.Play(0.4), 0, 2);
+        share.BreaksAt = int.MaxValue;
+        Assert.InRange(player.Play(1), 80, 100);
+        player.Seek(10);
+        Assert.InRange(player.Play(2 + after), 195, 210);
+        player.Seek(0);
+        Assert.Equal((100, 0), (player.Play(1), asked));
+    }
+
     /// <summary>A seek back to what can be read is heard at once, whatever the silence it ends was: of a file cut short too.</summary>
     [Theory]
     [InlineData("cut.flac", 0.35)]
