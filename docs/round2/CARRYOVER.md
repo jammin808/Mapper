@@ -7552,9 +7552,12 @@ LED output's first frame after ON (`RenderHost.Led.cs`)
 - Over two minutes beyond the break: at most a megabyte a second, and the first few asks. Of the 60 s files the FLAC of zeros read 0.9 GB in 125 s (0.76 GB
   in the first 30), `.nut` 0.8, `.aiff` cut 0.4, every other 0.16 GB or less. Waits for a jump, for a look that sees the file written to, and the
   problem's words in STATE are as they were. These asks are no longer counted as resyncs.
+  The waits are shorter now: the notes on sound beyond a place that cannot be read.
 - Beside the published source, 38 files of 25 kinds, each whole, with its second half zeros, cut, and with a tenth or three tenths of it damaged: 220 runs of up to
   30 s, and 760 of 20 s with five scripts of seeks and pauses over the smaller ones. All the sound was the same but in `.ogv` with a damaged middle, where a
   silence of 6 s lasted 1.1 s longer and one of 18 s 0.5 s: each ask there costs 2 MB. That is chosen: as often as before it would be 30 MB a second.
+  These figures were too small: the review saw 2.9 s in an `.ogv`, and `.ogg`, `.oga` and `.opus` later too, and with a place no read gets past any kind
+  whose asks read much. None of it is so any more (the notes on sound beyond a place that cannot be read).
 - Over HTTP, ten kinds of file, the line gone for 0.3, 1 and 9 s: heard within 0.2 s of its return. Where the share still gives the file's beginning but
   not the place the sound is at, an ask costs 2 to 7 MB and the sound comes later by up to about as long as it was silent (0.4 s after 0.3 s, 3.7 s after 9 s).
 - Tests: `SoundBreakTests`. Six cases failed on the old source (640 MB to 28 GB read where 122 to 466 MB are allowed); the others hold what stays: a share
@@ -7595,3 +7598,30 @@ LED output's first frame after ON (`RenderHost.Led.cs`)
 - Known: where a node moved to another address and back between two wakings, a fold may send its black frame to the first address, which the thread, woken
   each time, had forgotten. It was told to go dark there, so nothing is lit by it.
 - Not run: an LED node, a real network, Windows.
+
+## Integrator notes from a mend (sound beyond a place that cannot be read is heard soon)
+
+- Found in review of the mend that bounded the asks: its waits were capped by bytes alone, a megabyte a second, and an ask in a 5-minute file reads 10 to
+  45 MB. So after 18 s that a drive could not read, a `.flac`, a `.ts` and an `.mpg` stayed silent for 48 s, and where a place could be read again after 15 s
+  it was heard 11 s late. The source before asked sixteen times a second and was late by a twentieth, and read up to 750 MB a second for it.
+- Done (`AudioOut.cs`, `Voice.MostAgainNs`): no wait is longer than a sixty-fourth of the silence so far, a second at most, whatever an ask costs; only asks of
+  tens of megabytes wait for what they read at fifty megabytes a second, up to an eighth of the silence. The first wait, its doubling, and the megabyte a
+  second for cheap asks are as they were, so a share that is gone altogether is asked as often as before.
+- Why so often and not one ceiling of a second or two: an ask that lands close behind the damage may find no way into the file where the next does, and
+  how many fail is the format's luck. With a ceiling of 2 s on every wait the FLAC was heard 7 s late behind 18 s, and with one of a second 1.2 s.
+- Beside the source before both mends, 29 kinds of 5-minute files, by a read that fails: 18 s and 4.5 s unreadable, the sound is heard within 0.1 s of where
+  it was but for `.wma` (0.3 s later), `.vob` and `.mpg` (0.2 s) after the long one, `.ts` (0.5 s) and `.flac` (0.2 s) after the short. A place gone for 15 s
+  with the beginning readable: within 0.25 s, `.flac` 0.7 s. Gone for 2 s: within 0.1 s. 18 s and 4.5 s of zeros, and 4.5 s of noise: no kind more than 0.1 s
+  later. In `.mp3`, `.mp2`, `.aac`, `.ac3`, `.wv`, `.mkv` and `.flv` nothing is heard behind a place that cannot be read, and in `.wv` nothing behind zeros,
+  with either source (`docs/ROADMAP.md`). The `.oga` was not read as far as its unreadable place in that run. Beside the same source, 29 kinds of short files
+  whole, zeroed, cut and with a tenth or three tenths damaged, 672 runs over four seeds of seeks and pauses: the same sound but for a few hundredths of a
+  second in `.ogv`, `.ogg` and `.opus` with a damaged middle.
+- What it costs: two minutes and twenty seconds beyond a break in the middle of the 5-minute files, 26 kinds: 11 GB for the FLAC of zeros (94 asks), 14 GB for
+  the `.nut` of zeros, 9 GB for a FLAC that cannot be read on, 4.7 GB or less for every other. The source before both mends read 149 GB of that
+  FLAC in the first 78 s. So it is more than a megabyte a second by far, and a third of a core while the `.nut` is searched.
+- Tests: eight cases in `SoundBreakTests`, over HTTP, five of which failed on the source before this. Two old expectations changed, for they held the rule
+  this replaces: `ABreakIsNotReadToWithoutEnd` counted bytes at a megabyte a second and counts the instants the file is read at now (500 in two minutes at
+  most; the first source had 2000), and the large file's may read 50 MB a second (the first source read 28 GB in the two minutes, 6 GB are allowed).
+- Known: in a file of hours without an index one ask may read a gigabyte. It is made no more often than every 20 s then, and sound may be that late after
+  a silence of minutes.
+- Not run: a drive with a bad place, a real share whose line drops, a real sound card, Windows.

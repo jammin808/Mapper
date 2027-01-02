@@ -225,9 +225,13 @@ The lab checks still to do:
     eight do not answer the next item is silent and STATE says so, and it is heard once one of them does.
   - A file that stops answering while it plays is not opened anew beside itself: its item is heard again when that read returns, or once another item has
     played and this one comes back. Only a file that has not opened yet is asked for anew (`AirAudio.Follow`).
-  - An Ogg film damaged in its middle is heard again up to two seconds later than the damage ends, and up to that much later than before: each ask
-    there reads 2 MB, and asks wait for what they cost. On a machine with no sound device a file that broke off is not asked again until a seek; nothing
-    is heard there, but STATE goes on naming the file after it was copied whole.
+  - Sound beyond a place that cannot be read, or at one that can be read again after a while, is heard up to a sixty-fourth of the silence late, a second
+    at most. Where each ask reads tens of megabytes, as in a long FLAC whose way to the place is searched for anew, it is as late as fifty megabytes a
+    second make it, up to an eighth of the silence: two seconds for an ask of 100 MB. On a machine with no sound device a file that broke off is not
+    asked again until a seek; nothing is heard there, but STATE goes on naming the file after it was copied whole.
+  - Behind a place that cannot be read, the rest of an `.mp3`, `.mp2`, `.aac`, `.ac3`, `.wv`, `.mkv` or `.flv` is silent, and it always was:
+    the asks there read next to nothing and fail. What keeps them from getting past it was not looked into. A place that reads as zeros is got past in
+    all of them but `.wv`.
 - **What `PANIC CLEAR` forgets to take back** (`EngineCore.Panic.cs`). Effects stay bypassed, or a shutter stays closed, after a clear that says it
   cleared: `FX BYPASS ALL OFF` or `DEVICE SHUTTER <projector> OPEN` by hand brings them back.
   - After a second press: HARD makes every panicked output black, and the clear then finds no output that was FX-OFF or SHUTTER. Run for FX-OFF;

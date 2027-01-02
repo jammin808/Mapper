@@ -81,8 +81,10 @@ public enum AudioOutMode
 /// or a look has found the file written to, and looks are rare, any place is asked four times a second until it has been silent for twice as long as
 /// then, the time the output held for the timeline not counted. A file that failed to read, or ends before it says,
 /// is never taken to have ended: it is asked about again a twentieth of a second after, and then twice as long each time, but for no longer than the last
-/// such ask takes at a megabyte a second. So a share that does not answer, which gives no byte, is asked as often as at first until it does, and a file
-/// whose every ask reads it to its break is soon left alone. Whatever is believed, a jump of the timeline asks at once, and a file that is written to
+/// such ask takes at a megabyte a second, nor than a sixty-fourth of the silence, a second at most. So a share that does not answer, which gives no byte,
+/// is asked as often as at first until it does, and the sound beyond a place that cannot be read, or at one that can be read again, is heard at most
+/// that much late, and by what an ask there fails for. Where an ask reads tens of megabytes the wait is as long as it takes at fifty megabytes a second
+/// instead, though never more than an eighth of the silence. Whatever is believed, a jump of the timeline asks at once, and a file that is written to
 /// meanwhile is asked again.</para>
 /// <para>Whether the file is written to is told by its size, asked for through the open file, and by its time, asked for by its path, which a share may
 /// take long to answer though it reads quickly. So both are asked only while the output waits, in a step of its own, and each no more than a twentieth
@@ -120,9 +122,19 @@ public sealed unsafe class AudioOut : IDisposable
     /// that left the sound behind is noticed, so that a share that was gone for a moment is heard as it comes back.</summary>
     private const long BrokeAgainNs = 50_000_000;
 
-    /// <summary>The waits after such asks double up to this long for each byte the ask read, a megabyte a second: one that costs little goes on being
-    /// made often, and one that reads much of the file ever more seldom.</summary>
+    /// <summary>The waits after such asks double, but none is longer than this for each byte the ask read, a megabyte a second: one that costs little
+    /// goes on being made often.</summary>
     private const long AgainNsPerByte = 1_000;
+
+    /// <summary>Nor is a wait longer than this part of the silence so far, a second at most, whatever the ask read: sound may follow a place that cannot
+    /// be read, or the place may be read again, and an ask made close behind the damage may find no way in where the next one does.</summary>
+    private const long SilencesPerAgain = 64;
+    private const long MostOfSilenceNs = 1_000_000_000;
+
+    /// <summary>Only an ask that reads tens of megabytes may be waited after for longer than that: this long for each byte, 50 megabytes a second, and an
+    /// eighth of the silence at most.</summary>
+    private const long RestNsPerByte = 20;
+    private const long SilencesPerRest = 8;
 
     /// <summary>How long the output waits at least before it looks whether the file was written to, and from one look to the next.</summary>
     private const long LookAfterNs = 50_000_000;
@@ -643,11 +655,15 @@ public sealed unsafe class AudioOut : IDisposable
                 // where the way to a place is searched for in it. An ask after one that read to the break may find itself there and read nothing:
                 // the cost goes by halves, so it stands for the two of them.
                 _cost = Math.Max(ReadSinceSeek(), _cost / 2);
-                _againInNs = broke ? Math.Max(BrokeAgainNs, Math.Min(_againInNs * 2, _cost * AgainNsPerByte))
+                _againInNs = broke ? Math.Max(BrokeAgainNs, Math.Min(_againInNs * 2, MostAgainNs(atNs - _silentNs)))
                     : soon ? FirstAgainNs : Math.Max(FirstAgainNs, _againInNs * 2);
                 _againNs = atNs + _againInNs;
             }
         }
+
+        // The longest wait after an ask that broke off, for what it cost and how long it was silent for.
+        private long MostAgainNs(long silentNs) => Math.Min(_cost * AgainNsPerByte,
+            Math.Max(Math.Min(silentNs / SilencesPerAgain, MostOfSilenceNs), Math.Min(silentNs / SilencesPerRest, _cost * RestNsPerByte)));
 
         // What the ask since the last seek read of the file. A decoder that opened it anew for that counts from there.
         private long ReadSinceSeek() => decoder.BytesRead is var now && now >= _seekFrom ? now - _seekFrom : now;

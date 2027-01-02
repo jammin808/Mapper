@@ -7,8 +7,8 @@ namespace PlayMap.Media.Tests.Audio;
 /// first and as often as it costs nothing, and ever more seldom where each ask reads much of the file. Each step is at an instant the test sets.</summary>
 public sealed class SoundBreakTests : IDisposable
 {
-    /// <summary>A megabyte for each second the output waits.</summary>
-    private const long ASecond = 1_000_000;
+    /// <summary>Most of what asks may read for each second the output waits: fifty megabytes.</summary>
+    private const long ASecond = 50_000_000;
 
     private readonly DirectoryInfo _folder = Directory.CreateTempSubdirectory("playmap-sound-break-");
 
@@ -43,7 +43,8 @@ public sealed class SoundBreakTests : IDisposable
         return At(name);
     }
 
-    /// <summary>Two minutes beyond the break read no more than a megabyte a second and the few asks the waits began with, and say what was said.</summary>
+    /// <summary>In two minutes beyond the break the file is read at a few hundred instants, where sixteen asks a second would be two thousand, and what
+    /// was said of it stands.</summary>
     [Theory]
     [InlineData("zeros.flac", true)]
     [InlineData("zeros.wma", true)]
@@ -56,23 +57,22 @@ public sealed class SoundBreakTests : IDisposable
         var whole = Sound(name, seconds: 12);
         using var player = new SoundEndTests.Player(Broken(name, whole, 0.5, zeros));
         Assert.InRange(player.Play(14), 450, 1000);
-        var (read, said) = (player.Decoder.BytesRead, player.Decoder.Problem);
+        var said = player.Decoder.Problem;
         Assert.Contains(name, said, StringComparison.Ordinal);
-        Assert.Equal(0, player.Play(120));
-        Assert.InRange(player.Decoder.BytesRead - read, 0, 120 * ASecond + 8L * whole.Length);
+        Assert.InRange(Asks(player, 120), 0, 500);
         Assert.Same(said, player.Decoder.Problem);
     }
 
-    /// <summary>An ask that reads tens of megabytes is made a few times in two minutes, each wait twice as long.</summary>
+    /// <summary>Asks that read tens of megabytes each leave so much time between them that they read no more than fifty megabytes a second.</summary>
     [Fact]
-    public void ABreakFarIntoALargeFileIsReadToAFewTimes()
+    public void ABreakFarIntoALargeFileIsReadToSeldom()
     {
         var whole = Sound("large.flac", seconds: 60);
         using var player = new SoundEndTests.Player(Broken("large.flac", whole, 0.5, zeros: true), atSeconds: 24);
         Assert.InRange(player.Play(10), 300, 900);
         var read = player.Decoder.BytesRead;
         Assert.Equal(0, player.Play(120));
-        Assert.InRange(player.Decoder.BytesRead - read, 0, 60L * whole.Length);
+        Assert.InRange(player.Decoder.BytesRead - read, 0, 120 * ASecond);
     }
 
     /// <summary>A share that answers for the file's beginning and not for the place the sound is at costs what the way to there reads: it is heard again
@@ -93,6 +93,69 @@ public sealed class SoundBreakTests : IDisposable
         share.BreaksAt = int.MaxValue;
         _ = player.Play(gone + 0.3);
         Assert.Equal(100, player.Play(1));
+    }
+
+    /// <summary>Several seconds in a file's middle that cannot be read, and the sound after them: it is heard within a second and a half of the place
+    /// they end at, though an ask that lands close behind them may yet find no way in.</summary>
+    [Theory]
+    [InlineData("sound.flac", 0.05)]
+    [InlineData("sound.flac", 0.15)]
+    [InlineData("film.ts", 0.05)]
+    [InlineData("film.ts", 0.15)]
+    public async Task SoundBeyondAPlaceThatCannotBeReadIsHeardSoon(string name, double share)
+    {
+        const int seconds = 100;
+        var whole = Sound(name, seconds);
+        await using var on = new SoundProblemTests.Share(name, whole) { BreaksAt = (int)(whole.Length * 0.4), GoesOnAt = (int)(whole.Length * (0.4 + share)) };
+        using var player = new SoundEndTests.Player(on.Url, atSeconds: 30);
+        Assert.InRange(player.Play(10 + seconds * share - 1), 800, 1100);
+        Assert.InRange(SilentFor(player), 0, 1 + 1.5);
+        Assert.Equal(100, player.Play(1));
+        Assert.Equal("", player.Decoder.Problem);
+    }
+
+    /// <summary>A place that cannot be read for a while, where the file's beginning can: each ask reads the way to there and is made seldom, yet the
+    /// sound is heard within half a second of the place's coming back.</summary>
+    [Theory]
+    [InlineData("sound.flac", 2)]
+    [InlineData("sound.flac", 15)]
+    [InlineData("film.ts", 2)]
+    [InlineData("film.ts", 15)]
+    public async Task APlaceThatComesBackIsHeardWithinHalfASecond(string name, double gone)
+    {
+        var whole = Sound(name, seconds: 100);
+        await using var share = new SoundProblemTests.Share(name, whole) { BreaksAt = (int)(whole.Length * 0.4) };
+        using var player = new SoundEndTests.Player(share.Url, atSeconds: 36);
+        var left = 0;
+        while (player.Play(0.1) > 0 || player.Decoder.Problem.Length == 0)
+            Assert.InRange(++left, 0, 100);
+        Assert.Equal(0, player.Play(gone));
+        share.BreaksAt = int.MaxValue;
+        Assert.InRange(SilentFor(player), 0, 0.5);
+        Assert.Equal(100, player.Play(1));
+        Assert.Equal("", player.Decoder.Problem);
+    }
+
+    /// <summary>How many asks read of the file while it plays so long without a sound.</summary>
+    private static int Asks(SoundEndTests.Player player, int seconds)
+    {
+        var (asks, read) = (0, player.Decoder.BytesRead);
+        for (var i = 0; i < seconds * 100; i++)
+        {
+            Assert.Equal(0, player.Play(0.01));
+            asks += player.Decoder.BytesRead == read ? 0 : 1;
+            read = player.Decoder.BytesRead;
+        }
+        return asks;
+    }
+
+    /// <summary>How long it is until sound is heard, in seconds.</summary>
+    private static double SilentFor(SoundEndTests.Player player)
+    {
+        var blocks = 0;
+        while (player.Play(0.01) == 0)
+            Assert.InRange(++blocks, 0, 3000);
+        return blocks / 100.0;
     }
 
     /// <summary>A share that went away is heard within a fifth of a second of its coming back, however long it was gone.</summary>
@@ -161,7 +224,7 @@ public sealed class SoundBreakTests : IDisposable
 
     /// <summary>A damaged place inside a film leaves a silence no longer than itself and what the last ask cost; the sound beyond it is heard.</summary>
     [Theory]
-    [InlineData("film.ogv", 1.3)]
+    [InlineData("film.ogv", 0.2)]
     [InlineData("film.ts", 0.2)]
     [InlineData("film.nut", 0.2)]
     public void SoundBeyondADamagedPlaceIsHeard(string name, double late)
