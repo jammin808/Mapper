@@ -266,7 +266,7 @@ public sealed class SoundBreakTests : IDisposable
     public async Task ALoopAfterADropOutThatIsOverWaitsForNoAnswer(string name, double after)
     {
         await using var share = new SoundProblemTests.Share(name, Sound(name, seconds: 12)) { BreaksAt = int.MaxValue };
-        using var player = new SoundEndTests.Player(share.Url, atSeconds: 2);
+        using var player = new SoundEndTests.Player(share.Url, atSeconds: 8);
         var asked = 0;
         player.Decoder.WriteTimes = _ =>
         {

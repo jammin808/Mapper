@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
+using System.Runtime.InteropServices;
 using System.Text;
 using PlayMap.Media.Audio;
 
@@ -355,7 +356,8 @@ public sealed class SoundProblemTests : IDisposable
     }
 
     /// <summary>One file over HTTP, as a share that drops the line: nothing of it from <see cref="BreaksAt"/> to <see cref="GoesOnAt"/> is sent. Each
-    /// connection is answered by itself: a player that goes to another place opens the next before it lets the last one go.</summary>
+    /// connection is answered by itself: a player that goes to another place opens the next before it lets the last one go. It sends as fast as it is
+    /// read, for an ask may read the whole way to a place, and a test hundreds of megabytes.</summary>
     internal sealed class Share : IAsyncDisposable
     {
         private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
@@ -368,8 +370,6 @@ public sealed class SoundProblemTests : IDisposable
         public Share(string name, byte[] file)
         {
             (_name, _file) = (name, file);
-            // What a player has not read holds the server's writing, as on a slow line, and not by this machine's buffers.
-            _listener.Server.SendBufferSize = 8192;
             _listener.Start();
             _serving = ServeAsync();
         }
@@ -395,11 +395,41 @@ public sealed class SoundProblemTests : IDisposable
             await Task.WhenAll(answers);
         }
 
+        /// <summary>The player's end of the line gets a buffer of one size. Over HTTP FFmpeg reads on to a place no further ahead than that buffer holds,
+        /// through a break as well, where in a file it would go there; and Linux makes the buffer larger, up to megabytes, for what comes fast. This one is
+        /// smaller than the way to any place a test goes on to, and holds more than one of the large pieces this line sends: a smaller one waits for a timer
+        /// at each. The player is in this process, and waits for the answer. Windows says one size throughout.</summary>
+        private static void FixesTheBuffer(TcpClient client)
+        {
+            if (!OperatingSystem.IsLinux())
+                return;
+            var (port, name) = (((IPEndPoint)client.Client.RemoteEndPoint!).Port, new byte[16]);
+            foreach (var end in Directory.EnumerateFileSystemEntries("/proc/self/fd"))
+            {
+                // A place in the list that is no socket has no name of one; the list's own is closed by the time it is asked.
+                var (fd, length) = (int.Parse(Path.GetFileName(end), CultureInfo.InvariantCulture), name.Length);
+                if (getsockname(fd, name, ref length) != 0 || name[0] != (int)AddressFamily.InterNetwork || BinaryPrimitives.ReadUInt16BigEndian(name.AsSpan(2)) != port)
+                    continue;
+                Assert.Equal(0, setsockopt(fd, level: 1, option: 8, BitConverter.GetBytes(131_072), sizeof(int)));
+                return;
+            }
+            // The player has gone again: nobody reads the answer.
+        }
+
+        [DllImport("libc")]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+        private static extern int getsockname(int socket, byte[] name, ref int length);
+
+        [DllImport("libc")]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+        private static extern int setsockopt(int socket, int level, int option, byte[] value, int length);
+
         private async Task AnswerAsync(TcpClient client)
         {
             using var held = client;
             try
             {
+                FixesTheBuffer(client);
                 var stream = client.GetStream();
                 using var reader = new StreamReader(stream, Encoding.ASCII, leaveOpen: true);
                 var from = 0;

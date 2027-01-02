@@ -7723,6 +7723,11 @@ What `PANIC CLEAR` takes back (`EngineCore.Panic.cs`)
   share that took 2 s to say so the loop was heard 2 s late. Done (`_breaks`): only a silence in which no ask broke off makes that look earlier. So after
   a break the first look at the time, one per file, may come a quarter of a second later than it did, in a copy that goes on too. Test:
   `ALoopAfterADropOutThatIsOverWaitsForNoAnswer`, four cases, all failed before.
+- The tests' share (`SoundProblemTests.Share`) had a send buffer of 8 KB, and the line then waits for a timer at each piece: 2 to 4 MB/s, where the three
+  places of `AnAskThatFailsCloseBehindTheDamageIsMadeAgainAtOnce` read a gigabyte. Online that is about five minutes, and the run was stopped there as one
+  that stands still. It has the system's buffer now: nine seconds here, and the 83 tests of both classes under two minutes, where they took ten. The player's
+  own buffer has one size in them, for over HTTP FFmpeg reads on through a break that lies within it, which it never does in a file; online a case of the
+  loop's test was heard so. That test goes back to its second place now, so it always asks. Without the mend it is for, all four cases still fail.
 - Known: the same question in a silence that is no break, where a sound has ended or a place gives nothing, still holds the output's step for as long as
   the system takes, and a seek meanwhile with it. It is asked for a twentieth of the time at most.
 - Not run: a real share that is slow to answer, a drive with a bad place, a real sound card, Windows.
