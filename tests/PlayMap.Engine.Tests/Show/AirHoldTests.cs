@@ -716,6 +716,14 @@ public sealed class AirHoldTests
         Assert.Equal(1f, Gain(rig));
     }
 
+    /// <summary>A reader that never pauses, on a thread of its own: one on the thread pool keeps the thread it was given to its end, and on a
+    /// machine of four processors two of them beside another busy test leave none for the sockets and timers of every test that runs then.</summary>
+    private static Task<long> Reading(Func<long> reads) => Task.Factory.StartNew(() =>
+    {
+        Assert.False(Thread.CurrentThread.IsThreadPoolThread);
+        return reads();
+    }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+
     /// <summary>STATE and the context are written on whichever thread asks, while the lane lays holds and takes them off: a reader has the
     /// holds whole, as they were before a change or after it. The first line's hold is of many parts, each looked for in a long list of
     /// outputs, so a reader is among the holds for most of its read and every change of theirs falls inside one.</summary>
@@ -738,7 +746,7 @@ public sealed class AirHoldTests
                 Assert.Contains(words, rig.Engine.Context(), StringComparison.Ordinal);
             return reads;
         }
-        Task<long>[] readers = [Task.Run(Reads), Task.Run(Reads)];
+        Task<long>[] readers = [Reading(Reads), Reading(Reads)];
         try
         {
             for (var i = 0; i < changes && !readers.Any(r => r.IsCompleted); i++)
@@ -852,7 +860,7 @@ public sealed class AirHoldTests
             }
             return reads;
         }
-        Task<long>[] readers = [Task.Run(Reads), Task.Run(Reads)];
+        Task<long>[] readers = [Reading(Reads), Reading(Reads)];
         try
         {
             for (var i = 0; i < rounds && !readers.Any(r => r.IsCompleted); i++)
@@ -879,9 +887,9 @@ public sealed class AirHoldTests
         await Pass(rig, 1);
         var levels = Assert.IsType<HeldLevels>(rig.Engine.AirLevelsNow);
         var sum = Read(levels, rig.Now, 10);
-        var before = GC.GetAllocatedBytesForCurrentThread();
+        var before = Allocations.Start();
         sum += Read(levels, rig.Now, 100_000);
-        Assert.Equal(before, GC.GetAllocatedBytesForCurrentThread());
+        Assert.Equal(0, Allocations.Since(before));
         Assert.True(sum > 0);
     }
 

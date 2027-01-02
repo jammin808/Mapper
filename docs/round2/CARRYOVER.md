@@ -7776,3 +7776,22 @@ What `PANIC CLEAR` takes back (`EngineCore.Panic.cs`)
   product: a file written over at the same length within one tick of its last reading counts as unchanged.
 - The lab kit's self-check: a made-up program emptied the file it writes its temporary folder into at every start, and the kit could stop it in
   between. Each start now adds a line, and every line is judged, an empty one too.
+
+## Integrator notes from a CI mend (two tests that kept the thread pool's threads)
+
+- The product is as it was. `StagewatchIdentifyTests` was red once online: no ping of its link's was read for ten seconds, and that run's
+  readings say the process's thread pool did nothing at all for 13.5 s then. Two tests of `AirHoldTests` each read STATE or the context without
+  a pause on two of the pool's threads to their end, beside a heavy test of another class; on four processors that left the pool none, and under
+  that load it adds one only every few seconds.
+- Their readers now have threads of their own. With the pool held at four threads the old tests and the identify test were unfinished after six
+  minutes; with this, the same seven cases pass in one.
+- `AirHoldTests` counts what a read of the held levels allocates through `Allocations`, as the suites' other counts do: counted bare, the rest
+  of a thread's allocation buffer reads as allocated when a background collection ends in the window (22 windows in 100 with one always under
+  way, none through the helper).
+- Open, and apart from this: in the same readings the pool started nothing for up to 11 s while the export and optimise tests ran on Windows
+  (2.2 s at most on Linux), the processors about half busy and the test's own process almost idle. .NET reads a child's redirected output
+  there with a read that holds a pool thread as long as the child says nothing, and `ExportSupervisor`, `OptimiseSupervisor` and
+  `ShaderWorkerHost` each keep two such reads for a worker's life; a worker that says a line every quarter of a second frees a thread each time,
+  and the pool adds one only after half a second in which it started nothing. Reads that block, made up on Linux: an item waited up to 20 s with
+  six quiet ones and one that talks on four processors, and 3 ms with a thread for each. `WorkerPipeTests` measures it with the engine's own
+  three workers and says what it read in its output; on Windows it has not run yet.
