@@ -7788,10 +7788,16 @@ What `PANIC CLEAR` takes back (`EngineCore.Panic.cs`)
 - `AirHoldTests` counts what a read of the held levels allocates through `Allocations`, as the suites' other counts do: counted bare, the rest
   of a thread's allocation buffer reads as allocated when a background collection ends in the window (22 windows in 100 with one always under
   way, none through the helper).
-- Open, and apart from this: in the same readings the pool started nothing for up to 11 s while the export and optimise tests ran on Windows
-  (2.2 s at most on Linux), the processors about half busy and the test's own process almost idle. .NET reads a child's redirected output
-  there with a read that holds a pool thread as long as the child says nothing, and `ExportSupervisor`, `OptimiseSupervisor` and
-  `ShaderWorkerHost` each keep two such reads for a worker's life; a worker that says a line every quarter of a second frees a thread each time,
-  and the pool adds one only after half a second in which it started nothing. Reads that block, made up on Linux: an item waited up to 20 s with
-  six quiet ones and one that talks on four processors, and 3 ms with a thread for each. `WorkerPipeTests` measures it with the engine's own
-  three workers and says what it read in its output; on Windows it has not run yet.
+
+## Integrator notes from fix N.22 (the workers' pipes, off the thread pool)
+
+- Found in the readings above: the pool started nothing for up to 11 s while the export and optimise tests ran on Windows (2.2 s at most on
+  Linux), the processors about half busy. .NET opens a child's redirected output there for reads that block, so a read awaited on it holds a
+  pool thread as long as the child says nothing. `ExportSupervisor`, `OptimiseSupervisor` and `ShaderWorkerHost` each kept two such reads for a
+  worker's life; a worker that says a line every quarter of a second frees a thread each time, and the pool adds one only after half a second
+  in which it started nothing. Every socket and timer of the node waits with it.
+- Measured on the Windows job (run 578, four processors), the engine's three workers and nothing else, one of them talking: an item handed to
+  the pool did not start in the 12 s looked at. On Linux the same test reads no wait: there such a read holds no thread.
+- Each pipe is now read on a thread of its own (`WorkerPipe`, in `OptimiseSupervisor.cs`): two for each worker, gone as its pipes close. The
+  order of its lines, its end after them and what an error does are as they were.
+- `WorkerPipeTests` fails where a line of any of the three is heard on the pool, and, on Windows, where a worker holds a thread of it.
