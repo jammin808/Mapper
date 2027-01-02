@@ -7746,3 +7746,22 @@ What `PANIC CLEAR` takes back (`EngineCore.Panic.cs`)
 - What stays of it: a node told to stop that stays in the program stays off, and one that left the program while the output was off with its looks up
   (`OFF HOLD`) keeps its look, in a list of any length up to 256. `LedSenderOrderTests` holds both.
 - Not run: an LED node, a real network, Windows.
+
+## Integrator notes from a CI mend (a second freeze right behind the end of the first)
+
+- Seen: `HeldAirRenderTests.ASecondFreezeThatWaitedKeepsThePictureOfItsOwnTurn` (`PANIC FREEZE` twice) failed in an online run on Windows, red where
+  green was let go to. Beside eight busy loops it failed in 14 of 50 runs here, and on `main` as it stood in 12 of 49: the fault is older. With the mend, in
+  none of 50.
+- Cause: in the product, not in the test. An output holds its last picture from one frame to the next. Where a freeze was let go of and a waiting
+  line's hold, or a `PANIC FREEZE AT`, began before the render thread had drawn a frame, it never saw the output let go, and kept the picture of the
+  freeze that was over until the line's own turn (for `AT`, for as long as that panic stood). The LED strips bound to no output and the sends that
+  follow the air did the same.
+- Done (`EngineCore.Panic.cs`): what a freeze lets go of is owed one frame (`LetGoOf`, `_letGo`): the next frame is the live one, with those outputs,
+  the rig and the sends drawn afresh whatever holds them by then. What a waiting line held still already is not let go of. `docs/WIRE.md` named the
+  `AT` case as left; it is gone.
+- Not chosen: taking the picture as the hold begins. A hold with an instant of its own would stand still and then jump, and an edit before the frame
+  took the picture back.
+- Tests: nine in `HeldAirRenderTests`, 31 cases, those of the race with the render thread held between the two lines, so none rests on load.
+- Known, older: a hold that lay over the freeze's end and is itself given up, with another freeze behind it, all before one frame is drawn, still
+  keeps the first freeze's picture.
+- Not run: real screens, sends and LED nodes.

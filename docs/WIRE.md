@@ -145,10 +145,10 @@ even when a line behind it takes it back.
   and `air.held` says so (stage `due`).
 - **A freeze keeps the picture of its own turn**: the show as it was when the line ran, at full level under whatever darkens it, so a
   look sent before it is in it and one sent behind it is not, however long the room was held, whatever picture was frozen before it, and
-  however close together the lines ran. (One case is left: a `PANIC FREEZE AT` whose instant comes before a frame has been drawn since an
-  earlier freeze was let go of keeps that freeze's picture.) A freeze that met a blackout keeps black;
-  a blackout that comes over a frozen room lies over its picture, as `PANIC` does, and gives it back as it goes. An output switched on,
-  or resized, while it is frozen keeps the picture of that turn; one that was only switched off meanwhile, the one it had.
+  however close together the lines ran. A hold, or a `PANIC FREEZE AT`, that begins right behind a freeze's end keeps what the room was let
+  go to, whether a frame was drawn in between or not; one that lay over the frozen room already keeps the room as it is. A freeze that met
+  a blackout keeps black; a blackout that comes over a frozen room lies over its picture, as `PANIC` does, and gives it back as it goes. An
+  output switched on, or resized, while it is frozen keeps the picture of that turn; one that was only switched off meanwhile, the one it had.
 - **What follows the outputs holds from the turn its own hold began**: the LED fixtures bound to no output from the first output that is
   frozen until none is; a canvas or source send that follows the air from the turn no output shows the live show any more. An output
   frozen, or switched on, after that changes neither.

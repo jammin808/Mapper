@@ -977,6 +977,11 @@ public sealed partial class EngineCore
             _takeDue = null;
             PublishTake(due);
         }
+        if (_letGoDue is { } letGo)
+        {
+            _letGoDue = null;
+            _letGo = letGo;
+        }
     }
 
     /// <summary>A panic put back after a restart: each output at its outcome at once (SAFE showing its look, FREEZE holding).</summary>
@@ -1708,12 +1713,19 @@ public sealed partial class EngineCore
     /// <summary>What a panic froze by the change of the air under way: said to the render thread once the levels hold it.</summary>
     private FrozenTake? _takeDue;
 
+    /// <summary>What a freeze let go of and no frame has drawn since: drawn live once more on the next frame, whatever holds it still by
+    /// then, so what begins to hold it right behind the freeze's end keeps what it was let go to and never the freeze's own picture.</summary>
+    private volatile FreezeTake? _letGo;
+
+    /// <summary>The same where the change of a panic under way let go: said to the render thread once the levels have let go too.</summary>
+    private FreezeTake? _letGoDue;
+
     /// <summary>The outputs whose picture the air's freeze keeps, or will once it is drawn, and the size it is kept at. One switched off
     /// meanwhile keeps its own; one that was off as the freeze began has none until it is on.</summary>
     private readonly Dictionary<string, (int Width, int Height)> _frozenOutputs = new(StringComparer.Ordinal);
 
     /// <summary>The freeze whose picture is to be drawn next (null: none). Read by the render thread before it reads the snapshot, so the
-    /// snapshot it then reads is never older than the freeze.</summary>
+    /// snapshot it then reads is never older than the freeze. What was let go of comes behind the freezes, with the show as it is now.</summary>
     internal FreezeTake? TakeNow
     {
         get
@@ -1721,7 +1733,7 @@ public sealed partial class EngineCore
             foreach (var take in _takes)
                 if (!take.IsDone)
                     return take;
-            return null;
+            return _letGo is { IsDone: false } letGo ? letGo.Live(_snapshot, _airLevels) : null;
         }
     }
 
@@ -1740,7 +1752,8 @@ public sealed partial class EngineCore
         foreach (var o in from.Outputs)
             if (o.Enabled && IsFrozen(before, o.Id, now))
                 _frozenOutputs.TryAdd(o.Id, (o.Width, o.Height));
-        foreach (var id in _frozenOutputs.Keys.Where(id => !IsFrozen(_air, id, now)).ToList())
+        var gone = _frozenOutputs.Keys.Where(id => !IsFrozen(_air, id, now)).ToList();
+        foreach (var id in gone)
             _frozenOutputs.Remove(id);
         var taken = ImmutableArray.CreateBuilder<string>();
         foreach (var o in project.Outputs)
@@ -1757,18 +1770,67 @@ public sealed partial class EngineCore
             Rig = rig && !RigFrozen(before, from, now),
             Sends = sends && !SendsFrozen(before, from, now),
         };
+        // A freeze let go of before its picture was drawn owes one still.
+        var undrawn = _takes.Where(t => !t.IsDone).Select(t => t.Left(id => !IsFrozen(_air, id, now), !rig, !sends).Picture).ToList();
         _takes =
         [
             .. _takes.Where(t => !t.IsDone)
                 .Select(t => t.Left(id => !taken.Contains(id) && IsFrozen(_air, id, now), rig && !took.Rig, sends && !took.Sends))
                 .Where(t => !t.Picture.IsEmpty),
         ];
+        LetGoOf(took, undrawn, gone, gone.Count > 0 || (!rig && RigFrozen(before, from, now)) || (!sends && SendsFrozen(before, from, now)),
+            !ReferenceEquals(before.Panic, _air.Panic), now);
         if (took.IsEmpty)
             return;
         if (ReferenceEquals(before.Panic, _air.Panic))
             PublishTake(took);
         else
             _takeDue = took;
+    }
+
+    /// <summary>What is still to be drawn live since a freeze let go of it: what the change under way let go of, with what was so before and
+    /// has not been drawn and what froze and was let go of undrawn, less what a freeze takes its own picture of now. An output a waiting line
+    /// holds still already is not let go of: it stays as it is, as do the LED rig while any output does and the sends while every one
+    /// does.</summary>
+    private void LetGoOf(FrozenTake took, List<FrozenTake> undrawn, List<string> gone, bool any, bool withLevels, long now)
+    {
+        var before = _letGoDue ?? _letGo;
+        if (before is { IsDone: false })
+            undrawn.Add(before.Picture);
+        else
+            before = null;
+        var project = Store.Project;
+        var outputs = ImmutableArray.CreateBuilder<string>();
+        var (held, free) = (false, false);
+        foreach (var o in project.Outputs)
+        {
+            if (!o.Enabled)
+            {
+                // One that is off draws nothing: it is told to forget what it held, or draws once more if it is on by then.
+                if (gone.Contains(o.Id) || undrawn.Exists(t => t.Covers(o.Id)))
+                    outputs.Add(o.Id);
+                continue;
+            }
+            var still = _holds.Exists(h => h.Parts.Exists(x => x.Hold.Still && x.Hold.Lies(now) && x.Hold.Covers(o.Id)));
+            var live = !still && !IsFrozen(_air, o.Id, now);
+            held |= still;
+            free |= live;
+            if (!took.Covers(o.Id) && (undrawn.Exists(t => t.Covers(o.Id)) || (any && live)))
+                outputs.Add(o.Id);
+        }
+        var owed = new FrozenTake(outputs.ToImmutable(), null)
+        {
+            Rig = !took.Rig && (undrawn.Exists(t => t.Rig) || (any && !held && !RigFrozen(_air, project, now))),
+            Sends = !took.Sends && (undrawn.Exists(t => t.Sends) || (any && free && !SendsFrozen(_air, project, now))),
+        };
+        // The same one while nothing of it moved, so the render thread's word that it is drawn is not lost.
+        if (before is not null && owed.Rig == before.Picture.Rig && owed.Sends == before.Picture.Sends && owed.Outputs.SequenceEqual(before.Picture.Outputs))
+            return;
+        var next = owed.IsEmpty ? null : new FreezeTake(_snapshot, owed);
+        if (withLevels || _letGoDue is not null)
+            (_letGo, _letGoDue) = (null, next);
+        else
+            _letGo = next;
     }
 
     private void PublishTake(FrozenTake took) => _takes = [.. _takes, new FreezeTake(_snapshot, took with { Look = _airLevels })];
@@ -1840,7 +1902,7 @@ public sealed partial class EngineCore
 }
 
 /// <summary>The show as a freeze met it, for the one frame that draws the picture the freeze keeps.</summary>
-internal sealed class FreezeTake(EngineSnapshot snapshot, FrozenTake picture)
+internal sealed class FreezeTake(EngineSnapshot snapshot, FrozenTake picture, FreezeTake? of = null)
 {
     private volatile bool _done;
 
@@ -1851,7 +1913,14 @@ internal sealed class FreezeTake(EngineSnapshot snapshot, FrozenTake picture)
     public bool IsDone => _done;
 
     /// <summary>The frame is drawn (render thread).</summary>
-    public void Done() => _done = true;
+    public void Done()
+    {
+        _done = true;
+        of?.Done();
+    }
+
+    /// <summary>The same outputs for a frame of the show as it is now: once that is drawn, so is this.</summary>
+    public FreezeTake Live(EngineSnapshot now, IAirLevels? look) => new(now, Picture with { Look = look }, this);
 
     /// <summary>What is left of the take: the outputs that still keep its picture, and whether the LED rig and the sends do. The same one
     /// while all do, so the render thread's word that it is drawn is not lost.</summary>
