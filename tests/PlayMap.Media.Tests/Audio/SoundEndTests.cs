@@ -30,7 +30,7 @@ public sealed class SoundEndTests : IDisposable
     }
 
     /// <summary>A loopback output that plays a file, block by block.</summary>
-    private sealed class Player : IDisposable
+    internal sealed class Player : IDisposable
     {
         private readonly float[] _block = new float[AudioOut.BlockFrames * FfmpegAudioDecoder.Channels];
 

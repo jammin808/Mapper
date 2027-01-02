@@ -7464,7 +7464,7 @@ LED output's first frame after ON (`RenderHost.Led.cs`)
   OFF and ON, frames and a card that answers, frames and one that does not; with a slot free and with none; and the two places within a
   frame. All failed on the old source. Three more: an OFF and ON in each of two and of three frames in a row, and that the first frame of an ordinary
   return is sampled.
-- Open (`LedSender.cs`, by reading, not run): OFF and ON that both come before the sender's thread wakes are one change to it (docs/ROADMAP.md).
+- Open then, closed since (the entry on LED output's OFF and ON, below): OFF and ON that both come before the sender's thread wakes.
 - Known: a read the card fails to give back is counted as still on its way until the context goes: the pass then stays in the frame while output is off,
   and for each such read one good frame more is dropped after an ON.
 - Not run: a projector, a sound card, an LED node or a real card; the browser and desk were not driven by hand.
@@ -7588,3 +7588,148 @@ What `PANIC CLEAR` takes back (`EngineCore.Panic.cs`)
 - Open, older (docs/ROADMAP.md): a hand's effects line given straight after a clear may run before the clear's own. It makes
   `HeldTurnTests.ABurstEndsAsStrictOrderEndsItAndTheRoomIsSafeMeanwhile` fail about once in 150 runs beside busy workers, in the base's sources too.
 - Not run: a real projector, Windows.
+
+## Integrator notes from a mend (a sound that breaks off is not read again without end)
+
+- Seen in random runs: where a sound ended with a problem the output asked again at every resync, about 16 times a second, until the item ended
+  (`AudioOut.Voice.Gave` forgot every wait there). In a copy whose second half is zeros each ask searches the file again: 50 MB an ask of an 11 MB FLAC,
+  28 GB in two minutes of an 8 MB one, and 2.7 MB an ask of a 1.5 MB `.wma`. Cut files cost too where the way to a place is long (`.aiff`, 2.3 GB).
+- Done (`AudioOut.cs`): such an end waits as one that gives nothing, doubled each time. Three things are its own. It is never the sound's end. The
+  first wait is 50 ms, the time a playhead takes to be seen off the sound, so the second ask comes when it came before. And no wait is longer than the
+  bytes of the last asks take at a megabyte a second. A share that is gone costs no byte, so it is asked up to 20 times a second and heard as soon as ever.
+- Why by bytes and not by the problem's words: a read error is said both for a share that is gone and for a copy of zeros in `.nut`, `.ogv` or `.wv`. Of two
+  asks one may read to the break and the next, which stands there already, nothing; so the cost goes by halves and not to nothing.
+- Over two minutes beyond the break: at most a megabyte a second, and the first few asks. Of the 60 s files the FLAC of zeros read 0.9 GB in 125 s (0.76 GB
+  in the first 30), `.nut` 0.8, `.aiff` cut 0.4, every other 0.16 GB or less. Waits for a jump, for a look that sees the file written to, and the
+  problem's words in STATE are as they were. These asks are no longer counted as resyncs.
+  The waits are shorter now: the notes on sound beyond a place that cannot be read.
+- Beside the published source, 38 files of 25 kinds, each whole, with its second half zeros, cut, and with a tenth or three tenths of it damaged: 220 runs of up to
+  30 s, and 760 of 20 s with five scripts of seeks and pauses over the smaller ones. All the sound was the same but in `.ogv` with a damaged middle, where a
+  silence of 6 s lasted 1.1 s longer and one of 18 s 0.5 s: each ask there costs 2 MB. That is chosen: as often as before it would be 30 MB a second.
+  These figures were too small: the review saw 2.9 s in an `.ogv`, and `.ogg`, `.oga` and `.opus` later too, and with a place no read gets past any kind
+  whose asks read much. None of it is so any more (the notes on sound beyond a place that cannot be read).
+- Over HTTP, ten kinds of file, the line gone for 0.3, 1 and 9 s: heard within 0.2 s of its return. Where the share still gives the file's beginning but
+  not the place the sound is at, an ask costs 2 to 7 MB and the sound comes later by up to about as long as it was silent (0.4 s after 0.3 s, 3.7 s after 9 s).
+- Tests: `SoundBreakTests`. Six cases failed on the old source (640 MB to 28 GB read where 122 to 466 MB are allowed); the others hold what stays: a share
+  that comes back, a copy that goes on, a jump, a damaged middle.
+- Known then: a file that was being copied at its whole size was asked at each look that saw it written, up to four times a second, whatever an ask cost.
+  It is not any more, and the look this entry speaks of is gone where the reading broke off (the notes on a share that is slow to answer).
+- Not run: a real share whose line drops, a drive with a bad place, a real sound card, Windows.
+
+## Integrator notes from a mend (LED output's OFF and the ON that comes at once after it)
+
+- Seen by reading, then in tests: the sender kept one waiting word for the master, the last. An OFF and an ON that both came before its thread woke
+  were no change: no black frame, no sACN termination, and a frame handed in before the OFF went out after the ON. One node turned off and on so
+  (`StopNode`, then two programs) was left stopped until the master was turned off and on.
+- Done (`LedSender.cs`): what is asked, a program, the master, a node's stop, waits in one list and is carried out in its order. An OFF, a node's OFF and an
+  ON drop the frames handed in so far, under the lock the thread takes a frame under, and it takes none while a request waits. What a node was sent before a
+  `HOLD` is not sent again by the 900 ms repeat after the ON.
+- One waking blacks a node once, however many OFFs it takes, since nothing goes to it in between. Of two programs in a row only the later waits, unless the
+  two are not the same to the rig: one of them lets a node go, the first brings one back, or the second begins to refuse. While the output is off it is always
+  the later. OFF and ON over and over are one of each, black if any was, behind the first two. Past 256 waiting requests the
+  rig begins anew with what was asked last (the next entry). The ordinary pump allocates nothing.
+- A master's word that changes nothing is none, and so is a node's stop while the output is off. So an OFF after an `OFF HOLD` blacks nothing, woken in
+  between or not; before, that hung on the moment. A node let go with `HOLD` that comes back and is turned off before a frame of its own now goes dark.
+- The end of the node carries out what still waits before it blacks the rest: an `OFF HOLD` just before it keeps its look.
+- The engine needed no change: it drops what it was drawing or reading back across an OFF already.
+- Tests: `LedSenderOrderTests`. As first written 18 of its 26 cases failed on the old source; those that compared the fold went with it.
+- Not run: an LED node, a real network, Windows.
+
+## Integrator notes from a mend (an LED node held dark is not lost in a long list of requests)
+
+- Found in review: a node let go of with its look up (`LED OUTPUT OFF <node> HOLD`) is out of the program but still lit. Brought back and turned off
+  before the sender's thread woke, among more than 64 requests, it stayed lit: a long list was folded to what it came to, and the fold knew nothing of it.
+- That fold was found wrong three times in a row, the last time so that it ended the process: it blacked a node by the black frame of another program, which
+  had fewer rows. It is gone. The list is a plain list, carried out in its order, and a node's black frame is read from the program its rows belong to.
+- What bounds the list (`LedSender.cs`, `AddLocked`, `BeginAnew`): as a request is asked the sender keeps what is asked for in the end, which is the
+  program, the master, and the nodes of that program that were turned off and stay so. Past 256 waiting requests the list becomes one: every look that is
+  up goes dark, then the rig begins with those three. So after such a flood one thing differs from the list carried out whole: a look kept by `HOLD`,
+  before the flood or in it, goes dark. What comes after it waits behind it as ever.
+- Found with the random test and mended: a universe that held its look, was taken from its node and given back stayed lit at the node's OFF where the node
+  had been blacked without it in the same waking. And after a plan was refused and then not, the look from before the refusal was sent once more until
+  the next frame; it is dark until then now.
+- Tests: `LedSenderListTests`. Lists of up to some 60 steps (programs that change universes, move nodes, are refused, drop a node and bring it back; stops
+  with and without `HOLD`; the master; the thread woken at random, between a stop and its program too) beside a model of its own of what each universe
+  shows: the same without overflow; with 1, 2, 4 or 9 that may wait the program, the master and the nodes that are off are the same, and nothing is lit
+  that is not to be. 2500 lists for each of the nine cases gave no difference. On the source before, 21 of the 30 cases fail, four by that exception.
+- Found in review after that: a sender gone silent with its looks up, as a hot backup does on its primary's universes, sent them one black frame where more than
+  256 edits that take nodes out and put them back followed before its thread woke. While the output is off only the last program waits now, so edits cannot
+  fill the list. It can still happen where more than 256 requests waited already as the role changed (`docs/LED.md`, the hot backup's row).
+- And a node that held its look, came back in one program and was refused by the next, or lost a universe with it, stayed lit where the thread had not
+  woken between the two. Such a pair is carried out one by one now.
+- Known: a refusal, or a universe lost, that the very next program takes back before the thread wakes never happened: the look stays up, where a waking
+  in between makes it dark. 18 of 20000 random lists, each program carried out at once beside many together, ended lit so, twelve of them
+  read and all of this kind; none the other way round.
+- Known: a look held by `HOLD` whose node an edit then moves, or takes the universe from, is nobody's: no OFF names it, as ever, and it stays lit. Where
+  the node has the universe again its OFF blacks it, unless a flood came between.
+- Not run: an LED node, a real network, Windows.
+
+## Integrator notes from a mend (sound beyond a place that cannot be read is heard soon)
+
+- Found in review of the mend that bounded the asks: its waits were capped by bytes alone, a megabyte a second, and an ask in a 5-minute file reads 10 to
+  45 MB. So after 18 s that a drive could not read, a `.flac`, a `.ts` and an `.mpg` stayed silent for 48 s, and where a place could be read again after 15 s
+  it was heard 11 s late. The source before asked sixteen times a second and was late by a twentieth, and read up to 750 MB a second for it.
+- Done (`AudioOut.cs`, `Voice.MostAgainNs`): no wait is longer than a sixty-fourth of the silence so far, a second at most, whatever an ask costs; only asks of
+  tens of megabytes wait for what they read at fifty megabytes a second, up to an eighth of the silence. The first wait, its doubling, and the megabyte a
+  second for cheap asks are as they were, so a share that is gone altogether is asked as often as before.
+- Why so often and not one ceiling of a second or two: an ask that lands close behind the damage may find no way into the file where the next does, and
+  how many fail is the format's luck. With a ceiling of 2 s on every wait the FLAC was heard 7 s late behind 18 s, and with one of a second 1.2 s.
+- Beside the source before both mends, 29 kinds of 5-minute files, by a read that fails: 18 s and 4.5 s unreadable, the sound is heard within 0.1 s of where
+  it was but for `.wma` (0.3 s later), `.vob` and `.mpg` (0.2 s) after the long one, `.ts` (0.5 s) and `.flac` (0.2 s) after the short. A place gone for 15
+  s with the beginning readable: within 0.25 s, `.flac` 0.7 s. The figures for `.flac` were those of one place each: at others it was heard 1.1, 1.8 and 6.8
+  s late behind damage, and up to 1.6 s late at a place that came back (the notes on a share that is slow to answer). Gone for 2 s: within 0.1 s. 18 s and
+  4.5 s of zeros, and 4.5 s of noise: no kind more than 0.1 s later. In `.mp3`, `.mp2`, `.aac`, `.ac3`, `.wv`, `.mkv` and `.flv` nothing is heard behind a
+  place that cannot be read, and in `.wv` nothing behind zeros, with either source (`docs/ROADMAP.md`). The `.oga` was not read as far as its unreadable
+  place in that run. Beside the same source, 29 kinds of short files whole, zeroed, cut and with a tenth or three tenths damaged, 672 runs over four seeds
+  of seeks and pauses: the same sound but for a few hundredths of a second in `.ogv`, `.ogg` and `.opus` with a damaged middle.
+- What it costs: two minutes and twenty seconds beyond a break in the middle of the 5-minute files, 26 kinds: 11 GB for the FLAC of zeros (94 asks), 14 GB for
+  the `.nut` of zeros, 9 GB for a FLAC that cannot be read on, 4.7 GB or less for every other. The source before both mends read 149 GB of that
+  FLAC in the first 78 s. So it is more than a megabyte a second by far, and a third of a core while the `.nut` is searched.
+- Tests: eight cases in `SoundBreakTests`, over HTTP, five of which failed on the source before this. Two old expectations changed, for they held the rule
+  this replaces: `ABreakIsNotReadToWithoutEnd` counted bytes at a megabyte a second and counts the instants the file is read at now (500 in two minutes at
+  most; the first source had 2000), and the large file's may read 50 MB a second (the first source read 28 GB in the two minutes, 6 GB are allowed).
+- Known: in a file of hours without an index one ask may read a gigabyte. It is made no more often than every 20 s then, and sound may be that late after
+  a silence of minutes.
+- Not run: a drive with a bad place, a real share whose line drops, a real sound card, Windows.
+
+## Integrator notes from a mend (a share that is slow to answer does not hold the sound that is back)
+
+- Found in review: in a silence longer than 300 ms the output asks when the file was written, by its path, in its own step. A share that was gone may hold
+  that question for seconds after it reads again, and every ask for sound and every seek waited behind it: gone for 0.4 or 1 s, answered in 2 s, heard 2.35 s
+  after the sound stopped; answered in 20 s, after 20.35 s. The published source asked nothing of the kind in a silence that began with a broken end.
+- Done (`AudioOut.cs`, `Voice.MayLook`): while the last ask broke off the file is not looked at, neither for its size nor for its time. The asks find
+  that the share is back or that a copy goes on. Where a later ask of the same silence gives nothing without breaking off, looks begin as in a silence that
+  begins there: the size 50 ms after, the time 300 ms after.
+- What that does to a copy that goes on, 300 s files of nine kinds beside the source before. Cut, all but `.aiff` are heard at the next 50 ms step as
+  before; `.aiff` (23 MB an ask) up to 0.45 s after a minute's silence, where it was 0.04 s. At its whole size, zeros so far: `.flac` and `.nut` (184 MB an
+  ask) 0.15 s late after 1 or 5 s, 0.8 s after 18 s, and the FLAC 3.3 s after a minute, which was 0.03 s; every other kind within 0.25 s after 18 s. A copy
+  that writes on at half or nine tenths of the sound's speed for a minute is heard as much as before in all nine, and the dear ones are read less: of the FLAC of
+  zeros 14 GB where it was 70, of the `.nut` 10 where it was 65. A `.wma` of zeros is read more, 10.5 GB where it was 5.4, and 12.5 s of it are heard
+  where it was 8.9.
+- Found in the same review: in a long FLAC the sound behind an unreadable place could come seconds late, since an ask that lands close behind the damage and
+  finds no way in costs the whole wait once more. Done (`Voice.GetsOn`): after an ask that broke off but read on past every one before it in this silence,
+  the next four are made 50 ms apart. That counts again only once the silence is twice as long, so a copy that goes on, where each ask gets further, adds
+  four asks to each doubling of the silence and no more.
+- At 18 places of a 300 s FLAC, 1.7 to 18 s unreadable: heard 0.14 to 0.65 s late, where it was 0.05 to 6.83 s, five of them more than 0.9; read, in
+  sum, 5 % less. Seven other kinds at eight places each: no kind later than before by more than 0.15 s, `.ts` and `.mpg` at most 0.5 s late where it was
+  0.7 s. An `.mka` was 4.7 s late at one place with every source, so `docs/SHOW.md` no longer says two seconds for it.
+- A place gone for 0.4, 2 and 15 s, eleven kinds: within 0.25 s of its return, as before, but for the long FLAC with its beginning readable: 0.03 to 1.55 s
+  after 12 to 18 s, which hangs on where in the wait it comes back and was the same before. Zeros inside a file: no difference in twelve kinds.
+- Tests: twelve cases in `SoundBreakTests` that failed on the source before. `AFileCopiedOnIsHeardAtTheNextLook` is `AFileCopiedOnIsHeardSoon` now, its
+  expectation as it was.
+- Found in the next review: that a silence ends shows that it began at no end, and the first look at the time then comes 50 ms into the next one instead
+  of 300 ms. A drop-out counted for that too. So a clip whose sound ended 0.15 or 0.25 s before its loop asked there when the file was written, and with a
+  share that took 2 s to say so the loop was heard 2 s late. Done (`_breaks`): only a silence in which no ask broke off makes that look earlier. So after
+  a break the first look at the time, one per file, may come a quarter of a second later than it did, in a copy that goes on too. Test:
+  `ALoopAfterADropOutThatIsOverWaitsForNoAnswer`, four cases, all failed before.
+- Known: the same question in a silence that is no break, where a sound has ended or a place gives nothing, still holds the output's step for as long as
+  the system takes, and a seek meanwhile with it. It is asked for a twentieth of the time at most.
+- Not run: a real share that is slow to answer, a drive with a bad place, a real sound card, Windows.
+
+## Integrator notes from a mend (an LED node whose stop the thread has carried out)
+
+- Found in review: the fold of a long list took every node of the last program for one that still sends, also one whose stop the thread had carried out.
+  There is no fold any more (the notes on an LED node held dark), and nobody but the thread says what the thread has done.
+- What stays of it: a node told to stop that stays in the program stays off, and one that left the program while the output was off with its looks up
+  (`OFF HOLD`) keeps its look, in a list of any length up to 256. `LedSenderOrderTests` holds both.
+- Not run: an LED node, a real network, Windows.
