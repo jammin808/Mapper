@@ -476,6 +476,61 @@ public sealed class LedSenderOrderTests
         Assert.Equal("2.2=70", rig.Pump());
     }
 
+    /// <summary>The thread has taken a node's stop, and the program without it waits with more requests than are kept one by one: what becomes of the node
+    /// among them, dark or sending again, and that one told to stop stays stopped, is as if the thread woke each time.</summary>
+    [Theory]
+    [InlineData(false, "dark")]
+    [InlineData(false, "again")]
+    [InlineData(false, "master")]
+    [InlineData(false, "stopped")]
+    [InlineData(true, "again")]
+    [InlineData(true, "stopped")]
+    public async Task ANodeWhoseStopIsTakenAlreadyFollowsWhatWaits(bool black, string then)
+    {
+        await using var rig = Lit();
+        rig.Sender.StopNode(One, black);
+        Assert.Equal(black ? "1.1=0" : "", rig.Pump());
+        if (then is "dark" or "again")
+        {
+            rig.Apply(Two);
+            rig.Apply(One, Two);
+        }
+        if (then == "dark")
+        {
+            rig.Sender.StopNode(One, blackFirst: true);
+            rig.Apply(Two);
+        }
+        if (then == "master")
+        {
+            rig.Sender.SetMaster(false, blackFirst: false);
+            rig.Sender.SetMaster(true, false);
+        }
+        for (var i = 0; i < 200; i++)
+            rig.Sender.StopNode(Two, blackFirst: false);
+        Assert.InRange(rig.Sender.Waiting, 1, 80);
+        Assert.Equal(then == "dark" ? "1.1=0" : "", rig.Pump());
+        rig.Frame(70);
+        Assert.Equal(then is "again" or "master" ? "1.1=70" : "", rig.Pump());
+    }
+
+    /// <summary>A node that left the program while the output was off, its look held, was told to go dark by nobody: what the output is asked after that
+    /// leaves it alone, however many requests wait.</summary>
+    [Fact]
+    public async Task ANodeThatLeftWhileTheOutputWasHeldKeepsItsLook()
+    {
+        await using var rig = Lit();
+        rig.Sender.SetMaster(false, blackFirst: false);
+        Assert.Equal("", rig.Pump());
+        rig.Apply(Two);
+        for (var i = 0; i < 200; i++)
+        {
+            rig.Sender.SetMaster(true, false);
+            rig.Sender.SetMaster(false, blackFirst: true);
+        }
+        Assert.InRange(rig.Sender.Waiting, 1, 80);
+        Assert.Equal("2.2=0", rig.Pump());
+    }
+
     /// <summary>Random requests after nodes were let go of with their looks up and the thread has taken that: woken after each, woken once, and folded
     /// after every one or few, each universe ends at the same value.</summary>
     [Theory]
@@ -501,7 +556,17 @@ public sealed class LedSenderOrderTests
             }
             for (var i = 0; i < 24; i++)
             {
-                var (what, black, stops) = (random.NextUInt() % 3, random.NextUInt() % 2 == 0, random.NextUInt() % 4 != 0);
+                var (what, black, stops, between) = (random.NextUInt() % 4, random.NextUInt() % 2 == 0, random.NextUInt() % 4 != 0, random.NextUInt() % 2 == 0);
+                if (what == 3)
+                {
+                    // A stop alone: the node stays in the program, and stopped.
+                    var which = stops ? One : Two;
+                    foreach (var rig in rigs)
+                        rig.Sender.StopNode(which, black);
+                    asked.Add($"{which} stops {black}");
+                    Take(0);
+                    continue;
+                }
                 var is1 = what == 1;
                 var goes = what != 0 && (is1 ? one : two);
                 (on, one, two) = (what == 0 ? !on : on, is1 ? !one : one, what == 2 ? !two : two);
@@ -515,11 +580,14 @@ public sealed class LedSenderOrderTests
                     // A node goes by the verb, which stops it, or by an edit alone.
                     if (goes && stops)
                         rig.Sender.StopNode(is1 ? One : Two, black);
+                    // The thread may wake between the two: it has the stop then, and the program waits.
+                    if (i <= 6 && between)
+                        Take(Array.IndexOf(rigs, rig));
                     rig.Apply([.. one ? new[] { One } : [], .. two ? new[] { Two } : []]);
                 }
-                asked.Add(what == 0 ? $"master {on} {black}" : goes ? $"{what} goes {(stops ? black : "by an edit")}" : $"{what} comes");
+                asked.Add((what == 0 ? $"master {on} {black}" : goes ? $"{what} goes {(stops ? black : "by an edit")}" : $"{what} comes") + (i <= 6 && between ? " (woken between)" : ""));
                 Take(0);
-                // The first six are taken one by one by all: some of what they held waits with the thread then.
+                // The first six are taken one by one by all, and of the seventh the stop may be: some of what they held waits with the thread then.
                 if (i < 6)
                 {
                     Take(1);

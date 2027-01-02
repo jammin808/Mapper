@@ -115,9 +115,12 @@ public sealed class LedSender : ILedOutput
     private bool _master;
     // The program asked for before that one.
     private LedSendProgram _askedBefore = LedSendProgram.Empty;
-    // What the send thread has yet to take, in the order it was asked, under the gate; and the program it has once it took all before that.
+    // What the send thread has yet to take, in the order it was asked, under the gate; and what it has once it took all before that: the program,
+    // whether it sends, and the nodes of the program that stay stopped while it does.
     private List<Ask> _asks = [];
     private LedSendProgram _took = LedSendProgram.Empty;
+    private bool _tookOn;
+    private readonly List<LedNodeProgram> _tookStopped = [];
     private int _foldAt;
     // The send thread's own: what it took and carries out, and how many times it took something.
     private List<Ask> _taken = [];
@@ -167,8 +170,9 @@ public sealed class LedSender : ILedOutput
         }
     }
 
-    /// <summary>One request: a program, a node's stop, or else the master. One with a program and a node, which only folding makes, is that node's black
-    /// frame as that program has it, where the node was let go of with its look up, and whether it sends after it (<see cref="Darken"/>).</summary>
+    /// <summary>One request: a program, a node's stop, or else the master. One with a program and a node, which only folding makes, is for a node that the
+    /// send thread let go of or stopped before: a black frame, where it asks for one, as that program has the node, and whether it sends after it
+    /// (<see cref="TakeUp"/>).</summary>
     private readonly record struct Ask(LedSendProgram? Program, string? Node, bool On, bool Black);
 
     /// <summary>How many requests may wait for the send thread before they are folded to what they come to.</summary>
@@ -270,7 +274,8 @@ public sealed class LedSender : ILedOutput
     }
 
     // What a node is to be told, as the requests are gone through: whether they stop it at all and with a black frame, and whether the last program so
-    // far has it, and it sends then. One the send thread has no more may be held there with its look up: By is the program that brought it back.
+    // far has it, and it sends then. One that the send thread has no more, or that is stopped there, may have its look up, and no stop reaches it: By is
+    // the program that has it.
     private record struct End(LedNodeProgram Node, LedSendProgram? By, bool Stops, bool Black, bool Has, bool On)
     {
         public readonly End Stopped(bool black) => On ? this with { Stops = true, Black = Black || black, On = false } : this;
@@ -281,25 +286,28 @@ public sealed class LedSender : ILedOutput
     /// asked to.</summary>
     private void FoldLocked()
     {
-        var on = _master;
-        foreach (var ask in _asks)
-        {
-            if (ask is not { Program: null, Node: null })
-                continue;
-            on = !ask.On;
-            break;
-        }
-        var began = on;
+        var began = _tookOn;
+        var on = began;
         var ends = new List<End>();
         foreach (var node in _took.Nodes)
-            ends.Add(new End(node, null, false, false, true, on));
+        {
+            var sends = began && !TookStopped(node.Id);
+            ends.Add(new End(node, sends ? null : _took, false, false, true, sends));
+        }
         LedSendProgram? last = null;
-        var stopped = new List<string>();
+        // A stop as the last word on a node that moved counts for it where it is now.
+        var stays = new List<string>();
         foreach (var ask in _asks)
         {
-            if (ask is { Program: { } by, Node: { } dark })
+            if (ask is { Program: { } by, Node: { } up })
             {
-                ends.Add(new End(Find(by, dark)!, by, true, true, false, false));
+                var was = ends.FindIndex(e => e.Node.Id == up);
+                var black = ask.Black || (was >= 0 && ends[was].Black);
+                var now = new End(Find(by, up)!, by, true, black, true, ask.On);
+                if (was >= 0)
+                    ends[was] = now;
+                else
+                    ends.Add(now);
                 continue;
             }
             foreach (var node in ask.Program is null ? [] : ask.Program.Nodes)
@@ -307,12 +315,12 @@ public sealed class LedSender : ILedOutput
                     ends.Add(new End(node, ask.Program, false, false, false, false));
             if (ask.Node is { } id)
             {
-                if (!stopped.Contains(id))
-                    stopped.Add(id);
+                if (!stays.Contains(id))
+                    stays.Add(id);
             }
             else
             {
-                stopped.Clear();
+                stays.Clear();
                 on = ask.Program is null ? ask.On : on;
                 last = ask.Program ?? last;
             }
@@ -339,26 +347,65 @@ public sealed class LedSender : ILedOutput
             }
         }
         var stops = ends.FindAll(e => e is { By: null, Stops: true });
-        // What the send thread holds the look of stays as it is where no stop asks for black.
-        var darks = ends.FindAll(e => e is { By: not null, Black: true });
+        // What the send thread holds the look of stays as it is where no stop asks for black, and one that it stopped sends again where it is to.
+        var ups = ends.FindAll(e => e.By is not null && (e.Black || (e.On && TookStopped(e.Node.Id))));
         _asks.Clear();
-        if (stops.Count > 0 && !began)
-            _asks.Add(new Ask(null, null, true, false));
         foreach (var end in stops)
             _asks.Add(new Ask(null, end.Node.Id, false, end.Black));
-        foreach (var end in darks)
-            _asks.Add(new Ask(end.By, end.Node.Id, end.On, true));
+        foreach (var end in ups)
+            _asks.Add(new Ask(end.By, end.Node.Id, end.On, end.Black));
         if (last is not null)
             _asks.Add(new Ask(last, null, false, false));
-        var sends = began || stops.Count > 0;
         // The master off and on again begins the nodes anew that were stopped on the way.
-        var over = sends && (stops.Count > 0 || !on);
+        var over = began && (stops.Count > 0 || !on);
         if (over)
             _asks.Add(new Ask(null, null, false, false));
-        if (on && (over || !sends))
+        if (on && (over || !began))
             _asks.Add(new Ask(null, null, true, false));
-        foreach (var node in stopped)
+        foreach (var end in on ? ends : [])
+            if (end is { Has: true, On: false } && !stays.Contains(end.Node.Id))
+                stays.Add(end.Node.Id);
+        foreach (var node in stays)
             _asks.Add(new Ask(null, node, false, false));
+    }
+
+    private bool TookStopped(string node)
+    {
+        foreach (var p in _tookStopped)
+            if (p.Id == node)
+                return true;
+        return false;
+    }
+
+    /// <summary>What the send thread has once it carried out all that waits.</summary>
+    private void TakeLocked()
+    {
+        foreach (var ask in _asks)
+        {
+            if (ask.Node is { } node)
+            {
+                if (!_tookOn)
+                    continue;
+                for (var i = _tookStopped.Count - 1; i >= 0; i--)
+                    if (_tookStopped[i].Id == node)
+                        _tookStopped.RemoveAt(i);
+                if (!ask.On && Find(ask.Program ?? _took, node) is { } p)
+                    _tookStopped.Add(p);
+            }
+            else if (ask.Program is { } program)
+            {
+                // A node stays stopped for as long as each program has it, at the same target.
+                for (var i = _tookStopped.Count - 1; i >= 0; i--)
+                    if (!Has(program, _tookStopped[i]))
+                        _tookStopped.RemoveAt(i);
+                _took = program;
+            }
+            else if (ask.On != _tookOn)
+            {
+                _tookOn = ask.On;
+                _tookStopped.Clear();
+            }
+        }
     }
 
     /// <summary>Starts the send thread (a node; tests call <see cref="Pump"/> themselves instead).</summary>
@@ -470,16 +517,16 @@ public sealed class LedSender : ILedOutput
         {
             if (_asks.Count == 0)
                 return;
+            TakeLocked();
             (_asks, _taken) = (_taken, _asks);
-            _took = _asked;
             _foldAt = 0;
         }
         _waking++;
         foreach (var ask in _taken)
         {
-            if (ask is { Program: { } by, Node: { } dark })
+            if (ask is { Program: { } by, Node: { } up })
             {
-                Darken(by, dark, ask.On, now);
+                TakeUp(by, up, ask.On, ask.Black, now);
             }
             // A node stopped and then dropped by the program that follows (LED OUTPUT OFF <node>) keeps its HOLD.
             else if (ask.Node is { } node)
@@ -598,16 +645,18 @@ public sealed class LedSender : ILedOutput
         return run;
     }
 
-    /// <summary>Blacks a node that was let go of holding its look, as a program that has it says, and leaves it among the nodes for the program that
-    /// follows, sending or stopped. One that holds nothing is left alone.</summary>
-    private void Darken(LedSendProgram program, string node, bool on, long now)
+    /// <summary>Takes up a node that was let go of holding its look, or that is stopped, as a program that has it says: it is blacked where that is asked,
+    /// and is left among the nodes for the program that follows, sending or stopped. Any other is left alone.</summary>
+    private void TakeUp(LedSendProgram program, string node, bool on, bool black, long now)
     {
-        if (Find(program, node) is not { } p || Unheld(p) is not { } held)
+        if (Find(program, node) is not { } p
+            || (_nodes.TryGetValue(node, out var run) && run.Stopped && SameNode(run.Program, p) ? run : Unheld(p)) is not { } was)
             return;
-        var run = Follow(p, held, now);
+        run = Follow(p, was, now);
         var sends = _program;
         _program = program;
-        Stop(run, true, now);
+        if (black)
+            Stop(run, true, now);
         run.Stopped = !on;
         _program = sends;
         _nodes = new Dictionary<string, NodeRun>(_nodes, StringComparer.Ordinal) { [node] = run };

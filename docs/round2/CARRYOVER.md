@@ -7594,6 +7594,7 @@ LED output's first frame after ON (`RenderHost.Led.cs`)
   does not read it: the fold leaves a request of its own, the node and the program that brought it back, and the thread blacks the node as that program
   says if it holds it, and does nothing if not. A node that came back and was let go with HOLD again, or never stopped, keeps its look.
 - Two programs in a row are one only where neither lets a node go: a node that comes back and goes by edits alone is a node that leaves the air.
+- It took every node of the program the thread had for one that still sends; the notes on a stop the thread has carried out say what that lost.
 - Tests: six cases more in `LedSenderOrderTests`, all of which failed before. Three name the ways a held node goes dark (its own OFF, the master's, an edit).
   Three compare 400 random lists each, the first six requests taken one by one so that looks are held as the rest wait, folded after one, three or seven.
 - Known: where a node moved to another address and back between two wakings, a fold may send its black frame to the first address, which the thread, woken
@@ -7656,3 +7657,19 @@ LED output's first frame after ON (`RenderHost.Led.cs`)
 - Known: the same question in a silence that is no break, where a sound has ended or a place gives nothing, still holds the output's step for as long as
   the system takes, and a seek meanwhile with it. It is asked for a twentieth of the time at most.
 - Not run: a real share that is slow to answer, a drive with a bad place, a real sound card, Windows.
+
+## Integrator notes from a mend (an LED node whose stop the thread has carried out)
+
+- Found in review: past 64 waiting requests the fold took every node of the last program the thread had taken for one that still sends. Where the
+  thread had already carried out a node's `HOLD`, and the program without it still waited, the fold's result went by a node that sent: one that came back
+  and went with its look up, or dark, was not treated as it is unfolded.
+- Done (`LedSender.cs`, `TakeLocked`): beside the program it took, the sender keeps under its gate whether the thread's output is on and which nodes of that
+  program the thread has stopped. It is written where the requests are taken, so a pump with nothing to take does nothing for it and allocates nothing.
+  The fold begins from there: a node that does not send is one to be taken up, not one to be stopped.
+- Two more of the kind, found by making the random test heavier. A node told to stop that stays in the program stayed on after a fold, as the fold kept
+  no stop for it: it ends with one now. And a node that left the program while the output was off with its looks up (`OFF HOLD`) was blacked by the fold, for
+  the fold turned the output on first: it keeps its look now, as it does unfolded.
+- Tests: seven more cases in `LedSenderOrderTests`. Seven cases failed on the source before: three of a stop taken already, the output held off, and the
+  three of the random test, which now wakes the thread between a node's stop and the program that follows, and asks for stops alone. With a heavier model,
+  2500 lists for each of its cases, 20 to 89 requests, up to 22 of them taken one by one, there was no difference.
+- Not run: an LED node, a real network, Windows.
