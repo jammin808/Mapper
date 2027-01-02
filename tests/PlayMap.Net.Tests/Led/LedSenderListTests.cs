@@ -310,6 +310,72 @@ public sealed class LedSenderListTests
         Assert.Equal("2.2=70 1.1=70", rig.Pump());
     }
 
+    /// <summary>A sender that went silent with its looks up, as a hot backup does on universes that are its primary's, sends nothing however many edits
+    /// follow before its thread wakes; and it begins again from there.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ASenderThatIsSilentStaysSoHoweverManyEditsFollow(bool woken)
+    {
+        await using var rig = Lit(new Plan(1, false, Right, new Spot(One, 1, 1)));
+        rig.Sender.SetMaster(false, blackFirst: false);
+        if (woken)
+            Assert.Equal("", rig.Pump());
+        var last = Flood(rig, 400, 10, Right, new Spot(One, 1, 1));
+        Assert.InRange(rig.Sender.Waiting, 1, 2);
+        Assert.Equal("", rig.Pump());
+        Assert.Equal([(1, 1), (2, 2)], rig.Lit.Keys);
+        rig.Sender.SetMaster(true, false);
+        Assert.Equal("", rig.Pump());
+        rig.Frame(last, 80);
+        Assert.Equal("2.2=80 1.1=80", rig.Pump());
+    }
+
+    /// <summary>A node that held its look and is back goes dark with a plan that is refused, whether or not the thread woke in between.</summary>
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task ANodeThatIsBackGoesDarkWithAPlanThatIsRefused(bool refusedBefore, bool woken)
+    {
+        var spots = new[] { Right, new Spot(One, 1, 1) };
+        await using var rig = Lit(new Plan(1, false, spots));
+        rig.Sender.StopNode(One, blackFirst: false);
+        rig.Apply(new Plan(2, false, Right));
+        Assert.Equal("", rig.Pump());
+        if (refusedBefore)
+        {
+            rig.Apply(new Plan(3, true, spots));
+            _ = rig.Pump();
+        }
+        rig.Apply(new Plan(4, false, spots));
+        if (woken)
+            _ = rig.Pump();
+        rig.Apply(new Plan(5, true, spots));
+        _ = rig.Pump();
+        Assert.Empty(rig.Lit);
+    }
+
+    /// <summary>A node that held its look and is back with its universes goes dark on the one it then loses, whether or not the thread woke in between.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ANodeThatIsBackGoesDarkOnAUniverseItThenLoses(bool woken)
+    {
+        await using var rig = Lit(new Plan(1, false, Right, new Spot(One, 1, 1, 3)));
+        rig.Sender.StopNode(One, blackFirst: false);
+        rig.Apply(new Plan(2, false, Right));
+        Assert.Equal("", rig.Pump());
+        rig.Apply(new Plan(3, false, Right, new Spot(One, 1, 1, 3)));
+        if (woken)
+            _ = rig.Pump();
+        rig.Apply(new Plan(4, false, Right, new Spot(One, 1, 1)));
+        _ = rig.Pump();
+        Assert.Equal([(1, 1), (2, 2)], rig.Lit.Keys);
+    }
+
     private static string Ordered(string sent) => string.Join(' ', sent.Split(' ').Order(StringComparer.Ordinal));
 
     /// <summary>What each universe is to show, said apart from the sender: the requests that wait are carried out one by one on a list of what is lit.</summary>
@@ -385,8 +451,11 @@ public sealed class LedSenderListTests
                 var (plan, node, on, black) = _waits[i];
                 if (plan is not null)
                 {
-                    // A program that the next replaces before anything else was asked is seen by nobody, where neither lets go of a node.
-                    if (i + 1 >= _waits.Count || _waits[i + 1].Plan is not { } next || !_plan.LetsNoneGo(plan) || !plan.LetsNoneGo(next))
+                    // A program that the next replaces before anything else was asked is seen by nobody while the output is off; while it is on, where
+                    // neither lets go of a node, the first brings none and the next does not begin to refuse.
+                    var unseen = i + 1 < _waits.Count && _waits[i + 1].Plan is { } next
+                        && (!_on || (_plan.LetsNoneGo(plan) && plan.LetsNoneGo(_plan) && plan.LetsNoneGo(next) && (plan.Refused || !next.Refused)));
+                    if (!unseen)
                         Take(plan);
                 }
                 else if (node is not null)
@@ -580,7 +649,7 @@ public sealed class LedSenderListTests
     public async Task AListIsCarriedOutInItsOrder(int wakesIn)
     {
         var held = 0;
-        for (var seed = 1UL; seed <= 600; seed++)
+        for (var seed = 1UL; seed <= 900; seed++)
         {
             await using var rig = new Rig();
             var (model, said) = (new Model(), new List<string>());
@@ -591,7 +660,7 @@ public sealed class LedSenderListTests
             Ends(rig, model, plan, words);
         }
         // Frames are sent only as the thread wakes: of lists woken once at the end none holds a look.
-        Assert.InRange(held, wakesIn == 0 ? 0 : 10, 600);
+        Assert.InRange(held, wakesIn == 0 ? 0 : 10, 900);
     }
 
     /// <summary>Where only a few may wait the list is carried out in part: the program, the master and the nodes that are off are those asked for in the

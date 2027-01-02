@@ -7574,8 +7574,9 @@ LED output's first frame after ON (`RenderHost.Led.cs`)
 - Done (`LedSender.cs`): what is asked, a program, the master, a node's stop, waits in one list and is carried out in its order. An OFF, a node's OFF and an
   ON drop the frames handed in so far, under the lock the thread takes a frame under, and it takes none while a request waits. What a node was sent before a
   `HOLD` is not sent again by the 900 ms repeat after the ON.
-- One waking blacks a node once, however many OFFs it takes, since nothing goes to it in between. Of two programs in a row only the later waits, unless one of
-  them lets a node go, which stops it. OFF and ON over and over are one of each, black if any was, behind the first two. Past 256 waiting requests the
+- One waking blacks a node once, however many OFFs it takes, since nothing goes to it in between. Of two programs in a row only the later waits, unless the
+  two are not the same to the rig: one of them lets a node go, the first brings one back, or the second begins to refuse. While the output is off it is always
+  the later. OFF and ON over and over are one of each, black if any was, behind the first two. Past 256 waiting requests the
   rig begins anew with what was asked last (the next entry). The ordinary pump allocates nothing.
 - A master's word that changes nothing is none, and so is a node's stop while the output is off. So an OFF after an `OFF HOLD` blacks nothing, woken in
   between or not; before, that hung on the moment. A node let go with `HOLD` that comes back and is turned off before a frame of its own now goes dark.
@@ -7600,7 +7601,15 @@ LED output's first frame after ON (`RenderHost.Led.cs`)
 - Tests: `LedSenderListTests`. Lists of up to some 60 steps (programs that change universes, move nodes, are refused, drop a node and bring it back; stops
   with and without `HOLD`; the master; the thread woken at random, between a stop and its program too) beside a model of its own of what each universe
   shows: the same without overflow; with 1, 2, 4 or 9 that may wait the program, the master and the nodes that are off are the same, and nothing is lit
-  that is not to be. 2500 lists for each of the nine cases gave no difference. On the source before, 17 of the 22 cases failed, four by that exception.
+  that is not to be. 2500 lists for each of the nine cases gave no difference. On the source before, 21 of the 30 cases fail, four by that exception.
+- Found in review after that: a sender gone silent with its looks up, as a hot backup does on its primary's universes, sent them one black frame where more than
+  256 edits that take nodes out and put them back followed before its thread woke. While the output is off only the last program waits now, so edits cannot
+  fill the list. It can still happen where more than 256 requests waited already as the role changed (`docs/LED.md`, the hot backup's row).
+- And a node that held its look, came back in one program and was refused by the next, or lost a universe with it, stayed lit where the thread had not
+  woken between the two. Such a pair is carried out one by one now.
+- Known: a refusal, or a universe lost, that the very next program takes back before the thread wakes never happened: the look stays up, where a waking
+  in between makes it dark. 18 of 20000 random lists, each program carried out at once beside many together, ended lit so, twelve of them
+  read and all of this kind; none the other way round.
 - Known: a look held by `HOLD` whose node an edit then moves, or takes the universe from, is nobody's: no OFF names it, as ever, and it stays lit. Where
   the node has the universe again its OFF blacks it, unless a flood came between.
 - Not run: an LED node, a real network, Windows.

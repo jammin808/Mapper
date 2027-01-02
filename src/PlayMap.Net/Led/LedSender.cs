@@ -196,8 +196,8 @@ public sealed class LedSender : ILedOutput
         ArgumentNullException.ThrowIfNull(program);
         lock (_gate)
         {
-            // Of two programs in a row the later does for both, unless one of them lets a node go: that stops it, one that came back with its look up too.
-            var later = _asks.Count > 0 && _asks[^1] is { Program: not null, Anew: null } && LetsNoneGo(_askedBefore, _asked) && LetsNoneGo(_asked, program);
+            // Of two programs in a row the later does for both: while the master is off any, for nothing is sent at either.
+            var later = _asks.Count > 0 && _asks[^1] is { Program: not null, Anew: null } && (!_master || DoesForBoth(_askedBefore, _asked, program));
             // A node stays stopped for as long as each program has it, at the same target.
             for (var i = _off.Count - 1; i >= 0; i--)
                 if (Find(_asked, _off[i]) is not { } stopped || !Has(program, stopped))
@@ -271,6 +271,11 @@ public sealed class LedSender : ILedOutput
 
     /// <summary>Whether a program has a node at the same target.</summary>
     private static bool Has(LedSendProgram program, LedNodeProgram node) => Find(program, node.Id) is { } p && SameNode(p, node);
+
+    /// <summary>Whether a program that waits may go uncarried for the next: it has the nodes of the one before, no fewer, for one let go of is stopped,
+    /// and no more, for one that is back may have its look up; and the next lets none go and does not begin to refuse, which makes them dark.</summary>
+    private static bool DoesForBoth(LedSendProgram before, LedSendProgram waits, LedSendProgram next) =>
+        LetsNoneGo(before, waits) && LetsNoneGo(waits, before) && LetsNoneGo(waits, next) && (next.Refused.Length == 0 || waits.Refused.Length > 0);
 
     private static bool LetsNoneGo(LedSendProgram before, LedSendProgram program)
     {
