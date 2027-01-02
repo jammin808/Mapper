@@ -1,67 +1,139 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
+using System.Text;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using PlayMap.Core.Effects;
 using PlayMap.Engine.Export;
 using PlayMap.Engine.Optimise;
 using PlayMap.Engine.ShaderWorker;
+using PlayMap.Engine.Tests.Host;
 using PlayMap.Engine.Tests.Optimise;
 using Xunit.Abstractions;
 
 namespace PlayMap.Engine.Tests.Spine;
 
-/// <summary>What the engine's three kinds of worker cost its thread pool while they run: the pool threads their pipes hold, and the longest
-/// an item queued to the pool waited to start while one worker says a line every quarter of a second and the others say nothing. Beside them
-/// the same processes read by .NET's own <c>ReadLineAsync</c>. The workers are the system's own programs, so nothing but their pipes is
-/// measured; the readings are in the test's output.</summary>
+/// <summary>A worker's pipes are read off the thread pool: on Windows a read of a quiet worker holds the thread it runs on for as long as the
+/// worker says nothing, and a pool short of threads leaves every socket and timer of the engine waiting. The workers here are the system's own
+/// programs, so nothing but their pipes is looked at.</summary>
 [Collection(WorkerPipesCollection.Name)]
 public sealed class WorkerPipeTests(ITestOutputHelper output)
 {
-    private static readonly TimeSpan Measured = TimeSpan.FromSeconds(12);
+    private static readonly TimeSpan Measured = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(60);
+    private const string Wrong = "something went wrong";
+
+    /// <summary>A worker of the system's shell: what the engine adds to the words lands after the script.</summary>
+    private static WorkerLaunch Shell(string windows, string elsewhere) => OperatingSystem.IsWindows()
+        ? new WorkerLaunch(Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe"),
+            ["-NoProfile", "-NonInteractive", "-Command", windows + " #"])
+        : new WorkerLaunch("/bin/sh", ["-c", elsewhere]);
 
     /// <summary>A worker that says a line every quarter of a second, as an export and an optimise do, until it is killed.</summary>
-    private static WorkerLaunch Talker() => OperatingSystem.IsWindows()
-        // What the engine adds to the words lands after the comment's mark.
-        ? new WorkerLaunch(Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe"),
-            ["-NoProfile", "-NonInteractive", "-Command", "while (1) { [Console]::Out.WriteLine('drawn'); Start-Sleep -Milliseconds 250 } #"])
-        : new WorkerLaunch("/bin/sh", ["-c", "while :; do echo drawn; sleep 0.25; done"]);
+    private static WorkerLaunch Talker() => Shell("while (1) { [Console]::Out.WriteLine('drawn'); Start-Sleep -Milliseconds 250 }",
+        "while :; do echo drawn; sleep 0.25; done");
+
+    private static OptimiseSupervisor Optimiser(WorkerLaunch worker, ILogger log) =>
+        new(new OptimiseOptions { Worker = worker, StopGrace = TimeSpan.FromMilliseconds(100) }, log);
+
+    private static ShaderWorkerHost Shaders(WorkerLaunch worker, ILogger log) =>
+        new(new ShaderWorkerOptions { Worker = worker, StartWait = TimeSpan.FromMinutes(5) }, new ShaderQuarantine(), log);
 
     [Fact]
-    public async Task WhatTheWorkersPipesCostThePool()
+    public async Task EveryLineOfEveryWorkerIsHeardOffThePool()
     {
-        var (held, waited) = await CostAsync("the engine's workers", EngineWorkersAsync);
-        var (plainHeld, plainWaited) = await CostAsync("the same read with ReadLineAsync", PlainWorkersAsync);
-        Assert.True(held >= 0 && plainHeld >= 0 && waited > TimeSpan.Zero && plainWaited > TimeSpan.Zero);
+        var dir = Directory.CreateTempSubdirectory("playmap-pipes-");
+        try
+        {
+            var file = Path.Combine(dir.FullName, "said.txt");
+            await File.WriteAllTextAsync(file, WorkerProtocol.Progress("job", 1, 2, 3) + "\n");
+            var worker = Shell($"Get-Content -LiteralPath '{file}'; [Console]::Error.WriteLine('{Wrong}'); Start-Sleep 3600",
+                $"cat '{file}'; echo '{Wrong}' >&2; exec sleep 3600");
+            using var heard = new Heard();
+            var export = ExportSupervisor.Start(new ExportOptions { Worker = worker }, "none.json", _ => heard.Add("export said"), heard.For("export"));
+            var optimise = Optimiser(worker, heard.For("optimise"));
+            optimise.Event += _ => heard.Add("optimise said");
+            await using var shaders = Shaders(worker, heard.For("shaders"));
+            try
+            {
+                Assert.True(optimise.EnsureStarted());
+                _ = shaders.CompileAsync("Measured", "void main() { }", null, CancellationToken.None);
+                string[] all = ["export said", "export Warning", "optimise said", "optimise Warning", "shaders Debug", "shaders Warning"];
+                Assert.True(await Eventually.TrueAsync(() => all.All(heard.Pool.ContainsKey), (int)Patience.TotalMilliseconds),
+                    "heard only: " + string.Join(", ", heard.Pool.Keys));
+                Assert.Equal([], all.Where(a => heard.Pool[a]));
+            }
+            finally
+            {
+                export.Kill();
+                await export.Gone.WaitAsync(Patience);
+                await optimise.DisposeAsync();
+            }
+        }
+        finally
+        {
+            dir.Delete(recursive: true);
+        }
     }
 
-    private async Task<(int Held, TimeSpan Waited)> CostAsync(string what, Func<Func<Task>, Task> workers)
+    [Fact]
+    public async Task APipesLinesComeInOrderAndItsEndAfterThem()
     {
-        // The threads an earlier test had the pool add leave it after twenty idle seconds.
-        await OwnThread.StartAsync("pool at rest", () =>
+        var lines = new List<string>();
+        await WorkerPipe.ReadAsync(Pipe("one\ntwo\nthree"), "pipe", lines.Add).WaitAsync(Patience);
+        Assert.Equal(["one", "two", "three"], lines);
+
+        lines.Clear();
+        var ex = await Assert.ThrowsAsync<IOException>(() => WorkerPipe.ReadAsync(Pipe("one\ntwo\nthree"), "pipe", line =>
         {
-            var clock = Stopwatch.StartNew();
-            while (ThreadPool.ThreadCount > Environment.ProcessorCount && clock.Elapsed < TimeSpan.FromSeconds(25))
-                Thread.Sleep(100);
+            lines.Add(line);
+            if (line == "two")
+                throw new IOException("the disk");
+        }).WaitAsync(Patience));
+        Assert.Equal("the disk", ex.Message);
+        Assert.Equal(["one", "two"], lines);
+
+        static StreamReader Pipe(string text) => new(new MemoryStream(Encoding.UTF8.GetBytes(text)));
+    }
+
+    /// <summary>An export's worker that says a line every quarter of a second, an optimise worker and a shader worker that say nothing.</summary>
+    [Fact]
+    public async Task TheWorkersKeepNoThreadOfThePool()
+    {
+        // Awaited, as the second count is: a test that blocked here would count its own thread in one of them only.
+        var before = 0;
+        await OwnThread.StartAsync("pool before", () =>
+        {
+            before = Busy();
             return Task.CompletedTask;
         });
-        var before = Busy();
-        int held = 0, threads = 0;
-        var waited = TimeSpan.Zero;
-        await workers(() =>
+        var export = ExportSupervisor.Start(new ExportOptions { Worker = Talker() }, "none.json", _ => { }, NullLogger.Instance);
+        var optimise = Optimiser(OptimiseWorkerEndTests.Sleeper(), NullLogger.Instance);
+        await using var shaders = Shaders(OptimiseWorkerEndTests.Sleeper(), NullLogger.Instance);
+        try
         {
-            return OwnThread.StartAsync("pool measure", () =>
+            Assert.True(optimise.EnsureStarted());
+            var compile = shaders.CompileAsync("Measured", "void main() { }", null, CancellationToken.None);
+            var (held, waited) = (0, TimeSpan.Zero);
+            await OwnThread.StartAsync("pool beside the workers", () =>
             {
-                Thread.Sleep(3000);
+                Thread.Sleep(1000);
                 held = Busy() - before;
                 waited = LongestWait();
-                threads = ThreadPool.ThreadCount;
                 return Task.CompletedTask;
             });
-        });
-        output.WriteLine(string.Create(CultureInfo.InvariantCulture,
-            $"{what}: {held} pool threads held, the longest wait for one {waited.TotalMilliseconds:0} ms in {Measured.TotalSeconds:0} s, {threads} threads at its end ({before} busy before, {Environment.ProcessorCount} processors)"));
-        return (held, waited);
+            output.WriteLine(string.Create(CultureInfo.InvariantCulture,
+                $"{held} pool threads held, the longest wait for one {waited.TotalMilliseconds:0} ms in {Measured.TotalSeconds:0} s ({before} busy before, {Environment.ProcessorCount} processors)"));
+            Assert.True(optimise.Running && shaders.Facts.Running && !export.Gone.IsCompleted && !compile.IsCompleted);
+            Assert.True(held <= 0, $"{held} pool threads held");
+        }
+        finally
+        {
+            export.Kill();
+            await export.Gone.WaitAsync(Patience);
+            await optimise.DisposeAsync();
+        }
     }
 
     /// <summary>The fewest pool threads at work over a second: a thread that is held is in every look.</summary>
@@ -99,81 +171,40 @@ public sealed class WorkerPipeTests(ITestOutputHelper output)
         return worst;
     }
 
-    /// <summary>An export's worker that talks, an optimise worker and a shader worker that say nothing.</summary>
-    private static async Task EngineWorkersAsync(Func<Task> measure)
+    /// <summary>What was heard, and whether any of it was heard on a thread of the pool.</summary>
+    private sealed class Heard : ILoggerProvider
     {
-        var export = ExportSupervisor.Start(new ExportOptions { Worker = Talker() }, "none.json", _ => { }, NullLogger.Instance);
-        var optimise = new OptimiseSupervisor(new OptimiseOptions { Worker = OptimiseWorkerEndTests.Sleeper(), StopGrace = TimeSpan.FromMilliseconds(100) }, NullLogger.Instance);
-        await using var shaders = new ShaderWorkerHost(new ShaderWorkerOptions { Worker = OptimiseWorkerEndTests.Sleeper(), StartWait = TimeSpan.FromMinutes(5) },
-            new ShaderQuarantine(), NullLogger.Instance);
-        try
-        {
-            Assert.True(optimise.EnsureStarted());
-            var compile = shaders.CompileAsync("Measured", "void main() { }", null, CancellationToken.None);
-            await measure();
-            Assert.True(optimise.Running && shaders.Facts.Running && !export.Gone.IsCompleted && !compile.IsCompleted);
-        }
-        finally
-        {
-            export.Kill();
-            await export.Gone.WaitAsync(Patience);
-            await optimise.DisposeAsync();
-        }
-    }
+        public ConcurrentDictionary<string, bool> Pool { get; } = new(StringComparer.Ordinal);
 
-    /// <summary>The same three processes, each line of theirs awaited.</summary>
-    private static async Task PlainWorkersAsync(Func<Task> measure)
-    {
-        var all = new[] { Talker(), OptimiseWorkerEndTests.Sleeper(), OptimiseWorkerEndTests.Sleeper() }.Select(Started).ToList();
-        try
+        public void Add(string what)
         {
-            foreach (var p in all)
-            {
-                _ = ReadAsync(p.StandardOutput);
-                _ = ReadAsync(p.StandardError);
-            }
-            await measure();
-            Assert.All(all, p => Assert.False(p.HasExited));
-        }
-        finally
-        {
-            foreach (var p in all)
-            {
-                p.Kill(entireProcessTree: true);
-                Assert.True(p.WaitForExit(Patience));
-                p.Dispose();
-            }
+            var pool = Thread.CurrentThread.IsThreadPoolThread;
+            Pool.AddOrUpdate(what, pool, (_, was) => was || pool);
         }
 
-        static async Task ReadAsync(StreamReader from)
+        public ILogger For(string who) => CreateLogger(who);
+
+        public ILogger CreateLogger(string categoryName) => new Lines(this, categoryName);
+
+        public void Dispose()
         {
-            try
+            // Nothing is held.
+        }
+
+        private sealed class Lines(Heard heard, string who) : ILogger
+        {
+            public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+            public bool IsEnabled(LogLevel logLevel) => true;
+
+            public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
             {
-                string? line;
-                do
-                    line = await from.ReadLineAsync();
-                while (line is not null);
-            }
-            catch (Exception ex) when (ex is IOException or ObjectDisposedException or InvalidOperationException)
-            {
-                // The process was let go while its last read was on the way.
+                // The lines of a worker alone: the engine's own words are logged where they are said.
+                var words = formatter(state, exception);
+                if (words.Contains(Wrong, StringComparison.Ordinal) || words.Contains("progress", StringComparison.Ordinal))
+                    heard.Add($"{who} {logLevel}");
             }
         }
-    }
-
-    private static Process Started(WorkerLaunch launch)
-    {
-        var info = new ProcessStartInfo(launch.FileName)
-        {
-            RedirectStandardInput = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-        };
-        foreach (var word in launch.Prefix)
-            info.ArgumentList.Add(word);
-        return Process.Start(info) ?? throw new InvalidOperationException("the process did not start");
     }
 }
 

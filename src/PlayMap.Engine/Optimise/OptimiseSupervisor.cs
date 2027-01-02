@@ -25,6 +25,34 @@ public sealed record WorkerLaunch(string FileName, IReadOnlyList<string> Prefix)
     public static WorkerLaunch Dll(string dll) => new(Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet", [dll]);
 }
 
+/// <summary>A worker's output or its errors, read to the end on a thread of their own. On Windows .NET opens a child's redirected output for
+/// reads that block, and one awaited there holds a thread of the pool for as long as the child says nothing: two for each worker, for its
+/// life, and a worker that speaks several times a second keeps the pool from adding others.</summary>
+internal static class WorkerPipe
+{
+    /// <summary>Hands <paramref name="heard"/> each line in order, on the pipe's own thread; done once the pipe has closed and every line was
+    /// heard. What a read or <paramref name="heard"/> threw ends it and is the task's.</summary>
+    public static Task ReadAsync(StreamReader pipe, string name, Action<string> heard)
+    {
+        var ended = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        new Thread(() =>
+        {
+            try
+            {
+                while (pipe.ReadLine() is { } line)
+                    heard(line);
+                ended.SetResult();
+            }
+            catch (Exception ex)
+            {
+                ended.SetException(ex);
+            }
+        })
+        { IsBackground = true, Name = name }.Start();
+        return ended.Task;
+    }
+}
+
 /// <summary>The worker process's life on the engine's side: started on demand, its standard output read line by line into
 /// <see cref="Event"/>, its standard error into the log, its exit reported once (<see cref="Exited"/>: the exit code and whether
 /// the engine asked for it). A kill is how a running job is cancelled; closing its input is how it is asked to end. Every wait on a
@@ -52,7 +80,7 @@ internal sealed class OptimiseSupervisor(OptimiseOptions options, ILogger log) :
     // Workers started so far.
     private int _started;
 
-    /// <summary>A protocol line from the worker, on its reader's thread.</summary>
+    /// <summary>A protocol line from the worker, on its output's own thread.</summary>
     public event Action<WorkerEvent>? Event;
 
     /// <summary>The worker ended: its exit code, and whether the engine stopped or killed it.</summary>
@@ -134,7 +162,7 @@ internal sealed class OptimiseSupervisor(OptimiseOptions options, ILogger log) :
         }
     }
 
-    /// <summary>Reads the worker's output and drains its errors on workers. Its own method: the closures (they capture the process)
+    /// <summary>Reads the worker's output and its errors, each pipe on its own thread. Its own method: the closures (they capture the process)
     /// are made only when a worker starts. Written in <see cref="EnsureStarted"/>, an optimised build would allocate them at the
     /// method's entry, on every call that finds the worker running.</summary>
     private void Listen(Process p)
@@ -284,13 +312,13 @@ internal sealed class OptimiseSupervisor(OptimiseOptions options, ILogger log) :
     {
         try
         {
-            while (await p.StandardOutput.ReadLineAsync() is { } line)
+            await WorkerPipe.ReadAsync(p.StandardOutput, "optimise output", line =>
             {
                 if (WorkerProtocol.Parse(line) is { } e)
                     Event?.Invoke(e);
                 else
                     log.LogDebug("The optimise worker said: {Line}", line);
-            }
+            });
         }
         catch (Exception ex) when (ex is IOException or ObjectDisposedException or InvalidOperationException)
         {
@@ -333,8 +361,7 @@ internal sealed class OptimiseSupervisor(OptimiseOptions options, ILogger log) :
     {
         try
         {
-            while (await p.StandardError.ReadLineAsync() is { } line)
-                log.LogWarning("optimise worker: {Line}", line);
+            await WorkerPipe.ReadAsync(p.StandardError, "optimise errors", line => log.LogWarning("optimise worker: {Line}", line));
         }
         catch (Exception ex) when (ex is IOException or ObjectDisposedException or InvalidOperationException)
         {

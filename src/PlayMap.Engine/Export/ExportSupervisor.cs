@@ -31,7 +31,7 @@ internal sealed class ExportSupervisor
     public Task<int?> Gone { get; }
 
     /// <param name="request">The job's file.</param>
-    /// <param name="said">Hears each of the worker's lines, on its reader's thread.</param>
+    /// <param name="said">Hears each of the worker's lines, on its output's own thread.</param>
     public static ExportSupervisor Start(ExportOptions options, string request, Action<WorkerEvent> said, ILogger log)
     {
         var info = new ProcessStartInfo(options.Worker.FileName)
@@ -125,9 +125,11 @@ internal sealed class ExportSupervisor
     {
         try
         {
-            while (await _process.StandardOutput.ReadLineAsync() is { } line)
+            await WorkerPipe.ReadAsync(_process.StandardOutput, "export output", line =>
+            {
                 if (WorkerProtocol.Parse(line) is { } e)
                     said(e);
+            });
         }
         catch (IOException ex)
         {
@@ -139,8 +141,7 @@ internal sealed class ExportSupervisor
     {
         try
         {
-            while (await _process.StandardError.ReadLineAsync() is { } line)
-                _log.LogWarning("export worker: {Line}", line);
+            await WorkerPipe.ReadAsync(_process.StandardError, "export errors", line => _log.LogWarning("export worker: {Line}", line));
         }
         catch (IOException ex)
         {

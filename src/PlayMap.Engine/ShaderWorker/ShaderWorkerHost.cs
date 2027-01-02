@@ -415,7 +415,7 @@ public sealed class ShaderWorkerHost : IFxStageCheck, IAsyncDisposable
         _stopping.Dispose();
     }
 
-    /// <summary>One worker process: its replies by id, its hello and its end, read from its output on a worker thread.</summary>
+    /// <summary>One worker process: its replies by id, its hello and its end, read from its output on that pipe's own thread.</summary>
     private sealed class Worker : IDisposable
     {
         private readonly Process _process;
@@ -465,8 +465,7 @@ public sealed class ShaderWorkerHost : IFxStageCheck, IAsyncDisposable
             return worker;
         }
 
-        /// <summary>Starts the two readers. Each awaits the worker's output at once, so neither is CPU work handed to the pool: they
-        /// run on I/O completions.</summary>
+        /// <summary>Starts the two readers, each pipe's on a thread of its own (<see cref="WorkerPipe"/>).</summary>
         private void Listen(ILogger log)
         {
             _ = ReadAsync(log);
@@ -588,7 +587,7 @@ public sealed class ShaderWorkerHost : IFxStageCheck, IAsyncDisposable
         {
             try
             {
-                while (await _process.StandardOutput.ReadLineAsync().ConfigureAwait(false) is { } line)
+                await WorkerPipe.ReadAsync(_process.StandardOutput, "shader output", line =>
                 {
                     switch (ShaderWorkerProtocol.Parse(line))
                     {
@@ -607,7 +606,7 @@ public sealed class ShaderWorkerHost : IFxStageCheck, IAsyncDisposable
                             log.LogDebug("The shader worker said: {Line}", line);
                             break;
                     }
-                }
+                }).ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is IOException or ObjectDisposedException or InvalidOperationException)
             {
@@ -628,8 +627,7 @@ public sealed class ShaderWorkerHost : IFxStageCheck, IAsyncDisposable
         {
             try
             {
-                while (await _process.StandardError.ReadLineAsync().ConfigureAwait(false) is { } line)
-                    log.LogWarning("shader worker: {Line}", line);
+                await WorkerPipe.ReadAsync(_process.StandardError, "shader errors", line => log.LogWarning("shader worker: {Line}", line)).ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is IOException or ObjectDisposedException or InvalidOperationException)
             {

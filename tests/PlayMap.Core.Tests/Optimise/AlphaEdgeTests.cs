@@ -1,5 +1,6 @@
 using PlayMap.Core.Media.Optimise;
 using PlayMap.Core.Numerics;
+using PlayMap.Tests;
 
 namespace PlayMap.Core.Tests.Optimise;
 
@@ -204,10 +205,10 @@ public sealed class AlphaEdgeTests
         var first = (byte[])p.Clone();
         edge.Fill(first, 320, 180);
         var second = (byte[])p.Clone();
-        var before = GC.GetAllocatedBytesForCurrentThread();
+        var before = Allocations.Start();
         edge.Fill(second, 320, 180);
         AlphaEdge.Look(second);
-        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+        Assert.Equal(0, Allocations.Since(before));
         Assert.Equal(first, second);
         // A smaller one uses the same buffer: nothing of the larger one is left in what it is given.
         var small = Clear(8, 4);
