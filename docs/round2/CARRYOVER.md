@@ -7793,4 +7793,5 @@ What `PANIC CLEAR` takes back (`EngineCore.Panic.cs`)
   there with a read that holds a pool thread as long as the child says nothing, and `ExportSupervisor`, `OptimiseSupervisor` and
   `ShaderWorkerHost` each keep two such reads for a worker's life; a worker that says a line every quarter of a second frees a thread each time,
   and the pool adds one only after half a second in which it started nothing. Reads that block, made up on Linux: an item waited up to 20 s with
-  six quiet ones and one that talks on four processors, and 3 ms with a thread for each. Not measured on Windows yet.
+  six quiet ones and one that talks on four processors, and 3 ms with a thread for each. `WorkerPipeTests` measures it with the engine's own
+  three workers and says what it read in its output; on Windows it has not run yet.
