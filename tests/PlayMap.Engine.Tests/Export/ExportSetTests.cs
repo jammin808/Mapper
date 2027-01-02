@@ -35,6 +35,7 @@ public sealed partial class ExportSetTests : IAsyncLifetime, IAsyncDisposable
     private Action<string> _reached = static _ => { };
     private ExportOptions _options;
     private bool _supervised;
+    private DateTime _written = new(2001, 1, 1, 0, 0, 0, DateTimeKind.Utc);
     private long _free = 100_000_000_000;
     private IMediaBackend? _media;
     private ExportService? _service;
@@ -180,6 +181,15 @@ public sealed partial class ExportSetTests : IAsyncLifetime, IAsyncDisposable
         return set;
     }
 
+    /// <summary>Writes a file over, at a time no other writing of it has. A file is known by its size and time, and two writings within one tick of the
+    /// file system's clock, which is up to 16 ms on Windows, have the same: the second would count as the first.</summary>
+    private async Task Rewrite(string path, byte[] bytes)
+    {
+        await File.WriteAllBytesAsync(path, bytes);
+        _written += TimeSpan.FromSeconds(2);
+        File.SetLastWriteTimeUtc(path, _written);
+    }
+
     private async Task<PreflightRow> Preflight(PreflightDepth depth = PreflightDepth.Quick) =>
         Assert.Single(await Rig.Engine.Services.PreflightChecks.Single(c => c.Section == "export").RunAsync(new PreflightContext(Rig.Engine, depth, false), CancellationToken.None));
 
@@ -297,7 +307,7 @@ public sealed partial class ExportSetTests : IAsyncLifetime, IAsyncDisposable
         }
         var voice = _folder.At("voice.wav");
         var bytes = await File.ReadAllBytesAsync(voice);
-        await File.WriteAllBytesAsync(voice, bytes);
+        await Rewrite(voice, bytes);
         await Looked(PreflightDepth.Quick, Core.Bus.Light.Amber, "unknown", "not known to be current: voice.wav was written since and not read yet.");
         // One that does not wait for the reading says that it goes on.
         var hasty = Assert.Single(await new ExportPreflight { FullWait = TimeSpan.Zero }.RunAsync(new PreflightContext(Rig.Engine, PreflightDepth.Full, false), CancellationToken.None));
@@ -305,20 +315,20 @@ public sealed partial class ExportSetTests : IAsyncLifetime, IAsyncDisposable
         Assert.Contains("They are still being read: run it again in a while.", hasty.Note, StringComparison.Ordinal);
         await Looked(PreflightDepth.Full, Core.Bus.Light.Green, "current", "current, made");
         bytes[^1] ^= 1;
-        await File.WriteAllBytesAsync(voice, bytes);
+        await Rewrite(voice, bytes);
         await Looked(PreflightDepth.Quick, Core.Bus.Light.Amber, "unknown", "not known");
         await Looked(PreflightDepth.Full, Core.Bus.Light.Amber, "stale", "stale: the media changed since it was made (voice.wav)");
         File.Delete(voice);
         await Looked(PreflightDepth.Quick, Core.Bus.Light.Amber, "unknown", "not known to be current: voice.wav is not on this machine");
         bytes[^1] ^= 1;
-        await File.WriteAllBytesAsync(voice, bytes);
+        await Rewrite(voice, bytes);
         await Looked(PreflightDepth.Full, Core.Bus.Light.Green, "current", "current, made");
 
         // Its own files: another of the same length, then one that is not there.
         var file = Path.Combine(Exports, Assert.Single(Folders), "01-Opening--day-1-Stage-left.mp4");
         bytes = await File.ReadAllBytesAsync(file);
         bytes[^1] ^= 1;
-        await File.WriteAllBytesAsync(file, bytes);
+        await Rewrite(file, bytes);
         await Looked(PreflightDepth.Full, Core.Bus.Light.Amber, "changed", "1 of 4 files is not the one it was made with");
         File.Delete(file);
         await Looked(PreflightDepth.Quick, Core.Bus.Light.Amber, "missing", "1 of 4 files is missing");
@@ -392,7 +402,7 @@ public sealed partial class ExportSetTests : IAsyncLifetime, IAsyncDisposable
                 File.WriteAllBytes(_folder.At("voice.wav"), [.. bytes[..^1], (byte)(bytes[^1] ^ 1)]);
         };
         Assert.Equal("voice.wav was changed while its files were made", await Failed());
-        await File.WriteAllBytesAsync(_folder.At("voice.wav"), bytes);
+        await Rewrite(_folder.At("voice.wav"), bytes);
         Stands();
 
         // Its place is refused: something stands there each time it asks.
