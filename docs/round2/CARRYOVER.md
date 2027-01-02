@@ -7728,6 +7728,13 @@ What `PANIC CLEAR` takes back (`EngineCore.Panic.cs`)
   that stands still. It has the system's buffer now: nine seconds here, and the 83 tests of both classes under two minutes, where they took ten. The player's
   own buffer has one size in them, for over HTTP FFmpeg reads on through a break that lies within it, which it never does in a file; online a case of the
   loop's test was heard so. That test goes back to its second place now, so it always asks. Without the mend it is for, all four cases still fail.
+- On the Windows runner that was not the whole of it: the Media suite was stopped there at its ten minutes with that share too (run 573), after 5 min 49 s in
+  the one run that passed. It did not stand still: the process was nearly idle and its work went on evenly, at a third of the better run's pace, from where
+  `SoundBreakTests` was the last class left. Its 46 cases make some seventy thousand connections, for over HTTP FFmpeg makes a new one at each place it looks
+  at, and they ran one after another. Why a connection waits longer there in one run than in another is not known. The source before these mends asks more
+  often and takes longer in the same tests, so it is not theirs. The cases are in three classes now that run beside one another (`SoundBreakTests`,
+  `SoundPlaceBackTests`, `SoundShareBackTests`), and two of `AShareThatComesBackIsHeardAtOnce`, `.flac` and `.ts`, are gone for 4 s where it was 9: with the
+  waits made longer in the source on purpose 4 s failed wherever 9 did. The `.mp3` keeps the 9 s. Here the 46 take 55 s, where they took about three minutes.
 - Known: the same question in a silence that is no break, where a sound has ended or a place gives nothing, still holds the output's step for as long as
   the system takes, and a seek meanwhile with it. It is asked for a twentieth of the time at most.
 - Not run: a real share that is slow to answer, a drive with a bad place, a real sound card, Windows.
