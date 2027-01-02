@@ -7575,30 +7575,34 @@ LED output's first frame after ON (`RenderHost.Led.cs`)
   ON drop the frames handed in so far, under the lock the thread takes a frame under, and it takes none while a request waits. What a node was sent before a
   `HOLD` is not sent again by the 900 ms repeat after the ON.
 - One waking blacks a node once, however many OFFs it takes, since nothing goes to it in between. Of two programs in a row only the later waits, unless one of
-  them lets a node go, which stops it. Past 64 waiting requests they are folded to what they come to: a stop for each node, the last program, the
-  master. So the list is bounded by the nodes, and the ordinary pump allocates nothing. The next entry says what the fold lost at first.
+  them lets a node go, which stops it. OFF and ON over and over are one of each, black if any was, behind the first two. Past 256 waiting requests the
+  rig begins anew with what was asked last (the next entry). The ordinary pump allocates nothing.
 - A master's word that changes nothing is none, and so is a node's stop while the output is off. So an OFF after an `OFF HOLD` blacks nothing, woken in
   between or not; before, that hung on the moment. A node let go with `HOLD` that comes back and is turned off before a frame of its own now goes dark.
 - The end of the node carries out what still waits before it blacks the rest: an `OFF HOLD` just before it keeps its look.
 - The engine needed no change: it drops what it was drawing or reading back across an OFF already.
-- Tests: `LedSenderOrderTests`, 26 cases, 18 of which failed on the old source. One compares 400 random lists of requests, woken after each, woken once,
-  and folded after every third; 1500 such lists of up to 90 requests gave no difference either. In all of them no node was held as the list began.
+- Tests: `LedSenderOrderTests`. As first written 18 of its 26 cases failed on the old source; those that compared the fold went with it.
 - Not run: an LED node, a real network, Windows.
 
 ## Integrator notes from a mend (an LED node held dark is not lost in a long list of requests)
 
 - Found in review: a node let go of with its look up (`LED OUTPUT OFF <node> HOLD`) is out of the program but still lit. Brought back and turned off
-  before the sender's thread woke, among more than 64 requests, it stayed lit: the fold kept a stop only for nodes of the program the thread had. The
-  sender before the lists lost it too, at any length. With the list not folded it was lost where an edit alone brought it back and took it away.
-- Done (`LedSender.cs`): the fold keeps a stop for every node named in a waiting program as well. What the thread holds is the thread's own, and the one who asks
-  does not read it: the fold leaves a request of its own, the node and the program that brought it back, and the thread blacks the node as that program
-  says if it holds it, and does nothing if not. A node that came back and was let go with HOLD again, or never stopped, keeps its look.
-- Two programs in a row are one only where neither lets a node go: a node that comes back and goes by edits alone is a node that leaves the air.
-- It took every node of the program the thread had for one that still sends; the notes on a stop the thread has carried out say what that lost.
-- Tests: six cases more in `LedSenderOrderTests`, all of which failed before. Three name the ways a held node goes dark (its own OFF, the master's, an edit).
-  Three compare 400 random lists each, the first six requests taken one by one so that looks are held as the rest wait, folded after one, three or seven.
-- Known: where a node moved to another address and back between two wakings, a fold may send its black frame to the first address, which the thread, woken
-  each time, had forgotten. It was told to go dark there, so nothing is lit by it.
+  before the sender's thread woke, among more than 64 requests, it stayed lit: a long list was folded to what it came to, and the fold knew nothing of it.
+- That fold was found wrong three times in a row, the last time so that it ended the process: it blacked a node by the black frame of another program, which
+  had fewer rows. It is gone. The list is a plain list, carried out in its order, and a node's black frame is read from the program its rows belong to.
+- What bounds the list (`LedSender.cs`, `AddLocked`, `BeginAnew`): as a request is asked the sender keeps what is asked for in the end, which is the
+  program, the master, and the nodes of that program that were turned off and stay so. Past 256 waiting requests the list becomes one: every look that is
+  up goes dark, then the rig begins with those three. So after such a flood one thing differs from the list carried out whole: a look kept by `HOLD`,
+  before the flood or in it, goes dark. What comes after it waits behind it as ever.
+- Found with the random test and mended: a universe that held its look, was taken from its node and given back stayed lit at the node's OFF where the node
+  had been blacked without it in the same waking. And after a plan was refused and then not, the look from before the refusal was sent once more until
+  the next frame; it is dark until then now.
+- Tests: `LedSenderListTests`. Lists of up to some 60 steps (programs that change universes, move nodes, are refused, drop a node and bring it back; stops
+  with and without `HOLD`; the master; the thread woken at random, between a stop and its program too) beside a model of its own of what each universe
+  shows: the same without overflow; with 1, 2, 4 or 9 that may wait the program, the master and the nodes that are off are the same, and nothing is lit
+  that is not to be. 2500 lists for each of the nine cases gave no difference. On the source before, 17 of the 22 cases failed, four by that exception.
+- Known: a look held by `HOLD` whose node an edit then moves, or takes the universe from, is nobody's: no OFF names it, as ever, and it stays lit. Where
+  the node has the universe again its OFF blacks it, unless a flood came between.
 - Not run: an LED node, a real network, Windows.
 
 ## Integrator notes from a mend (sound beyond a place that cannot be read is heard soon)
@@ -7660,16 +7664,8 @@ LED output's first frame after ON (`RenderHost.Led.cs`)
 
 ## Integrator notes from a mend (an LED node whose stop the thread has carried out)
 
-- Found in review: past 64 waiting requests the fold took every node of the last program the thread had taken for one that still sends. Where the
-  thread had already carried out a node's `HOLD`, and the program without it still waited, the fold's result went by a node that sent: one that came back
-  and went with its look up, or dark, was not treated as it is unfolded.
-- Done (`LedSender.cs`, `TakeLocked`): beside the program it took, the sender keeps under its gate whether the thread's output is on and which nodes of that
-  program the thread has stopped. It is written where the requests are taken, so a pump with nothing to take does nothing for it and allocates nothing.
-  The fold begins from there: a node that does not send is one to be taken up, not one to be stopped.
-- Two more of the kind, found by making the random test heavier. A node told to stop that stays in the program stayed on after a fold, as the fold kept
-  no stop for it: it ends with one now. And a node that left the program while the output was off with its looks up (`OFF HOLD`) was blacked by the fold, for
-  the fold turned the output on first: it keeps its look now, as it does unfolded.
-- Tests: seven more cases in `LedSenderOrderTests`. Seven cases failed on the source before: three of a stop taken already, the output held off, and the
-  three of the random test, which now wakes the thread between a node's stop and the program that follows, and asks for stops alone. With a heavier model,
-  2500 lists for each of its cases, 20 to 89 requests, up to 22 of them taken one by one, there was no difference.
+- Found in review: the fold of a long list took every node of the last program for one that still sends, also one whose stop the thread had carried out.
+  There is no fold any more (the notes on an LED node held dark), and nobody but the thread says what the thread has done.
+- What stays of it: a node told to stop that stays in the program stays off, and one that left the program while the output was off with its looks up
+  (`OFF HOLD`) keeps its look, in a list of any length up to 256. `LedSenderOrderTests` holds both.
 - Not run: an LED node, a real network, Windows.
