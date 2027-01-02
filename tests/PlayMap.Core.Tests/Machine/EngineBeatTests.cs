@@ -1,5 +1,6 @@
 using PlayMap.Core.Fleet;
 using PlayMap.Core.Machine;
+using PlayMap.Tests;
 
 namespace PlayMap.Core.Tests.Machine;
 
@@ -133,10 +134,10 @@ public sealed class EngineBeatTests
         using var memory = EngineBeatMemory.InProcess();
         var pen = new EngineBeatWriter(memory, 42);
         pen.Frame(0, 0, 1, GpuPhase.Running, 0);
-        var before = GC.GetAllocatedBytesForCurrentThread();
+        var before = Allocations.Start();
         for (var i = 1; i <= 10_000; i++)
             pen.Frame(i, i, 1, GpuPhase.Running, 0);
-        Assert.Equal(before, GC.GetAllocatedBytesForCurrentThread());
+        Assert.Equal(0, Allocations.Since(before));
     }
 
     [Fact]

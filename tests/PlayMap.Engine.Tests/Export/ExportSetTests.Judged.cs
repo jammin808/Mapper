@@ -221,10 +221,11 @@ public sealed partial class ExportSetTests
         for (var i = 0; i < 100; i++)
         {
             Rig.Engine.Store.Replace(Rig.Engine.Store.Project with { Name = "Tour" }, "an edit");
-            var before = GC.GetAllocatedBytesForCurrentThread();
+            var before = Allocations.Start();
             var step = sets.StepAsync(Rig.Engine, false, true);
-            var took = GC.GetAllocatedBytesForCurrentThread() - before;
-            Assert.True(step.IsCompleted && (i < 3 || took < 4096), $"{took} bytes for an edit");
+            var took = Allocations.Since(before);
+            // A few hundred bytes, and up to 8 KB more where a collection in the background ends here; a judgement takes some 400 KB.
+            Assert.True(step.IsCompleted && (i < 3 || took < 16 * 1024), $"{took} bytes for an edit");
             await step;
         }
         // Who asks is told: one that was looked at since the edit is known to be another.
