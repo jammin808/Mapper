@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Numerics;
 using PlayMap.Core.Geometry;
 using PlayMap.Core.Numerics;
+using PlayMap.Core.Tests.Calibration;
 
 namespace PlayMap.Core.Tests.Facade;
 
@@ -385,5 +386,47 @@ public sealed class DecimatorTests
         var d = MeshDecimator.Decimate(grid, 100, 0.005);
         Assert.Same(grid, d.Mesh);
         Assert.Equal(0, d.DeviationM);
+    }
+}
+
+/// <summary>What a decimation holds in memory while it works.</summary>
+[Collection(TimedSolves.Name)]
+public sealed class DecimatorMemoryTests
+{
+    /// <summary>What a decimation holds while it works is a few large arrays, whatever the mesh's size. A collection that meets an object
+    /// for each vertex stops the whole process while it copies them (a quarter of a second for ten million triangles), and every frame
+    /// with it. Small objects are counted by the bytes that outlive a collection on the small-object heap, asked for from a report of the
+    /// collapses' progress. The heap is the whole process's, so this runs with no test beside it.</summary>
+    [Fact]
+    public void ADecimationHoldsNoObjectForEachVertex()
+    {
+        const int Side = 701;
+        var mesh = DecimatorTests.Grid(Side, Side, 7, 7, (x, y) => 0.01 * Math.Sin(x * 3) * Math.Cos(y * 5));
+        var before = LiveSmallObjects();
+        long during = -1;
+        var result = MeshDecimator.Decimate(mesh, mesh.TriangleCount / 2, 10, progress: new Told(() =>
+        {
+            if (during < 0)
+                during = LiveSmallObjects();
+        }));
+        Assert.InRange(result.Mesh.TriangleCount, 1, mesh.TriangleCount / 2);
+        Assert.True(during >= 0, "the collapses never said how far they were");
+        Assert.True(during - before < 20L * mesh.VertexCount,
+            $"{(during - before) >> 20} MB of small objects came to be held while {mesh.VertexCount} vertices were thinned");
+    }
+
+    /// <summary>The bytes the small-object heap's generations hold after a collection of all of them.</summary>
+    private static long LiveSmallObjects()
+    {
+        GC.Collect();
+        long live = 0;
+        foreach (var generation in GC.GetGCMemoryInfo(GCKind.FullBlocking).GenerationInfo[..3])
+            live += generation.SizeAfterBytes - generation.FragmentationAfterBytes;
+        return live;
+    }
+
+    private sealed class Told(Action told) : IProgress<double>
+    {
+        public void Report(double value) => told();
     }
 }
