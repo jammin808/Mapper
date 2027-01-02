@@ -7562,7 +7562,8 @@ LED output's first frame after ON (`RenderHost.Led.cs`)
   not the place the sound is at, an ask costs 2 to 7 MB and the sound comes later by up to about as long as it was silent (0.4 s after 0.3 s, 3.7 s after 9 s).
 - Tests: `SoundBreakTests`. Six cases failed on the old source (640 MB to 28 GB read where 122 to 466 MB are allowed); the others hold what stays: a share
   that comes back, a copy that goes on, a jump, a damaged middle.
-- Known: a file that is being copied at its whole size is asked at each look that sees it written, up to four times a second, whatever an ask costs.
+- Known then: a file that was being copied at its whole size was asked at each look that saw it written, up to four times a second, whatever an ask cost.
+  It is not any more, and the look this entry speaks of is gone where the reading broke off (the notes on a share that is slow to answer).
 - Not run: a real share whose line drops, a drive with a bad place, a real sound card, Windows.
 
 ## Integrator notes from a mend (LED output's OFF and the ON that comes at once after it)
@@ -7610,12 +7611,13 @@ LED output's first frame after ON (`RenderHost.Led.cs`)
 - Why so often and not one ceiling of a second or two: an ask that lands close behind the damage may find no way into the file where the next does, and
   how many fail is the format's luck. With a ceiling of 2 s on every wait the FLAC was heard 7 s late behind 18 s, and with one of a second 1.2 s.
 - Beside the source before both mends, 29 kinds of 5-minute files, by a read that fails: 18 s and 4.5 s unreadable, the sound is heard within 0.1 s of where
-  it was but for `.wma` (0.3 s later), `.vob` and `.mpg` (0.2 s) after the long one, `.ts` (0.5 s) and `.flac` (0.2 s) after the short. A place gone for 15 s
-  with the beginning readable: within 0.25 s, `.flac` 0.7 s. Gone for 2 s: within 0.1 s. 18 s and 4.5 s of zeros, and 4.5 s of noise: no kind more than 0.1 s
-  later. In `.mp3`, `.mp2`, `.aac`, `.ac3`, `.wv`, `.mkv` and `.flv` nothing is heard behind a place that cannot be read, and in `.wv` nothing behind zeros,
-  with either source (`docs/ROADMAP.md`). The `.oga` was not read as far as its unreadable place in that run. Beside the same source, 29 kinds of short files
-  whole, zeroed, cut and with a tenth or three tenths damaged, 672 runs over four seeds of seeks and pauses: the same sound but for a few hundredths of a
-  second in `.ogv`, `.ogg` and `.opus` with a damaged middle.
+  it was but for `.wma` (0.3 s later), `.vob` and `.mpg` (0.2 s) after the long one, `.ts` (0.5 s) and `.flac` (0.2 s) after the short. A place gone for 15
+  s with the beginning readable: within 0.25 s, `.flac` 0.7 s. The figures for `.flac` were those of one place each: at others it was heard 1.1, 1.8 and 6.8
+  s late behind damage, and up to 1.6 s late at a place that came back (the notes on a share that is slow to answer). Gone for 2 s: within 0.1 s. 18 s and
+  4.5 s of zeros, and 4.5 s of noise: no kind more than 0.1 s later. In `.mp3`, `.mp2`, `.aac`, `.ac3`, `.wv`, `.mkv` and `.flv` nothing is heard behind a
+  place that cannot be read, and in `.wv` nothing behind zeros, with either source (`docs/ROADMAP.md`). The `.oga` was not read as far as its unreadable
+  place in that run. Beside the same source, 29 kinds of short files whole, zeroed, cut and with a tenth or three tenths damaged, 672 runs over four seeds
+  of seeks and pauses: the same sound but for a few hundredths of a second in `.ogv`, `.ogg` and `.opus` with a damaged middle.
 - What it costs: two minutes and twenty seconds beyond a break in the middle of the 5-minute files, 26 kinds: 11 GB for the FLAC of zeros (94 asks), 14 GB for
   the `.nut` of zeros, 9 GB for a FLAC that cannot be read on, 4.7 GB or less for every other. The source before both mends read 149 GB of that
   FLAC in the first 78 s. So it is more than a megabyte a second by far, and a third of a core while the `.nut` is searched.
@@ -7625,3 +7627,32 @@ LED output's first frame after ON (`RenderHost.Led.cs`)
 - Known: in a file of hours without an index one ask may read a gigabyte. It is made no more often than every 20 s then, and sound may be that late after
   a silence of minutes.
 - Not run: a drive with a bad place, a real share whose line drops, a real sound card, Windows.
+
+## Integrator notes from a mend (a share that is slow to answer does not hold the sound that is back)
+
+- Found in review: in a silence longer than 300 ms the output asks when the file was written, by its path, in its own step. A share that was gone may hold
+  that question for seconds after it reads again, and every ask for sound and every seek waited behind it: gone for 0.4 or 1 s, answered in 2 s, heard 2.35 s
+  after the sound stopped; answered in 20 s, after 20.35 s. The published source asked nothing of the kind in a silence that began with a broken end.
+- Done (`AudioOut.cs`, `Voice.MayLook`): while the last ask broke off the file is not looked at, neither for its size nor for its time. The asks find
+  that the share is back or that a copy goes on. Where a later ask of the same silence gives nothing without breaking off, looks begin as in a silence that
+  begins there: the size 50 ms after, the time 300 ms after.
+- What that does to a copy that goes on, 300 s files of nine kinds beside the source before. Cut, all but `.aiff` are heard at the next 50 ms step as
+  before; `.aiff` (23 MB an ask) up to 0.45 s after a minute's silence, where it was 0.04 s. At its whole size, zeros so far: `.flac` and `.nut` (184 MB an
+  ask) 0.15 s late after 1 or 5 s, 0.8 s after 18 s, and the FLAC 3.3 s after a minute, which was 0.03 s; every other kind within 0.25 s after 18 s. A copy
+  that writes on at half or nine tenths of the sound's speed for a minute is heard as much as before in all nine, and the dear ones are read less: of the FLAC of
+  zeros 14 GB where it was 70, of the `.nut` 10 where it was 65. A `.wma` of zeros is read more, 10.5 GB where it was 5.4, and 12.5 s of it are heard
+  where it was 8.9.
+- Found in the same review: in a long FLAC the sound behind an unreadable place could come seconds late, since an ask that lands close behind the damage and
+  finds no way in costs the whole wait once more. Done (`Voice.GetsOn`): after an ask that broke off but read on past every one before it in this silence,
+  the next four are made 50 ms apart. That counts again only once the silence is twice as long, so a copy that goes on, where each ask gets further, adds
+  four asks to each doubling of the silence and no more.
+- At 18 places of a 300 s FLAC, 1.7 to 18 s unreadable: heard 0.14 to 0.65 s late, where it was 0.05 to 6.83 s, five of them more than 0.9; read, in
+  sum, 5 % less. Seven other kinds at eight places each: no kind later than before by more than 0.15 s, `.ts` and `.mpg` at most 0.5 s late where it was
+  0.7 s. An `.mka` was 4.7 s late at one place with every source, so `docs/SHOW.md` no longer says two seconds for it.
+- A place gone for 0.4, 2 and 15 s, eleven kinds: within 0.25 s of its return, as before, but for the long FLAC with its beginning readable: 0.03 to 1.55 s
+  after 12 to 18 s, which hangs on where in the wait it comes back and was the same before. Zeros inside a file: no difference in twelve kinds.
+- Tests: twelve cases in `SoundBreakTests` that failed on the source before. `AFileCopiedOnIsHeardAtTheNextLook` is `AFileCopiedOnIsHeardSoon` now, its
+  expectation as it was.
+- Known: the same question in a silence that is no break, where a sound has ended or a place gives nothing, still holds the output's step for as long as
+  the system takes, and a seek meanwhile with it. It is asked for a twentieth of the time at most.
+- Not run: a real share that is slow to answer, a drive with a bad place, a real sound card, Windows.

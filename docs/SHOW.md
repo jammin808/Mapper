@@ -373,15 +373,18 @@ A file that could not be read, or ends before it says, is never taken to have en
 tenth and so on, each wait twice the one before, but none longer than what the last asks read takes at a megabyte a second, nor than a sixty-fourth of
 the silence so far, a second at most. So a share that is gone, where an ask reads nothing, is asked up to twenty times a second for as long as it takes
 and is heard as it comes back; a copy that stopped part way, where each ask may read the file to its break, is asked ever more seldom, down to once a
-second. A copy that goes on is heard at the next look.
+second. Where the last ask broke off so, the file is not looked at, neither for its size nor for its time: a share that was gone may take seconds to say
+when a file was written though it reads again, and the asks find by themselves that it is back, or that a copy goes on. Such a copy is heard within a
+second of having its sound, or, where each ask reads tens of megabytes of it, within an eighth of the silence.
 
 Where a file can be read in part, a stretch of zeros or of noise, or a place the drive cannot read, is a silence about as long as itself. The sound after it
-is heard within a few tenths of a second of its place in most kinds of file, and within two seconds in `.ogg`, `.opus`, `.ogv`, `.mka` and `.tta`. The
-rest of an `.mp3`, `.mp2`, `.aac`, `.ac3`, `.wv`, `.mkv` or `.flv` stays silent behind a place that cannot be read, and that of a `.wv` behind zeros too: put a whole
-copy in its place. A place that can be read again after it could not is heard soon in every kind: after fifteen seconds of silence within a quarter
-of a second, and within a second in a long FLAC. An ask that reads tens of megabytes, as the way to a place far into a long file without an
-index may, makes it later: such asks read no more than fifty megabytes a second, so one of 100 MB is made every two seconds, though no wait is longer
-than an eighth of the silence.
+is heard within a few tenths of a second of its place in most kinds of file, and within two seconds in `.ogg`, `.opus`, `.ogv` and `.tta`. In an `.mka` it
+was five seconds late at the most. Where an ask gets further into the file than every one before it, the next four come at once, since not every ask close
+behind the damage finds a way in. The rest of an `.mp3`, `.mp2`, `.aac`, `.ac3`, `.wv`, `.mkv` or `.flv` stays silent behind a place that cannot be read,
+and that of a `.wv` behind zeros too: put a whole copy in its place. A place that can be read again after it could not is heard soon in every kind: after
+fifteen seconds of silence within a quarter of a second, and within two seconds in a long FLAC. An ask that reads tens of megabytes, as the way to a place
+far into a long file without an index may, makes it later: such asks read no more than fifty megabytes a second, so one of 100 MB is made every two seconds,
+though no wait is longer than an eighth of the silence.
 
 ## Transitions on a manual GO
 

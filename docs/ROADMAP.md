@@ -227,7 +227,9 @@ The lab checks still to do:
     played and this one comes back. Only a file that has not opened yet is asked for anew (`AirAudio.Follow`).
   - Sound beyond a place that cannot be read, or at one that can be read again after a while, is heard up to a sixty-fourth of the silence late, a second
     at most. Where each ask reads tens of megabytes, as in a long FLAC whose way to the place is searched for anew, it is as late as fifty megabytes a
-    second make it, up to an eighth of the silence: two seconds for an ask of 100 MB. On a machine with no sound device a file that broke off is not
+    second make it, up to an eighth of the silence: two seconds for an ask of 100 MB. A copy that goes on
+    in a file already at its whole size, zeros so far, is found so too, for the file is not looked at where the reading broke off: 3.3 s after a minute in a
+    FLAC of five minutes. On a machine with no sound device a file that broke off is not
     asked again until a seek; nothing is heard there, but STATE goes on naming the file after it was copied whole.
   - Behind a place that cannot be read, the rest of an `.mp3`, `.mp2`, `.aac`, `.ac3`, `.wv`, `.mkv` or `.flv` is silent, and it always was:
     the asks there read next to nothing and fail. What keeps them from getting past it was not looked into. A place that reads as zeros is got past in

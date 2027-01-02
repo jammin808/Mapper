@@ -84,11 +84,13 @@ public enum AudioOutMode
 /// such ask takes at a megabyte a second, nor than a sixty-fourth of the silence, a second at most. So a share that does not answer, which gives no byte,
 /// is asked as often as at first until it does, and the sound beyond a place that cannot be read, or at one that can be read again, is heard at most
 /// that much late, and by what an ask there fails for. Where an ask reads tens of megabytes the wait is as long as it takes at fifty megabytes a second
-/// instead, though never more than an eighth of the silence. Whatever is believed, a jump of the timeline asks at once, and a file that is written to
-/// meanwhile is asked again.</para>
-/// <para>Whether the file is written to is told by its size, asked for through the open file, and by its time, asked for by its path, which a share may
-/// take long to answer though it reads quickly. So both are asked only while the output waits, in a step of its own, and each no more than a twentieth
-/// of the time: never on the way to sound.</para>
+/// instead, though never more than an eighth of the silence. An ask that read on past where every one before it had broken off may be behind the damage
+/// and have found no way in: the next few are made as soon as the first. Whatever is believed, a jump of the timeline asks at once.</para>
+/// <para>Where a place gave nothing and the reading did not break off, a file that is written to meanwhile is asked again sooner than that. Whether it is
+/// written to is told by its size, asked for through the open file, and by its time, asked for by its path, which a share may take long to answer though
+/// it reads quickly. So both are asked only while the output waits, in a step of its own, and each no more than a twentieth of the time: never on the way
+/// to sound, and never while the reading is broken off. A share that is gone may hold such a question long after it reads again, and there the asks
+/// themselves find that it is back, or that a copy goes on.</para>
 /// <para>The decoder is the caller's; this class only reads it, one step at a time. The caller may dispose it at any time, best once the output was
 /// stopped or plays another.</para></summary>
 public sealed unsafe class AudioOut : IDisposable
@@ -135,6 +137,10 @@ public sealed unsafe class AudioOut : IDisposable
     /// eighth of the silence at most.</summary>
     private const long RestNsPerByte = 20;
     private const long SilencesPerRest = 8;
+
+    /// <summary>How many asks follow without a longer wait than the first on one that read on past where those before it had broken off. Some of
+    /// the asks that land close behind the damage find no way in, seldom several in a row; and each may read the file up to there again: so a few.</summary>
+    private const int ShortAgains = 4;
 
     /// <summary>How long the output waits at least before it looks whether the file was written to, and from one look to the next.</summary>
     private const long LookAfterNs = 50_000_000;
@@ -503,8 +509,12 @@ public sealed unsafe class AudioOut : IDisposable
         private long _askedNs;                  // the instant it was last asked for a place
         private long _seekFrom;                 // what the decoder had read of the file before that
         private long _cost;                     // the bytes that asks which gave nothing have read of late
+        private long _most;                     // the most that one ask of this silence that broke off has read
+        private long _gotOnNs;                  // how long the silence was as such an ask last got further than every one before it
+        private int _shortly;                   // so many asks more are made without a longer wait than the first, for that
         private long _idleNs;                   // how long after that a file that was written to is asked again: nothing, until such asks give nothing
         private bool _wrote;                    // the next ask is one of a file that was written to, or looked at for the first time
+        private bool _broke;                    // the last read broke off: what is there by now the asks themselves find
         private bool _silent;                   // the output waits since _silentNs, and no ask from there on gave anything
         private long _silentNs;                 // moved on by every time the timeline was held since
         private long _gapNs;                    // how long the last silence was when an ask ended it or a look found the file written to
@@ -534,11 +544,13 @@ public sealed unsafe class AudioOut : IDisposable
             if (_silent)
                 return;
             (_silent, _silentNs) = (true, atNs);
+            (_most, _gotOnNs, _shortly) = (0, 0, 0);
             (_sizeRests, _timeRests) = (_sizeRests with { SinceNs = atNs }, _timeRests with { SinceNs = atNs });
         }
 
-        /// <summary>Whether the output has waited long enough for a look at the file, and the last one is long enough ago.</summary>
-        public bool MayLook(long atNs) => _sizeRests.IsOver(atNs) || _timeRests.IsOver(atNs);
+        /// <summary>Whether the output has waited long enough for a look at the file, and the last one is long enough ago. Never while the reading is broken
+        /// off: a share that is gone may hold such an ask long after it reads again, and every ask for sound and every seek with it.</summary>
+        public bool MayLook(long atNs) => !_broke && (_sizeRests.IsOver(atNs) || _timeRests.IsOver(atNs));
 
         /// <summary>Whether the file is asked for nothing at a place, at an instant.</summary>
         public bool NothingAt(long sample, long atNs) => (_ended && sample >= _ends) || (sample >= _nothing && atNs < _againNs);
@@ -627,10 +639,14 @@ public sealed unsafe class AudioOut : IDisposable
                 if (here > _ends && here - _ends > BlockFrames)
                     (_ends, _ended) = (long.MaxValue, false);
             }
+            // Where the reading broke off or the file is short of what it says, that is never its sound's end.
+            var broke = decoder.EndOfStream && decoder.Problem.Length > 0;
+            // A silence that is no break any more is looked at no sooner than one that begins here.
+            if (_broke && !broke)
+                (_sizeRests, _timeRests) = (_sizeRests.NotBefore(atNs + LookAfterNs), _timeRests.NotBefore(atNs + FirstByPathNs));
+            _broke = broke;
             if (!decoder.EndOfStream)
                 return;
-            // Where the reading broke off or the file is short of what it says, that is never its sound's end.
-            var broke = decoder.Problem.Length > 0;
             if (broke)
                 (_ends, _ended) = (long.MaxValue, false);
             if (!broke && _heard && _ends == long.MaxValue && decoder.FromFirstPacket)
@@ -654,11 +670,22 @@ public sealed unsafe class AudioOut : IDisposable
                 // What such a place costs to ask says how soon it may be asked again: nothing while a share does not answer, and up to the whole file
                 // where the way to a place is searched for in it. An ask after one that read to the break may find itself there and read nothing:
                 // the cost goes by halves, so it stands for the two of them.
-                _cost = Math.Max(ReadSinceSeek(), _cost / 2);
+                var read = ReadSinceSeek();
+                _cost = Math.Max(read, _cost / 2);
                 _againInNs = broke ? Math.Max(BrokeAgainNs, Math.Min(_againInNs * 2, MostAgainNs(atNs - _silentNs)))
                     : soon ? FirstAgainNs : Math.Max(FirstAgainNs, _againInNs * 2);
-                _againNs = atNs + _againInNs;
+                _againNs = atNs + (broke && GetsOn(read, atNs - _silentNs) ? BrokeAgainNs : _againInNs);
             }
+        }
+
+        // Whether an ask that broke off, or one of the few before it, read on past where every one before had broken off: the place can be read by then, and
+        // a next ask soon finds the way in. Where each ask gets further than the one before that counts again only after as long a silence once more.
+        private bool GetsOn(long read, long silentNs)
+        {
+            if (read > _most && silentNs >= _gotOnNs * 2)
+                (_gotOnNs, _shortly) = (Math.Max(silentNs, FirstAgainNs), ShortAgains);
+            _most = Math.Max(_most, read);
+            return _shortly > 0 && _shortly-- > 0;
         }
 
         // The longest wait after an ask that broke off, for what it cost and how long it was silent for.
@@ -682,6 +709,8 @@ public sealed unsafe class AudioOut : IDisposable
             public static Rest After(long fromNs, long toNs) => new(toNs, Math.Max(LookAfterNs, (toNs - fromNs) * LookRests));
 
             public bool IsOver(long atNs) => atNs - SinceNs >= ForNs;
+
+            public Rest NotBefore(long atNs) => this with { SinceNs = Math.Max(SinceNs, atNs - ForNs) };
         }
     }
 

@@ -114,6 +114,28 @@ public sealed class SoundBreakTests : IDisposable
         Assert.Equal("", player.Decoder.Problem);
     }
 
+    /// <summary>In a long FLAC some of the asks that land behind a place that cannot be read find no way in: the next is made at once, so wherever the place
+    /// is the sound is heard soon after it ends.</summary>
+    [Fact]
+    public async Task AnAskThatFailsCloseBehindTheDamageIsMadeAgainAtOnce()
+    {
+        const int seconds = 150;
+        var whole = Sound("sound.flac", seconds);
+        var late = new List<double>();
+        foreach (var at in (double[])[51.3, 85.2, 107.8])
+        {
+            await using var on = new SoundProblemTests.Share("sound.flac", whole)
+            {
+                BreaksAt = (int)(whole.Length * at / seconds),
+                GoesOnAt = (int)(whole.Length * (at + 4) / seconds),
+            };
+            using var player = new SoundEndTests.Player(on.Url, at - 1);
+            _ = player.Play(4.5);
+            late.Add(SilentFor(player) - 0.5);
+        }
+        Assert.True(late.Max() <= 0.8, string.Join(' ', late.Select(l => l.ToString("0.00", CultureInfo.InvariantCulture))));
+    }
+
     /// <summary>A place that cannot be read for a while, where the file's beginning can: each ask reads the way to there and is made seldom, yet the
     /// sound is heard within half a second of the place's coming back.</summary>
     [Theory]
@@ -184,11 +206,120 @@ public sealed class SoundBreakTests : IDisposable
         Assert.Equal("", player.Decoder.Problem);
     }
 
-    /// <summary>A file copied at its whole size, and one that grows, is heard as soon as a look finds it written to, however seldom it is asked by then.</summary>
+    /// <summary>A share that is gone for a while may hold whoever asks it when the file was written for far longer than it is gone: the sound comes back with
+    /// the share all the same, where the timeline is then, and a person's seek in the silence is served on the next step.</summary>
+    [Theory]
+    [InlineData("sound.mp3", 2, 0.4, false)]
+    [InlineData("sound.mp3", 20, 1, false)]
+    [InlineData("sound.mp3", 2, 1, true)]
+    [InlineData("sound.flac", 2, 0.4, false)]
+    [InlineData("sound.flac", 2, 1, true)]
+    [InlineData("film.ts", 2, 0.4, false)]
+    [InlineData("film.ts", 20, 1, true)]
+    public async Task AShareThatIsSlowToSayWhenAFileWasWrittenIsHeardAsItComesBack(string name, double answers, double gone, bool seeks)
+    {
+        var whole = Sound(name, seconds: 30);
+        await using var share = new SoundProblemTests.Share(name, whole) { BreaksAt = (int)(whole.Length * 0.2) };
+        using var player = new SoundEndTests.Player(share.Url);
+        var left = 0;
+        while (player.Play(0.01) > 0 || player.Decoder.Problem.Length == 0)
+            Assert.InRange(++left, 0, 1000);
+        share.BreaksAt = 0;
+        var began = player.Clock.NowNs;
+        // What happens while the output plays on, and while the system holds an answer.
+        void Happens()
+        {
+            var since = (player.Clock.NowNs - began) / 1e9;
+            if (since >= gone)
+                share.BreaksAt = int.MaxValue;
+            if (since < 0.35 || !seeks)
+                return;
+            player.Seek(2);
+            seeks = false;
+        }
+        player.Decoder.WriteTimes = _ =>
+        {
+            for (var i = 0; i < answers * 100; i++)
+            {
+                player.Clock.Advance(10_000_000);
+                Happens();
+            }
+            return new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        };
+        while (player.Play(0.01) == 0)
+        {
+            Assert.InRange(++left, 0, 5000);
+            Happens();
+        }
+        Assert.InRange((player.Clock.NowNs - began) / 1e9, gone, gone + 0.2);
+        Assert.Equal(100, player.Play(1));
+        Assert.Equal("", player.Decoder.Problem);
+    }
+
+    /// <summary>A seek back to what can be read is heard at once, whatever the silence it ends was: of a file cut short too.</summary>
+    [Theory]
+    [InlineData("cut.flac", 0.35)]
+    [InlineData("cut.flac", 3)]
+    [InlineData("cut.aiff", 0.35)]
+    public void ASeekOutOfABreakWaitsForNoAnswer(string name, double after)
+    {
+        using var player = new SoundEndTests.Player(Broken(name, Sound(name, seconds: 12), 0.5, zeros: false), atSeconds: 4);
+        var left = 0;
+        while (player.Play(0.01) > 0 || player.Decoder.Problem.Length == 0)
+            Assert.InRange(++left, 0, 400);
+        var asked = 0;
+        player.Decoder.WriteTimes = path =>
+        {
+            asked++;
+            player.Clock.Advance(20_000_000_000);
+            return File.GetLastWriteTimeUtc(path);
+        };
+        Assert.Equal(0, player.Play(after));
+        player.Seek(1);
+        Assert.Equal((100, 0), (player.Play(1), asked));
+    }
+
+    /// <summary>A share comes back in the part of a film that has no sound any more: an ask gives nothing then, and from there on the file is looked at as in
+    /// any silence, but for its time no sooner than in one that begins there.</summary>
+    [Fact]
+    public async Task ASilenceThatIsNoBreakAnyMoreIsLookedAtAsIfItBeganThere()
+    {
+        TestMedia.Ensure();
+        TestMedia.Run("-f", "lavfi", "-i", "testsrc2=s=320x180:r=25:d=20", "-f", "lavfi", "-i", "sine=440:r=48000:d=6", "-c:v", "mpeg2video", "-c:a", "mp2", At("film.ts"));
+        var whole = File.ReadAllBytes(At("film.ts"));
+        await using var share = new SoundProblemTests.Share("film.ts", whole) { BreaksAt = (int)(whole.Length * 0.25) };
+        using var player = new SoundEndTests.Player(share.Url, atSeconds: 2);
+        var looks = new List<long>();
+        player.Decoder.WriteTimes = _ =>
+        {
+            looks.Add(player.Clock.NowNs);
+            return new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        };
+        var left = 0;
+        while (player.Play(0.01) > 0 || player.Decoder.Problem.Length == 0)
+            Assert.InRange(++left, 0, 400);
+        Assert.Equal(0, player.Play(4));
+        Assert.Empty(looks);
+        share.BreaksAt = int.MaxValue;
+        while (player.Decoder.Problem.Length > 0)
+        {
+            Assert.Equal(0, player.Play(0.01));
+            Assert.InRange(++left, 0, 1000);
+        }
+        var back = player.Clock.NowNs;
+        Assert.Equal(0, player.Play(2));
+        Assert.NotEmpty(looks);
+        Assert.InRange(looks[0] - back, 280_000_000, 320_000_000);
+        player.Seek(3);
+        Assert.Equal(50, player.Play(0.5));
+    }
+
+    /// <summary>A file copied at its whole size, and one that grows, is heard at the next ask, which an ask of some megabytes comes to within a
+    /// sixty-fourth of the silence.</summary>
     [Theory]
     [InlineData("zeros.flac", true)]
     [InlineData("cut.flac", false)]
-    public void AFileCopiedOnIsHeardAtTheNextLook(string name, bool zeros)
+    public void AFileCopiedOnIsHeardSoon(string name, bool zeros)
     {
         var whole = Sound(name, seconds: 60);
         using var player = new SoundEndTests.Player(Broken(name, whole, 0.5, zeros), atSeconds: 28);
